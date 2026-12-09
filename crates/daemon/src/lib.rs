@@ -7,6 +7,7 @@
 //! See `docs/daemon.md`.
 
 pub(crate) use airc_api::{api, discovery, local, text};
+mod backup;
 mod check;
 pub mod identity;
 mod owner_contacts;
@@ -16,6 +17,7 @@ mod server;
 pub use airc_state::settings;
 pub mod state;
 
+pub use backup::{Backup, BackupError, backup};
 pub use check::{CheckError, check};
 pub use owner_contacts::check_owner_contacts;
 pub use program::ProgramCheck;

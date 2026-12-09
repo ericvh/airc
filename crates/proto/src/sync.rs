@@ -54,7 +54,8 @@ impl VersionNotice {
 /// Release and protocol versions reported by a peer's authenticated endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerRelease {
-    /// The AiRC daemon's package version.
+    /// The AiRC daemon's package version. This build sends the release
+    /// version alone; earlier builds also sent the source commit.
     pub version: String,
     /// The sync version the daemon sends.
     pub sync: u8,
@@ -67,11 +68,14 @@ impl PeerRelease {
     /// Longest package version an advertisement carries.
     const MAX_VERSION_BYTES: usize = 64;
 
-    /// Advertises the versions of this build in a separate control frame.
+    /// Advertises the versions of this build in a separate control frame:
+    /// the sync version, which selects the version written to the receiver,
+    /// the highest envelope version, and [`crate::RELEASE_VERSION`]. The
+    /// source commit of [`crate::BUILD_VERSION`] stays local.
     pub fn current_frame() -> Vec<u8> {
         let mut bytes = Self::PREFIX.to_vec();
         bytes.extend([WIRE_VERSION, crate::MAX_ENVELOPE_VERSION]);
-        bytes.extend_from_slice(crate::BUILD_VERSION.as_bytes());
+        bytes.extend_from_slice(crate::RELEASE_VERSION.as_bytes());
         bytes
     }
 
@@ -467,7 +471,7 @@ mod tests {
     fn peer_release_is_bounded_and_outside_the_sync_codec() {
         let bytes = PeerRelease::current_frame();
         let release = PeerRelease::from_bytes(&bytes).unwrap();
-        assert_eq!(release.version, crate::BUILD_VERSION);
+        assert_eq!(release.version, crate::RELEASE_VERSION);
         assert_eq!(release.sync, WIRE_VERSION);
         assert_eq!(release.envelope, crate::MAX_ENVELOPE_VERSION);
         assert!(Wire::from_bytes(&bytes).is_err());
@@ -485,6 +489,34 @@ mod tests {
         let mut long = PeerRelease::current_frame();
         long.extend([b'a'; PeerRelease::MAX_VERSION_BYTES]);
         assert!(PeerRelease::from_bytes(&long).is_none());
+    }
+
+    /// The frame carries the manifest version and no source commit, in the
+    /// layout earlier builds read: a frame with a commit, as they sent it,
+    /// still parses.
+    #[test]
+    fn peer_release_carries_no_source_commit() {
+        let bytes = PeerRelease::current_frame();
+        let prefix = b"\0AIRC\x03\x01";
+        let mut expected = prefix.to_vec();
+        expected.extend([WIRE_VERSION, crate::MAX_ENVELOPE_VERSION]);
+        expected.extend_from_slice(env!("CARGO_PKG_VERSION").as_bytes());
+        assert_eq!(bytes, expected);
+        let version = std::str::from_utf8(&bytes[prefix.len() + 2..]).unwrap();
+        assert!(
+            !version.contains("+g") && !version.contains(".g"),
+            "{version}"
+        );
+        assert!(!version.contains("dirty"), "{version}");
+
+        let mut earlier = prefix.to_vec();
+        earlier.extend([9, 21]);
+        earlier.extend_from_slice(b"0.1.0+g0123456789ab.dirty");
+        let release = PeerRelease::from_bytes(&earlier).unwrap();
+        assert_eq!(
+            (release.version.as_str(), release.sync, release.envelope),
+            ("0.1.0+g0123456789ab.dirty", 9, 21)
+        );
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! The client reads the unread Activity of those kinds and decides only
 //! whether to show each new item: not under Do Not Disturb, not in a muted
 //! conversation, and not in the conversation open in a focused window.
+//! The notification content preference decides whether the system receives
+//! the author, the conversation, and the text, or only "New message".
 
 use std::collections::{HashMap, VecDeque};
 
@@ -12,6 +14,7 @@ use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Ch
 
 use crate::daemon::{Stream, Target};
 use crate::finder::location;
+use crate::preferences::NotificationContent;
 use crate::settings::Muted;
 use crate::theme::{display_name, literal};
 
@@ -29,6 +32,10 @@ const BODY_CHARS: usize = 240;
 const BURST: usize = 3;
 /// Most shown notifications whose click can still open their target.
 const REMEMBERED: usize = 64;
+/// Title of a notification that names no author or conversation.
+const GENERIC_TITLE: &str = "AiRC";
+/// Body of a notification that holds no text of the item.
+const GENERIC_BODY: &str = "New message";
 /// Unread Activity rows read for each answer, newest first.
 pub(crate) const PAGE: usize = 20;
 
@@ -47,6 +54,8 @@ pub(crate) struct Notice {
 pub(crate) struct Scene<'a> {
     /// The Do Not Disturb preference.
     pub do_not_disturb: bool,
+    /// What a notification passes to the system.
+    pub content: NotificationContent,
     /// Muted conversations.
     pub muted: &'a Muted,
     /// The conversation open in the window, when the window has keyboard
@@ -201,7 +210,7 @@ impl Alerts {
             });
             self.notifier.show(Notice {
                 id,
-                title: "AiRC".to_owned(),
+                title: GENERIC_TITLE.to_owned(),
                 body: format!(
                     "{more} more {} in Activity",
                     if more == 1 { "item" } else { "items" }
@@ -278,8 +287,17 @@ impl Alerts {
 }
 
 /// The notification of `item`: who wrote it and where, and its text. Text
-/// of other participants is escaped and cut short.
+/// of other participants is escaped and cut short. With generic content,
+/// only "New message": the author's name and key, the conversation, and
+/// the text stay in the client.
 fn notice(item: &ActivityItem, scene: &Scene<'_>) -> Notice {
+    if scene.content == NotificationContent::Generic {
+        return Notice {
+            id: item.cursor.event.clone(),
+            title: GENERIC_TITLE.to_owned(),
+            body: GENERIC_BODY.to_owned(),
+        };
+    }
     let author = item
         .author_name
         .as_deref()

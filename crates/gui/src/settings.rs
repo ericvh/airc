@@ -159,10 +159,10 @@ const KEEP: Upgrade = |_| {};
 
 impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    const VERSION: u32 = 8;
+    const VERSION: u32 = 9;
 
     /// One step per earlier version, from 1 on.
-    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP];
+    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP];
 
     fn path(paths: &Paths) -> PathBuf {
         paths.gui_settings()
@@ -178,7 +178,7 @@ mod tests {
     use airc_state::Error;
 
     use super::*;
-    use crate::preferences::{Clock, QuickReactions};
+    use crate::preferences::{Clock, NotificationContent, QuickReactions};
 
     #[test]
     fn a_saved_window_size_reads_back() {
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
             format!(
-                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
+                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
                 Settings::VERSION
             )
         );
@@ -226,6 +226,30 @@ mod tests {
             paths.gui_settings(),
             format!(
                 "version: {}\nmuted:\n- channel: ch:a\n  mode: all\n",
+                Settings::VERSION
+            ),
+        )
+        .unwrap();
+        assert!(matches!(
+            Settings::load(&paths),
+            Err(Error::Settings { .. })
+        ));
+    }
+
+    #[test]
+    fn generic_notification_content_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut settings = Settings::default();
+        settings.preferences.notification_content = NotificationContent::Generic;
+        settings.save(&paths).unwrap();
+        let text = std::fs::read_to_string(paths.gui_settings()).unwrap();
+        assert!(text.contains("  notification_content: generic\n"), "{text}");
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
+        std::fs::write(
+            paths.gui_settings(),
+            format!(
+                "version: {}\npreferences:\n  notification_content: none\n",
                 Settings::VERSION
             ),
         )
@@ -278,6 +302,7 @@ mod tests {
         let fifth = third.replacen("version: 3", "version: 5", 1);
         let sixth = third.replacen("version: 3", "version: 6", 1);
         let seventh = "version: 7\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
+        let eighth = "version: 8\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
         for (version, text, pictures) in [
             (1, first, true),
             (2, second, false),
@@ -286,6 +311,7 @@ mod tests {
             (5, fifth.as_str(), false),
             (6, sixth.as_str(), false),
             (7, seventh, false),
+            (8, eighth, false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -299,6 +325,11 @@ mod tests {
             // Version 8: the update check is not asked yet, and off.
             assert_eq!(settings.preferences.update_check, None);
             assert_eq!(settings.update_checked_ms, None);
+            // Version 9: notifications keep the content they showed.
+            assert_eq!(
+                settings.preferences.notification_content,
+                NotificationContent::Full
+            );
             assert_eq!(settings.preferences.pictures, pictures);
             assert_eq!(
                 settings.preferences.clock,

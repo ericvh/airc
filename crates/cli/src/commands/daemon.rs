@@ -210,6 +210,28 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 value,
             })
         }
+        DaemonCommand::Backup { to } => {
+            let made = airc_daemon::backup(paths, &to)
+                .map_err(|error| failure(error.code(), error.to_string()))?;
+            let dir = made.dir.display().to_string();
+            let journal = made.journal_version.map_or_else(
+                || "none yet".to_owned(),
+                |found| format!("format version {found}"),
+            );
+            Ok(Output {
+                plain: Some(dir.clone()),
+                text: format!(
+                    "Backed up {} to {dir}\nFiles:   {}\nJournal: {journal}",
+                    paths.dir.display(),
+                    made.files.len()
+                ),
+                value: json!({
+                    "dir": dir,
+                    "files": made.files,
+                    "journal_version": made.journal_version,
+                }),
+            })
+        }
         DaemonCommand::Stop => Ok(Output {
             plain: None,
             value: session.call_any_version(Request::Stop)?,

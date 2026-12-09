@@ -10,7 +10,7 @@ use egui::{
 use crate::daemon::Workspace;
 use crate::icons::Icon;
 use crate::people;
-use crate::preferences::{Clock, Preferences, QuickReactions, SendKey};
+use crate::preferences::{Clock, NotificationContent, Preferences, QuickReactions, SendKey};
 use crate::theme::{
     self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
 };
@@ -466,6 +466,25 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
     widgets::toggle(ui, &mut next.do_not_disturb, "Do not disturb").on_hover_text(
         "When on, no desktop notifications are shown. Unread counts and Activity are unchanged.",
     );
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        logicraft_ui::Property::settings("Show").segments(
+            ui,
+            &mut next.notification_content,
+            &[
+                (
+                    NotificationContent::Full,
+                    "Author, conversation, and text",
+                    "",
+                ),
+                (NotificationContent::Generic, "\"New message\" only", ""),
+            ],
+        );
+    });
+    ui.label(caption(
+        "The system keeps what a notification shows and may display it on the lock screen. \
+         \"New message\" only passes no author, conversation, or text.",
+    ));
     ui.label(caption(
         "Direct messages, mentions, and replies in watched threads raise a notification. \
          Mute a conversation from its menu.",

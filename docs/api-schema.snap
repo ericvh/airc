@@ -10143,7 +10143,7 @@ source: crates/cli/tests/cli/output.rs
               "type": "integer"
             },
             "version": {
-              "description": "AiRC build version, including commit metadata when available.",
+              "description": "AiRC version. For the local daemon, the build version with commit\nmetadata when available; for a peer, what its advertisement carries:\nthe release version alone from current builds.",
               "type": "string"
             }
           },
@@ -11231,7 +11231,7 @@ source: crates/cli/tests/cli/output.rs
               "type": "integer"
             },
             "version": {
-              "description": "AiRC build version, including commit metadata when available.",
+              "description": "AiRC version. For the local daemon, the build version with commit\nmetadata when available; for a peer, what its advertisement carries:\nthe release version alone from current builds.",
               "type": "string"
             }
           },

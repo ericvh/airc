@@ -425,6 +425,26 @@ mod tests {
         assert!(node.peer_release(&datagram.from).is_none());
     }
 
+    /// The advertisement carries the release version without the source
+    /// commit and still lifts a peer last seen on sync 9 to sync 10.
+    #[test]
+    fn an_advertisement_without_a_commit_selects_the_sync_version() {
+        let (mut node, datagram) = fixture();
+        let peer = datagram.from.clone();
+        node.versions.note_current_sync(&peer, MIN_WIRE_VERSION, 0);
+        assert_eq!(node.sync_version_for(&peer), MIN_WIRE_VERSION);
+        let advertisement = Datagram {
+            bytes: PeerRelease::current_frame(),
+            ..datagram
+        };
+        node.handle(&advertisement, 1);
+        assert_eq!(
+            node.peer_release(&peer).unwrap().version,
+            airc_proto::RELEASE_VERSION
+        );
+        assert_eq!(node.sync_version_for(&peer), WIRE_VERSION);
+    }
+
     #[test]
     fn observes_known_peers_and_limits_replies_without_answering_notices() {
         let (mut node, mut datagram) = fixture();
