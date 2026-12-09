@@ -34,9 +34,13 @@ pub(super) fn generate_secret(entropy: &mut dyn Entropy) -> Result<Zeroizing<[u8
     Err(Error::Entropy)
 }
 
+/// A decoded composite signing key with its encoded public key. Decoding
+/// expands the ML-DSA seed and multiplies the P-384 base point; the suite
+/// keeps the result with the secret key.
 pub(super) struct Secret {
     mldsa: SigningKey<MlDsa65>,
     p384: P384SigningKey,
+    public: Vec<u8>,
 }
 
 impl Secret {
@@ -47,17 +51,20 @@ impl Secret {
         let (mldsa, p384) = bytes.split_at(ML_DSA_SEED_BYTES);
         let p384 = P384SigningKey::from_slice(p384).map_err(|_| Error::InvalidKey)?;
         let seed = Zeroizing::new(ml_dsa::Seed::from(fixed("ML-DSA seed", mldsa)?));
+        let mldsa = SigningKey::from_seed(&seed);
+        let mut public = Vec::with_capacity(ML_DSA_KEY_BYTES + P384_POINT_BYTES);
+        public.extend_from_slice(mldsa.verifying_key().encode().as_slice());
+        public.extend_from_slice(p384.verifying_key().to_sec1_point(false).as_bytes());
         Ok(Self {
-            mldsa: SigningKey::from_seed(&seed),
+            mldsa,
             p384,
+            public,
         })
     }
 
-    pub(super) fn public(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(ML_DSA_KEY_BYTES + P384_POINT_BYTES);
-        bytes.extend_from_slice(self.mldsa.verifying_key().encode().as_slice());
-        bytes.extend_from_slice(self.p384.verifying_key().to_sec1_point(false).as_bytes());
-        bytes
+    /// The encoded public key: ML-DSA-65, then the uncompressed P-384 point.
+    pub(super) fn public(&self) -> &[u8] {
+        &self.public
     }
 
     pub(super) fn sign(&self, payload: &[u8]) -> Result<Vec<u8>> {
@@ -88,6 +95,21 @@ pub(super) struct Public {
 
 impl Public {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
+        let (mldsa, p384) = Self::split(bytes)?;
+        Ok(Self {
+            mldsa: VerifyingKey::decode(&mldsa),
+            p384,
+        })
+    }
+
+    /// Applies the checks of [`Public::decode`] without expanding the
+    /// ML-DSA key: every encoding of the right length decodes, and the
+    /// expansion costs more than the P-384 point check.
+    pub(super) fn validate(bytes: &[u8]) -> Result<()> {
+        Self::split(bytes).map(drop)
+    }
+
+    fn split(bytes: &[u8]) -> Result<(EncodedVerifyingKey<MlDsa65>, P384VerifyingKey)> {
         if bytes.len() != ML_DSA_KEY_BYTES + P384_POINT_BYTES {
             return Err(Error::InvalidKey);
         }
@@ -98,10 +120,7 @@ impl Public {
         let p384 = P384VerifyingKey::from_sec1_bytes(p384).map_err(|_| Error::InvalidKey)?;
         let mldsa =
             EncodedVerifyingKey::<MlDsa65>::try_from(mldsa).map_err(|_| Error::InvalidKey)?;
-        Ok(Self {
-            mldsa: VerifyingKey::decode(&mldsa),
-            p384,
-        })
+        Ok((mldsa, p384))
     }
 
     pub(super) fn verify(&self, payload: &[u8], bytes: &[u8]) -> Result<()> {

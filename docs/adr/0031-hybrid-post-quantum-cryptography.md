@@ -197,6 +197,30 @@ lacks `0x0003` reports a [suite notice](../protocol.md#unsupported-successor-sui
 and joins after an update. A cutover refuses a substitute suite. A process
 test migrates a classic channel with `--suite hybrid`.
 [Suite migration tests](../../crates/node/tests/sim/suite_migration.rs)
+
+Signature, sync, and replay costs were measured on an Apple M1 Pro (macOS
+27, rustc 1.100.1, release profile), master `b4dbe4c` before and this
+change after, three interleaved runs each. A hybrid signature costs 938 µs
+and a verification 814 µs, against 14 µs and 38 µs for the classic suite;
+P-384 verification is about 80% of the hybrid verification
+([costs](../crypto.md#hybrid-suite)). In `benchmark_retractions`, one
+writer sends 2,000 messages, retracting 500 and editing 250, and a member
+admitted afterwards catches up and replays its 2,753 journal records:
+
+| Per entry, µs | Classic before / after | Hybrid before / after |
+|---|---|---|
+| Write a message (sign, seal, store) | 29–65 / 29–31 | 3,076–3,261 / 1,438–1,460 |
+| Write a retraction | 427–1,243 / 34–36 | 3,600–4,062 / 1,453–1,467 |
+| Catch-up sync | 136–370 / 63–64 | 1,006–1,296 / 916–935 |
+| Journal replay | 124–160 / 50–51 | 945–1,452 / 854–1,073 |
+
+Signature verification is most of a hybrid catch-up and replay: journal
+replay verifies each record again. A hybrid checkpoint of that replica
+holds 11.9 MB of state against 0.72 MB for classic: the state keys two
+indexes by author key and log position or retry key, and a hybrid key is
+2,049 bytes. The store compresses the state. Changing that layout changes
+the checkpoint format.
+[Benchmark](../../crates/node/tests/sim/benchmark.rs) · [Suite costs](../../crates/crypto/tests/suite_costs.rs)
 [Peer authentication tests](../../crates/net/tests/iroh.rs) · [Process tests](../../crates/cli/tests/cli/peer_auth.rs) · [Key file upgrade tests](../../crates/keys/src/lib.rs)
 
 [Network verification](../network-test.md) · [Recovery exit criteria](../roadmap.md#identity-key-rotation-and-recovery)

@@ -117,6 +117,15 @@ body.
   a mailbox gets the body from members, and a body discarded under a
   retraction that stops holding comes back. After a restart, the first
   copy refused restores the report. (node)
+- Known limit: a replica that holds the key keeps wanting the body of a
+  retracted header it received without one, so it does not report that
+  position, and a peer that holds no body sends the header again in each
+  round. When one page of a summary lacks more than a batch (256) of
+  positions, the sender walks its log from the start, and such headers can
+  fill every batch: catch-up of a member joining a channel of 4,000
+  messages with 1,000 retracted stalls at 4,313 of 5,503 valid entries
+  (`benchmark_retractions` with `AIRC_REVISION_MESSAGES=4000`). 2,000
+  messages with 500 retracted converge in 7 rounds.
 - A body this replica discards, under a retraction, keeps the envelope's ID
   and position. For an envelope of version 21 the header stays and is
   served. An envelope of an earlier version is kept as a pruned entry is
@@ -348,7 +357,7 @@ Membership is a deterministic function of a set of ACL operations:
 
 Consequences: an admin removed concurrently with its own grants loses those grants; of two admins removing each other, the one whose removal has the lower ID prevails. Peers holding the same operations compute the same membership.
 
-Known limits: an envelope cites at most 8 ACL heads, so a channel with more concurrent ACL branches than that needs an admin entry to merge them before all are acknowledged. Resolution cost grows quadratically with the number of ACL operations.
+Known limits: an envelope cites at most 8 ACL heads, so a channel with more concurrent ACL branches than that needs an admin entry to merge them before all are acknowledged. Resolution cost grows quadratically with the number of ACL operations. Rule 4 reads only the applied operations of the removed authors, so one resolution does not grow with the product of operations and removals.
 
 ### History access for a new member
 
@@ -445,7 +454,9 @@ retraction of the entry. (node)
   key arrives. A retraction that becomes valid then takes effect; one that
   stops being valid, for example because a concurrent removal's cutoff
   voids it, stops holding, and the bodies it removed are accepted again
-  from peers that kept them.
+  from peers that kept them. An arriving retraction can change what holds
+  only for its own target, so the node judges that target at once; ACL
+  operations and keys make it judge every held retraction again.
 - A replica that holds the retraction discards the target's body, its
   edits, its attachment pieces (those its author wrote under the message's
   retry key), and reactions to it, and does not store them if they arrive
@@ -480,6 +491,15 @@ retraction of the entry. (node)
   sub-identity.
 - A peer on sync 8 keeps showing and serving the content until it upgrades
   and learns the retraction.
+
+Reading 800 messages, a quarter edited and an eighth retracted, in pages
+of 80 newest first takes 141 µs a page (`benchmark_read_pages`; Apple M1
+Pro, release profile, classic suite), against 195 µs before validity checks
+stopped cloning the envelope and a message that no edit names stopped
+looking up its revisions. The rest is mostly map lookups by entry ID:
+each item checks validity, opens its body, and looks up its retraction and
+revisions, and an edited message computes its valid edits twice, for its
+text and for its revision.
 
 ## Quorum evidence
 

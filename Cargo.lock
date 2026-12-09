@@ -275,6 +275,7 @@ dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.3",
+ "hex",
  "ml-dsa",
  "ml-kem",
  "p384",

@@ -48,7 +48,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `etcetera` 0.11 | `airc-state`, `airc-api` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-keys`, `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-keys` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
-| `hex` 0.4 | `airc-api`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
+| `hex` 0.4 | `airc-api`, `airc-crypto`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, attachment and picture bytes in API results, and the `Display` form of keys and digests | A hand-written encoder and decoder |
 | `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |

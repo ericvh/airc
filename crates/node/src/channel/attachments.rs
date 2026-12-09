@@ -40,7 +40,7 @@ impl Channel {
             .ok_or(Error::UnknownAttachment)?
             .clone();
         let envelope = self.entries[message].envelope.clone();
-        let (_, kind) = self.principal_for(envelope.clone(), message);
+        let (_, kind) = self.principal_for(&envelope, message);
         self.visible_hops(&reader, &envelope, &body, kind, registry)
             .ok_or(Error::UnknownAttachment)?;
         let upload = envelope.idem.ok_or(Error::UnknownAttachment)?;

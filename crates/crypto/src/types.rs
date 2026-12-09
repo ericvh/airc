@@ -30,9 +30,14 @@ impl fmt::Debug for SuiteId {
     }
 }
 
+/// Writes `bytes` as lowercase hexadecimal, 64 bytes per write to `f`
+/// instead of one formatting call per byte.
 pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
-    for b in bytes {
-        write!(f, "{b:02x}")?;
+    let mut buffer = [0u8; 128];
+    for chunk in bytes.chunks(64) {
+        let text = &mut buffer[..chunk.len() * 2];
+        hex::encode_to_slice(chunk, text).map_err(|_| fmt::Error)?;
+        f.write_str(std::str::from_utf8(text).map_err(|_| fmt::Error)?)?;
     }
     Ok(())
 }
@@ -229,3 +234,21 @@ secret_bytes!(
     /// AEAD key or KEM shared secret.
     SymmetricKey
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_writes_each_byte_as_two_lowercase_digits() {
+        for len in [0, 1, 32, 63, 64, 65, 2049] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 % 256) as u8).collect();
+            let mut expected = String::new();
+            for byte in &bytes {
+                fmt::Write::write_fmt(&mut expected, format_args!("{byte:02x}")).unwrap();
+            }
+            let key = PublicKey::new(SuiteId(3), bytes);
+            assert_eq!(key.to_string(), format!("0003:{expected}"));
+        }
+    }
+}

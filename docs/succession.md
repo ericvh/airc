@@ -70,6 +70,26 @@ first:
   one: the head ID and the chain of predecessor links from it match. A
   vote refuses such a log.
 
+Building or decoding the largest evidence validates every key it names
+and signs nothing (`cargo test --release -p airc-proto --test migration
+benchmark_largest_migration_evidence -- --ignored --nocapture`; Apple M1
+Pro, release profile; before is master `b4dbe4c`):
+
+| Evidence | Bytes | Build, before / after | Decode, before / after |
+|---|---|---|---|
+| Classic history, 4,096 heads | 286,630 | 17 / 17 ms | 17 / 17 ms |
+| Hybrid history, 4,096 heads | 8,552,358 | 270–603 / 2.8–3.7 ms | 269–404 / 3.6–4.0 ms |
+| Classic roster, 4,096 seats | 434,244 | 177–231 / 179–180 ms | 177–186 / 178–179 ms |
+| Hybrid roster, 2,048 seats | 10,909,764 | 275–464 / 8.4–8.5 ms | 276–368 / 10–11 ms |
+
+A hybrid seat is about 5.3 KB, so `MAX_MIGRATION_ROSTER_BYTES` holds about
+3,100 hybrid seats. The hybrid figures fell when key validation stopped
+expanding the ML-DSA key ([costs](crypto.md#hybrid-suite)). Most of a
+classic roster's cost is the X25519 multiplication that checks each KEM key
+contributes; it was left as it is. Checking the cut against the replica
+reads its log index and verifies no signature; it was not measured at
+4,096 heads.
+
 ### Distribution
 
 The [cutover evidence frames](protocol.md#cutover-evidence-frames) carry
@@ -315,6 +335,31 @@ owner under the source's applied cutover.
 Decoding refuses another version, an oversized input, more envelopes than
 the bound before reading them, and any bytes that are not the canonical
 encoding. A source too large for one archive needs keys from a peer.
+
+Each removal delivers the earlier epoch keys to the remaining members, so
+an archive grows with the square of the number of removals: 180 rounds of
+grant, message, and revoke make 361 epochs, 709 envelopes, and 3,652,612
+bytes. Its import on an Apple M1 Pro (release profile, `cargo test
+--release -p airc-node --test owner_migration benchmark_history_archive --
+--ignored --nocapture` with `AIRC_ARCHIVE_EPOCHS=180`; before is master
+`b4dbe4c`):
+
+| Step | Before | After |
+|---|---|---|
+| Export | 37–38 ms | 36–39 ms |
+| Import | 503–528 ms | 267–289 ms |
+| First read of the 180 messages | 229–241 ms | 95–101 ms |
+| Import again | 73–76 ms | 73–76 ms |
+
+The import resolves the membership again after each ACL operation it
+stores; rule 4 of [resolution](protocol.md#resolution-node) scanned every
+applied operation for each removal, which made one resolution grow with
+operations times removals. After the change, a third of the import is
+signature verification, done twice per envelope: by decoding and by the
+replica. The first read resolves the membership each message cites; with
+more than 64 distinct cited memberships the resolution cache misses on
+every message. A cache of 512 makes that read take 0.8 ms; it was not
+changed, because each cached resolution holds the set of valid operations.
 
 #### Checks
 

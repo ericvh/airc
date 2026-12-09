@@ -1363,3 +1363,94 @@ fn a_certified_cutover_applies_after_a_seat_and_voter_owner_rotates() {
     }
     assert_eq!(z.succession(&source), y.succession(&source));
 }
+
+/// Release benchmark of history archive export and import: a source with
+/// `AIRC_ARCHIVE_EPOCHS` epochs, each opened by a revoke and holding one
+/// message, exported by its creator to another device's KEM key.
+#[test]
+#[ignore = "release benchmark"]
+fn benchmark_history_archive() {
+    use std::time::Instant;
+
+    let epochs: u32 = std::env::var("AIRC_ARCHIVE_EPOCHS")
+        .map_or(1_000, |value| value.parse().expect("AIRC_ARCHIVE_EPOCHS"));
+    let registry = airc_crypto::Registry::default();
+    let creator = Identity::named(&registry, suites::Classic::ID, "creator");
+    let recipient = Identity::named(&registry, suites::Classic::ID, "recipient");
+    let mut holder = device(b"holder");
+    let me = holder
+        .add_identity(creator.secret, creator.kem, &[], 1)
+        .unwrap();
+    let source = holder
+        .create_channel(&me, "source", &[], IdemKey([1; 16]), 1)
+        .unwrap();
+    let start = Instant::now();
+    for epoch in 0..epochs {
+        let member = Identity::named(&registry, suites::Classic::ID, &format!("member {epoch}"));
+        let idem = |kind: u8| {
+            let mut key = [kind; 16];
+            key[..4].copy_from_slice(&epoch.to_le_bytes());
+            IdemKey(key)
+        };
+        holder
+            .grant(
+                &me,
+                &source,
+                airc_node::MemberAdmission {
+                    subject: &member.keys.signing,
+                    kem_key: &member.keys.encapsulation,
+                    chain: &[],
+                    role: Role::Writer,
+                    history: HistoryAccess::Full,
+                },
+                idem(2),
+                2,
+            )
+            .unwrap();
+        holder
+            .send(
+                &me,
+                &source,
+                Content::text(format!("epoch {epoch}")),
+                None,
+                idem(3),
+                2,
+            )
+            .unwrap();
+        holder
+            .revoke(&me, &source, &member.keys.signing, idem(4), 2)
+            .unwrap();
+    }
+    let build = start.elapsed();
+    let start = Instant::now();
+    let export = holder
+        .history_export(&me, &source, &recipient.keys.encapsulation)
+        .unwrap();
+    let exported = start.elapsed();
+    let (mut device, reader) = device_with(b"recipient device", recipient);
+    let start = Instant::now();
+    let imported = device.history_import(&export.archive).unwrap();
+    let import = start.elapsed();
+    let start = Instant::now();
+    let read = readable(&mut device, &reader, &source).len();
+    let first_read = start.elapsed();
+    assert_eq!(read, epochs as usize);
+    let start = Instant::now();
+    let again = device.history_import(&export.archive).unwrap();
+    let repeat = start.elapsed();
+    assert_eq!(again.installed, 0);
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+    println!(
+        "epochs={} envelopes={} archive_bytes={} build_ms={:.0} export_ms={:.1} import_ms={:.1} \
+         installed={} first_read_ms={:.1} repeat_import_ms={:.1}",
+        export.epochs,
+        export.envelopes,
+        export.archive.len(),
+        ms(build),
+        ms(exported),
+        ms(import),
+        imported.installed,
+        ms(first_read),
+        ms(repeat),
+    );
+}

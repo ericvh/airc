@@ -191,6 +191,88 @@ fn is_acl(envelope: &Envelope) -> bool {
     matches!(envelope.body, Body::Acl(_))
 }
 
+/// Owner and asserted kind of the author of entry `id` with `envelope`,
+/// under the membership the entry cites. See [`Channel::principal`].
+fn principal_in(
+    acl: &mut AclGraph,
+    direct: &Option<(PublicKey, PublicKey)>,
+    envelope: &Envelope,
+    id: &MsgId,
+) -> (PublicKey, Option<ParticipantKind>) {
+    let author = &envelope.author;
+    if direct.is_some() {
+        return (author.clone(), None);
+    }
+    // The genesis cites no membership: look up its author in the state it creates.
+    let heads = if envelope.auth.is_empty() {
+        std::slice::from_ref(id)
+    } else {
+        &envelope.auth
+    };
+    match acl.state_at(heads).members.get(author) {
+        Some(member) => (member.owner.clone(), member.kind),
+        None => (author.clone(), None),
+    }
+}
+
+/// Whether `author`'s position `seq` lies past the cutover `boundary`.
+fn outside(boundary: &Option<BTreeMap<PublicKey, u64>>, author: &PublicKey, seq: u64) -> bool {
+    boundary
+        .as_ref()
+        .is_some_and(|heads| heads.get(author).is_none_or(|last| seq > *last))
+}
+
+/// Whether entry `id` with `envelope` counts under the channel's forks,
+/// cutover boundary, direct parties, and ACL graph. See
+/// [`Channel::is_valid`].
+fn valid_envelope(
+    acl: &mut AclGraph,
+    forks: &BTreeMap<PublicKey, Fork>,
+    boundary: &Option<BTreeMap<PublicKey, u64>>,
+    direct: &Option<(PublicKey, PublicKey)>,
+    id: &MsgId,
+    envelope: &Envelope,
+) -> bool {
+    if forks
+        .get(&envelope.author)
+        .is_some_and(|f| envelope.seq >= f.seq)
+        || outside(boundary, &envelope.author, envelope.seq)
+    {
+        return false;
+    }
+    if let Some((a, b)) = direct {
+        return envelope.author == *a || envelope.author == *b;
+    }
+    let current = acl.current();
+    if is_acl(envelope) {
+        return current.valid.contains(id);
+    }
+    // The membership the entry relies on must itself still stand.
+    let cited = acl.state_at(&envelope.auth);
+    let Some(member) = cited.members.get(&envelope.author) else {
+        return false;
+    };
+    let needed = if envelope.body.is_control() {
+        Role::Reader
+    } else {
+        Role::Writer
+    };
+    if member.role < needed
+        || !current.valid.contains(&member.admitted_by)
+        || !current.valid.contains(&member.role_by)
+    {
+        return false;
+    }
+    let acknowledges = |r: &MsgId| acl.covers(&envelope.auth, r);
+    !is_cut(
+        current.cutoffs.get(&envelope.author),
+        envelope.seq,
+        acknowledges,
+    ) && current
+        .role_limit(&envelope.author, envelope.seq, acknowledges)
+        .is_none_or(|limit| limit >= needed)
+}
+
 impl Channel {
     pub fn group(id: ChannelId) -> Self {
         Self::new(id, None)
@@ -241,8 +323,7 @@ impl Channel {
     /// delegation, and any author in a direct channel, is its own owner.
     pub fn principal(&mut self, id: &MsgId) -> Option<(PublicKey, Option<ParticipantKind>)> {
         let envelope = &self.entries.get(id)?.envelope;
-        let principal = self.principal_for(envelope.clone(), id);
-        Some(principal)
+        Some(principal_in(&mut self.acl, &self.direct, envelope, id))
     }
 
     /// The item of entry `id` with `envelope` and its decrypted `body`, at
@@ -256,7 +337,7 @@ impl Channel {
         body: Body,
         addressed: bool,
     ) -> crate::Item {
-        let (owner, kind) = self.principal_for(envelope.clone(), &id);
+        let (owner, kind) = self.principal_for(&envelope, &id);
         crate::Item {
             position: 0,
             arrived_ms: self.entries.get(&id).and_then(|entry| entry.arrived_ms),
@@ -273,23 +354,10 @@ impl Channel {
 
     fn principal_for(
         &mut self,
-        envelope: Envelope,
+        envelope: &Envelope,
         id: &MsgId,
     ) -> (PublicKey, Option<ParticipantKind>) {
-        let Envelope { author, auth, .. } = envelope;
-        if self.direct.is_some() {
-            return (author, None);
-        }
-        // The genesis cites no membership: look up its author in the state it creates.
-        let heads = if auth.is_empty() {
-            vec![id.clone()]
-        } else {
-            auth
-        };
-        match self.acl.state_at(&heads).members.get(&author) {
-            Some(member) => (member.owner.clone(), member.kind),
-            None => (author, None),
-        }
+        principal_in(&mut self.acl, &self.direct, envelope, id)
     }
 
     /// Whether a fork proof for `author` concerns this replica: the author
@@ -376,9 +444,7 @@ impl Channel {
     /// Current members of a group channel.
     /// Whether an applied cutover's boundary leaves out this log position.
     pub(crate) fn outside_boundary(&self, author: &PublicKey, seq: u64) -> bool {
-        self.boundary
-            .as_ref()
-            .is_some_and(|heads| heads.get(author).is_none_or(|last| seq > *last))
+        outside(&self.boundary, author, seq)
     }
 
     /// Whether an applied cutover closed the channel to new entries.
@@ -486,53 +552,31 @@ impl Channel {
     /// Whether a held entry currently counts. Validity can be withdrawn by a
     /// later revoke, demotion, or fork proof.
     pub fn is_valid(&mut self, id: &MsgId) -> bool {
-        let Some(entry) = self.entries.get(id) else {
+        // Borrows the held envelope while the ACL graph updates its caches:
+        // cloning it, ciphertext included, cost more than the check.
+        let Self {
+            entries,
+            acl,
+            forks,
+            boundary,
+            direct,
+            ..
+        } = self;
+        let Some(entry) = entries.get(id) else {
             return false;
         };
-        let envelope = entry.envelope.clone();
-        self.valid_envelope(id, &envelope)
+        valid_envelope(acl, forks, boundary, direct, id, &entry.envelope)
     }
 
     fn valid_envelope(&mut self, id: &MsgId, envelope: &Envelope) -> bool {
-        if self
-            .forks
-            .get(&envelope.author)
-            .is_some_and(|f| envelope.seq >= f.seq)
-            || self.outside_boundary(&envelope.author, envelope.seq)
-        {
-            return false;
-        }
-        if let Some(party) = self.direct_party(&envelope.author) {
-            return party;
-        }
-        let current = self.acl.current();
-        if is_acl(envelope) {
-            return current.valid.contains(id);
-        }
-        // The membership the entry relies on must itself still stand.
-        let cited = self.acl.state_at(&envelope.auth);
-        let Some(member) = cited.members.get(&envelope.author) else {
-            return false;
-        };
-        let needed = if envelope.body.is_control() {
-            Role::Reader
-        } else {
-            Role::Writer
-        };
-        if member.role < needed
-            || !current.valid.contains(&member.admitted_by)
-            || !current.valid.contains(&member.role_by)
-        {
-            return false;
-        }
-        let acknowledges = |r: &MsgId| self.acl.covers(&envelope.auth, r);
-        !is_cut(
-            current.cutoffs.get(&envelope.author),
-            envelope.seq,
-            acknowledges,
-        ) && current
-            .role_limit(&envelope.author, envelope.seq, acknowledges)
-            .is_none_or(|limit| limit >= needed)
+        valid_envelope(
+            &mut self.acl,
+            &self.forks,
+            &self.boundary,
+            &self.direct,
+            id,
+            envelope,
+        )
     }
 
     /// IDs of every valid entry.

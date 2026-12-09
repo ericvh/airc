@@ -135,16 +135,25 @@ pub(super) struct Withheld {
 }
 
 impl Channel {
-    /// Records a stored entry in the indexes of retractions and edits.
-    pub(super) fn index_revision(&mut self, id: &MsgId, envelope: &Envelope) {
-        if let Some(target) = envelope.body.retracts() {
-            self.revisions
-                .retractions
-                .entry(target.clone())
-                .or_default()
-                .insert(id.clone());
-            self.revisions.mark_recheck();
-        }
+    /// Records a stored entry in the index of retractions. Returns whether
+    /// it is a retraction.
+    ///
+    /// A retraction that arrives changes what holds for its own target
+    /// only: whether another retraction holds depends on the membership,
+    /// the keys, and that retraction's target, none of which a new
+    /// retraction changes. The caller enforces the new retraction on its
+    /// target instead of checking every held retraction again, which made
+    /// storing R retractions cost O(R²).
+    pub(super) fn index_revision(&mut self, id: &MsgId, envelope: &Envelope) -> bool {
+        let Some(target) = envelope.body.retracts() else {
+            return false;
+        };
+        self.revisions
+            .retractions
+            .entry(target.clone())
+            .or_default()
+            .insert(id.clone());
+        true
     }
 
     /// Forgets the references found so far, and checks the retractions
@@ -423,12 +432,14 @@ impl Channel {
         edit: &MsgId,
         edit_body: &Body,
     ) -> bool {
-        let Some(envelope) = self.entries.get(edit).map(|entry| entry.envelope.clone()) else {
+        let Some(envelope) = self.entries.get(edit).map(|entry| &entry.envelope) else {
             return false;
         };
-        check_edit(target, original, original_body, &envelope, edit_body).is_ok()
-            && self.is_valid(edit)
-            && self.policy_at(&envelope.auth).edits
+        if check_edit(target, original, original_body, envelope, edit_body).is_err() {
+            return false;
+        }
+        let auth = envelope.auth.clone();
+        self.is_valid(edit) && self.policy_at(&auth).edits
     }
 
     /// The valid edits of a chat message that `reader` can open, ascending
@@ -443,10 +454,6 @@ impl Channel {
         if !matches!(original_body, Body::Chat { .. }) {
             return Vec::new();
         }
-        let Some(original) = self.entries.get(target).map(|entry| entry.envelope.clone()) else {
-            return Vec::new();
-        };
-        let mut edits = Vec::new();
         self.ensure_refs(registry);
         let candidates: Vec<MsgId> = self
             .revisions
@@ -454,6 +461,13 @@ impl Channel {
             .as_ref()
             .and_then(|refs| refs.edits.get(target))
             .map_or_default(|edits| edits.iter().cloned().collect());
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let Some(original) = self.entries.get(target).map(|entry| entry.envelope.clone()) else {
+            return Vec::new();
+        };
+        let mut edits = Vec::new();
         for id in candidates {
             let Some(body) = self.raw_body(reader, &id, registry) else {
                 continue;
@@ -547,6 +561,16 @@ impl Channel {
                 edited: None,
                 retraction: Some(retraction),
             };
+        }
+        // As in `effective`: once the index of references is built, a
+        // message no edit names has no effective revision to look up.
+        if self
+            .revisions
+            .refs
+            .as_ref()
+            .is_some_and(|refs| !refs.edits.contains_key(id))
+        {
+            return Revision::default();
         }
         let edited = self.raw_body(reader, id, registry).and_then(|body| {
             let edits = self.valid_edits(reader, id, &body, registry);

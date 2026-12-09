@@ -209,6 +209,11 @@ Their measurements are recorded with the change that motivated them.
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
+| Retractions, edits, an ACL operation, catch-up, journal replay, and a checkpoint, classic and hybrid | `AIRC_REVISION_MESSAGES=2000 cargo test --release -p airc-node --test sim benchmark_retractions -- --ignored --nocapture` (`AIRC_SUITE=classic` or `hybrid` selects one) | [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md#verification) |
+| Read pages of 80 with edits and retractions | `cargo test --release -p airc-node --test sim benchmark_read_pages -- --ignored --nocapture` | [Edits and retractions](protocol.md#edits-and-retractions) |
+| History archive export and import | `AIRC_ARCHIVE_EPOCHS=180 cargo test --release -p airc-node --test owner_migration benchmark_history_archive -- --ignored --nocapture` | [History archive](succession.md#limits) |
+| Largest migration history and roster | `cargo test --release -p airc-proto --test migration benchmark_largest_migration_evidence -- --ignored --nocapture` | [Evidence](succession.md#evidence) |
+| Sign, verify, encapsulate, and key display per suite | `cargo test --release -p airc-crypto --test suite_costs -- --ignored --nocapture` | [Hybrid suite](crypto.md#hybrid-suite) |
 | Digest map keys against `SmallVec<[u8; 32]>` | `cargo test --release -p airc-crypto --test digest_bytes -- --ignored --nocapture` | Commit history of `crates/crypto/tests/digest_bytes.rs` |
 
 Peak memory at revision `aa365a5` unless a row names another (release

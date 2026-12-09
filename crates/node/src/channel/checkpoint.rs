@@ -166,7 +166,11 @@ impl Channel {
 
     /// Adds an entry read from a checkpoint row. It counts as saved.
     pub(crate) fn restore_entry(&mut self, id: MsgId, entry: Entry) {
-        self.index_revision(&id, &entry.envelope);
+        // Nothing enforced a restored retraction since the restart: check
+        // them all at the next recheck.
+        if self.index_revision(&id, &entry.envelope) {
+            self.revisions.mark_recheck();
+        }
         self.entries.insert(id, entry);
         self.summary_changed();
     }
