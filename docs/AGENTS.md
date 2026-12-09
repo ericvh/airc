@@ -22,6 +22,9 @@
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
 | Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |
+| Writing executable BDD examples in Simplified Technical English | [bdd-best-practices.md](bdd-best-practices.md) |
+| Node test migration coverage and integration assessment | [node-behaviour-migration.md](node-behaviour-migration.md) |
+| Test legibility, measured Rust and Gherkin comparison, and proposed adoption | [test-legibility-review.md](test-legibility-review.md) |
 | Responsibility review: misplaced and repeated code, proposed crate splits | [responsibility-review.md](responsibility-review.md) |
 | Procedure and results of testing across networks; running a relay | [network-test.md](network-test.md) |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |

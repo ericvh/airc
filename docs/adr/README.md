@@ -54,3 +54,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0036](0036-advertised-peer-names.md) | Advertise a participant's name outside shared channels | Accepted |
 | [0037](0037-resume-signing-after-restoring-state.md) | Resume signing after restoring state | Accepted |
 | [0038](0038-bound-node-wide-ingress-and-verification-work.md) | Bound node-wide ingress and verification work | Accepted |
+| [0039](0039-node-behaviour-tests.md) | Migrate node behaviour tests to executable Gherkin, then assess other suites | Accepted |

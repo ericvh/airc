@@ -60,7 +60,7 @@ pub(super) fn retract(
     )
 }
 
-fn set_policy(
+pub(super) fn set_policy(
     world: &mut World,
     peer: &PeerId,
     me: &PublicKey,
@@ -90,7 +90,12 @@ pub(super) fn item(
 }
 
 /// Whether `peer` holds the body of `id`.
-fn holds_body(world: &mut World, peer: &PeerId, channel: &ChannelId, id: &MsgId) -> bool {
+pub(super) fn holds_body(
+    world: &mut World,
+    peer: &PeerId,
+    channel: &ChannelId,
+    id: &MsgId,
+) -> bool {
     let signed = world.node(peer).export(channel, id);
     signed.is_some_and(|signed| {
         Envelope::open(&signed, &world.registry)
@@ -431,242 +436,6 @@ fn a_retraction_held_before_its_target_keeps_the_target_from_surfacing() {
             .iter()
             .all(|text| text != "oops")
     );
-}
-
-#[test]
-fn a_hidden_retraction_shows_a_placeholder_only_for_a_thread_head() {
-    let mut world = World::new(3506);
-    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
-    let [(a, admin), (b, bob)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let lone = world.say(b, bob, &channel, "lone");
-    let head = world.say(b, bob, &channel, "head");
-    let key = world.fresh();
-    world
-        .node(a)
-        .send(
-            admin,
-            &channel,
-            Content::text("reply"),
-            Some(head.clone()),
-            key,
-            NOW,
-        )
-        .unwrap();
-    world.settle();
-    retract(&mut world, a, admin, &channel, &lone, Visibility::Hidden).unwrap();
-    retract(&mut world, a, admin, &channel, &head, Visibility::Hidden).unwrap();
-    world.settle();
-    assert!(item(&mut world, b, bob, &channel, &lone).is_none());
-    let placeholder = item(&mut world, b, bob, &channel, &head).unwrap();
-    assert!(placeholder.body.content().is_none());
-    // The thread keeps its head.
-    let thread = world
-        .node(b)
-        .thread(bob, &channel, &head, None, None, 10)
-        .unwrap()
-        .unwrap();
-    assert_eq!(thread.root.id, head);
-    assert_eq!(thread.replies.len(), 1);
-}
-
-#[test]
-fn retraction_authority_follows_the_table() {
-    let mut world = World::new(3507);
-    let (a, admin) = world.add("admin");
-    let (b, owner) = world.add("owner");
-    let (c, operator) = world.add("operator");
-    let (d, other_admin) = world.add("other admin");
-    let (e, agent) = world.add("agent");
-    let (f, former) = world.add("former");
-    let (g, successor) = world.add("successor");
-    let channel = world
-        .node(&a)
-        .create_channel(&admin, "moderated", &[], idem(1), NOW)
-        .unwrap();
-    for (peer, identity, role) in [
-        (&b, &owner, Role::Writer),
-        (&c, &operator, Role::Operator),
-        (&d, &other_admin, Role::Admin),
-        (&f, &former, Role::Writer),
-    ] {
-        world.grant(&a, &admin, &channel, identity, role, HistoryAccess::Full);
-        world.node(peer).join(&channel);
-    }
-    // The owner's delegated agent.
-    let chain = [Signed::seal(
-        &Delegation {
-            issuer: owner.clone(),
-            subject: agent.clone(),
-            kind: ParticipantKind::Agent,
-            may_delegate: false,
-            channels: ChannelScope::Any,
-            not_before_ms: NOW,
-            not_after_ms: None,
-            sub: false,
-        },
-        &key("owner").0,
-        &Registry::default(),
-    )
-    .unwrap()];
-    let agent_kem = world.kems[&agent].clone();
-    world
-        .node(&a)
-        .grant(
-            &admin,
-            &channel,
-            MemberAdmission {
-                subject: &agent,
-                kem_key: &agent_kem,
-                chain: &chain,
-                role: Role::Writer,
-                history: HistoryAccess::Full,
-            },
-            idem(2),
-            NOW,
-        )
-        .unwrap();
-    world.node(&e).set_delegation(&agent, &chain, NOW).unwrap();
-    world.node(&e).join(&channel);
-    world.node(&g).join(&channel);
-    world.settle();
-
-    let by_agent = world.say(&e, &agent, &channel, "agent");
-    let by_owner = world.say(&b, &owner, &channel, "owner");
-    let by_other_admin = world.say(&d, &other_admin, &channel, "admin");
-    let by_operator = world.say(&c, &operator, &channel, "operator");
-    let by_former = world.say(&f, &former, &channel, "before rotation");
-    world.settle();
-
-    // The former identity rotates its seat to the successor.
-    let proof = world
-        .node(&g)
-        .rotation_proof(&successor, &channel, &former, NOW)
-        .unwrap();
-    world
-        .node(&f)
-        .rotate_identity(&former, &channel, proof, idem(3), NOW)
-        .unwrap();
-    world.settle();
-
-    let refused = || {
-        Err(Error::NotRetractable(
-            "this identity has no authority to retract the message",
-        ))
-    };
-    // An issuer of the delegation retracts its delegate's entries.
-    assert_eq!(
-        retract(
-            &mut world,
-            &b,
-            &owner,
-            &channel,
-            &by_agent,
-            Visibility::Shown
-        )
-        .unwrap()
-        .kind,
-        RetractionKind::SelfRetraction
-    );
-    // The successor of a seat retracts the former identity's entries.
-    assert_eq!(
-        retract(
-            &mut world,
-            &g,
-            &successor,
-            &channel,
-            &by_former,
-            Visibility::Shown
-        )
-        .unwrap()
-        .kind,
-        RetractionKind::SelfRetraction
-    );
-    // Admins never retract admins.
-    assert_eq!(
-        retract(
-            &mut world,
-            &a,
-            &admin,
-            &channel,
-            &by_other_admin,
-            Visibility::Shown
-        )
-        .map(|r| r.kind),
-        refused()
-    );
-    // An operator retracts nothing until the policy permits it, and then
-    // only the entries of readers, writers, and their helpers.
-    assert_eq!(
-        retract(
-            &mut world,
-            &c,
-            &operator,
-            &channel,
-            &by_owner,
-            Visibility::Shown
-        )
-        .map(|r| r.kind),
-        refused()
-    );
-    set_policy(
-        &mut world,
-        &a,
-        &admin,
-        &channel,
-        Policy {
-            edits: true,
-            operator_retraction: true,
-        },
-    )
-    .unwrap();
-    world.settle();
-    assert_eq!(
-        retract(
-            &mut world,
-            &c,
-            &operator,
-            &channel,
-            &by_other_admin,
-            Visibility::Shown
-        )
-        .map(|r| r.kind),
-        refused()
-    );
-    assert_eq!(
-        retract(
-            &mut world,
-            &c,
-            &operator,
-            &channel,
-            &by_owner,
-            Visibility::Shown
-        )
-        .unwrap()
-        .kind,
-        RetractionKind::Moderation
-    );
-    // An admin retracts an operator's entry.
-    assert_eq!(
-        retract(
-            &mut world,
-            &a,
-            &admin,
-            &channel,
-            &by_operator,
-            Visibility::Hidden
-        )
-        .unwrap()
-        .kind,
-        RetractionKind::Moderation
-    );
-    world.settle();
-    for id in [&by_agent, &by_former, &by_owner, &by_operator] {
-        assert!(!holds_body(&mut world, &a, &channel, id));
-        assert!(!holds_body(&mut world, &d, &channel, id));
-    }
-    assert!(holds_body(&mut world, &a, &channel, &by_other_admin));
 }
 
 #[test]

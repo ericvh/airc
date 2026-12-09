@@ -1,0 +1,256 @@
+//! A seeded channel and named participants for node scenarios.
+use super::*;
+
+mod gherkin;
+use airc_node::{Policy, RetractionKind};
+use airc_proto::Visibility;
+use revisions::{edit, holds_body, item, retract, set_policy};
+
+struct Channel {
+    world: World,
+    id: ChannelId,
+    admin: (PeerId, PublicKey),
+    participants: BTreeMap<String, (PeerId, PublicKey)>,
+    messages: BTreeMap<String, MsgId>,
+}
+
+impl Channel {
+    fn new(creator: &str) -> Self {
+        let mut world = World::new(3507);
+        let admin = world.add(creator);
+        let id = world
+            .node(&admin.0)
+            .create_channel(&admin.1, "moderated", &[], idem(1), NOW)
+            .unwrap();
+        Self::from_created(world, id, creator, admin)
+    }
+
+    fn from_created(
+        world: World,
+        id: ChannelId,
+        creator: &str,
+        admin: (PeerId, PublicKey),
+    ) -> Self {
+        let participants = BTreeMap::from([(creator.to_owned(), admin.clone())]);
+        Self {
+            world,
+            id,
+            admin,
+            participants,
+            messages: BTreeMap::new(),
+        }
+    }
+
+    fn add(&mut self, name: &str) -> (PeerId, PublicKey) {
+        assert!(
+            !self.participants.contains_key(name),
+            "duplicate participant {name}"
+        );
+        let participant = self.world.add(name);
+        self.participants
+            .insert(name.to_owned(), participant.clone());
+        participant
+    }
+
+    fn admit(&mut self, name: &str, role: Role, history: HistoryAccess) {
+        let (peer, identity) = self.add(name);
+        self.world.grant(
+            &self.admin.0,
+            &self.admin.1,
+            &self.id,
+            &identity,
+            role,
+            history,
+        );
+        self.world.node(&peer).join(&self.id);
+    }
+
+    fn delegate(&mut self, issuer: &str, agent: &str) {
+        let (peer, subject) = self.add(agent);
+        let chain = [Signed::seal(
+            &Delegation {
+                issuer: self.participants[issuer].1.clone(),
+                subject: subject.clone(),
+                kind: ParticipantKind::Agent,
+                may_delegate: false,
+                channels: ChannelScope::Any,
+                not_before_ms: NOW,
+                not_after_ms: None,
+                sub: false,
+            },
+            &key(issuer).0,
+            &self.world.registry,
+        )
+        .unwrap()];
+        let kem = self.world.kems[&subject].clone();
+        let retry = self.world.fresh();
+        self.world
+            .node(&self.admin.0)
+            .grant(
+                &self.admin.1,
+                &self.id,
+                MemberAdmission {
+                    subject: &subject,
+                    kem_key: &kem,
+                    chain: &chain,
+                    role: Role::Writer,
+                    history: HistoryAccess::Full,
+                },
+                retry,
+                NOW,
+            )
+            .unwrap();
+        self.world
+            .node(&peer)
+            .set_delegation(&subject, &chain, NOW)
+            .unwrap();
+        self.world.node(&peer).join(&self.id);
+    }
+
+    fn send(
+        &mut self,
+        author: &str,
+        text: &str,
+        mention: Option<&str>,
+        reply_to: Option<&str>,
+    ) -> Result<MsgId, Error> {
+        assert!(
+            !self.messages.contains_key(text),
+            "duplicate message label {text:?}"
+        );
+        let (peer, key) = &self.participants[author];
+        let mut content = Content::text(text);
+        if let Some(target) = mention {
+            content.mentions.push(Mention {
+                target: MentionTarget::Identity(self.participants[target].1.clone()),
+                span: None,
+            });
+        }
+        let parent = reply_to.map(|name| self.messages[name].clone());
+        let retry = self.world.fresh();
+        let id = self
+            .world
+            .node(peer)
+            .send(key, &self.id, content, parent, retry, NOW)?;
+        self.messages.insert(text.to_owned(), id.clone());
+        Ok(id)
+    }
+
+    fn activity(&mut self, reader: &str) -> Vec<airc_node::ActivityEntry> {
+        let (peer, key) = &self.participants[reader];
+        self.world.node(peer).activity_entries(key, NOW).unwrap()
+    }
+
+    fn addressed(&mut self, reader: &str) -> Vec<MsgId> {
+        let (peer, key) = &self.participants[reader];
+        let node = self.world.node(peer);
+        let expected: Vec<_> = node
+            .read(key, &self.id, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.addressed)
+            .map(|item| item.id)
+            .collect();
+        let indexed: Vec<_> = node
+            .read_addressed(key, &self.id, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(indexed, expected, "addressed index for {reader}");
+        indexed
+    }
+
+    fn rotate(&mut self, former: &str, successor: &str) {
+        let (peer, key) = self.add(successor);
+        self.world.node(&peer).join(&self.id);
+        let (source, old_key) = &self.participants[former];
+        let proof = self
+            .world
+            .node(&peer)
+            .rotation_proof(&key, &self.id, old_key, NOW)
+            .unwrap();
+        let retry = self.world.fresh();
+        self.world
+            .node(source)
+            .rotate_identity(old_key, &self.id, proof, retry, NOW)
+            .unwrap();
+        self.world.settle();
+    }
+
+    fn operator_retraction(&mut self, actor: &str, enabled: bool) {
+        let (peer, key) = &self.participants[actor];
+        set_policy(
+            &mut self.world,
+            peer,
+            key,
+            &self.id,
+            Policy {
+                edits: true,
+                operator_retraction: enabled,
+            },
+        )
+        .unwrap();
+        self.world.settle();
+    }
+
+    fn edit_message(&mut self, author: &str, message: &str, text: &str) -> Result<MsgId, Error> {
+        let (peer, key) = &self.participants[author];
+        edit(
+            &mut self.world,
+            peer,
+            key,
+            &self.id,
+            &self.messages[message],
+            text,
+            Vec::new(),
+        )
+    }
+
+    #[track_caller]
+    fn check_text(&mut self, reader: &str, message: &str, expected: &str) {
+        let (peer, key) = &self.participants[reader];
+        let entry = item(
+            &mut self.world,
+            peer,
+            key,
+            &self.id,
+            &self.messages[message],
+        )
+        .expect("message missing");
+        let Body::Chat { content, .. } = entry.body else {
+            panic!("expected a chat message for {message:?}")
+        };
+        assert_eq!(content.text, expected, "{reader} reading {message:?}");
+    }
+
+    fn request_retraction(
+        &mut self,
+        actor: &str,
+        target: &MsgId,
+        visibility: Visibility,
+    ) -> Result<RetractionKind, Error> {
+        let (peer, key) = &self.participants[actor];
+        retract(&mut self.world, peer, key, &self.id, target, visibility).map(|r| r.kind)
+    }
+
+    #[track_caller]
+    fn check_bodies(&mut self, readers: &[&str], messages: &[&str], held: bool) {
+        for &reader in readers {
+            for &message in messages {
+                let (peer, _) = &self.participants[reader];
+                assert_eq!(
+                    holds_body(&mut self.world, peer, &self.id, &self.messages[message]),
+                    held,
+                    "{reader} holding {message}'s body"
+                );
+            }
+        }
+    }
+}
+
+fn denied() -> Result<RetractionKind, Error> {
+    Err(Error::NotRetractable(
+        "this identity has no authority to retract the message",
+    ))
+}

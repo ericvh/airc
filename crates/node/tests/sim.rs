@@ -31,6 +31,8 @@ mod acl_benchmark;
 mod attachments;
 #[path = "sim/bare_headers.rs"]
 mod bare_headers;
+#[path = "sim/behaviour/mod.rs"]
+mod behaviour;
 #[path = "sim/benchmark.rs"]
 mod benchmark;
 #[path = "sim/checkpoints.rs"]
@@ -324,7 +326,7 @@ fn shared_channel(world: &mut World, names: &[&str]) -> (ChannelId, Vec<(PeerId,
 }
 
 #[test]
-fn members_converge_and_mentions_address() {
+fn replicas_agree_on_membership_and_valid_entries_after_message_exchange() {
     let mut world = World::new(1);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
     let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
@@ -338,7 +340,7 @@ fn members_converge_and_mentions_address() {
         }],
         attachments: Vec::new(),
     };
-    let mention = world
+    world
         .node(&a)
         .send(&alice, &channel, content, None, idem(2), NOW)
         .unwrap();
@@ -351,174 +353,6 @@ fn members_converge_and_mentions_address() {
         world.node(&a).members(&channel).unwrap(),
         world.node(&b).members(&channel).unwrap()
     );
-    let addressed: Vec<MsgId> = world
-        .node(&b)
-        .read(&bob, &channel, 0, usize::MAX)
-        .unwrap()
-        .into_iter()
-        .filter(|item| item.addressed)
-        .map(|item| item.id)
-        .collect();
-    assert_eq!(addressed, vec![mention]);
-    let to_alice = world
-        .node(&a)
-        .read(&alice, &channel, 0, usize::MAX)
-        .unwrap();
-    assert!(to_alice.iter().all(|item| !item.addressed));
-}
-
-#[test]
-fn replies_address_the_identities_that_watch_their_thread() {
-    let mut world = World::new(3);
-    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dave"]);
-    let [(a, alice), (b, bob), (c, carol), (d, dave)] = [0, 1, 2, 3].map(|i| parties[i].clone());
-    let mut key = 100;
-    let mut send = |world: &mut World,
-                    peer: &PeerId,
-                    me: &PublicKey,
-                    text: &str,
-                    mention: Option<&PublicKey>,
-                    reply_to: Option<&MsgId>| {
-        key += 1;
-        let content = Content {
-            text: text.into(),
-            mentions: mention
-                .map(|target| Mention {
-                    target: MentionTarget::Identity(target.clone()),
-                    span: None,
-                })
-                .into_iter()
-                .collect(),
-            attachments: Vec::new(),
-        };
-        let id = world
-            .node(peer)
-            .send(me, &channel, content, reply_to.cloned(), idem(key), NOW)
-            .unwrap();
-        world.settle();
-        id
-    };
-    let addressed = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<MsgId> {
-        let node = world.node(peer);
-        let expected: Vec<_> = node
-            .read(me, &channel, 0, usize::MAX)
-            .unwrap()
-            .into_iter()
-            .filter(|item| item.addressed)
-            .map(|item| item.id)
-            .collect();
-        let indexed: Vec<_> = node
-            .read_addressed(me, &channel, 0, usize::MAX)
-            .unwrap()
-            .into_iter()
-            .map(|item| item.id)
-            .collect();
-        assert_eq!(indexed, expected);
-        indexed
-    };
-
-    // Alice starts a thread that mentions bob. Carol and dave are neither
-    // its author nor mentioned in it.
-    let root = send(&mut world, &a, &alice, "@bob look", Some(&bob), None);
-    let first = send(&mut world, &c, &carol, "first", None, Some(&root));
-    assert_eq!(
-        addressed(&mut world, &a, &alice),
-        std::slice::from_ref(&first)
-    );
-    assert_eq!(
-        addressed(&mut world, &b, &bob),
-        [root.clone(), first.clone()]
-    );
-    assert!(addressed(&mut world, &c, &carol).is_empty());
-    assert!(addressed(&mut world, &d, &dave).is_empty());
-
-    // Carol replied, so later replies address her; her own do not. A reply
-    // to a reply belongs to the same thread.
-    let second = send(&mut world, &b, &bob, "second", None, Some(&first));
-    assert_eq!(
-        addressed(&mut world, &c, &carol),
-        std::slice::from_ref(&second)
-    );
-    assert_eq!(
-        addressed(&mut world, &b, &bob),
-        [root.clone(), first.clone()]
-    );
-    assert!(addressed(&mut world, &d, &dave).is_empty());
-
-    // Dave chooses to watch, from a reply of the thread. The choice covers
-    // the replies already held.
-    let watch = world
-        .node(&d)
-        .watch_thread(&dave, &channel, &second, Some(true))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        (watch.root.clone(), watch.watched, watch.choice),
-        (root.clone(), true, Some(true))
-    );
-    assert_eq!(
-        addressed(&mut world, &d, &dave),
-        [first.clone(), second.clone()]
-    );
-
-    // Bob stops watching. A reply that mentions him still addresses him.
-    let watch = world
-        .node(&b)
-        .thread_watch(&bob, &channel, &root)
-        .unwrap()
-        .unwrap();
-    assert_eq!((watch.watched, watch.choice), (true, None));
-    world
-        .node(&b)
-        .watch_thread(&bob, &channel, &root, Some(false))
-        .unwrap();
-    let third = send(&mut world, &a, &alice, "third", None, Some(&root));
-    let fourth = send(
-        &mut world,
-        &a,
-        &alice,
-        "@bob fourth",
-        Some(&bob),
-        Some(&root),
-    );
-    assert_eq!(
-        addressed(&mut world, &b, &bob),
-        [root.clone(), fourth.clone()]
-    );
-    assert_eq!(
-        addressed(&mut world, &c, &carol),
-        [second, third.clone(), fourth]
-    );
-    assert_eq!(
-        world.node(&b).thread_choices(&bob, &channel),
-        [(root.clone(), false)].into_iter().collect()
-    );
-    // The activity of every message of the thread carries the state of
-    // the reader's watch.
-    let watched = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<Option<bool>> {
-        world
-            .node(peer)
-            .activity(me, &channel, None, &[root.clone(), third.clone()])
-            .unwrap()
-            .into_iter()
-            .map(|activity| activity.watched)
-            .collect()
-    };
-    assert_eq!(watched(&mut world, &b, &bob), [Some(false), Some(false)]);
-    assert_eq!(watched(&mut world, &d, &dave), [Some(true), Some(true)]);
-
-    // Clearing the choice restores the default.
-    let watch = world
-        .node(&b)
-        .watch_thread(&bob, &channel, &root, None)
-        .unwrap()
-        .unwrap();
-    assert_eq!((watch.watched, watch.choice), (true, None));
-    assert!(world.node(&b).thread_choices(&bob, &channel).is_empty());
-
-    // A message outside the thread addresses nobody through it.
-    let aside = send(&mut world, &c, &carol, "aside", None, None);
-    assert!(!addressed(&mut world, &a, &alice).contains(&aside));
 }
 
 #[test]
@@ -713,75 +547,6 @@ fn direct_message_exchange(mut world: World) {
         .unwrap();
     assert_eq!(activity[0].watched, None);
     assert_eq!(world.node(&c).channels().count(), 0);
-}
-
-#[test]
-fn a_new_member_gets_full_history_or_new_messages_only() {
-    let mut world = World::new(3);
-    let (a, alice) = world.add("alice");
-    let (b, newcomer) = world.add("new-only");
-    let (c, veteran) = world.add("full-history");
-    let channel = world
-        .node(&a)
-        .create_channel(&alice, "ops", &[], idem(1), NOW)
-        .unwrap();
-    world.say(&a, &alice, &channel, "one");
-    world.say(&a, &alice, &channel, "two");
-
-    world.grant(
-        &a,
-        &alice,
-        &channel,
-        &newcomer,
-        Role::Writer,
-        HistoryAccess::FromGrant,
-    );
-    world.grant(
-        &a,
-        &alice,
-        &channel,
-        &veteran,
-        Role::Writer,
-        HistoryAccess::Full,
-    );
-    world.node(&b).join(&channel);
-    world.node(&c).join(&channel);
-    world.say(&a, &alice, &channel, "three");
-    world.settle();
-
-    assert_eq!(world.chats(&c, &veteran, &channel), ["one", "two", "three"]);
-    assert_eq!(world.chats(&b, &newcomer, &channel), ["three"]);
-    // The restricted node was never sent the earlier messages, and it still
-    // resolves the same membership.
-    assert_eq!(
-        world.node(&b).held(&channel) + 2,
-        world.node(&c).held(&channel)
-    );
-    assert_eq!(
-        world.node(&b).members(&channel).unwrap(),
-        world.node(&a).members(&channel).unwrap()
-    );
-    // It can post, and full members accept the post.
-    world.say(&b, &newcomer, &channel, "four");
-    world.settle();
-    assert_eq!(
-        world.chats(&c, &veteran, &channel),
-        ["one", "two", "three", "four"]
-    );
-
-    // Raising the grant to full history releases the withheld messages.
-    world.grant(
-        &a,
-        &alice,
-        &channel,
-        &newcomer,
-        Role::Writer,
-        HistoryAccess::Full,
-    );
-    world.settle();
-    let mut after = world.chats(&b, &newcomer, &channel);
-    after.sort();
-    assert_eq!(after, ["four", "one", "three", "two"]);
 }
 
 #[test]
@@ -1185,71 +950,6 @@ fn outsiders_receive_nothing_and_cannot_write() {
     world.node(&a).handle(&garbage, NOW);
     assert!(world.node(&a).take_outbox().is_empty());
     assert_eq!(world.chats(&a, &alice, &channel), ["secret"]);
-}
-
-#[test]
-fn an_observer_reads_everything_and_cannot_be_removed() {
-    let mut world = World::new(11);
-    let (a, alice) = world.add("alice");
-    let (h, human) = world.add("supervisor");
-    let kem_key = kem("supervisor").1;
-    let observer = Observer {
-        identity: human.clone(),
-        kem_key,
-    };
-    let channel = world
-        .node(&a)
-        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(1), NOW)
-        .unwrap();
-    // A retry with the same key is the same channel; another key makes
-    // another channel.
-    let retried = world
-        .node(&a)
-        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(1), NOW)
-        .unwrap();
-    let other = world
-        .node(&a)
-        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(2), NOW)
-        .unwrap();
-    assert_eq!(channel, retried);
-    assert_ne!(channel, other);
-
-    world.say(&a, &alice, &channel, "one");
-    world.node(&h).join(&channel);
-    world.settle();
-    assert_eq!(world.chats(&h, &human, &channel), ["one"]);
-
-    // A revoke of the observer is written and has no effect.
-    let key = world.fresh();
-    world
-        .node(&a)
-        .revoke(&alice, &channel, &human, key, NOW)
-        .unwrap();
-    world.say(&a, &alice, &channel, "two");
-    world.settle();
-    assert_eq!(world.chats(&h, &human, &channel), ["one", "two"]);
-    for peer in [&a, &h] {
-        let member = &world.node(peer).members(&channel).unwrap()[&human];
-        assert!(member.permanent && member.role == Role::Reader);
-    }
-
-    // Observing is reading. Writing takes a grant.
-    assert_eq!(
-        world.say_result(&h, &human, &channel, "hello"),
-        Err(Error::Rejected(Reject::Role))
-    );
-    world.grant(
-        &a,
-        &alice,
-        &channel,
-        &human,
-        Role::Writer,
-        HistoryAccess::Full,
-    );
-    world.settle();
-    world.say(&h, &human, &channel, "hello");
-    world.settle();
-    assert_eq!(world.chats(&a, &alice, &channel), ["one", "two", "hello"]);
 }
 
 /// Marker that must never appear on the network.

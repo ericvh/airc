@@ -89,6 +89,15 @@ Resolved since `5659d84`:
 
 The sections below record their own sequencing and dependencies.
 
+### Node behaviour tests
+
+The initial migration covers message revision, channel history, helper
+lifecycle, thread watching, Activity, forge links, and vote deadlines. Finish the remaining node behaviour
+families and preserve the specialised checks before evaluating additional
+integration migrations.
+[Decision](adr/0039-node-behaviour-tests.md) ·
+[Coverage and remaining work](node-behaviour-migration.md)
+
 ### Hybrid post-quantum cryptography
 
 Peer QUIC prefers the `X25519MLKEM768` key exchange group, suite `0x0003`

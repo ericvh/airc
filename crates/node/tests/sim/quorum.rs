@@ -5,7 +5,7 @@ use airc_proto::{
     QuorumRequest, QuorumStatement, Threshold,
 };
 
-fn drive_quorum(world: &mut World, peers: &[(PeerId, PublicKey)], time: u64) {
+pub(super) fn drive_quorum(world: &mut World, peers: &[(PeerId, PublicKey)], time: u64) {
     for _ in 0..5 {
         for (peer, _) in peers {
             world.node(peer).tick(time);
@@ -225,56 +225,6 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
     assert_eq!(state.final_decisions.len(), 1);
     assert_eq!(&state.final_decisions[0].id, candidate);
     assert_eq!(state.equivocations[0].owner, *dax);
-}
-
-#[test]
-fn an_owner_counted_vote_finishes_without_more_input_after_the_deadline() {
-    let mut world = World::new(776);
-    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dax"]);
-    let [(a, alice), (b, bob), (c, carol), (d, dax)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let vote = world
-        .node(a)
-        .declare_quorum(
-            alice,
-            &channel,
-            QuorumDeclaration {
-                name: "Publish?".into(),
-                electorate: Electorate::Role(Role::Writer),
-                threshold: Threshold::TwoThirds,
-                consistency: Consistency::Strict,
-                kind: QuorumKind::Vote {
-                    deadline_ms: NOW + 1_000,
-                },
-            },
-            idem(2),
-            NOW,
-        )
-        .unwrap();
-    world.settle();
-    world
-        .node(b)
-        .cast_ballot(bob, &channel, &vote, true, idem(3), NOW)
-        .unwrap();
-    world.settle();
-    assert!(
-        world.node(a).quorums(alice, &channel).unwrap()[0]
-            .outcome
-            .is_none()
-    );
-    for _ in 0..5 {
-        for (peer, _) in [(a, alice), (b, bob), (c, carol), (d, dax)] {
-            world.node(peer).tick(NOW + 1_000);
-            world.settle();
-        }
-    }
-    for (peer, reader) in &parties {
-        assert_eq!(
-            world.node(peer).quorums(reader, &channel).unwrap()[0].outcome,
-            Some(false)
-        );
-    }
 }
 
 #[test]
