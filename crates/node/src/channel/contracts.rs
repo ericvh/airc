@@ -154,8 +154,7 @@ impl Channel {
         let ids = self
             .views
             .get(reader)
-            .map(|view| view.contracts.clone())
-            .unwrap_or_default();
+            .map_or_default(|view| view.contracts.clone());
         let moves: Vec<Move> = ids
             .iter()
             .filter_map(|id| self.contract_move(reader, id, registry))

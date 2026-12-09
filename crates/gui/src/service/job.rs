@@ -182,8 +182,9 @@ impl DaemonPane {
                 .service
                 .as_ref()
                 .filter(|service| service.registered)
-                .map(|service| Overrides::of(&service.run_options.clone().unwrap_or_default()))
-                .unwrap_or_default();
+                .map_or_default(|service| {
+                    Overrides::of(&service.run_options.clone().unwrap_or_default())
+                });
             self.service = outcome.service;
             self.tool = Some(outcome.tool);
             match outcome.result {

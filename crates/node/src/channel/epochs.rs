@@ -179,14 +179,11 @@ impl Channel {
 
     /// Every epoch key local identity `me` holds.
     pub fn held_keys(&self, me: &PublicKey) -> Vec<(MsgId, EpochKeys)> {
-        self.keyring
-            .get(me)
-            .map(|ring| {
-                ring.iter()
-                    .map(|(id, keys)| (id.clone(), keys.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.keyring.get(me).map_or_default(|ring| {
+            ring.iter()
+                .map(|(id, keys)| (id.clone(), keys.clone()))
+                .collect()
+        })
     }
 
     /// The recipients of every epoch, by the operation that created it.

@@ -153,11 +153,10 @@ impl Chat {
             let local = self.remote.is_none().then_some(&self.paths);
             let alternatives = self.connections.alternatives(local);
             let choices = Choices {
-                endpoint: self
-                    .remote
-                    .as_ref()
-                    .map(|tunnel| tunnel.endpoint.clone())
-                    .unwrap_or_else(|| Endpoint::local(self.paths.clone())),
+                endpoint: self.remote.as_ref().map_or_else(
+                    || Endpoint::local(self.paths.clone()),
+                    |tunnel| tunnel.endpoint.clone(),
+                ),
                 home: self.connections.home(),
                 alternatives: &alternatives,
                 ssh: &self.connections.ssh,

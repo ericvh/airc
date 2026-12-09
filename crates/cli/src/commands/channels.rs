@@ -92,7 +92,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 ),
             };
             Ok(Output {
-                plain: Some(channel.successor.clone().unwrap_or_else(|| "-".to_owned())),
+                plain: Some(channel.successor.unwrap_or_else(|| "-".to_owned())),
                 text,
                 value,
             })

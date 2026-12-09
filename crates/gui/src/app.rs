@@ -199,10 +199,10 @@ impl Chat {
         if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
             app.daemon = Some(DaemonPane::new(ctx, &paths, &paths.dir, None));
         }
-        let endpoint = remote
-            .as_ref()
-            .map(|tunnel| tunnel.endpoint.clone())
-            .unwrap_or_else(|| Endpoint::local(paths.clone()));
+        let endpoint = remote.as_ref().map_or_else(
+            || Endpoint::local(paths.clone()),
+            |tunnel| tunnel.endpoint.clone(),
+        );
         let worker = Worker::start(ctx.clone(), endpoint)
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();

@@ -30,7 +30,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         p.peer.clone(),
                         yes(p.connected).to_owned(),
                         optional(p.addr.as_deref()),
-                        p.state.as_ref().map(api::name).unwrap_or_default(),
+                        p.state.as_ref().map_or_default(api::name),
                     ]
                 },
                 |p| {
@@ -97,8 +97,7 @@ fn state_text(peer: &api::Peer) -> String {
         Some(api::PeerState::Unreachable) => {
             let since = peer
                 .failing_since_ms
-                .map(|since| format!(" since {}", utc(since)))
-                .unwrap_or_default();
+                .map_or_default(|since| format!(" since {}", utc(since)));
             match &peer.failure {
                 Some(failure) => format!("unreachable{since}: {}", printable(failure)),
                 None => format!("unreachable{since}"),

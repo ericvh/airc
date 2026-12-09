@@ -116,7 +116,7 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
         })
         .unwrap();
     let shared_stream = Stream::main(shared.clone());
-    let quiet_stream = Stream::main(quiet.clone());
+    let quiet_stream = Stream::main(quiet);
 
     let mut screen = Screen::new(&owner);
     screen.until("Connected");
@@ -208,7 +208,7 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
         .lock()
         .unwrap()
         .clicks
-        .push(hidden.clone());
+        .push(hidden);
     screen.wait_for("the clicked conversation", |screen| {
         (screen.chat.app.stream.as_ref() == Some(&shared_stream)).then_some(())
     });

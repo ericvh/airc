@@ -22,10 +22,10 @@ pub(crate) fn local_name(directory: &Path, home: &Path) -> String {
     if directory == home {
         return "Default".to_owned();
     }
-    directory
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| directory.display().to_string())
+    directory.file_name().map_or_else(
+        || directory.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// How the application stands with the daemon it is attached to, as the

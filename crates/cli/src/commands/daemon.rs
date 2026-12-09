@@ -59,23 +59,25 @@ pub(super) fn execute(
                     )
                 },
             );
-            let notices: String = status
+            let notices = status
                 .version_notices
                 .iter()
-                .map(|notice| {
+                .fold(String::new(), |mut out, notice| {
+                    use std::fmt::Write;
                     let layer = match notice.layer {
                         api::VersionLayer::Sync => "sync",
                         api::VersionLayer::Envelope => "envelope",
                     };
-                    format!(
+                    let _ = write!(
+                        out,
                         "\n{} (endpoint {}, {layer} version {}, seen {} times)",
                         notice.update_message(),
                         notice.peer,
                         notice.version,
                         notice.count
-                    )
-                })
-                .collect();
+                    );
+                    out
+                });
             Ok(Output {
                 plain: None,
                 text: format!(

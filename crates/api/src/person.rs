@@ -101,7 +101,7 @@ pub fn assemble(
         let member = members.iter().find(|member| member.identity == identity);
         let card = cards.iter().find(|card| card.identity == identity);
         if let Some(member) = member {
-            owner = member.owner.clone();
+            owner.clone_from(&member.owner);
             person.kind = person.kind.take().or_else(|| member.kind.clone());
             if let Some(issuer) = &member.issuer {
                 person.issuer = Some(link(issuer));
@@ -110,7 +110,7 @@ pub fn assemble(
         }
         if let Some(card) = card {
             if member.is_none() && person.channels.iter().all(|shared| shared.member.is_none()) {
-                owner = card.owner.clone();
+                owner.clone_from(&card.owner);
             }
             if person
                 .card

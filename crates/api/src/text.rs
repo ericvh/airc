@@ -36,11 +36,13 @@ pub fn acts(c: char) -> bool {
 }
 
 /// Lowercase hexadecimal.
+#[allow(clippy::disallowed_methods, reason = "the one hexadecimal encoder")]
 pub fn hex(bytes: &[u8]) -> String {
     ::hex::encode(bytes)
 }
 
 /// Parses hexadecimal of either case.
+#[allow(clippy::disallowed_methods, reason = "the one hexadecimal decoder")]
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
     ::hex::decode(text).ok()
 }
@@ -301,6 +303,7 @@ pub fn short(key: &str) -> &str {
 }
 
 /// The current time in Unix milliseconds; 0 before 1970.
+#[allow(clippy::disallowed_methods, reason = "the clients' clock")]
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -187,7 +187,7 @@ impl SubStore {
     ) -> Result<(), Error> {
         for record in &mut self.records {
             if record.identity == identity {
-                record.chain = chain.clone();
+                record.chain.clone_from(&chain);
                 record.expires_ms = expires_ms;
             }
         }

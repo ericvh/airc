@@ -381,8 +381,7 @@ fn person_text(person: &api::Person) -> String {
     if let Some(issuer) = &person.issuer {
         let until = person
             .expires_ms
-            .map(|ms| format!(" until {}", utc(ms)))
-            .unwrap_or_default();
+            .map_or_default(|ms| format!(" until {}", utc(ms)));
         lines.push(format!("  sub of {}{until}", person_link(issuer)));
     }
     if let Some(status) = &person.status {
@@ -416,8 +415,7 @@ fn person_text(person: &api::Person) -> String {
             .map_or_else(String::new, |name| format!("{}  ", label(name)));
         let until = sub
             .expires_ms
-            .map(|ms| format!(" until {}", utc(ms)))
-            .unwrap_or_default();
+            .map_or_default(|ms| format!(" until {}", utc(ms)));
         lines.push(format!(
             "  issued {name}{} in {}{until}",
             sub.identity, sub.channel

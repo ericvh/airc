@@ -162,7 +162,7 @@ fn a_bound_connection_follows_renewal_then_closes_at_expiry() {
     assert!(renewed["expires_ms"].as_u64() > granted["expires_ms"].as_u64());
     bound.send(wait_for_chat(&group));
     bound.expect_waiting(old_end + Duration::from_millis(200));
-    bound.expect_waiting(new_end - Duration::from_millis(500));
+    bound.expect_waiting(new_end.checked_sub(Duration::from_millis(500)).unwrap());
     bound.expect_closed(new_end + Duration::from_secs(2));
     assert_eq!(
         parent.error(&["sub", "connect", &helper]),

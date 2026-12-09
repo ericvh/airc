@@ -435,7 +435,7 @@ fn replies_address_the_identities_that_watch_their_thread() {
     );
     assert_eq!(
         addressed(&mut world, &c, &carol),
-        [second.clone(), third.clone(), fourth.clone()]
+        [second, third.clone(), fourth]
     );
     assert_eq!(
         world.node(&b).thread_choices(&bob, &channel),
@@ -1109,7 +1109,7 @@ fn outsiders_receive_nothing_and_cannot_write() {
         auth: vec![genesis.clone()],
         ..Envelope::new(
             channel.clone(),
-            eve.clone(),
+            eve,
             0,
             None,
             Body::Sealed(Sealed {
@@ -1611,7 +1611,7 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
     let registry = Registry::default();
     let (limited_secret, limited) = key("limited");
     let scoped = Delegation {
-        issuer: owner.clone(),
+        issuer: owner,
         subject: limited.clone(),
         kind: ParticipantKind::Agent,
         may_delegate: false,
@@ -1624,7 +1624,7 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
     let c = PeerId(b"limited".to_vec());
     let mut node = Node::new(
         registry,
-        c.clone(),
+        c,
         TransportKind::InMemory,
         Box::new(SeededEntropy::new(b"limited")),
     );

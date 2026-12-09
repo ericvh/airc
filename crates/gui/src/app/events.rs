@@ -105,7 +105,7 @@ impl Chat {
         self.page_poll.watch(
             &worker.commands,
             Slot::Page,
-            stream.clone().map(|stream| {
+            stream.map(|stream| {
                 Watch::Page(PageKey {
                     stream,
                     anchor: self.app.anchor.clone(),

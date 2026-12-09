@@ -528,7 +528,7 @@ fn a_successor_roster_keeps_permanent_seats_and_raises_no_one() {
     )
     .unwrap();
     let policy = electorate(&world, &source, &[&alice, &supervisor]);
-    let template = proposal(&world, &policy, &history, vec![grant.clone()]);
+    let template = proposal(&world, &policy, &history, vec![grant]);
     let writer = MigrationStanding::Member {
         role: Role::Writer,
         history: HistoryAccess::FromGrant,
@@ -597,12 +597,11 @@ fn a_successor_roster_keeps_permanent_seats_and_raises_no_one() {
     other_kem[2].kem_key = world.kems[&carol].clone();
     assert!(check(&mut world, other_kem).is_err());
     let mut other_key = seats.clone();
-    other_key[2].identity = carol.clone();
+    other_key[2].identity = carol;
     assert!(check(&mut world, other_key).is_err());
 
     // The roster must be the one the proposal commits to.
-    let roster =
-        MigrationRoster::group(terms("Successor"), seats.clone(), &world.registry).unwrap();
+    let roster = MigrationRoster::group(terms("Successor"), seats, &world.registry).unwrap();
     assert!(
         world
             .node(&a)
@@ -812,7 +811,7 @@ fn an_applied_cutover_closes_its_source_survives_restart_and_a_second_one_disput
         .add_identity(key("alice").0, kem("alice").0, &[], NOW)
         .unwrap();
     restored.restore_checkpoint(&checkpoint).unwrap();
-    assert_eq!(restored.succession(&source), Some(succession.clone()));
+    assert_eq!(restored.succession(&source), Some(succession));
     assert!(!restored.valid_ids(&source).unwrap().contains(&late));
 
     // A second certified cutover of the same source disputes the first.
@@ -890,7 +889,7 @@ fn a_peer_learns_an_applied_cutover_and_its_first_policy_while_syncing() {
         &world.registry,
     )
     .unwrap();
-    let mut proposal = proposal(&world, &policy, &history, vec![grant.clone()]);
+    let mut proposal = proposal(&world, &policy, &history, vec![grant]);
     proposal.successor = roster.successor().clone();
     proposal.roster = roster.commitment(&world.registry).unwrap();
     let vote = proposal
@@ -938,7 +937,7 @@ fn a_peer_learns_an_applied_cutover_and_its_first_policy_while_syncing() {
             Some(idem(7)),
             NOW
         ),
-        Err(Error::Succeeded(succession.successor.clone()))
+        Err(Error::Succeeded(succession.successor))
     );
     // A further round offers again and pulls nothing.
     world.settle();

@@ -634,7 +634,7 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })
                 .ok()
                 .filter(|avatar| avatar.info.token == request.token)
-                .and_then(|avatar| hex::decode(avatar.data).ok())
+                .and_then(|avatar| airc_api::text::unhex(&avatar.data))
                 .and_then(|bytes| people::texture(ctx, &bytes));
             Event::Avatar(request, face)
         }

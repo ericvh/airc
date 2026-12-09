@@ -199,8 +199,7 @@ impl Node {
         self.subscriptions
             .get(channel)
             .and_then(|readers| readers.get(me))
-            .map(|prefs| prefs.active.clone())
-            .unwrap_or_default()
+            .map_or_default(|prefs| prefs.active.clone())
     }
 
     pub(super) fn interested_in(&mut self, channel: &ChannelId, sub: &MsgId) -> bool {

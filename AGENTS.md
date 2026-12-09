@@ -23,6 +23,7 @@ This file is an index. Read the file a row points to before working on that topi
 - Formats carry a version. A new build upgrades what earlier builds wrote, and refuses only a newer version. See [ADR 0017](docs/adr/0017-versioned-upgrades.md).
   - A local file's format change lands with its upgrade step from the previous version and a test of it. For supported journal versions see [crates/store/AGENTS.md](crates/store/AGENTS.md), for daemon state see [docs/daemon.md](docs/daemon.md#state-directory), and for desktop settings see [docs/gui.md](docs/gui.md#versions-of-guiyaml).
   - A new protocol or sync version keeps existing channels: entries earlier versions wrote stay readable and valid. A change that cannot keep them is breaking, is stated as such in its design, and needs agreement first.
+- Before writing a helper, use the standard library, then a helper the workspace already has, then a library. `Cargo.toml` and `clippy.toml` enforce part of this. See [docs/rust-development.md](docs/rust-development.md#standard-library-first).
 - A dependency is added or removed together with its row in [docs/dependencies.md](docs/dependencies.md).
 - Commit when asked.
 

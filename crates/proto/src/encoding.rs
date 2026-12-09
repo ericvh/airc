@@ -300,7 +300,7 @@ mod tests {
             decode_strict::<(u32, Vec<u8>)>(&canonical).unwrap(),
             (300, vec![1, 2])
         );
-        let mut trailing = canonical.clone();
+        let mut trailing = canonical;
         trailing.push(0);
         assert!(decode_strict::<(u32, Vec<u8>)>(&trailing).is_err());
         // 0 as a two-byte varint.

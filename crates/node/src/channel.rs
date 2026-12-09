@@ -396,8 +396,7 @@ impl Channel {
         let ids = self
             .views
             .get(reader)
-            .map(|view| view.announcements.clone())
-            .unwrap_or_default();
+            .map_or_default(|view| view.announcements.clone());
         let ops: Vec<(MsgId, SubOp)> = ids
             .into_iter()
             .filter_map(|id| {

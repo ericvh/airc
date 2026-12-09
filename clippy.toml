@@ -1,0 +1,13 @@
+# Standard calls that the workspace wraps once. Each reason names the
+# helper to use; the helper itself carries an `#[allow]`.
+# See docs/rust-development.md#standard-library-first.
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "the node takes time as an argument; elsewhere use the layer's now_ms: airc_api::text::now_ms, airc_runtime::driver::now_ms, or the iroh transport's" },
+    { path = "hex::encode", reason = "use airc_api::text::hex, the one hexadecimal form of tokens and bytes in results" },
+    { path = "hex::decode", reason = "use airc_api::text::unhex" },
+]
+
+disallowed-types = [
+    { path = "std::collections::hash_map::DefaultHasher", reason = "its output may change between Rust releases; hash what is stored or sent with the suite hash in airc-crypto" },
+]

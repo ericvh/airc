@@ -225,7 +225,7 @@ fn a_reconnecting_contact_resumes_a_recovery_path_while_the_provider_advances() 
     let mut restarted = contact_replica();
     restarted.restore_checkpoint(&initial).unwrap();
     restarted
-        .watch_owner_at(provider_endpoint.clone(), fixture.pin.clone())
+        .watch_owner_at(provider_endpoint, fixture.pin.clone())
         .unwrap();
     assert!(
         exchange_owner_round(&mut restarted, &mut provider, 1_000, None).is_empty(),
@@ -680,7 +680,7 @@ fn reads_the_original_v1_enrollment_and_recovery() {
         record
     });
     let verified = VerifiedOwnerHistory::verify(&pin, &records, &Registry::default()).unwrap();
-    assert_eq!(verified.records(), &[pin.0.clone(), head]);
+    assert_eq!(verified.records(), &[pin.0, head]);
     assert_eq!(verified.authority(), verified.records());
 }
 
@@ -1070,9 +1070,7 @@ fn retired_delegations_cannot_create_grants_but_existing_grants_replay() {
 
     let mut restarted = contact_replica();
     restore_identity(&mut restarted);
-    restarted
-        .pin_owner(fixture.pin.clone(), &recovered)
-        .unwrap();
+    restarted.pin_owner(fixture.pin, &recovered).unwrap();
     for record in history {
         restarted.restore(record).unwrap();
     }
@@ -1567,7 +1565,7 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
     let observer_seat = MigrationSeat {
         owner: MigrationOwner::Legacy(observer.keys.signing.clone()),
         identity: observer.keys.signing.clone(),
-        kem_key: observer.keys.encapsulation.clone(),
+        kem_key: observer.keys.encapsulation,
         standing: MigrationStanding::Observer,
     };
     let creator_seat = |keys: &OwnerKeys| MigrationSeat {
@@ -1685,7 +1683,7 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
         MigrationHead {
             author: envelope.author,
             seq: envelope.seq,
-            id: said.clone(),
+            id: said,
         }
     };
     let history = MigrationHistory::new(source.clone(), vec![head], &f.registry).unwrap();
@@ -1764,7 +1762,7 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
     // The owner's new key starts the successor and holds none of the
     // source's keys yet.
     let next_key = node
-        .add_identity(next.secret.clone(), next.kem.clone(), &[], 3)
+        .add_identity(next.secret.clone(), next.kem, &[], 3)
         .unwrap();
     let successor = node
         .activate_successor(&next_key, &source, 4)
@@ -1815,15 +1813,13 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
     )
     .unwrap();
     let opened = |reader: &airc_crypto::PublicKey, node: &mut Node| {
-        node.read(reader, &successor, 0, 100)
-            .map(|items| {
-                items.iter().any(|item| {
-                    item.body
-                        .content()
-                        .is_some_and(|content| content.text == "After the recovery")
-                })
+        node.read(reader, &successor, 0, 100).is_ok_and(|items| {
+            items.iter().any(|item| {
+                item.body
+                    .content()
+                    .is_some_and(|content| content.text == "After the recovery")
             })
-            .unwrap_or(false)
+        })
     };
     assert!(opened(&observer_key, &mut node));
     assert!(!opened(&creator_key, &mut node));

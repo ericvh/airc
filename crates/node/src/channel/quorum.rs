@@ -47,8 +47,7 @@ impl Channel {
         let ids = self
             .views
             .get(reader)
-            .map(|view| view.quorum.clone())
-            .unwrap_or_default();
+            .map_or_default(|view| view.quorum.clone());
         let mut moves = BTreeMap::new();
         let mut declarations = BTreeMap::new();
         let mut published = BTreeSet::new();

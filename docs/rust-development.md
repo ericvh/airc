@@ -61,6 +61,40 @@ version and disk image name.
   for internal changes. Apply the owning crate's versioning and compatibility
   rules when a format changes.
 
+## Standard library first
+
+Before writing a helper, look for it in this order, and use the first that
+fits:
+
+1. The standard library at the workspace's `rust-version`.
+2. A helper the workspace already has. Clock and token forms are in
+   `airc_api::text` (clients) and `airc_runtime::driver` (the daemon and the
+   mailbox); state-directory files are in `airc-state`.
+3. A maintained library, under the rule in [dependencies.md](dependencies.md).
+
+Two checks hold the rule:
+
+- `[workspace.lints.clippy]` in `Cargo.toml` enables, beside clippy's default
+  groups, the pedantic and nursery lints that name a standard method in
+  place of hand-written code (`map_unwrap_or`, `assigning_clones`,
+  `format_collect`, `manual_let_else`, `manual_midpoint`,
+  `duration_suboptimal_units`, and others). Lints that fire on correct code
+  are left out: `or_fun_call` (cheap constructors), `needless_collect`
+  (collections that end a borrow), and the documentation and visibility
+  groups.
+- `clippy.toml` names the standard calls the workspace wraps once:
+  `SystemTime::now`, `hex::encode` and `hex::decode`, and `DefaultHasher`,
+  whose output may change between Rust releases. Each entry's reason names
+  the helper to use. The helper itself, and a crate that cannot depend on
+  it, carries `#[allow(clippy::disallowed_methods, reason = "…")]`.
+
+Clippy reads `rust-version` from `Cargo.toml` and suggests standard methods
+up to that version, so raising it widens what the lints find. When the
+toolchain is raised, run
+`cargo clippy --workspace --all-targets -- -W clippy::pedantic -W clippy::nursery`,
+count the warnings by lint, and add the lints that name a standard method
+and fire only on code that should change.
+
 ## Types, dispatch, and generated code
 
 - Use newtypes for distinct IDs, units, and bounded values. Use enums with

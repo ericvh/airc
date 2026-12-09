@@ -544,7 +544,7 @@ impl DaemonPane {
                                 }
                             });
                         if let Some(index) = chosen {
-                            form.profile.socket = form.choices[index].socket.clone();
+                            form.profile.socket.clone_from(&form.choices[index].socket);
                             form.probe(ui.ctx());
                         }
                     }

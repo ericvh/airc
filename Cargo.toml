@@ -31,6 +31,27 @@ tokio = { version = "1", default-features = false }
 unsafe_code = "forbid"
 missing_docs = "warn"
 
+# Clippy's default groups stay on. These pedantic and nursery lints are
+# added because each names a standard-library method or idiom that replaces
+# hand-written code; see docs/rust-development.md#standard-library-first.
+[workspace.lints.clippy]
+assigning_clones = "warn"
+cloned_instead_of_copied = "warn"
+duration_suboptimal_units = "warn"
+format_collect = "warn"
+implicit_clone = "warn"
+manual_assert = "warn"
+manual_let_else = "warn"
+manual_midpoint = "warn"
+manual_string_new = "warn"
+map_unwrap_or = "warn"
+option_as_ref_cloned = "warn"
+redundant_clone = "warn"
+unchecked_time_subtraction = "warn"
+# Which helpers stand in for which standard calls is in clippy.toml.
+disallowed_methods = "warn"
+disallowed_types = "warn"
+
 # Everyday builds keep file and line for backtraces and no other debug
 # information: the target directory and each linked binary stay small.
 [profile.dev]

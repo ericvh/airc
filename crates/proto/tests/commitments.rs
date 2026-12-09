@@ -9,7 +9,11 @@ use airc_proto::{ChannelId, attachment_digest, roster_id};
 const CLASSIC: SuiteId = SuiteId(1);
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
 }
 
 #[test]

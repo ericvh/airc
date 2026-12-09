@@ -271,7 +271,7 @@ impl Saved {
         // Read the version before interpreting the saved fields. A newer
         // version can change the representation of a known field.
         let header: SavedFile<serde::de::IgnoredAny> =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
+            serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
         match header.version {
             1..=3 | VERSION => {}
             found if found > VERSION => {
@@ -283,8 +283,7 @@ impl Saved {
             }
             _ => return Err(Error::Malformed(path)),
         }
-        let saved =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
+        let saved = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
         Ok(PreparedSaved {
             saved,
             legacy: (header.version < VERSION).then_some(LegacySaved {

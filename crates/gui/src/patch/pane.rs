@@ -392,7 +392,7 @@ fn show_line(
     let spans = matches!(line.kind, Kind::Add | Kind::Remove | Kind::Context)
         .then(|| crate::syntax::request(ui.ctx(), language, &text))
         .flatten()
-        .and_then(|ticket| ticket.result()?.as_ref().cloned());
+        .and_then(|ticket| ticket.result()?.clone());
     if let Some(spans) = spans {
         for span in spans.iter() {
             job.append(

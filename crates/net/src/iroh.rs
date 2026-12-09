@@ -106,6 +106,11 @@ struct Shared {
     contacts: Mutex<HashMap<EndpointId, Contact>>,
 }
 
+/// When a contact changed: Unix milliseconds.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the transport's clock; it depends on no crate with one"
+)]
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

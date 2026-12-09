@@ -200,8 +200,7 @@ fn listed() -> &'static Listed {
                 }
                 let names = input["properties"]
                     .as_object()
-                    .map(|properties| properties.keys().cloned().collect())
-                    .unwrap_or_default();
+                    .map_or_default(|properties| properties.keys().cloned().collect());
                 arguments.insert(tool.name, names);
                 json!({
                     "name": tool.name,

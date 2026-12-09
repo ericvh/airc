@@ -450,7 +450,7 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
         None,
         ForwardMessage {
             source: &secret,
-            message: plan.clone(),
+            message: plan,
             comment: Content::text(""),
         },
         idem(772),
@@ -525,7 +525,7 @@ fn activity_keeps_only_task_updates_that_affect_a_readable_request() {
             content: Content::text("valid result"),
         },
         Body::Progress {
-            task: task.clone(),
+            task,
             content: Content::text("late progress"),
         },
     ]

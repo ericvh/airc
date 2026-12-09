@@ -463,21 +463,21 @@ impl<T: PartialEq> Retry<T> {
 impl Retry {
     pub fn prepare(&mut self, request: Request) -> Result<Request, String> {
         let mut sent = request.clone();
-        let key = match &mut sent {
-            Request::ChannelCreate { idem, .. }
-            | Request::ChannelGrant { idem, .. }
-            | Request::ChannelChangeMemberRole { idem, .. }
-            | Request::ChannelRevoke { idem, .. }
-            | Request::LeaseRelease { idem, .. }
-            | Request::SubchannelCreate { idem, .. }
-            | Request::SubchannelRename { idem, .. }
-            | Request::SubchannelDescribe { idem, .. }
-            | Request::SubchannelArchive { idem, .. }
-            | Request::SubchannelSubscribe { idem, .. }
-            | Request::MessageSend { idem, .. }
-            | Request::MessageForward { idem, .. }
-            | Request::MessageDm { idem, .. } => idem,
-            _ => return Ok(sent),
+        let (Request::ChannelCreate { idem: key, .. }
+        | Request::ChannelGrant { idem: key, .. }
+        | Request::ChannelChangeMemberRole { idem: key, .. }
+        | Request::ChannelRevoke { idem: key, .. }
+        | Request::LeaseRelease { idem: key, .. }
+        | Request::SubchannelCreate { idem: key, .. }
+        | Request::SubchannelRename { idem: key, .. }
+        | Request::SubchannelDescribe { idem: key, .. }
+        | Request::SubchannelArchive { idem: key, .. }
+        | Request::SubchannelSubscribe { idem: key, .. }
+        | Request::MessageSend { idem: key, .. }
+        | Request::MessageForward { idem: key, .. }
+        | Request::MessageDm { idem: key, .. }) = &mut sent
+        else {
+            return Ok(sent);
         };
         *key = Some(self.key(request)?);
         Ok(sent)

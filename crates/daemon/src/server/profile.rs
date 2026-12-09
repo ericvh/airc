@@ -1,7 +1,5 @@
 //! Avatars, statuses, and the profile this daemon publishes in every channel.
 
-use std::hash::{DefaultHasher, Hasher};
-
 use airc_crypto::PublicKey;
 use airc_proto::{Avatar, AvatarFormat, Body, ChannelId, IdemKey, ParticipantKind};
 use serde_json::{Value, json};
@@ -21,12 +19,16 @@ fn refused(error: airc_proto::Error) -> api::Error {
 }
 
 pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(&avatar.bytes);
+    // A cache key for clients: the same bytes give the same token across
+    // builds and toolchains.
+    let digest = airc_crypto::Suite::hash(
+        &airc_crypto::suites::Classic,
+        &[b"airc/avatar-token/v1".as_slice(), &avatar.bytes],
+    );
     api::AvatarInfo {
         format: avatar.format.into(),
         bytes: avatar.bytes.len() as u64,
-        token: format!("{:016x}", hasher.finish()),
+        token: text::hex(&digest.bytes[..8]),
     }
 }
 

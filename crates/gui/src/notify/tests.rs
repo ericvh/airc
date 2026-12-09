@@ -198,7 +198,7 @@ fn rows_present_at_the_first_answer_raise_nothing_and_each_row_raises_once() {
     assert_eq!(notices[0].body, "text 7");
 
     // The same rows again, and then none: nothing new.
-    alerts.receive(&page(vec![newer.clone(), older]), &scene);
+    alerts.receive(&page(vec![newer, older]), &scene);
     alerts.receive(&page(Vec::new()), &scene);
     assert!(shown.take().is_empty());
 
@@ -329,7 +329,7 @@ fn notifications_of_rows_read_since_are_withdrawn() {
     // The whole unread list: what it lacks was read.
     alerts.receive(&page(vec![four.clone()]), &scene);
     assert_eq!(shown.withdrawn(), std::slice::from_ref(&two.cursor.event));
-    alerts.receive(&page(vec![four.clone()]), &scene);
+    alerts.receive(&page(vec![four]), &scene);
     assert!(shown.withdrawn().is_empty());
     assert!(shown.take().is_empty());
 }

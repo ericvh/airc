@@ -304,7 +304,7 @@ fn id_is_a_function_of_content_only() {
     let again = Envelope::open(&envelope.seal(&secret, &registry).unwrap(), &registry).unwrap();
     assert_eq!(first.id, again.id);
 
-    let mut other = envelope.clone();
+    let mut other = envelope;
     other.idem = Some(IdemKey([1; 16]));
     let other = Envelope::open(&other.seal(&secret, &registry).unwrap(), &registry).unwrap();
     assert_ne!(first.id, other.id);
@@ -339,7 +339,7 @@ fn signature_does_not_transfer_between_domains() {
     let registry = registry();
     let (secret, identity) = key(Classic::ID, "alice");
     let binding = TransportBinding {
-        identity: identity.clone(),
+        identity,
         transport: TransportKind::Iroh,
         node_id: vec![9; 32],
         not_after_ms: 10,
@@ -487,7 +487,7 @@ fn log_position_rules() {
     );
     second.seq = 1;
 
-    second.parents = vec![first.id.clone()];
+    second.parents = vec![first.id];
     assert_eq!(
         invalid(second.seal(&secret, &registry)),
         "prev repeated in parents"
@@ -585,7 +585,7 @@ fn direct_channel_is_symmetric_and_has_no_acl() {
 
     let grant = Envelope::new(
         channel,
-        alice.clone(),
+        alice,
         0,
         None,
         Body::Acl(AclOp::Grant(Grant {
@@ -912,7 +912,7 @@ fn wire_messages_round_trip() {
                     ranges: vec![(0, 3), (7, 7)],
                     head: MsgId(channel.digest().clone()),
                 }],
-                forks: [(alice.clone(), 9)].into(),
+                forks: [(alice, 9)].into(),
                 subscribed: Default::default(),
                 retain_since_ms: Some(1_000),
                 retain_from_ms: Some(950),
@@ -1546,7 +1546,7 @@ fn a_shared_public_key_encodes_as_its_byte_vector() {
         let bytes: Vec<u8> = (0..len).map(|i| i as u8).collect();
         let key = PublicKey::new(Classic::ID, bytes.clone());
         let encoded = encode(&key).unwrap();
-        assert_eq!(encoded, encode(&(Classic::ID, bytes.clone())).unwrap());
+        assert_eq!(encoded, encode(&(Classic::ID, bytes)).unwrap());
         assert_eq!(decode_strict::<PublicKey>(&encoded).unwrap(), key);
     }
 }

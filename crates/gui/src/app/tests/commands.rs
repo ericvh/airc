@@ -269,7 +269,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
             sub: None,
             text: "Verified diff".into(),
             reply_to: None,
-            data: hex::encode(patch),
+            data: airc_api::text::hex(patch.as_bytes()),
             media_type: Some("application/octet-stream".into()),
             name: Some("opaque.bin".into()),
             idem: None,

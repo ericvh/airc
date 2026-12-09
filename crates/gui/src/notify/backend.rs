@@ -214,7 +214,7 @@ mod native {
 
         /// Longest wait for a click on one notification. A later click
         /// brings the window forward and opens nothing.
-        pub(super) const WAIT: Duration = Duration::from_secs(30 * 60);
+        pub(super) const WAIT: Duration = Duration::from_mins(30);
         /// Most notifications whose click is awaited; past it the oldest
         /// wait ends.
         const FOLLOWED: usize = 64;

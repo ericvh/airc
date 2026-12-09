@@ -36,7 +36,7 @@ impl Watch {
     fn request(&mut self, owner: &OwnerId, have: Vec<OwnerRecordId>) -> OwnerExchange {
         match &self.pull {
             Pull::List { after } => {
-                self.offered = have.clone();
+                self.offered.clone_from(&have);
                 OwnerExchange::List {
                     owner: owner.clone(),
                     after: after.clone(),

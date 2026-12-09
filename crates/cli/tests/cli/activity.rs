@@ -152,7 +152,7 @@ fn reading_past_a_reaction_marks_it_seen() {
     reactor.until_rpc(&history, holds(&written.id));
     let reaction: api::Written = reactor.call(&Request::MessageReact {
         channel: channel.clone(),
-        message: written.id.clone(),
+        message: written.id,
         emoji: "👀".to_owned(),
         active: true,
         idem: None,

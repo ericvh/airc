@@ -5,9 +5,9 @@ use std::time::Instant;
 use super::*;
 
 fn messages() -> usize {
-    std::env::var("AIRC_SYNC_MESSAGES")
-        .map(|value| value.parse().expect("positive AIRC_SYNC_MESSAGES"))
-        .unwrap_or(2_000)
+    std::env::var("AIRC_SYNC_MESSAGES").map_or(2_000, |value| {
+        value.parse().expect("positive AIRC_SYNC_MESSAGES")
+    })
 }
 
 /// Three writers exchange messages that are forwarded as they are written;

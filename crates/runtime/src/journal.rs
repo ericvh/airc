@@ -520,13 +520,11 @@ mod tests {
     #[test]
     #[ignore = "release benchmark of journal sizes, checkpoint writes, and open time"]
     fn benchmark_journal_growth() {
-        let messages = std::env::var("AIRC_JOURNAL_MESSAGES")
-            .map(|value| {
-                value
-                    .parse::<u64>()
-                    .expect("positive AIRC_JOURNAL_MESSAGES")
-            })
-            .unwrap_or(5_000);
+        let messages = std::env::var("AIRC_JOURNAL_MESSAGES").map_or(5_000, |value| {
+            value
+                .parse::<u64>()
+                .expect("positive AIRC_JOURNAL_MESSAGES")
+        });
         assert!(messages > 0, "AIRC_JOURNAL_MESSAGES must be positive");
 
         let (_temp, paths) = scratch("journal-benchmark");
@@ -589,7 +587,7 @@ mod tests {
             restored.restore(record).unwrap();
         }
         restored.restored();
-        let replay_time = start.elapsed() - restored_checkpoint;
+        let replay_time = start.elapsed().checked_sub(restored_checkpoint).unwrap();
         println!(
             "messages={messages} checkpoints={checkpoints} tail_records={tail} \
              database_bytes={} wal_bytes={} peak_database_bytes={} peak_wal_bytes={} \
@@ -612,9 +610,9 @@ mod tests {
     #[test]
     #[ignore = "release benchmark of the time journal flushes hold the caller's thread"]
     fn benchmark_compaction_on_caller_thread() {
-        let messages = std::env::var("AIRC_JOURNAL_MESSAGES")
-            .map(|value| value.parse::<u64>().expect("AIRC_JOURNAL_MESSAGES"))
-            .unwrap_or(20_000);
+        let messages = std::env::var("AIRC_JOURNAL_MESSAGES").map_or(20_000, |value| {
+            value.parse::<u64>().expect("AIRC_JOURNAL_MESSAGES")
+        });
         for background in [false, true] {
             let (_temp, paths) = scratch("compaction-benchmark");
             fs::create_dir_all(&paths.dir).unwrap();

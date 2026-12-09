@@ -518,7 +518,7 @@ impl Pen<'_> {
         };
         // Half turns of radius `|from - to| / 2` at `y`, bulging by `depth`.
         let bend = |from: f32, to: f32, y: f32, depth: f32| {
-            let center = (from + to) * 0.5;
+            let center = f32::midpoint(from, to);
             let radius = (from - to).abs() * 0.5;
             let flip = if from < to { 180. } else { 0. };
             let sweep = if depth > 0.0 { 180. } else { -180. };

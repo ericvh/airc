@@ -100,7 +100,7 @@ mod launchd {
             let label = info["label"].as_str().unwrap();
             let suffix = label.strip_prefix("airc.daemon.").unwrap();
             assert!(suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
-            serviced.label = label.to_owned();
+            label.clone_into(&mut serviced.label);
             Some(serviced)
         }
 

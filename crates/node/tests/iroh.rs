@@ -15,6 +15,10 @@ use airc_proto::{Body, ChannelId, Content, HistoryAccess, IdemKey, Observer, Rol
 
 const WAIT: Duration = Duration::from_secs(30);
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "node tests pass time to the node; airc-node links no crate with a clock"
+)]
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

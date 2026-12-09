@@ -271,7 +271,7 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
             .unwrap()
             .into_iter()
             .filter(|item| matches!(item.body, Body::KeyRequest { .. }))
-            .map(|item| item.envelope.author.clone())
+            .map(|item| item.envelope.author)
             .collect::<Vec<_>>()
     };
     assert_eq!(requests(&mut world), std::slice::from_ref(&bob));

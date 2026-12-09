@@ -156,12 +156,10 @@ impl ProfilePane {
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        let shown = workspace
-                            .profile
-                            .card
-                            .as_ref()
-                            .map(|card| literal(&card.display_name, false))
-                            .unwrap_or_else(|| "No display name".into());
+                        let shown = workspace.profile.card.as_ref().map_or_else(
+                            || "No display name".into(),
+                            |card| literal(&card.display_name, false),
+                        );
                         ui.label(
                             RichText::new(shown)
                                 .size(21.0)
@@ -383,7 +381,7 @@ impl ProfilePane {
                 .clicked()
             {
                 self.emoji = Some(emoji.to_owned());
-                self.status = text.to_owned();
+                text.clone_into(&mut self.status);
                 self.clear_after = clear_after;
             }
         }

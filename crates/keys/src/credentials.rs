@@ -10,7 +10,7 @@ use super::KeyFile;
 
 pub(super) fn passphrase_entry(file: &KeyFile) -> keyring::Result<keyring::Entry> {
     let hash = Classic.hash(&[b"airc/passphrase-account/v1", file.identity.as_bytes()]);
-    let account = format!("{:04x}-{}", file.suite, hex::encode(&hash.bytes));
+    let account = format!("{:04x}-{}", file.suite, super::hex(&hash.bytes));
     keyring::Entry::new(PASSPHRASE_SERVICE, &account)
 }
 
@@ -38,7 +38,7 @@ impl CredentialRef {
         OsEntropy.fill(&mut random)?;
         Ok(Self {
             version: 1,
-            id: hex::encode(random),
+            id: super::hex(&random),
         })
     }
 

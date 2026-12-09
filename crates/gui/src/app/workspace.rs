@@ -182,9 +182,8 @@ impl Chat {
             return;
         }
         self.app.own_face = hex.and_then(|hex| {
-            let face = hex::decode(&hex)
-                .ok()
-                .and_then(|bytes| people::texture(&self.ctx, &bytes))?;
+            let face =
+                airc_api::text::unhex(&hex).and_then(|bytes| people::texture(&self.ctx, &bytes))?;
             Some((hex, face))
         });
         self.refresh_people();

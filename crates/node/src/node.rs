@@ -705,8 +705,7 @@ impl Node {
     pub fn forked(&self, channel: &ChannelId) -> BTreeSet<PublicKey> {
         self.channels
             .get(channel)
-            .map(|c| c.forks().map(|(author, _)| author.clone()).collect())
-            .unwrap_or_default()
+            .map_or_default(|c| c.forks().map(|(author, _)| author.clone()).collect())
     }
 
     // ---- sync -------------------------------------------------------------

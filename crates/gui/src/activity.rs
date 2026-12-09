@@ -230,7 +230,7 @@ impl Feed {
             let enter = (field.has_focus() || field.lost_focus())
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             if ui.button("Search").clicked() || enter {
-                self.query = self.query_input.trim().to_owned();
+                self.query_input.trim().clone_into(&mut self.query);
             }
             ui.push_id("activity-unread", |ui| {
                 widgets::toggle(ui, &mut self.unread_only, "Unread only");

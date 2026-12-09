@@ -184,7 +184,7 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
     // A drop on the thread composer stages in the thread's draft.
     let root: Written = api
         .call_as(&Request::MessageSend {
-            channel: channel.clone(),
+            channel,
             sub: None,
             text: "Drop replies here".to_owned(),
             mentions: Vec::new(),
@@ -197,7 +197,7 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
     screen.until("Reply in thread");
     let thread = Destination {
         stream,
-        reply_to: Some(root.id.clone()),
+        reply_to: Some(root.id),
     };
     let reply = fixture.root.path().join("thread-drop.png");
     std::fs::copy(&image_path, &reply).unwrap();

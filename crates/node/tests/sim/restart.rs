@@ -68,7 +68,7 @@ fn a_restored_node_still_knows_a_fork() {
     let journal_before = world.node(&a).take_stored();
     world
         .net
-        .partition(&[a.clone(), m1.clone()], &[b.clone(), m2.clone()]);
+        .partition(&[a.clone(), m1.clone()], &[b, m2.clone()]);
     world.say(&m1, &mallory, &channel, "to alice");
     world.say(&m2, &mallory, &channel, "to bob");
     world.settle();

@@ -21,6 +21,10 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub const ONLINE_WAIT: Duration = Duration::from_secs(5);
 
 /// The time passed to the node: Unix milliseconds.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the clock of the processes that drive a node"
+)]
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -343,11 +343,7 @@ fn votes_certify_through_the_mcp_tool_surface() {
     party.start();
     let channel = text(&party.json(&["channel", "create", "meeting"]), "channel");
     let mut mcp = Mcp::start(&party);
-    let deadline = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-        + 30_000;
+    let deadline = airc_api::text::now_ms() + 30_000;
     let vote = text(&mcp.call("declare_vote", json!({
         "channel": channel, "name": "Ship?", "deadline_ms": deadline, "threshold": "unanimous",
     })), "id");

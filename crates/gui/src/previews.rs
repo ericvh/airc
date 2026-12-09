@@ -382,7 +382,7 @@ pub(crate) fn attachment_bytes(
     {
         return Err(ErrorKind::Unsupported);
     }
-    hex::decode(&attachment.data).map_err(|_| ErrorKind::Unsupported)
+    airc_api::text::unhex(&attachment.data).ok_or(ErrorKind::Unsupported)
 }
 
 pub(crate) fn load(
@@ -820,7 +820,7 @@ mod tests {
         frame(&mut cache, 1600.0, vec![escape(false)]);
         assert!(!cache.viewing());
         assert!(cache.items.contains_key(&preview));
-        cache.viewed = Some(preview.clone());
+        cache.viewed = Some(preview);
         frame(&mut cache, 1600.0, Vec::new());
         assert!(cache.queued.is_empty());
         assert!(

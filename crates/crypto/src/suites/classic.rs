@@ -235,7 +235,7 @@ mod tests {
             suite.sign_as(&secret, &public, b"m").unwrap(),
             Some(first.clone())
         );
-        assert_eq!(suite.sign(&secret.clone(), b"m").unwrap(), first);
+        assert_eq!(suite.sign(&secret, b"m").unwrap(), first);
         assert_eq!(suite.sign(&fresh, b"m").unwrap(), first);
         let (_, other) = suite.sig_keygen(&mut SeededEntropy::new(b"b")).unwrap();
         assert_eq!(suite.sign_as(&secret, &other, b"m").unwrap(), None);

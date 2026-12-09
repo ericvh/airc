@@ -514,7 +514,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             sub: Some(sub.clone()),
             text: "Build report attachment".to_owned(),
             reply_to: None,
-            data: hex::encode(file.into_inner()),
+            data: airc_api::text::hex(&file.into_inner()),
             media_type: Some("image/png".to_owned()),
             name: Some("build-report.png".to_owned()),
             idem: None,
@@ -722,7 +722,7 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         .save(&image_path)
         .unwrap();
     let stream = Stream {
-        channel: channel.clone(),
+        channel,
         sub: Some(sub.clone()),
     };
     let destination = Destination {
@@ -844,7 +844,7 @@ fn empty_workspace_centers_its_actions_beneath_the_heading() {
     });
     let create = screen.wait_for_label("Create channel", |label, _| label == "Create channel");
     let join = screen.wait_for_label("Join a channel", |label, _| label == "Join a channel");
-    let row = (create.x + join.x) / 2.0;
+    let row = f32::midpoint(create.x, join.x);
     assert!(
         (row - heading.x).abs() < 12.0,
         "actions centered at {row}, heading at {}",
@@ -909,7 +909,7 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     }
     let listed: Statuses = api
         .call_as(&Request::StatusList {
-            channel: channel.channel.clone(),
+            channel: channel.channel,
         })
         .unwrap();
     assert_eq!(listed.statuses[0].status.text, "Focusing");
@@ -948,7 +948,7 @@ fn a_hidden_window_reads_nothing_until_it_shows_again() {
     screen.paint(Vec::new());
     std::thread::sleep(Duration::from_millis(100));
     api.call(&Request::MessageSend {
-        channel: channel.channel.clone(),
+        channel: channel.channel,
         sub: None,
         text: "sent while hidden".into(),
         mentions: Vec::new(),
@@ -1069,7 +1069,7 @@ fn direct_messages_are_named_before_they_are_opened() {
     }
     let direct = owner_api
         .call_as::<api::Channel>(&Request::ChannelDirect {
-            identity: friend_key.clone(),
+            identity: friend_key,
         })
         .unwrap()
         .channel;

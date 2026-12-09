@@ -280,7 +280,7 @@ mod tests {
     fn demotion_and_mailbox_summaries() {
         let subject = PublicKey::new(SuiteId(1), vec![0xab; 4]);
         let demote = AclOp::Demote {
-            subject: subject.clone(),
+            subject,
             admission: MsgId(Digest::new(SuiteId(1), vec![0; 32])),
             role: Role::Reader,
             through_seq: None,

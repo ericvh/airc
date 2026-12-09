@@ -71,7 +71,7 @@ impl Quote {
                 heading.append(
                     &format!("  {}  ·  {when}", literal(location, false)),
                     0.0,
-                    muted.clone(),
+                    muted,
                 );
                 let (mut job, _) = crate::markdown::layout_addressed(text, inner, typography, &[]);
                 job.wrap.max_rows = Self::ROWS;
@@ -177,8 +177,7 @@ impl Quote {
         let body = self
             .body
             .as_ref()
-            .map(|body| format!("\n{}", body.text()))
-            .unwrap_or_default();
+            .map_or_default(|body| format!("\n{}", body.text()));
         (
             format!("{}{body}", self.heading.text()),
             self.target.clone(),

@@ -361,17 +361,14 @@ impl Node {
     /// The identities seated in the successor of an undisputed applied
     /// cutover of `source`.
     pub fn successor_seats(&self, source: &ChannelId) -> Vec<PublicKey> {
-        self.cutovers
-            .undisputed(source)
-            .map(|parts| {
-                parts
-                    .roster
-                    .seats()
-                    .iter()
-                    .map(|seat| seat.identity.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.cutovers.undisputed(source).map_or_default(|parts| {
+            parts
+                .roster
+                .seats()
+                .iter()
+                .map(|seat| seat.identity.clone())
+                .collect()
+        })
     }
 
     /// The succession of a source channel, once a cutover of it is applied.

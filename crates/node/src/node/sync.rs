@@ -470,15 +470,12 @@ impl Node {
                     || replica.shared_with(peer_signers(peers, peer, now_ms))
                     || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
                     .then(|| {
-                        let subscriptions = self
-                            .subscriptions
-                            .get(channel)
-                            .map(|settings| {
+                        let subscriptions =
+                            self.subscriptions.get(channel).map_or_default(|settings| {
                                 Self::interest(settings, replica, &self.registry)
                                     .into_iter()
                                     .collect()
-                            })
-                            .unwrap_or_default();
+                            });
                         ChannelPages {
                             windows: replica.summary_windows(PAGE_RANGES),
                             subscriptions,

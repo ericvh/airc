@@ -415,8 +415,7 @@ impl Service {
         let failed = |what: &str| {
             let cause = self
                 .logged_since(logged)
-                .map(|line| format!(": {}", printable(&line)))
-                .unwrap_or_default();
+                .map_or_default(|line| format!(": {}", printable(&line)));
             failure(
                 "service_failed",
                 format!("{what}{cause}; see {}", self.log.display()),
@@ -657,8 +656,7 @@ fn run(command: &mut Command) -> Result<String, Failure> {
     let action = command
         .get_args()
         .next()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|arg| arg.to_string_lossy().into_owned());
     let output = command
         .output()
         .map_err(|e| failure("service_failed", format!("{program}: {e}")))?;

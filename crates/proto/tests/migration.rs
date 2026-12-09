@@ -619,7 +619,7 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
     let unsorted =
         airc_proto::encode(&(1u8, (&successor, Some(terms("Successor")), &descending))).unwrap();
     assert!(MigrationRoster::from_bytes(&unsorted, &registry).is_err());
-    let mut newer = canonical.clone();
+    let mut newer = canonical;
     newer[0] = 2;
     assert!(MigrationRoster::from_bytes(&newer, &registry).is_err());
     // A successor ID that does not follow from the roster is refused.

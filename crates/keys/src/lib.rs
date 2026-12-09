@@ -18,11 +18,20 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use airc_state::{Error, Paths, create_state_dir, io_at, replace};
 
-/// Lowercase hexadecimal, the form of keys in the file.
-fn hex(bytes: &[u8]) -> String {
+/// Lowercase hexadecimal, the form of keys in the file. The key file does
+/// not depend on `airc-api`, whose `text::hex` this matches.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "airc-keys does not link airc-api"
+)]
+pub(crate) fn hex(bytes: &[u8]) -> String {
     ::hex::encode(bytes)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "airc-keys does not link airc-api"
+)]
 fn unhex(text: &str) -> Option<Vec<u8>> {
     ::hex::decode(text).ok()
 }

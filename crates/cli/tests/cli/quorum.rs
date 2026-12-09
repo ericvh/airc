@@ -12,12 +12,7 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
     let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
     let votes = ["vote", "list", &channel];
     assert_eq!(party.plain(&votes, None), (String::new(), String::new(), 0));
-    let deadline = (std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        + 30_000)
-        .to_string();
+    let deadline = (airc_api::text::now_ms() + 30_000).to_string();
     let declared = [
         "vote",
         "declare",

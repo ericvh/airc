@@ -158,9 +158,10 @@ fn glyph_inspector() {
         }
         in_context(ui, context);
     });
-    let path = std::env::var_os("AIRC_GLYPHS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("airc-glyphs.png"));
+    let path = std::env::var_os("AIRC_GLYPHS").map_or_else(
+        || std::env::temp_dir().join("airc-glyphs.png"),
+        std::path::PathBuf::from,
+    );
     sheet.save(&path).expect("write the glyph sheet");
     println!("glyph sheet: {}", path.display());
 }

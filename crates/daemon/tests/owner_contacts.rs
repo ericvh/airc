@@ -42,9 +42,11 @@ impl Daemon {
             let _ = ready.send(());
         }));
         if !matches!(time::timeout(DEADLINE, started).await, Ok(Ok(()))) {
-            if task.is_finished() {
-                panic!("daemon failed to start: {:?}", task.await);
-            }
+            assert!(
+                !task.is_finished(),
+                "daemon failed to start: {:?}",
+                task.await
+            );
             task.abort();
             panic!("daemon startup timed out");
         }

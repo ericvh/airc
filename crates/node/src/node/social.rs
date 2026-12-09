@@ -187,7 +187,7 @@ impl Node {
         let Some(found) = self.thread_watch(me, channel, message)? else {
             return Ok(None);
         };
-        self.set_thread_choice(me, channel, found.root.clone(), choice);
+        self.set_thread_choice(me, channel, found.root, choice);
         self.thread_watch(me, channel, message)
     }
 
@@ -196,8 +196,7 @@ impl Node {
     pub fn thread_choices(&self, me: &PublicKey, channel: &ChannelId) -> BTreeMap<MsgId, bool> {
         self.channels
             .get(channel)
-            .map(|replica| replica.watches(me))
-            .unwrap_or_default()
+            .map_or_default(|replica| replica.watches(me))
     }
 
     /// Restores a saved choice. The thread need not be held yet.

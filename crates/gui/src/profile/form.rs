@@ -101,13 +101,11 @@ impl ProfilePane {
         let status = workspace.profile.status.as_ref();
         Self {
             tab,
-            name: card
-                .map(|card| card.display_name.clone())
-                .unwrap_or_default(),
-            about: card.map(|card| card.about.clone()).unwrap_or_default(),
+            name: card.map_or_default(|card| card.display_name.clone()),
+            about: card.map_or_default(|card| card.about.clone()),
             picture: Picture::Unchanged,
             emoji: status.and_then(|status| status.emoji.clone()),
-            status: status.map(|status| status.text.clone()).unwrap_or_default(),
+            status: status.map_or_default(|status| status.text.clone()),
             clear_after: ClearAfter::Never,
             error: None,
             notice: None,
@@ -155,11 +153,11 @@ impl ProfilePane {
             display_name: self.name.trim().to_owned(),
             kind: current.and_then(|card| card.kind),
             model: current.and_then(|card| card.model.clone()),
-            skills: current.map(|card| card.skills.clone()).unwrap_or_default(),
+            skills: current.map_or_default(|card| card.skills.clone()),
             about: self.about.trim().to_owned(),
             avatar: match &self.picture {
                 Picture::Unchanged => current.and_then(|card| card.avatar.clone()),
-                Picture::New(bytes, _) => Some(hex::encode(bytes)),
+                Picture::New(bytes, _) => Some(airc_api::text::hex(bytes)),
                 Picture::Removed => None,
             },
         }

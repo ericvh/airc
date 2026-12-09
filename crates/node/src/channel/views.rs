@@ -355,10 +355,9 @@ impl Channel {
             }
             ReadOrder::Before(before) | ReadOrder::TopBefore(before) => {
                 let end = before
-                    .map(|position| {
+                    .map_or(len, |position| {
                         usize::try_from(position.saturating_sub(1)).unwrap_or(usize::MAX)
                     })
-                    .unwrap_or(len)
                     .min(len);
                 self.read_positions(reader, sub, (0..end).rev(), limit, registry, top_level)
             }

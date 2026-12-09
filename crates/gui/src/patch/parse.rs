@@ -235,12 +235,12 @@ pub(crate) fn parse(text: &str) -> Option<Diff> {
                 .strip_prefix("rename from ")
                 .or_else(|| line.strip_prefix("copy from "))
             {
-                file.old = old.to_owned();
+                old.clone_into(&mut file.old);
             } else if let Some(new) = line
                 .strip_prefix("rename to ")
                 .or_else(|| line.strip_prefix("copy to "))
             {
-                file.new = new.to_owned();
+                new.clone_into(&mut file.new);
             } else if line == "-- " {
                 break;
             } else if state.is_some() && matches!(line.as_bytes().first(), Some(b'+' | b'-' | b' '))
