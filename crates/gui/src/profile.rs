@@ -471,6 +471,21 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
          Mute a conversation from its menu.",
     ));
     ui.add_space(10.0);
+    label(ui, "Updates");
+    let mut check = next.update_check == Some(true);
+    if widgets::toggle(ui, &mut check, "Check for new releases daily")
+        .on_hover_text(
+            "Asks github.com for the latest release once a day. GitHub sees this computer's \
+             address. Nothing is downloaded.",
+        )
+        .changed()
+    {
+        next.update_check = Some(check);
+    }
+    ui.label(caption(
+        "A newer release is shown in the daemon window with the command that installs it.",
+    ));
+    ui.add_space(10.0);
     // The fonts of the client hold no glyph for the Command key.
     let command = if cfg!(target_os = "macos") {
         "Cmd"

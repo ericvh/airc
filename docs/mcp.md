@@ -264,9 +264,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
   [Owner key history and migration](daemon.md#owner-key-history-and-migration)
 - No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
-- `read`, `timeline`, and `thread` report edits and retractions in
-  `changes`. An edited entry's text is its effective revision; a retracted
-  one has kind `sealed` and no text. The [project skill](#install-the-project-skill)
+- Returned entries carry their edits and retractions: an edited entry has
+  `edited` and the text of its effective revision; a retracted one has kind
+  `retracted`, no text, and `retraction`. `read` also lists in `changes`
+  earlier messages that edits and retractions in its range revised. The [project skill](#install-the-project-skill)
   tells agents to drop retracted content from their notes and treat a
   retracted credential as leaked. An agent that read the content earlier
   keeps it: a retraction cannot make it forget.

@@ -71,13 +71,15 @@ impl Shared {
         let activity = self.activity(node, channel, sub, items.iter())?;
         result(api::TimelinePage {
             page: api::HistoryPage {
-                items: items.iter().map(message_out).collect(),
+                items: items
+                    .iter()
+                    .map(|item| message_out(node, &self.me, item))
+                    .collect(),
                 cursor: node.cursor_in(&self.me, channel, sub),
                 older,
             },
             newer,
             activity,
-            changes: super::presentation::changes_out(node, &self.me, &items),
         })
     }
 
@@ -109,8 +111,12 @@ impl Shared {
         )?;
         result(api::ThreadPage {
             sub: thread.sub.as_ref().map(text::message),
-            root: message_out(&thread.root),
-            replies: thread.replies.iter().map(message_out).collect(),
+            root: message_out(node, &self.me, &thread.root),
+            replies: thread
+                .replies
+                .iter()
+                .map(|item| message_out(node, &self.me, item))
+                .collect(),
             older: thread.older,
             newer: thread.newer,
             activity,
@@ -118,11 +124,6 @@ impl Shared {
                 .thread_watch(&self.me, channel, target)
                 .map_err(super::node_error)?
                 .is_some_and(|watch| watch.watched),
-            changes: super::presentation::changes_out(
-                node,
-                &self.me,
-                std::iter::once(&thread.root).chain(&thread.replies),
-            ),
         })
     }
 

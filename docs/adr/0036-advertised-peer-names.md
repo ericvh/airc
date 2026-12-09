@@ -6,14 +6,16 @@ Proposed on 2026-12-09. Extends
 [ADR 0027](0027-shared-channel-profiles.md), which shows a member's name
 only from a card in a channel the viewer shares.
 
-Implemented in the node, the daemon API, the command line, and MCP:
-`SignedName` and the name advertisement frame in `airc-proto`, the cache in
-`airc-node`, contact tokens of version 2 and invitations of version 3 in
-`airc_api::text`, `name`, `name_source`, and the unnamed tokens in daemon
-status, issued invitations, and peer entries, `advertise_name` in `daemon.yaml` version 2, `--advertise-name`,
-`identity show --no-name`, and `channel invite --no-name`. The desktop
-client does not show advertised names yet. Acceptance waits for the
-remaining verification below.
+Implemented in the node, the daemon API, the command line, MCP, and the
+desktop client: `SignedName` and the name advertisement frame in
+`airc-proto`, the cache in `airc-node`, contact tokens of version 2 and
+invitations of version 3 in `airc_api::text`, `name` and `name_source` in
+daemon status and peer entries, `unnamed_contact` in daemon status, the
+flag `name` of `channel_invite`, `advertise_name` in `daemon.yaml` version
+2, `--advertise-name`, `identity show --no-name`, and `channel invite
+--no-name`. The desktop client shows the names in its daemon window's peer
+views, the grant dialog, and the join flow, and sets `advertise_name` in
+its Network form. Acceptance waits for the remaining verification below.
 
 ## Context
 
@@ -79,9 +81,9 @@ key. Neither verifies in place of the other.
   inviter and refuses the token otherwise.
 - `identity show --no-name` prints a contact token of version 1 and
   `channel invite --no-name` an invitation of version 2, for recipients on
-  earlier builds. The daemon API returns both forms: daemon status has
-  `unnamed_contact` and an issued invitation `unnamed_invite` beside the
-  named token. An invitation needs the peer authentication key to carry a
+  earlier builds. Daemon status returns both contact tokens, `contact` and
+  `unnamed_contact`; `channel_invite` takes `name: false` for an
+  invitation without the name. An invitation needs the peer authentication key to carry a
   name.
 - `identity show` takes the named token from the daemon serving the state
   directory, which holds the signing key; without a running daemon it
@@ -150,9 +152,10 @@ never advertised for its issuer or for another channel.
 ### Layers
 
 The node defines `SignedName`, the frame, and the cache. The daemon API
-adds `name`, `name_source`, and `unnamed_contact` to daemon status,
-`unnamed_invite` to issued invitations, `NamedPeer` (a peer entry with
-`identity`, `name`, and `name_source`) to `peer_list` and `peer_add`, and
+adds `name`, `name_source`, and `unnamed_contact` to daemon status, the
+flag `name` (true when absent) to `channel_invite`, the optional fields
+`identity`, `name`, and `name_source` to the peer entries of `peer_list`
+and `peer_add`, and
 the name to the parsed forms of contact and invitation tokens
 (`airc_api::text::Contact` and `Invite`). The CLI adds `--advertise-name`
 to `daemon run`, `service start`, and `service run`, and `--no-name` to
@@ -216,12 +219,20 @@ Recorded:
   `daemon.yaml` and one through the option, show each other's names in
   `peer list`, and a daemon without it shows none; a rename arrives; a card
   in a shared channel then takes precedence. Tokens carry the profile name
-  unless `--no-name` is given, and the daemon returns the unnamed forms. A
+  unless `--no-name` is given, and the daemon returns the unnamed contact
+  token. A
   sub-identity sets a card name in its channel: members see it; a member's
   peer entry for the daemon shows the primary identity's card; a third
   daemon outside the channel sees only the advertised primary name; no
   token, frame, or peer entry carries the sub-identity's name.
   [Process tests](../../crates/cli/tests/cli/names.rs)
+
+- Desktop: a display-free test (`crates/gui/src/app/tests/revisions.rs`)
+  with two daemons advertising their names shows the peer's advertised
+  name marked unverified in the daemon window's **Peers**, replaced by the
+  card's name once a channel is shared. Unit tests of the marks for each
+  name source (`crates/gui/src/service/peers.rs`) and of the card name
+  preferred to a token's (`crates/gui/src/people.rs`).
 
 Required before acceptance:
 
@@ -229,8 +240,6 @@ Required before acceptance:
   extended to show that a previous build ignores the frame and keeps
   syncing. Not run; the node test above covers an unknown family in this
   build.
-- A display-free desktop test showing an advertised name marked as
-  unverified and replaced by the card name once a channel is shared.
 
 [Participant pane](../gui.md#participant-pane) · [Trust limits](../trust.md#limits) ·
 [Text forms](../daemon.md#text-forms)

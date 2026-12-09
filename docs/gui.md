@@ -26,7 +26,7 @@ with a message on stderr; a file of another version is handled as
 the file when **Preferences** change.
 
 ```yaml
-version: 7
+version: 8
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -36,6 +36,7 @@ preferences:
   pictures: true  # false shows initials and downloads no pictures
   quick_reactions: ["👀", "👍"]  # up to three distinct emoji, in toolbar order
   do_not_disturb: false          # true shows no desktop notifications
+  update_check: true             # check for new releases daily; absent until asked
 typography:
   font: lato          # or ubuntu, egui's own face
   size: 15.0          # message text in points, 10 to 28
@@ -55,6 +56,7 @@ muted:                # conversations that raise no notification; omitted when e
   - channel: ch:CHANNEL          # a channel and its sub-channels
   - channel: ch:CHANNEL
     sub: SUBCHANNEL              # one sub-channel, by announcement token
+update_checked_ms: 1785000000000  # when the update check last answered; omitted before
 ```
 
 ### Typography
@@ -85,6 +87,9 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 8 added `preferences.update_check`, absent until the question
+  is answered, and `update_checked_ms`. Version 7 is upgraded without key
+  changes and kept as `gui.yaml.v7`.
 - Version 7 added `preferences.do_not_disturb` and `muted`.
 - Version 6 added `ssh_connections`, named targets with a remote socket and pinned identity.
 - Version 5 added `daemon_directories`, the recently selected local state directories.
@@ -187,7 +192,12 @@ identity from the credential store. This is not verified.
 - Group operators can invite a participant as an ordinary member from admission and manage
   sub-channels from the channel menu. The member list labels the operator
   role and exposes removal for members within the operator's authority.
-- **Channel actions → Grant access** admits a member by contact token. Admins
+- **Join a channel** names the inviter of a pasted invitation and the
+  channel. The inviter's name is the display name of a card read in a
+  channel, else the signed name in the token marked **from the token,
+  unverified** ([ADR 0036](adr/0036-advertised-peer-names.md)).
+- **Channel actions → Grant access** admits a member by contact token, and
+  names the contact as **Join a channel** names an inviter. Admins
   can grant elevated roles and full history. Operators can grant Reader and
   Writer access from admission. **Details → Members → Change role** uses the
   selected member's recorded admission.
@@ -263,8 +273,9 @@ identity from the credential store. This is not verified.
   - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
     Command/Ctrl+Enter sends, whether pictures other members publish are
     downloaded, up to three quick reactions (👀 and 👍 by default), and
-    **Do not disturb** (see [Notifications](#notifications)). They are kept
-    in `gui.yaml` and are not published.
+    **Do not disturb** (see [Notifications](#notifications)), and **Check
+    for new releases daily** (see [Update check](#update-check)). They are
+    kept in `gui.yaml` and are not published.
   - **Identity** copies the contact token another participant needs to
     designate an observer or open a direct message, and the identity and
     owner keys.
@@ -386,6 +397,30 @@ identity from the credential store. This is not verified.
     replies** sets the choice of `message watch` for the message's thread,
     in group channels.
   - **Copy message** copies the message's Markdown text.
+  - **Edit message**, on this identity's own chat message within 300
+    seconds of it, where the channel policy allows edits, replaces its text
+    and mentions (`message edit`). The 300 seconds are judged by this
+    computer's clock, which can differ from an SSH daemon's; the daemon
+    decides, and a refusal (`not_editable`) is named in the dialog. Edits
+    and retractions are offered only in a group channel whose channel
+    policy was read, and in a direct channel once a policy read showed
+    that the daemon supports them.
+  - **Show edits**, on an edited message, lists its revisions
+    (`message revisions`).
+  - **Retract message…**, on this identity's own chat message, retracts it
+    after a confirmation (`message retract`, a self retraction).
+  - **Remove message…**, on another member's chat message, for an admin,
+    or an operator where the channel policy permits, retracts it as a
+    moderator: the placeholder shown or hidden, a reason code, an optional
+    explanation of up to 512 bytes, and whether every member reads the
+    reason. A refusal (`not_retractable`) is named in the dialog.
+  [ADR 0035](adr/0035-edit-and-retract-messages.md)
+- An edited message shows **(edited)** under its text, which opens its
+  edits. A retracted message is a placeholder naming the participant who
+  retracted it, by display name where one is known, whether it was the
+  author or a moderator, and the public reason, escaped. A moderation
+  notice in a direct channel, sent to the author or to the issuer of a
+  helper author, is a card with the reason and **Open retracted message**, which opens the message's channel at it.
 - Forwarded copies, cards, and other events use **More actions** for the
   row's details and, when connected, **Mark unread**. Select the original
   in a forward to use that message's actions.
@@ -519,7 +554,10 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   the row seen. A click on a notification left from an earlier run, or more
   than 30 minutes after it was shown, opens the window only.
 - A notification whose row is read, here or in another client of the
-  identity, is taken back from the system's list on macOS and Linux.
+  identity, is taken back from the system's list on macOS and Linux. So is
+  one whose message was retracted, or edited so that it no longer
+  addresses this identity: the daemon drops such rows from unread
+  Activity, and the Activity pane drops them with it.
 - On macOS notifications come from `AiRC.app` through the User Notifications
   framework, which needs the bundle's identifier; the client run outside the
   bundle shows none. The first launch asks for leave to notify, without
@@ -528,6 +566,28 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   service over D-Bus; on Windows they are toasts, attributed to PowerShell
   because the client registers no application ID. Delivery on Linux and
   Windows is not verified.
+
+## Update check
+
+The client asks once whether to check for new releases ([ADR
+0033](adr/0033-update-check-and-package-managers.md)): "Check for new AiRC
+releases once a day? AiRC asks github.com for the latest release; GitHub
+sees this computer's address. Nothing is downloaded." **Check daily** or
+**Don't check** answers, and **Preferences** changes the answer later.
+Checking is off until it is answered.
+
+- With checking on, the client runs `airc --json update check` at most once
+  every 24 hours, off the window's thread: from a bundle the bundled
+  command, else the command the daemon window uses, killed after 30 s. A
+  failed check is tried again an hour later in the same session; it is not
+  recorded. `update_checked_ms` in `gui.yaml` records the last answer, and
+  a recorded time still to come counts as due.
+- A newer release is shown in the daemon window's **Status**: **AiRC
+  VERSION is available**, the install command with a copy button, or
+  **Download from the release page** when the copy was installed another
+  way, and a link to the release page. Only a page under
+  `https://github.com/hugoferreira/airc/releases/` is linked.
+- Nothing is downloaded or installed.
 
 ## Participant pane
 
@@ -590,7 +650,15 @@ across sections. Long lists and settings scroll inside the window.
 - An application bundle holds the command only to install it. Before the
   window starts or restarts the daemon from a bundle, it copies the bundled
   command to `~/.local/bin/airc` unless that file already holds the same
-  bytes, and runs the copy. The service therefore names a path that does
+  bytes, and runs the copy. At launch the client also installs it when the
+  local daemon's service names `~/.local/bin/airc` and that file holds
+  other bytes, whether or not the daemon runs; a running service daemon's
+  [program check](adr/0032-daemon-follows-installed-program.md) then
+  restarts it on the new file. Either install happens only when the
+  bundled command's `--version` (run with a 10 s limit) is not older than
+  the installed one's, or the installed file reports none: an older
+  application never puts back a build that refuses the journal a newer one
+  upgraded. When the installed build is newer, the window runs it. The service therefore names a path that does
   not move with the application, and a newer application replaces the
   command at the next start or restart. A file of another origin at that
   path is replaced. The copy is one rename and carries no extended
@@ -614,8 +682,11 @@ across sections. Long lists and settings scroll inside the window.
   identity and whether its daemon runs before **Attach**. **Refresh list**
   checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
 - **Peers** shows the daemon's saved peers, how many are connected, and
-  each peer's daemon ID, state, and advertised build and protocol
-  versions. The states are those of
+  each peer's daemon ID, the name shown for it, state, and advertised
+  build and protocol versions. The name of a card in a shared channel is
+  shown as it is; a name the peer advertised, or one from a token, is
+  marked **advertised, unverified** or **from a token, unverified**, as the
+  participant pane marks a self-declared kind. The states are those of
   [`airc peer list`](daemon.md#running): **Connected**, with the saved
   direct address; **Waiting**, with how long ago the peer was added;
   **Unreachable**, with how long no route has answered, the reason under
@@ -661,7 +732,11 @@ across sections. Long lists and settings scroll inside the window.
   launch directory.
 - **Status** opens with the daemon's state and the
   [service](daemon.md#service-macos), with **Restart** and **Stop…** while
-  it runs and **Start** while it is stopped. Below are the daemon's build,
+  it runs and **Start** while it is stopped. A daemon started outside the
+  service whose program file now holds a newer build reports
+  `restart_needed`: **Restart needed** names the file and its version,
+  with **Restart now**. A newer release that the
+  [update check](#update-check) found is shown next. Below are the daemon's build,
   peers, channels, relays, and API version, then its identity, daemon ID
   (the key of its network endpoint), state directory, log, and command,
   each with a button that copies it. A daemon that does not report its
@@ -691,13 +766,15 @@ across sections. Long lists and settings scroll inside the window.
 - **Network** edits [`daemon.yaml`](daemon.md#settings). **Routing**
   holds the relays (**Public**, **None**, or **Custom** with one URL a
   line) and direct paths; **Discovery** holds local-network discovery,
-  sharing of saved peer addresses, and the DNS discovery zone. A form the
+  sharing of saved peer addresses, the DNS discovery zone, and **Advertise
+  my name** (`advertise_name`, [ADR 0036](adr/0036-advertised-peer-names.md)),
+  which sends the profile name to every endpoint that connects. A form the
   daemon would refuse, such as no relay and no direct path, or a line that
   is not a relay URL, is named in the form and cannot be saved. **Save
   and restart** writes the file and restarts the daemon, or starts it when
   it is stopped; **Save only** writes it, and the daemon reads it at its
   next start; **Discard** returns to the file. Outside macOS the one
-  action is **Save**. The form keeps `advertise_name`, which it does not show.
+  action is **Save**.
 - A setting that an option recorded in the service definition replaces is
   shown with the option's value, cannot be edited, and says that the
   launch command sets it. The window reads the recorded options and the

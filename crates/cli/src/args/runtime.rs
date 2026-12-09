@@ -189,7 +189,7 @@ impl DaemonRunArgs {
 
     /// Applies the options over `settings`, each option given taking the
     /// place of its setting.
-    pub(crate) fn apply(self, file: &mut airc_state::settings::DaemonFile) {
+    pub(crate) fn apply(self, settings: &mut airc_state::settings::Daemon) {
         let Self {
             transport,
             share_known_peers,
@@ -199,8 +199,7 @@ impl DaemonRunArgs {
             require_peer_auth: _,
             advertise_name,
         } = self;
-        file.advertise_name |= advertise_name;
-        let settings = &mut file.network;
+        settings.advertise_name |= advertise_name;
         settings.apply_relay_flags(transport.relay_flags());
         settings.share_known_peers |= share_known_peers;
         settings.discover_lan |= discover_lan;

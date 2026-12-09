@@ -51,6 +51,16 @@ impl Fixture {
     }
 
     pub(super) fn start<'a>(&'a self, paths: &'a Paths) -> FixtureApi<'a> {
+        self.start_with(paths, false)
+    }
+
+    /// Starts a daemon that sends its name advertisement frame when
+    /// `advertise_name`.
+    pub(super) fn start_with<'a>(
+        &'a self,
+        paths: &'a Paths,
+        advertise_name: bool,
+    ) -> FixtureApi<'a> {
         let options = Options {
             paths: paths.clone(),
             relays: Relays::Disabled,
@@ -62,7 +72,7 @@ impl Fixture {
             dns_discovery: None,
             passphrase: None,
             loopback: true,
-            advertise_name: false,
+            advertise_name,
             program_check: None,
         };
         let (ready, wait) = oneshot::channel();

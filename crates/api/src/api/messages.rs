@@ -25,8 +25,9 @@ pub struct Messages {
     pub next: u64,
     /// Whether entries behind `next` were readable when this was answered.
     pub more: bool,
-    /// How edits and retractions changed the returned entries. Absent when
-    /// none did.
+    /// Earlier messages that edits and retractions in the range read
+    /// revised, other than those in `items`, which carry their own `edited`
+    /// and `retraction`. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<MessageChange>,
 }
@@ -90,10 +91,6 @@ pub struct TimelinePage {
     pub newer: bool,
     /// Thread and reaction data for the returned messages.
     pub activity: Vec<MessageActivity>,
-    /// How edits and retractions changed the returned messages. Absent
-    /// when none did.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changes: Vec<MessageChange>,
 }
 
 /// A thread root followed by a page of replies.
@@ -114,30 +111,22 @@ pub struct ThreadPage {
     /// Whether the replies of the thread address this identity.
     #[serde(default)]
     pub watched: bool,
-    /// How edits and retractions changed the returned messages. Absent
-    /// when none did.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changes: Vec<MessageChange>,
 }
 
-/// How edits, a retraction, or a moderation notice change the display of
-/// one returned entry. For an edited message, the entry's `text` and
-/// `mentions` are already those of its effective revision. A retracted
-/// entry has kind `sealed` and no content: show a placeholder naming the
-/// retracting identity.
+/// How edits or a retraction revised a message read earlier. The message
+/// keeps its position; a reader that holds it replaces its text and
+/// mentions with those of the effective revision, which `message_revisions`
+/// lists, or shows a placeholder for the retraction.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MessageChange {
-    /// Message token of the entry.
+    /// Message token of the revised message.
     pub message: String,
     /// The effective revision, when the message was edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<Edited>,
-    /// The retraction, when the entry was retracted.
+    /// The retraction, when the message was retracted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retraction: Option<Retraction>,
-    /// For a moderation notice in a direct channel, what it reports.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notice: Option<ModerationNotice>,
 }
 
 /// The effective revision of an edited message.
@@ -477,6 +466,12 @@ pub enum MessageKind {
     Reaction,
     /// An entry this identity cannot open.
     Sealed,
+    /// A retracted message: no content, and `retraction` names who
+    /// retracted it.
+    Retracted,
+    /// A moderation notice in a direct channel whose retraction holds:
+    /// `notice` says what it reports.
+    ModerationNotice,
     /// A kind this build does not know. The daemon never sends it.
     #[serde(other)]
     #[schemars(skip)]
@@ -523,6 +518,16 @@ pub struct Message {
     pub addressed: bool,
     /// Length of the chain of agent-authored replies ending at this entry.
     pub hops: u8,
+    /// The effective revision, when the message was edited: `text` and
+    /// `mentions` are already its. Absent from daemons that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Edited>,
+    /// The retraction of an entry of kind `retracted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retraction: Option<Retraction>,
+    /// What an entry of kind `moderation_notice` reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<ModerationNotice>,
 }
 
 /// The message a forward names.

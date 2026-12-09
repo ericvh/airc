@@ -24,6 +24,9 @@ pub(crate) struct Thread {
     /// Whether the replies of the group thread address this identity.
     /// Absent in direct messages and until the thread is read.
     watched: Option<bool>,
+    /// Whether the reader may edit its messages and retract others' as a
+    /// moderator, set by the workspace before each frame.
+    pub revise: message::Revising,
 }
 
 pub(crate) enum Action {
@@ -55,6 +58,7 @@ impl Thread {
             activity,
             newer: false,
             watched: None,
+            revise: message::Revising::default(),
         }
     }
 
@@ -216,6 +220,7 @@ impl Thread {
                         write: can_write && !pending,
                         watch: watched.is_some(),
                         unread: true,
+                        revising: self.revise,
                     },
                     COMPOSER_INSET,
                     Some(previews::View {

@@ -8,8 +8,10 @@ use crate::widgets;
 
 mod administration;
 mod forms;
+mod revisions;
 pub(crate) use administration::{GrantForm, LeaseRelease};
 pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
+pub(crate) use revisions::{EditForm, RetractForm};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -65,8 +67,14 @@ pub(crate) enum Content {
         title: String,
         body: String,
     },
-    Message(Message),
+    Message(Box<Message>),
     Forward(ForwardForm),
+    /// A new text for one of the reader's own chat messages.
+    Edit(EditForm),
+    /// A retraction of a chat message.
+    Retract(RetractForm),
+    /// The revisions of an edited message.
+    Revisions(airc_api::api::Revisions),
 }
 
 pub(crate) enum SubEdit {
@@ -107,6 +115,9 @@ impl Content {
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
+            Self::Edit(_) => "Edit message",
+            Self::Retract(form) => form.title(),
+            Self::Revisions(_) => "Edits",
         }
     }
 }
@@ -247,6 +258,21 @@ impl Dialog {
             }
             Content::Join { token } => {
                 field(ui, "Invitation or channel token", token, "invite:…", focus);
+                if let Some(invite) = airc_api::text::parse_invite(token.trim()) {
+                    let inviter = airc_api::text::identity(&invite.inviter);
+                    let people = crate::people::People::get(ui.ctx());
+                    // A name is shown beside the key it belongs to.
+                    let key = theme::short(&inviter);
+                    let name = crate::people::token_name(
+                        people.names.get(&inviter).map(String::as_str),
+                        invite.name.as_ref().map(|name| name.name.as_str()),
+                    )
+                    .map_or_else(|| key.to_owned(), |name| format!("{name} · {key}"));
+                    ui.label(caption(format!(
+                        "Invitation from {name} to {}",
+                        theme::short(&airc_api::text::channel(&invite.channel))
+                    )));
+                }
                 (
                     "Join channel",
                     (!token.trim().is_empty()).then(|| Request::ChannelJoin {
@@ -393,6 +419,12 @@ impl Dialog {
                 return None;
             }
             Content::Forward(form) => form.show(ui),
+            Content::Edit(form) => form.show(ui),
+            Content::Retract(form) => form.show(ui),
+            Content::Revisions(list) => {
+                revisions::revisions(ui, list);
+                return None;
+            }
         };
         Some(result)
     }
@@ -475,7 +507,9 @@ impl Retry {
         | Request::SubchannelSubscribe { idem: key, .. }
         | Request::MessageSend { idem: key, .. }
         | Request::MessageForward { idem: key, .. }
-        | Request::MessageDm { idem: key, .. }) = &mut sent
+        | Request::MessageDm { idem: key, .. }
+        | Request::MessageEdit { idem: key, .. }
+        | Request::MessageRetract { idem: key, .. }) = &mut sent
         else {
             return Ok(sent);
         };

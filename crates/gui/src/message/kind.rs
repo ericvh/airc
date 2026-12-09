@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use airc_api::api::{Message, MessageKind};
+use airc_api::api::{Message, MessageKind, RetractionKind};
 use egui::Color32;
 
 use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal};
@@ -25,6 +25,10 @@ pub(super) enum Kind {
     Subchannel,
     Mention,
     Sealed,
+    /// A retracted message: a placeholder names who retracted it.
+    Retracted,
+    /// A moderation notice whose retraction holds.
+    ModerationNotice,
     Unknown,
 }
 
@@ -44,6 +48,8 @@ impl Kind {
             MessageKind::Subchannel => Self::Subchannel,
             MessageKind::SubMention => Self::Mention,
             MessageKind::Sealed => Self::Sealed,
+            MessageKind::Retracted => Self::Retracted,
+            MessageKind::ModerationNotice => Self::ModerationNotice,
             MessageKind::Status
             | MessageKind::AttachmentPiece
             | MessageKind::Reaction
@@ -79,6 +85,12 @@ impl Kind {
             Self::Sealed => {
                 Presentation::event("Encrypted entry", "Message content is unavailable")
             }
+            Self::Retracted => Presentation::event("Retracted", "Message retracted"),
+            Self::ModerationNotice => Presentation::card(
+                "Moderation notice",
+                WARNING,
+                "A moderator retracted a message by you or your helper.",
+            ),
             Self::Unknown => Presentation::event("Other entry", "Message content is unavailable"),
         }
     }
@@ -102,6 +114,8 @@ impl Kind {
         let presentation = self.presentation();
         let body = match self {
             Self::Mention => Cow::Borrowed(presentation.fallback),
+            Self::Retracted => Cow::Owned(literal(&retracted_text(message, names), true)),
+            Self::ModerationNotice => Cow::Owned(literal(&notice_text(message), true)),
             Self::Card if !message.text.is_empty() => Cow::Owned(format!(
                 "Updated profile to {}",
                 literal(&message.text, false)
@@ -122,8 +136,71 @@ impl Kind {
             Self::Chat => "View replied-to message",
             Self::Progress | Self::Result | Self::Cancel => "View task",
             Self::Mention => "Open source message",
+            Self::ModerationNotice => "Open retracted message",
             _ => "View related entry",
         }
+    }
+}
+
+/// The placeholder of a retracted message: who retracted it, by display
+/// name where one is known, how, and the public reason, if any. The name
+/// and the reason are peer text; the caller escapes the result.
+pub(crate) fn retracted_text(message: &Message, names: &HashMap<String, String>) -> String {
+    let Some(retraction) = &message.retraction else {
+        return "Message retracted".to_owned();
+    };
+    let by = names.get(&retraction.by).map_or_else(
+        || crate::theme::short(&retraction.by).to_owned(),
+        Clone::clone,
+    );
+    let mut text = match retraction.kind {
+        RetractionKind::SelfRetraction if retraction.by == message.author => {
+            format!("Retracted by {by}")
+        }
+        RetractionKind::SelfRetraction => format!("Retracted on behalf of the author by {by}"),
+        RetractionKind::Moderation => format!("Removed by moderator {by}"),
+    };
+    if let Some(reason) = &retraction.reason {
+        text.push_str(" · ");
+        text.push_str(reason_label(&reason.code));
+        if let Some(explanation) = &reason.text {
+            text.push_str(": ");
+            text.push_str(explanation);
+        }
+    }
+    text
+}
+
+/// What a moderation notice reports, without its links. The reason is peer
+/// text; the caller escapes the result.
+pub(crate) fn notice_text(message: &Message) -> String {
+    let Some(notice) = &message.notice else {
+        return message.text.clone();
+    };
+    let mut text = format!(
+        "A moderator retracted a message by you or your helper. Reason: {}",
+        reason_label(&notice.reason.code)
+    );
+    if let Some(explanation) = &notice.reason.text {
+        text.push_str(": ");
+        text.push_str(explanation);
+    }
+    text
+}
+
+/// A reason code in words. A code this build does not know is shown as
+/// sent.
+pub(crate) fn reason_label(code: &str) -> &str {
+    match code {
+        "spam" => "spam",
+        "harassment" => "harassment",
+        "personal-data" => "personal data",
+        "credentials" => "credentials",
+        "illegal" => "illegal content",
+        "off-topic" => "off topic",
+        "legal-request" => "legal request",
+        "other" => "other",
+        code => code,
     }
 }
 

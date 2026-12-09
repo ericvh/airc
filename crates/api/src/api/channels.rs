@@ -14,11 +14,6 @@ pub struct Invite {
     pub expires_ms: u64,
     /// Number of identities it admits.
     pub uses: u32,
-    /// The same invitation as a token of version 2, without the inviter's
-    /// advertised name, for recipients on builds before advertised names.
-    /// Present when `invite` carries a name. Equally a secret.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unnamed_invite: Option<String>,
 }
 
 /// Permission level in a channel.

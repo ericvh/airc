@@ -134,28 +134,31 @@ the `participant_get` request.
 
 ### Updates
 
-Proposed: a service daemon restarts itself through launchd when its program
-file is replaced by a newer build that reads its state directory, so a
-`brew upgrade` or a new client takes effect without a manual restart. Then
+Proposed, implemented: a service daemon restarts itself through launchd
+when its program file is replaced by a newer build that reads its state
+directory, so a `brew upgrade` or a new client takes effect without a
+manual restart; the desktop client installs its bundled command at launch.
 `airc update check` and an opt-in notice in the desktop client report a new
 release and the command that installs it. Self-installation is deferred.
+The manual checks with Homebrew remain.
 [Daemon restart](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)
 
 ### Message edits and retraction
 
-Accepted, not implemented: authors edit `Chat` entries within five minutes and retract
-their own content. Admins, and operators when the channel policy permits,
-retract other members' content with a reason sent to the author's direct
-channel. Needs envelope 21 with detachable bodies, sync 9, and a journal
-upgrade.
+Accepted, implemented in every layer through the desktop: authors edit
+`Chat` entries within five minutes and retract their own content. Admins,
+and operators when the channel policy permits, retract other members'
+content with a reason sent to the author's direct channel. Envelope 21
+with detachable bodies, sync 9, and journal 27.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 
 ### Friendly names outside channels
 
-Proposed: the profile name travels, signed by the identity, in contact
-tokens, invitations, and an opt-in transport frame, so `peer list`, grants,
-and invitations show a claimed name beside the key before a channel is
-shared. Version 2 tokens are refused by earlier builds.
+Proposed, implemented through the desktop: the profile name travels,
+signed by the identity, in contact tokens, invitations, and an opt-in
+transport frame, so `peer list`, grants, and invitations show a claimed
+name beside the key before a channel is shared. Version 2 tokens are
+refused by earlier builds. Acceptance waits for the two-build test.
 [Advertised names](adr/0036-advertised-peer-names.md)
 
 ### Open design questions

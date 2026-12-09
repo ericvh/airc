@@ -47,7 +47,12 @@ impl Shared {
             sub: stream.map(super::text::message),
             activity,
             page: api::HistoryPage {
-                items: before.iter().rev().chain(&after).map(message_out).collect(),
+                items: before
+                    .iter()
+                    .rev()
+                    .chain(&after)
+                    .map(|item| message_out(node, &self.me, item))
+                    .collect(),
                 cursor: node.cursor_in(&self.me, channel, stream),
                 older,
             },
@@ -71,7 +76,7 @@ impl Shared {
                     .history_entry(&self.me, channel, message, now)
                     .map_err(super::node_error)?
                 {
-                    return result(message_out(&item));
+                    return result(message_out(&mut core.node, &self.me, &item));
                 }
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);

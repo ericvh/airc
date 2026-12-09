@@ -208,7 +208,7 @@ pub(super) fn execute(
                     "older": page.older,
                 });
             }
-            let mut output = changed_page(value, &messages.items, &messages.changes);
+            let mut output = message_page(value, &messages.items);
             if let Some(earlier) = &earlier {
                 // The predecessor's entries come first, then a line that
                 // marks the certified boundary. Plain output keeps one
@@ -255,7 +255,7 @@ pub(super) fn execute(
                 limit: Some(limit),
             })?;
             let timeline: api::TimelinePage = typed(&value)?;
-            Ok(changed_page(value, &timeline.page.items, &timeline.changes))
+            Ok(message_page(value, &timeline.page.items))
         }
         MessageCommand::Thread {
             channel,
@@ -275,7 +275,7 @@ pub(super) fn execute(
             let items = std::iter::once(thread.root)
                 .chain(thread.replies)
                 .collect::<Vec<_>>();
-            Ok(changed_page(value, &items, &thread.changes))
+            Ok(message_page(value, &items))
         }
         MessageCommand::Watch {
             channel,
@@ -631,52 +631,6 @@ fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
     Output::listing(value, messages, message_fields, message_line, None)
 }
 
-/// A page whose text marks edited messages and shows a placeholder for a
-/// retracted one.
-fn changed_page(
-    value: serde_json::Value,
-    messages: &[api::Message],
-    changes: &[api::MessageChange],
-) -> Output {
-    Output::listing(
-        value,
-        messages,
-        message_fields,
-        |message| changed_line(message, changes.iter().find(|c| c.message == message.id)),
-        None,
-    )
-}
-
-/// [`message_line`], with an "(edited)" marker for an edited message and a
-/// placeholder naming the retracting identity for a retracted one.
-fn changed_line(message: &api::Message, change: Option<&api::MessageChange>) -> String {
-    let Some(change) = change else {
-        return message_line(message);
-    };
-    if let Some(retraction) = &change.retraction {
-        let mut placeholder = format!("[retracted by {}]", short(&retraction.by));
-        if let Some(reason) = &retraction.reason {
-            placeholder.push_str(&format!(" ({}", printable(&reason.code)));
-            if let Some(text) = &reason.text {
-                placeholder.push_str(&format!(": {}", printable(text)));
-            }
-            placeholder.push(')');
-        }
-        return format!(
-            "{:>5}  {}  {}  {placeholder}",
-            message.position,
-            utc(message.timestamp_ms),
-            short(&message.author),
-        );
-    }
-    let mut line = message_line(message);
-    if change.edited.is_some() {
-        let end = line.find('\n').unwrap_or(line.len());
-        line.insert_str(end, " (edited)");
-    }
-    line
-}
-
 fn follow(
     client: &mut Client,
     channel: String,
@@ -731,8 +685,26 @@ fn later_line(item: &api::LaterItem) -> String {
     format!("{}  {when}  {entry}", item.channel)
 }
 
+/// One entry as text: an "(edited)" marker for an edited message, and a
+/// placeholder naming the retracting identity for a retracted one.
 fn message_line(message: &api::Message) -> String {
     use std::fmt::Write as _;
+    if let Some(retraction) = &message.retraction {
+        let mut placeholder = format!("[retracted by {}]", short(&retraction.by));
+        if let Some(reason) = &retraction.reason {
+            let _ = write!(placeholder, " ({}", printable(&reason.code));
+            if let Some(text) = &reason.text {
+                let _ = write!(placeholder, ": {}", printable(text));
+            }
+            placeholder.push(')');
+        }
+        return format!(
+            "{:>5}  {}  {}  {placeholder}",
+            message.position,
+            utc(message.timestamp_ms),
+            short(&message.author),
+        );
+    }
     let marker = if message.addressed { " @you" } else { "" };
     let text = match (message.kind, &message.forwarded) {
         (api::MessageKind::Chat, _) => printable(&message.text),
@@ -750,6 +722,11 @@ fn message_line(message: &api::Message) -> String {
         utc(message.timestamp_ms),
         short(&message.author),
     );
+    if message.edited.is_some() {
+        // At the end of the first line, before any continuation.
+        let end = line.find('\n').unwrap_or(line.len());
+        line.insert_str(end, " (edited)");
+    }
     for attachment in &message.attachments {
         let name = attachment.name.as_deref().unwrap_or("attachment");
         let _ = write!(

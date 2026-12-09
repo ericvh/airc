@@ -84,6 +84,9 @@ pub(crate) struct Group {
     /// channel after its cutover: stored, not valid, and offered for a
     /// resend in the successor. With the source's channel token.
     pub pending: Option<(String, Vec<api::Message>)>,
+    /// The channel policy of a group channel; absent for a direct channel
+    /// and from daemons that predate it.
+    pub policy: Option<api::ChannelPolicy>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -167,6 +170,8 @@ pub(crate) enum Query {
     ActivityRead(String),
     /// Reads the message a forward names from local history.
     Original(crate::forward::Key),
+    /// Reads the revisions of a chat message: channel and message.
+    Revisions(String, String),
     /// Fetches the avatar with this token from an identity's card.
     Avatar(AvatarRequest),
     /// Reads the cards of the other members of these direct channels, by
@@ -204,7 +209,8 @@ pub(crate) enum Event {
     Later(Result<api::LaterList, Error>),
     Participant(String, Result<Box<participant::Participant>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
-    Original(crate::forward::Key, Result<api::Message, Error>),
+    Original(crate::forward::Key, Result<Box<api::Message>, Error>),
+    Revisions(Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
     Preview(
@@ -617,8 +623,11 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                     wait_ms: Some(0),
                 })
             });
-            Event::Original(key, result)
+            Event::Original(key, result.map(Box::new))
         }
+        Query::Revisions(channel, message) => Event::Revisions(
+            connection.call(|c| c.call_as(&Request::MessageRevisions { channel, message })),
+        ),
         Query::ActivityRead(event) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::ActivityRead {
@@ -885,6 +894,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
                 patterns: Default::default(),
             },
             pending,
+            policy: None,
         });
     }
     let lists::Roster {
@@ -896,6 +906,12 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
     let subscriptions = client.call_as(&Request::SubchannelSubscriptions {
         channel: channel.to_owned(),
     })?;
+    // A daemon that predates channel policies refuses the request.
+    let policy = client
+        .call_as(&Request::ChannelPolicy {
+            channel: channel.to_owned(),
+        })
+        .ok();
     Ok(Group {
         members,
         cards,
@@ -903,6 +919,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         subchannels,
         subscriptions,
         pending,
+        policy,
     })
 }
 

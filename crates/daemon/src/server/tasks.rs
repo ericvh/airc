@@ -136,7 +136,7 @@ impl Shared {
                     task: text::message(&item.id),
                     channel: text::channel(id),
                     state: api::TaskState::Open,
-                    request: message_out(item),
+                    request: message_out(&mut core.node, &self.me, item),
                     deadline_ms: *deadline_ms,
                     progress: 0,
                     latest_progress: None,
@@ -182,7 +182,7 @@ impl Shared {
                     < (item.envelope.timestamp_ms, &text::message(&item.id))
             });
             if later {
-                held.latest_progress = Some(message_out(item));
+                held.latest_progress = Some(message_out(&mut core.node, &self.me, item));
             }
         }
         for (at, end) in ends {
@@ -194,7 +194,7 @@ impl Shared {
                 Body::Result { .. } => api::TaskState::Failed,
                 _ => api::TaskState::Cancelled,
             };
-            tasks[at].ended_by = Some(message_out(end));
+            tasks[at].ended_by = Some(message_out(&mut core.node, &self.me, end));
         }
         Ok(tasks)
     }

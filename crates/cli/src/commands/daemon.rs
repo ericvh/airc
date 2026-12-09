@@ -194,16 +194,13 @@ fn run_daemon(
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
     let require_peer_auth = args.require_peer_auth;
-    let settings::DaemonFile {
-        network:
-            settings::Daemon {
-                version: _,
-                relays,
-                direct,
-                share_known_peers,
-                discover_lan,
-                dns_discovery,
-            },
+    let settings::Daemon {
+        version: _,
+        relays,
+        direct,
+        share_known_peers,
+        discover_lan,
+        dns_discovery,
         advertise_name,
     } = daemon_settings(paths, args)?;
     let options = Options {
@@ -285,10 +282,10 @@ fn test_times(mut check: ProgramCheck) -> ProgramCheck {
 
 /// The settings of `daemon.yaml` with each option given taking the place
 /// of its setting.
-fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::DaemonFile, Failure> {
-    let mut file = settings::DaemonFile::open(paths).map_err(settings_failure)?;
-    args.apply(&mut file);
-    file.network.check().map_err(|reason| {
+fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
+    let mut settings = settings::Daemon::open(paths).map_err(settings_failure)?;
+    args.apply(&mut settings);
+    settings.check().map_err(|reason| {
         failure(
             "invalid_settings",
             format!(
@@ -297,8 +294,8 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
             ),
         )
     })?;
-    super::warn_unusual_relays(&file.network);
-    Ok(file)
+    super::warn_unusual_relays(&settings);
+    Ok(settings)
 }
 
 fn settings_failure(error: state::Error) -> Failure {

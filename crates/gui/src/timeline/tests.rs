@@ -12,6 +12,11 @@ const WRITE: Permissions = Permissions {
     write: true,
     watch: true,
     unread: true,
+    revising: crate::message::Revising {
+        edit: true,
+        retract: true,
+        moderate: false,
+    },
 };
 
 const KINDS: &[&str] = &[
@@ -46,6 +51,7 @@ fn fixture(count: u64) -> HistoryPage {
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
                 mentions: Vec::new(),
                 attachments: Vec::new(), forwarded: None, addressed: position % 7 == 0, hops: 0,
+                edited: None, retraction: None, notice: None,
             }
         }).collect(),
     }

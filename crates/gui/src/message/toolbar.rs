@@ -203,6 +203,12 @@ impl<'a> Toolbar<'a> {
                     egui::Popup::menu(&more)
                         .show(|ui| {
                             let Commands { content, can, .. } = self.commands;
+                            let revise = Revise::of(
+                                message,
+                                can,
+                                crate::people::People::get(ui.ctx()).me.as_deref(),
+                                airc_api::text::now_ms(),
+                            );
                             menu(
                                 ui,
                                 message,
@@ -213,6 +219,7 @@ impl<'a> Toolbar<'a> {
                                     copy: content,
                                     watched: activity.is_some_and(Activity::watched),
                                     saved: crate::later::Saved::of(ui.ctx(), &message.id),
+                                    revise,
                                 },
                             )
                         })
@@ -239,6 +246,43 @@ struct Menu {
     watched: bool,
     /// Whether it is saved for later, and its reminder.
     saved: Option<crate::later::Saved>,
+    /// Which edits and retractions it offers.
+    revise: Revise,
+}
+
+/// The edit window of a chat message: 300 seconds from the message by its
+/// author's clock.
+const EDIT_WINDOW_MS: u64 = 300_000;
+
+/// The edits and retractions a message's menu offers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Revise {
+    /// Edit: the reader's own chat message, within the edit window, where
+    /// the channel policy allows edits.
+    edit: bool,
+    /// Retract: the reader's own chat message.
+    retract: bool,
+    /// Remove as a moderator: another member's chat message.
+    moderate: bool,
+    /// Show the revisions: an edited message.
+    revisions: bool,
+}
+
+impl Revise {
+    fn of(message: &Message, can: Permissions, me: Option<&str>, now_ms: u64) -> Self {
+        let chat = message.kind == airc_api::api::MessageKind::Chat;
+        let own = me == Some(message.author.as_str());
+        // By this computer's clock against the author's: for a daemon over
+        // SSH they can differ. The offer is a guess; the daemon judges the
+        // window by its own clock and refuses with `not_editable`.
+        let recent = now_ms.saturating_sub(message.timestamp_ms) < EDIT_WINDOW_MS;
+        Self {
+            edit: chat && own && can.write && can.revising.edit && recent,
+            retract: chat && own && can.write && can.revising.retract,
+            moderate: chat && !own && can.write && can.revising.moderate,
+            revisions: message.edited.is_some() && message.retraction.is_none(),
+        }
+    }
 }
 
 /// The items of a message's menu of actions, and the one chosen.
@@ -310,6 +354,34 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         }
         ui.separator();
     }
+    let revise = offer.revise;
+    if revise.edit && ui.button("Edit message").clicked() {
+        choose(ui, Action::Edit(message.id.clone()));
+    }
+    if revise.revisions && ui.button("Show edits").clicked() {
+        choose(ui, Action::Revisions(message.id.clone()));
+    }
+    if revise.retract && ui.button("Retract message…").clicked() {
+        choose(
+            ui,
+            Action::Retract {
+                id: message.id.clone(),
+                moderation: false,
+            },
+        );
+    }
+    if revise.moderate && ui.button("Remove message…").clicked() {
+        choose(
+            ui,
+            Action::Retract {
+                id: message.id.clone(),
+                moderation: true,
+            },
+        );
+    }
+    if revise != Revise::default() {
+        ui.separator();
+    }
     if ui.button("Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }
@@ -375,6 +447,11 @@ mod tests {
             write: true,
             watch: true,
             unread: true,
+            revising: crate::message::Revising {
+                edit: true,
+                retract: true,
+                moderate: false,
+            },
         };
         assert_eq!(
             buttons(Kind::Chat, writer),
@@ -422,5 +499,92 @@ mod tests {
             reminder_choices(monday, &TimeZone::UTC).last(),
             Some(&("Next Monday morning", ms("2026-12-14T09:00:00Z")))
         );
+    }
+
+    #[test]
+    fn edits_and_retractions_follow_the_author_the_window_and_the_policy() {
+        let now = 1_785_000_000_000;
+        let message = |author: &str, age_ms: u64| Message {
+            position: 1,
+            id: "msg:a".into(),
+            sub: None,
+            author: author.into(),
+            owner: author.into(),
+            author_kind: None,
+            timestamp_ms: now - age_ms,
+            kind: airc_api::api::MessageKind::Chat,
+            text: "helo".into(),
+            refers_to: None,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            forwarded: None,
+            addressed: false,
+            hops: 0,
+            edited: None,
+            retraction: None,
+            notice: None,
+        };
+        let can = Permissions {
+            write: true,
+            watch: true,
+            unread: true,
+            revising: crate::message::Revising {
+                edit: true,
+                retract: true,
+                moderate: false,
+            },
+        };
+        let me = Some("0001:me");
+        let own = Revise::of(&message("0001:me", 10_000), can, me, now);
+        assert!(own.edit && own.retract && !own.moderate && !own.revisions);
+        // Past the 300 s window an author still retracts and no longer edits.
+        let late = Revise::of(&message("0001:me", EDIT_WINDOW_MS), can, me, now);
+        assert!(!late.edit && late.retract);
+        // A policy that denies edits leaves retraction.
+        let denied = Permissions {
+            revising: crate::message::Revising {
+                edit: false,
+                ..can.revising
+            },
+            ..can
+        };
+        let own = Revise::of(&message("0001:me", 10_000), denied, me, now);
+        assert!(!own.edit && own.retract);
+        // Another member's message: removal only for a moderator.
+        let other = Revise::of(&message("0001:other", 10_000), can, me, now);
+        assert_eq!(other, Revise::default());
+        let moderator = Permissions {
+            revising: crate::message::Revising {
+                moderate: true,
+                ..can.revising
+            },
+            ..can
+        };
+        let other = Revise::of(&message("0001:other", 10_000), moderator, me, now);
+        assert!(other.moderate && !other.edit && !other.retract);
+        // A daemon not known to support edits, as one whose policy read
+        // failed, offers neither edit nor retraction.
+        let unknown = Permissions {
+            revising: crate::message::Revising::default(),
+            ..can
+        };
+        let own = Revise::of(&message("0001:me", 10_000), unknown, me, now);
+        assert!(!own.edit && !own.retract);
+        // A task request, or a retracted message, offers neither.
+        let request = Message {
+            kind: airc_api::api::MessageKind::Request,
+            ..message("0001:me", 10_000)
+        };
+        assert_eq!(Revise::of(&request, moderator, me, now), Revise::default());
+        // An edited message shows its edits.
+        let edited = Message {
+            edited: Some(airc_api::api::Edited {
+                revision: "msg:b".into(),
+                timestamp_ms: now,
+                edits: 1,
+            }),
+            ..message("0001:other", 10_000)
+        };
+        assert!(Revise::of(&edited, can, me, now).revisions);
     }
 }

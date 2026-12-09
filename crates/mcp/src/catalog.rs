@@ -187,8 +187,9 @@ pub(super) const TOOLS: &[Tool] = &[
         "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` \
          bounds the text returned; the result's `next` is the position to continue from and \
          `more` says whether entries remain. `ack` moves the cursor to the last entry returned \
-         and cannot be combined with `wait_ms`. `changes` lists edited and retracted entries: an \
-         edited entry's text is its latest revision, a retracted one has none. Drop retracted \
+         and cannot be combined with `wait_ms`. An edited entry has `edited` and the text of its \
+         latest revision; a retracted one has kind `retracted` and no text. `changes` lists \
+         earlier messages that edits and retractions in the range revised. Drop retracted \
          content from your notes.",
     ),
     tool(
@@ -203,14 +204,14 @@ pub(super) const TOOLS: &[Tool] = &[
         "message_timeline",
         true,
         Effect::Reads,
-        "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. `changes` lists edited and retracted messages.",
+        "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. Edited messages have `edited`; retracted ones have kind `retracted`.",
     ),
     tool(
         "thread",
         "message_thread",
         true,
         Effect::Reads,
-        "Reads the root and replies of the thread containing a message. `changes` lists edited and retracted messages.",
+        "Reads the root and replies of the thread containing a message. Edited messages have `edited`; retracted ones have kind `retracted`.",
     ),
     tool(
         "watch",

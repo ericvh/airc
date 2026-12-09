@@ -31,6 +31,8 @@ pub(super) struct Network {
     pub share_known_peers: bool,
     pub discover_lan: bool,
     pub dns_discovery: String,
+    /// Send the profile name to connected endpoints.
+    pub advertise_name: bool,
 }
 
 impl Network {
@@ -47,6 +49,7 @@ impl Network {
             share_known_peers: daemon.share_known_peers,
             discover_lan: daemon.discover_lan,
             dns_discovery: daemon.dns_discovery.clone().unwrap_or_default(),
+            advertise_name: daemon.advertise_name,
         }
     }
 
@@ -63,6 +66,7 @@ impl Network {
             share_known_peers: self.share_known_peers,
             discover_lan: self.discover_lan,
             dns_discovery: (!zone.is_empty()).then(|| zone.to_owned()),
+            advertise_name: self.advertise_name,
         }
     }
 
@@ -118,6 +122,9 @@ impl Network {
         if self.dns_discovery.trim() != other.dns_discovery.trim() {
             names.push("DNS discovery zone");
         }
+        if self.advertise_name != other.advertise_name {
+            names.push("Advertise my name");
+        }
         names
     }
 }
@@ -133,6 +140,7 @@ pub(super) struct RunOptions {
     pub share_known_peers: bool,
     pub discover_lan: bool,
     pub dns_discovery: Option<String>,
+    pub advertise_name: bool,
 }
 
 /// Settings that the options recorded in the service definition take the
@@ -143,6 +151,7 @@ pub(super) struct Overrides {
     pub share_known_peers: bool,
     pub discover_lan: bool,
     pub dns_discovery: Option<String>,
+    pub advertise_name: bool,
 }
 
 impl Overrides {
@@ -157,6 +166,7 @@ impl Overrides {
             share_known_peers: options.share_known_peers,
             discover_lan: options.discover_lan,
             dns_discovery: options.dns_discovery.clone(),
+            advertise_name: options.advertise_name,
         }
     }
 
@@ -182,6 +192,7 @@ impl Overrides {
         daemon.apply_relay_flags(self.flags.clone());
         daemon.share_known_peers |= self.share_known_peers;
         daemon.discover_lan |= self.discover_lan;
+        daemon.advertise_name |= self.advertise_name;
         if self.dns_discovery.is_some() {
             daemon.dns_discovery.clone_from(&self.dns_discovery);
         }
@@ -394,6 +405,18 @@ impl DaemonPane {
             )
             .labelled_by(label.id);
         }
+        if self.overrides.advertise_name {
+            ui.add_enabled_ui(false, |ui| {
+                widgets::toggle(ui, &mut true, "Advertise my name")
+            });
+            locked(ui);
+        } else {
+            widgets::toggle(ui, &mut self.network.advertise_name, "Advertise my name")
+                .on_hover_text(
+                    "Sends the profile name to every daemon that connects. Peers see it \
+                     marked unverified.",
+                );
+        }
     }
 
     /// Whether the window can restart or start the daemon now.
@@ -601,6 +624,7 @@ mod tests {
                 direct: false,
                 share_known_peers: true,
                 dns_discovery: Some("discovery.example.org".into()),
+                advertise_name: true,
                 ..Daemon::default()
             },
         ] {

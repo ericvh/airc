@@ -628,7 +628,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` bounds the text returned; the result's `next` is the position to continue from and `more` says whether entries remain. `ack` moves the cursor to the last entry returned and cannot be combined with `wait_ms`. `changes` lists edited and retracted entries: an edited entry's text is its latest revision, a retracted one has none. Drop retracted content from your notes.",
+      "description": "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` bounds the text returned; the result's `next` is the position to continue from and `more` says whether entries remain. `ack` moves the cursor to the last entry returned and cannot be combined with `wait_ms`. An edited entry has `edited` and the text of its latest revision; a retracted one has kind `retracted` and no text. `changes` lists earlier messages that edits and retractions in the range revised. Drop retracted content from your notes.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -719,7 +719,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. `changes` lists edited and retracted messages.",
+      "description": "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. Edited messages have `edited`; retracted ones have kind `retracted`.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -761,7 +761,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Reads the root and replies of the thread containing a message. `changes` lists edited and retracted messages.",
+      "description": "Reads the root and replies of the thread containing a message. Edited messages have `edited`; retracted ones have kind `retracted`.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

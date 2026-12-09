@@ -502,21 +502,18 @@ impl Service {
     /// them, and the options that have no setting. `None` when
     /// `daemon.yaml` cannot be read or the result does not combine.
     fn network(&self, options: &DaemonRunArgs) -> Option<Value> {
-        let mut file = airc_state::settings::DaemonFile::load(&self.paths).ok()?;
-        options.clone().apply(&mut file);
-        file.network.check().ok()?;
-        let airc_state::settings::DaemonFile {
-            network:
-                airc_state::settings::Daemon {
-                    version: _,
-                    relays,
-                    direct,
-                    share_known_peers,
-                    discover_lan,
-                    dns_discovery,
-                },
+        let mut settings = airc_state::settings::Daemon::load(&self.paths).ok()?;
+        options.clone().apply(&mut settings);
+        settings.check().ok()?;
+        let airc_state::settings::Daemon {
+            version: _,
+            relays,
+            direct,
+            share_known_peers,
+            discover_lan,
+            dns_discovery,
             advertise_name,
-        } = file;
+        } = settings;
         let relays = match relays {
             airc_net::Relays::Public => json!("public"),
             airc_net::Relays::Disabled => json!("none"),

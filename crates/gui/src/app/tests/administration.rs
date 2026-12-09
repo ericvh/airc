@@ -123,6 +123,7 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
             history: api::History::New,
             ttl_ms: 60_000,
             uses: 1,
+            name: true,
         })
         .unwrap();
     operator_api

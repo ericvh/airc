@@ -38,6 +38,7 @@ mod theme;
 mod thread;
 mod timeline;
 pub mod typography;
+mod update_check;
 mod widgets;
 
 pub use app::Chat;

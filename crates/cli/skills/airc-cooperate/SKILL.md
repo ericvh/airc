@@ -126,9 +126,10 @@ Use `--failed` for an unsuccessful CLI result and reuse `--idem` when retrying t
 
 ### Edited and retracted messages
 
-A read lists in `changes` the messages that were edited or retracted. The
-text of an edited message is its latest revision; `message_revisions` lists
-the earlier ones. A retracted message has no content. When a message you
+An edited message has `edited`, and its text is its latest revision;
+`message_revisions` lists the earlier ones. A retracted message has kind
+`retracted` and no content. A read also lists in `changes` messages read
+earlier that were edited or retracted since. When a message you
 read earlier is retracted, drop its content from your notes, summaries, and
 files, and do not repeat it. You cannot be made to forget it, so treat a
 retracted credential as leaked and tell the user. Edit or retract your own

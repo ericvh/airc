@@ -19,6 +19,7 @@ use crate::service::DaemonPane;
 use crate::theme::{self, literal};
 use crate::thread::Thread;
 use crate::timeline::Timeline;
+use crate::widgets;
 use airc_api::connection::Target;
 
 mod actions;
@@ -64,6 +65,8 @@ pub struct Chat {
     participant_poll: Poll,
     /// The file chooser that is open, and what its choice is for.
     picking: Option<(Picked, crate::picker::Pending)>,
+    /// The update check and the launch install of the bundled command.
+    updates: crate::update_check::Updates,
 }
 
 /// What an open file chooser picks.
@@ -146,6 +149,9 @@ struct App {
     own_face: Option<(String, egui::TextureHandle)>,
     /// Conversations that raise no notification.
     muted: crate::settings::Muted,
+    /// Whether the daemon answered a channel policy read, and so knows
+    /// edits and retractions (ADR 0035).
+    revisions: bool,
 }
 
 #[derive(Default)]
@@ -202,6 +208,13 @@ impl Chat {
         let worker = Worker::start(ctx.clone(), target)
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();
+        let updates = crate::update_check::Updates::start(
+            ctx,
+            &paths,
+            preferences.update_check,
+            settings.update_checked_ms,
+            remote.is_none(),
+        );
         Self {
             app,
             ctx: ctx.clone(),
@@ -225,6 +238,7 @@ impl Chat {
             thread_poll: Poll::default(),
             participant_poll: Poll::default(),
             picking: None,
+            updates,
         }
     }
 
@@ -251,6 +265,7 @@ impl Chat {
             self.handle(event);
         }
         self.notification_clicks();
+        self.poll_updates();
     }
 
     /// Draws the workspace and applies completed daemon requests.
@@ -275,11 +290,62 @@ impl Chat {
             }
         }
         self.app.previews.viewer(ctx);
+        self.update_question(ctx);
         theme::pointer(ctx);
         if let Some(worker) = &self.worker {
             self.app.previews.dispatch(&worker.previews);
         }
         self.poll();
+    }
+}
+
+impl Chat {
+    /// Applies finished update checks, saves when one answered, and starts
+    /// the next when it is due.
+    fn poll_updates(&mut self) {
+        if let Some(checked) = self.updates.poll(&self.ctx)
+            && let Err(error) = crate::settings::Settings::update(&self.paths, |settings| {
+                settings.update_checked_ms = Some(checked);
+            })
+        {
+            eprintln!("airc-gui: {error}");
+        }
+        self.updates
+            .check_if_due(&self.ctx, self.preferences.update_check);
+    }
+
+    /// Asks once whether to check for new releases.
+    fn update_question(&mut self, ctx: &Context) {
+        if !self.updates.asking {
+            return;
+        }
+        let mut answer = None;
+        widgets::sheet(ctx, "update-check-question", 440.0, |ui| {
+            widgets::heading(ui, "New releases");
+            ui.label(egui::RichText::new(crate::update_check::QUESTION).color(theme::TEXT));
+            ui.add_space(6.0);
+            if widgets::sheet_buttons(ui, "Don't check", |ui| {
+                if ui.add(theme::primary("Check daily")).clicked() {
+                    answer = Some(true);
+                }
+            }) {
+                answer = Some(false);
+            }
+        });
+        if let Some(answer) = answer {
+            self.set_update_check(answer);
+        }
+    }
+
+    /// Records whether to check for new releases, and checks when that is
+    /// now due.
+    pub(super) fn set_update_check(&mut self, on: bool) {
+        self.updates.asking = false;
+        let preferences = Preferences {
+            update_check: Some(on),
+            ..self.preferences.clone()
+        };
+        self.set_preferences(preferences);
     }
 }
 

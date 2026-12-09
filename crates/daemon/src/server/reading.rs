@@ -49,7 +49,10 @@ impl Shared {
                 .node
                 .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))
                 .map_err(super::node_error)?;
-            let mut items: Vec<_> = read.iter().map(message_out).collect();
+            let mut items: Vec<_> = read
+                .iter()
+                .map(|item| message_out(&mut core.node, me, item))
+                .collect();
             // Edits and retractions inside the range revise messages read
             // before: their targets come in `changes`.
             let scanned = |items: &[api::Message], core: &mut Core| match items.last() {
@@ -85,13 +88,13 @@ impl Shared {
                 .node
                 .revised_in(me, id, sub, from, through)
                 .map_err(super::node_error)?;
-            let mut changes =
-                super::presentation::changes_out(&mut core.node, me, read.iter().take(items.len()));
-            for change in super::presentation::changes_out(&mut core.node, me, &revised) {
-                if !changes.iter().any(|held| held.message == change.message) {
-                    changes.push(change);
-                }
-            }
+            // A returned entry carries its own revision. A target may be
+            // in another stream, so it is matched by its token.
+            let changes = revised
+                .iter()
+                .filter_map(super::presentation::revision_out)
+                .filter(|change| !items.iter().any(|item| item.id == change.message))
+                .collect();
             let next = match items.last() {
                 Some(last) => last.position,
                 None if !revised.is_empty() => through,
@@ -135,7 +138,11 @@ impl Shared {
         let older = items.len() > limit;
         items.truncate(limit);
         result(api::HistoryPage {
-            items: items.iter().rev().map(message_out).collect(),
+            items: items
+                .iter()
+                .rev()
+                .map(|item| message_out(&mut core.node, &self.me, item))
+                .collect(),
             cursor: core.node.cursor_in(&self.me, id, sub),
             older,
         })
@@ -245,7 +252,7 @@ impl Shared {
                     found.push_back(api::Addressed {
                         channel: channel.clone(),
                         channel_kind: api::ChannelKind::of(id),
-                        message: message_out(item),
+                        message: message_out(&mut core.node, &self.me, item),
                     });
                 }
                 if items.len() < batch {

@@ -14,12 +14,21 @@ fn entry<'a>(read: &'a Value, id: &str) -> Option<&'a Value> {
         .find(|item| item["id"] == id)
 }
 
-/// The change listed for `id` in a read result, if any.
+/// How edits, a retraction, or a moderation notice revised `id` in a read
+/// result, if they did: the returned entry, which carries `edited`,
+/// `retraction`, or `notice`, else the change listed for an earlier entry.
 fn change<'a>(read: &'a Value, id: &str) -> Option<&'a Value> {
-    read["changes"]
-        .as_array()?
-        .iter()
-        .find(|change| change["message"] == id)
+    let revised = |value: &Value| {
+        ["edited", "retraction", "notice"]
+            .iter()
+            .any(|field| !value[field].is_null())
+    };
+    entry(read, id).filter(|item| revised(item)).or_else(|| {
+        read["changes"]
+            .as_array()?
+            .iter()
+            .find(|change| change["message"] == id)
+    })
 }
 
 #[test]
@@ -66,6 +75,9 @@ fn an_author_edits_a_message_and_readers_see_the_latest_revision() {
         entry(value, &message).is_some_and(|item| item["text"] == "hello")
     });
     let listed = change(&seen, &message).unwrap();
+    // A returned entry carries its own revision: `changes` lists only
+    // earlier entries.
+    assert!(seen["changes"].is_null(), "{seen}");
     assert_eq!(listed["edited"]["revision"], revision);
     assert_eq!(listed["edited"]["edits"], 1);
     // The edit itself is no entry of the stream.
@@ -184,7 +196,7 @@ fn a_moderation_notice_reaches_the_authors_direct_channel() {
     let gone = bob.until(&read, |value| {
         change(value, &spam).is_some_and(|change| !change["retraction"].is_null())
     });
-    assert_eq!(entry(&gone, &spam).unwrap()["kind"], "sealed");
+    assert_eq!(entry(&gone, &spam).unwrap()["kind"], "retracted");
     assert_eq!(entry(&gone, &spam).unwrap()["text"], "");
     // The reason was not made public.
     assert!(change(&gone, &spam).unwrap()["retraction"]["reason"].is_null());
@@ -202,6 +214,10 @@ fn a_moderation_notice_reaches_the_authors_direct_channel() {
     assert_eq!(listed["notice"]["message"], spam);
     assert_eq!(listed["notice"]["reason"]["code"], "spam");
     assert_eq!(listed["notice"]["reason"]["text"], "advertising");
+    assert_eq!(
+        entry(&notified, &notice).unwrap()["kind"],
+        "moderation_notice"
+    );
     assert_eq!(
         entry(&notified, &notice).unwrap()["text"],
         format!("reports retracting {spam} in {channel}: spam: advertising")

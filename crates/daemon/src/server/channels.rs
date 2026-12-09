@@ -35,7 +35,8 @@ impl Shared {
                 history,
                 ttl_ms,
                 uses,
-            } => self.channel_invite(&channel, role, history, ttl_ms, uses),
+                name,
+            } => self.channel_invite(&channel, role, history, ttl_ms, uses, name),
             Request::ChannelJoin { channel } if text::is_invite(&channel) => {
                 self.channel_join_invited(channel)
             }
@@ -145,6 +146,7 @@ impl Shared {
         history: api::History,
         ttl_ms: u64,
         uses: u32,
+        name: bool,
     ) -> Result<Value, api::Error> {
         let me = &self.me;
         let id = channel(token)?;
@@ -195,20 +197,17 @@ impl Shared {
             secret,
             expires_ms,
             peer_auth: Some(self.transport.peer_auth_key()),
-            name: core.token_name(me, &self.main),
+            name: if name {
+                core.token_name(me, &self.main)
+            } else {
+                None
+            },
         };
-        let unnamed_invite = token.name.is_some().then(|| {
-            text::invite(&text::Invite {
-                name: None,
-                ..token.clone()
-            })
-        });
         result(api::Invite {
             invite: text::invite(&token),
             channel: text::channel(&id),
             expires_ms,
             uses,
-            unnamed_invite,
         })
     }
 

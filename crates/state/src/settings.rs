@@ -18,7 +18,7 @@ use crate::{self as state, Error, io_at};
 
 mod daemon;
 
-pub use daemon::{Daemon, DaemonFile, RelayFlags, is_relay_url};
+pub use daemon::{Daemon, RelayFlags, is_relay_url};
 
 pub(crate) fn refused(path: &Path, reason: impl ToString) -> Error {
     Error::Settings {

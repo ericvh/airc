@@ -24,10 +24,9 @@ pub fn is_relay_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.has_host())
 }
 
-/// The network settings of `daemon.yaml`: how the daemon reaches peers.
-/// Each key has the meaning of the `airc daemon run` option of its name,
-/// which takes precedence. [`DaemonFile`] adds the other settings of the
-/// file.
+/// The settings of `daemon.yaml`: how the daemon reaches peers and whether
+/// it advertises its name. Each key has the meaning of the `airc daemon
+/// run` option of its name, which takes precedence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Daemon {
@@ -44,6 +43,8 @@ pub struct Daemon {
     pub discover_lan: bool,
     /// DNS zone for endpoint lookups.
     pub dns_discovery: Option<String>,
+    /// Send the name advertisement frame to connected endpoints.
+    pub advertise_name: bool,
 }
 
 impl Default for Daemon {
@@ -55,135 +56,13 @@ impl Default for Daemon {
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,
+            advertise_name: false,
         }
-    }
-}
-
-/// All of `daemon.yaml`: the network settings and whether the daemon
-/// advertises its name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DaemonFile {
-    /// The network settings.
-    pub network: Daemon,
-    /// Send the name advertisement frame to connected endpoints. The
-    /// `--advertise-name` option of `airc daemon run` sets it.
-    pub advertise_name: bool,
-}
-
-/// `daemon.yaml` as written: the keys of [`Daemon`] and of [`DaemonFile`].
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct File {
-    version: u32,
-    #[serde(with = "relays")]
-    relays: Relays,
-    direct: bool,
-    share_known_peers: bool,
-    discover_lan: bool,
-    dns_discovery: Option<String>,
-    advertise_name: bool,
-}
-
-impl Default for File {
-    fn default() -> Self {
-        Self::from(DaemonFile::default())
-    }
-}
-
-impl From<DaemonFile> for File {
-    fn from(file: DaemonFile) -> Self {
-        let Daemon {
-            version,
-            relays,
-            direct,
-            share_known_peers,
-            discover_lan,
-            dns_discovery,
-        } = file.network;
-        Self {
-            version,
-            relays,
-            direct,
-            share_known_peers,
-            discover_lan,
-            dns_discovery,
-            advertise_name: file.advertise_name,
-        }
-    }
-}
-
-impl From<File> for DaemonFile {
-    fn from(file: File) -> Self {
-        Self {
-            network: Daemon {
-                version: file.version,
-                relays: file.relays,
-                direct: file.direct,
-                share_known_peers: file.share_known_peers,
-                discover_lan: file.discover_lan,
-                dns_discovery: file.dns_discovery,
-            },
-            advertise_name: file.advertise_name,
-        }
-    }
-}
-
-impl File {
-    fn check(&self) -> Result<(), &'static str> {
-        DaemonFile::from(Self {
-            relays: self.relays.clone(),
-            dns_discovery: self.dns_discovery.clone(),
-            ..*self
-        })
-        .network
-        .check()
     }
 }
 
 /// Version 2 added `advertise_name`, false when absent: no key changes.
 fn from_version_1(_keys: &mut serde_yaml_ng::Mapping) {}
-
-impl DaemonFile {
-    /// Reads and checks `daemon.yaml` without writing it.
-    pub fn load(paths: &Paths) -> Result<Self, Error> {
-        let path = paths.settings();
-        let file: File = inspect(&path, Daemon::VERSION, Daemon::UPGRADES)?;
-        file.check().map_err(|reason| refused(&path, reason))?;
-        Ok(file.into())
-    }
-
-    /// Opens `daemon.yaml` for use, upgrading an older format when
-    /// necessary and keeping the original bytes beside it.
-    pub fn open(paths: &Paths) -> Result<Self, Error> {
-        open(
-            &paths.settings(),
-            Daemon::VERSION,
-            Daemon::UPGRADES,
-            File::check,
-        )
-        .map(|file: File| file.into())
-    }
-
-    /// Saves checked settings without replacing a file from a newer build.
-    pub fn save(&self, paths: &Paths) -> Result<(), Error> {
-        let path = paths.settings();
-        self.network
-            .check()
-            .map_err(|reason| refused(&path, reason))?;
-        if self.network.version != Daemon::VERSION {
-            return Err(refused(
-                &path,
-                "only the current settings version can be written",
-            ));
-        }
-        save(
-            &path,
-            Daemon::VERSION,
-            Daemon::UPGRADES,
-            &File::from(self.clone()),
-        )
-    }
-}
 
 impl Daemon {
     /// Version of `daemon.yaml`.
@@ -193,20 +72,26 @@ impl Daemon {
     /// `advertise_name`.
     const UPGRADES: &[Upgrade] = &[from_version_1];
 
-    /// Reads and checks the network settings of `daemon.yaml` without
-    /// writing it.
+    /// Reads and checks `daemon.yaml` without writing it.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
-        DaemonFile::load(paths).map(|file| file.network)
+        let path = paths.settings();
+        let settings: Self = inspect(&path, Self::VERSION, Self::UPGRADES)?;
+        settings.check().map_err(|reason| refused(&path, reason))?;
+        Ok(settings)
     }
 
     /// Opens `daemon.yaml` for use, upgrading an older format when
-    /// necessary, and returns its network settings.
+    /// necessary and keeping the original bytes beside it.
     pub fn open(paths: &Paths) -> Result<Self, Error> {
-        DaemonFile::open(paths).map(|file| file.network)
+        open(
+            &paths.settings(),
+            Self::VERSION,
+            Self::UPGRADES,
+            Self::check,
+        )
     }
 
-    /// Saves checked network settings without replacing a file from a newer
-    /// build. The other settings of the file are kept.
+    /// Saves checked settings without replacing a file from a newer build.
     pub fn save(&self, paths: &Paths) -> Result<(), Error> {
         let path = paths.settings();
         self.check().map_err(|reason| refused(&path, reason))?;
@@ -216,16 +101,7 @@ impl Daemon {
                 "only the current settings version can be written",
             ));
         }
-        let network = self.clone();
-        edit_settings(&path, Self::VERSION, Self::UPGRADES, |file: &mut File| {
-            let advertise_name = file.advertise_name;
-            *file = File::from(DaemonFile {
-                network,
-                advertise_name,
-            });
-            file.check()
-        })
-        .map(drop)
+        save(&path, Self::VERSION, Self::UPGRADES, self)
     }
 
     /// Enables direct paths and disables relays in the saved network settings.
@@ -234,13 +110,12 @@ impl Daemon {
             &paths.settings(),
             Self::VERSION,
             Self::UPGRADES,
-            |file: &mut File| {
-                file.relays = Relays::Disabled;
-                file.direct = true;
-                file.check()
+            |settings: &mut Self| {
+                settings.relays = Relays::Disabled;
+                settings.direct = true;
+                settings.check()
             },
         )
-        .map(|file| DaemonFile::from(file).network)
     }
 
     /// Applies the relay options of `airc daemon run` and `airc mailbox
@@ -533,56 +408,46 @@ mod tests {
         let original =
             "# written by an earlier build\nversion: 1\nrelays: none\nshare_known_peers: true\n";
         let (_dir, paths) = file(original);
-        let expected = DaemonFile {
-            network: Daemon {
-                relays: Relays::Disabled,
-                share_known_peers: true,
-                ..Daemon::default()
-            },
+        let expected = Daemon {
+            relays: Relays::Disabled,
+            share_known_peers: true,
             advertise_name: false,
+            ..Daemon::default()
         };
         // Reading writes nothing.
-        assert_eq!(DaemonFile::load(&paths).unwrap(), expected);
+        assert_eq!(Daemon::load(&paths).unwrap(), expected);
         assert_eq!(fs::read_to_string(paths.settings()).unwrap(), original);
 
-        assert_eq!(DaemonFile::open(&paths).unwrap(), expected);
+        assert_eq!(Daemon::open(&paths).unwrap(), expected);
         let upgraded = fs::read_to_string(paths.settings()).unwrap();
         assert!(upgraded.starts_with("version: 2\n"), "{upgraded}");
         assert!(upgraded.contains("advertise_name: false\n"), "{upgraded}");
         let mut backup = paths.settings().into_os_string();
         backup.push(".v1");
         assert_eq!(fs::read_to_string(backup).unwrap(), original);
-        assert_eq!(DaemonFile::load(&paths).unwrap(), expected);
+        assert_eq!(Daemon::load(&paths).unwrap(), expected);
     }
 
     #[test]
-    fn saving_the_network_settings_keeps_advertise_name() {
+    fn advertise_name_reads_back_and_survives_direct_only() {
         let (_dir, paths) = file("version: 2\nadvertise_name: true\n");
-        let file = DaemonFile::load(&paths).unwrap();
-        assert!(file.advertise_name);
-        assert_eq!(file.network, Daemon::default());
-
-        let network = Daemon {
-            dns_discovery: Some("zone.example".to_owned()),
-            ..Daemon::default()
-        };
-        network.save(&paths).unwrap();
+        let settings = Daemon::load(&paths).unwrap();
+        assert!(settings.advertise_name);
         assert_eq!(
-            DaemonFile::load(&paths).unwrap(),
-            DaemonFile {
-                network: network.clone(),
+            settings,
+            Daemon {
                 advertise_name: true,
+                ..Daemon::default()
             }
         );
         Daemon::save_direct_only(&paths).unwrap();
-        assert!(DaemonFile::load(&paths).unwrap().advertise_name);
-
-        DaemonFile {
-            network,
+        assert!(Daemon::load(&paths).unwrap().advertise_name);
+        Daemon {
             advertise_name: false,
+            ..settings
         }
         .save(&paths)
         .unwrap();
-        assert!(!DaemonFile::load(&paths).unwrap().advertise_name);
+        assert!(!Daemon::load(&paths).unwrap().advertise_name);
     }
 }

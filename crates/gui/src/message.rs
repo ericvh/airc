@@ -33,6 +33,7 @@ use crate::theme::{
 #[cfg(test)]
 pub(crate) use activity::reaction_probe;
 pub(crate) use details::Details;
+pub(crate) use kind::reason_label;
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 66.0;
@@ -43,6 +44,10 @@ const CARD_LABEL: f32 = 9.0;
 const CARD_TEXT: f32 = 31.0;
 const CARD_BELOW: f32 = 7.0;
 const CARD_HEIGHT: f32 = CARD_TEXT + CARD_BELOW + 7.0;
+/// The marker under the text of an edited message, which opens its edits.
+pub(crate) const EDITED: &str = "(edited)";
+/// The height of the line that holds [`EDITED`].
+const EDITED_HEIGHT: f32 = 18.0;
 /// The height of the line that links an entry to the one it refers to.
 const REFERENCE_HEIGHT: f32 = 22.0;
 
@@ -66,6 +71,23 @@ pub(crate) struct Permissions {
     pub watch: bool,
     /// Whether a message can be marked unread: the client is connected.
     pub unread: bool,
+    /// Which edits and retractions the conversation allows.
+    pub revising: Revising,
+}
+
+/// Which edits and retractions a conversation allows the reader, as far
+/// as the client knows. The daemon judges each request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Revising {
+    /// Whether authors may edit their chat messages: the channel policy
+    /// allows it, or the channel is direct.
+    pub edit: bool,
+    /// Whether the reader may retract its own chat messages.
+    pub retract: bool,
+    /// Whether the reader may retract other members' chat messages as a
+    /// moderator: an admin, or an operator where the channel policy
+    /// permits.
+    pub moderate: bool,
 }
 
 pub(crate) enum Action {
@@ -103,6 +125,15 @@ pub(crate) enum Action {
     Direct(String),
     /// Open the profile of the author of a message.
     Participant(String),
+    /// Edit one of the reader's own chat messages.
+    Edit(String),
+    /// Retract a chat message: the reader's own, or as a moderator.
+    Retract {
+        id: String,
+        moderation: bool,
+    },
+    /// Show the revisions of an edited message.
+    Revisions(String),
     Reference {
         id: String,
     },
@@ -131,6 +162,8 @@ pub(crate) struct Row {
     quote: Option<Quote>,
     /// For a message saved for later, the line above it that says so.
     saved: Option<(Arc<Galley>, Color32)>,
+    /// Whether the message was edited: a marker under its text.
+    edited: bool,
 }
 
 /// Height of the line above a saved message.
@@ -423,7 +456,7 @@ impl Row {
             .or_else(|| participant.then(|| Action::Participant(message.author.clone())));
         // The original a forward names, under its comment.
         let below_body = start.y + self.body.height;
-        let quoted = self.quote.as_ref().map_or(0.0, Quote::height);
+        let mut quoted = self.quote.as_ref().map_or(0.0, Quote::height);
         if let Some(quote) = &self.quote {
             action = quote
                 .show(
@@ -434,7 +467,29 @@ impl Row {
                 )
                 .or(action);
         }
-        if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
+        if self.edited {
+            let marker = Rect::from_min_size(
+                pos2(start.x, below_body + quoted),
+                vec2((body_right - start.x).min(80.0), EDITED_HEIGHT),
+            );
+            let shown = ui
+                .scope_builder(
+                    egui::UiBuilder::new().max_rect(marker).layout(
+                        egui::Layout::left_to_right(egui::Align::Center)
+                            .with_main_align(egui::Align::Min),
+                    ),
+                    |ui| {
+                        ui.add(egui::Link::new(RichText::new(EDITED).small().color(MUTED)))
+                            .on_hover_text("Show edits")
+                    },
+                )
+                .inner;
+            if shown.clicked() {
+                action = Some(Action::Revisions(message.id.clone()));
+            }
+            quoted += EDITED_HEIGHT;
+        }
+        if let Some(label) = self.reference {
             let pos = pos2(start.x, below_body + quoted + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));
             if ui
@@ -448,7 +503,16 @@ impl Row {
                 .inner
                 .clicked()
             {
-                action = Some(Action::Reference { id: target.clone() });
+                // A moderation notice links to the retracted message in
+                // its channel; other entries to the entry they refer to.
+                action = match (&message.notice, &message.refers_to) {
+                    (Some(notice), _) => Some(Action::Original {
+                        channel: notice.channel.clone(),
+                        message: notice.message.clone(),
+                    }),
+                    (None, Some(target)) => Some(Action::Reference { id: target.clone() }),
+                    (None, None) => action,
+                };
             }
         }
 

@@ -190,21 +190,15 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             uses,
             no_name,
         } => {
-            let mut value = session.call(Request::ChannelInvite {
+            let value = session.call(Request::ChannelInvite {
                 channel,
                 role: role.into(),
                 history: history.into(),
                 ttl_ms: ttl.saturating_mul(1000),
                 uses,
+                name: !no_name,
             })?;
-            let mut invite: api::Invite = typed(&value)?;
-            if no_name && let Some(unnamed) = invite.unnamed_invite.take() {
-                invite.invite = unnamed;
-                value["invite"] = invite.invite.clone().into();
-                if let Some(object) = value.as_object_mut() {
-                    object.remove("unnamed_invite");
-                }
-            }
+            let invite: api::Invite = typed(&value)?;
             Ok(Output {
                 plain: None,
                 text: invite.invite,

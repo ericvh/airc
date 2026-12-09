@@ -14,8 +14,8 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
     match command {
         PeerCommand::Add { addr } => {
             let value = session.call(Request::PeerAdd { addr })?;
-            let peer: api::NamedPeer = typed(&value)?;
-            let mut text = format!("Added peer {}", peer.peer.peer);
+            let peer: api::Peer = typed(&value)?;
+            let mut text = format!("Added peer {}", peer.peer);
             if let Some(name) = &peer.name {
                 let _ = write!(text, "  {}", name_text(name));
             }
@@ -27,13 +27,12 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
         }
         PeerCommand::List => {
             let value = session.call(Request::PeerList)?;
-            let peers: Vec<api::NamedPeer> = list(&value, "peers")?;
+            let peers: Vec<api::Peer> = list(&value, "peers")?;
             Ok(Output::listing(
                 value,
                 &peers,
-                |named| {
-                    let p = &named.peer;
-                    let name = named.name.as_ref();
+                |p| {
+                    let name = p.name.as_ref();
                     vec![
                         p.peer.clone(),
                         yes(p.connected).to_owned(),
@@ -44,8 +43,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         name.map_or_else(|| "-".to_owned(), |name| api::name(&name.name_source)),
                     ]
                 },
-                |named| {
-                    let p = &named.peer;
+                |p| {
                     let mut line = format!("{}  {}", p.peer, state_text(p));
                     if let Some(group) = &p.key_exchange {
                         let _ = write!(line, " ({})", label(group));
@@ -64,7 +62,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                     } else if let Some(sync) = p.observed_sync {
                         let _ = write!(line, "  sync {sync} observed  release unreported");
                     }
-                    if let Some(name) = &named.name {
+                    if let Some(name) = &p.name {
                         let _ = write!(line, "  {}", name_text(name));
                     }
                     for notice in &p.version_notices {

@@ -457,9 +457,9 @@ bob$   airc peer list                          # …  Alice (advertised by 0001:
 
 - Contact tokens and invitations carry the name by default. Builds before
   advertised names refuse them; `--no-name` writes the earlier version.
-  `daemon status` also returns `unnamed_contact` and `channel_invite` returns
-  `unnamed_invite`, the tokens without the name, whenever the named token
-  carries one.
+  `daemon status` also returns `unnamed_contact`, the contact token
+  without the name, whenever `contact` carries one; `channel_invite` takes
+  `name: false` to issue the invitation without it.
   Parsing refuses a token whose name the token's identity did not sign.
 - `identity show` takes the named token from the daemon serving the state
   directory, which holds the signing key; without a running daemon it
@@ -679,10 +679,9 @@ chat message this identity wrote. The edit is refused with `not_editable`
 for another author's message, after 300 seconds from the message by the
 author's clock, for a retracted message, and where the channel policy
 denies edits. Reads return the effective revision: the text and mentions of
-the edit with the highest log position. `message read`, `message timeline`,
-and `message thread` list in `changes` each returned message that was
-edited, with the edit in force and the number of edits; text output marks
-it `(edited)`. `message revisions` lists the original and every edit.
+the edit with the highest log position. Every returned message that was
+edited carries `edited`, with the edit in force and the number of edits;
+text output marks it `(edited)`. `message revisions` lists the original and every edit.
 Addressing follows the effective revision, so an edit that removes a
 mention takes the message off the addressee's unread mentions and Activity.
 A notification already delivered stays delivered.
@@ -697,8 +696,9 @@ are refused with `not_retractable`. The node discards the message's body,
 edits, attachment pieces, and reactions, never shows them again, and the
 next checkpoint deletes their bytes from `journal.db`. Earlier upgrade
 copies (`journal.db.vN`) are not rewritten. A retracted entry is returned
-with kind `sealed` and no text, and its `changes` entry names the
-retracting identity, `self` or `moderation`, and `shown` or `hidden`.
+with kind `retracted`, no text, and `retraction`, which names the
+retracting identity, `self` or `moderation`, `shown` or `hidden`, and the
+public reason, if any.
 Text output shows `[retracted by IDENTITY]`. A hidden moderation retraction
 returns nothing for the entry unless a readable reply or a forward in the
 channel refers to it.
@@ -708,9 +708,10 @@ A moderation retraction takes a reason code: `spam`, `harassment`,
 `other` (the default), and up to 512 bytes of text. `--public` writes the
 reason in the retraction for every member to read. The daemon always sends
 the reason to the author, or to the issuer of a sub-identity author, as a
-moderation notice in their direct channel. The notice is a `chat` entry
-whose text the daemon generates from the notice, with a `changes` entry
-that has `notice` when the reader's daemon bears it out.
+moderation notice in their direct channel. The notice is returned with
+kind `moderation_notice` and `notice` (the channel, the message, and the
+reason) when the reader's daemon bears it out, and otherwise as a `chat`
+entry whose text the daemon generates from the notice.
 When the direct channel cannot be written yet, for example because the
 author's KEM key is not confirmed, the notice waits in the journal and the
 daemon sends it once the channel opens. A notice that fails for another
@@ -972,20 +973,21 @@ identity the daemon holds; it reports the envelopes stored, the epochs
 whose keys it installed, those no held envelope can check yet, and
 `missing_history` as `channel_list` does. An archive sealed to another key
 or that does not decode is refused with `invalid_argument`.
-`message_read`, `message_timeline`, and `message_thread` list in `changes`
-the returned entries that edits, a retraction, or a moderation notice
-change; `message_context` and `message_history` do not. `message_read`
-also lists the messages that edits and retractions inside the range it
-covers revise, so a reader that moves its cursor learns of a later edit or
-retraction of a message it read before. A read whose range holds only such
-entries returns no items, the changes, and `next` past the range; a read
-that waits returns as soon as one arrives. A retraction is in the main
-stream, so the main stream's read reports a retraction of a sub-channel
-message. A moderation notice gets `notice` only when the daemon holds the
-retraction it names, by the notice's author, for an entry of the reader or
-of its helper. A client shows a
-retracted entry, whose kind is `sealed`, as a placeholder naming
-`retraction.by`, and marks an entry with `edited`.
+Every result that returns a `Message` (`message_read`, `message_history`,
+`message_context`, `message_at`, `message_timeline`, `message_thread`,
+`message_wait`, tasks, and saved messages) carries `edited` on an edited
+message, kind `retracted` and `retraction` on a retracted one, and kind
+`moderation_notice` and `notice` on a moderation notice whose retraction
+the daemon holds, by the notice's author, for an entry of the reader or of
+its helper. `message_read` also lists in `changes` the earlier messages
+that edits and retractions inside the range it covers revise, other than
+the returned ones, so a reader that moves its cursor learns of a later
+edit or retraction of a message it read before. A read whose range holds
+only such entries returns no items, the changes, and `next` past the range;
+a read that waits returns as soon as one arrives. A retraction is in the
+main stream, so the main stream's read reports a retraction of a
+sub-channel message. A client shows a retracted entry as a placeholder
+naming `retraction.by`, and marks an entry with `edited`.
 `card_get` returns the latest card of one identity in a channel, or
 `not_found`. `vote_list` lists the quorums of `quorum_list` whose kind is
 `vote`.

@@ -205,17 +205,7 @@ fn tokens_carry_the_profile_name_unless_asked_not_to() {
     let parsed = text::parse_invite(&text(&invite, "invite")).unwrap();
     assert_eq!(parsed.name.as_ref().map(|n| n.name.as_str()), Some("Alice"));
     assert!(parsed.peer_auth.is_some());
-    // The daemon also returns the token without the name.
-    let without = text::parse_invite(&text(&invite, "unnamed_invite")).unwrap();
-    assert_eq!(
-        without,
-        text::Invite {
-            name: None,
-            ..parsed
-        }
-    );
     let unnamed = alice.json(&["channel", "invite", &channel, "--no-name"]);
-    assert!(unnamed.get("unnamed_invite").is_none(), "{unnamed}");
     let parsed = text::parse_invite(&text(&unnamed, "invite")).unwrap();
     assert_eq!(parsed.name, None);
     assert!(parsed.peer_auth.is_some());

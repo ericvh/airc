@@ -295,6 +295,7 @@ impl InviteForm {
                 history: self.history,
                 ttl_ms: self.minutes * 60_000,
                 uses: self.uses,
+                name: true,
             }),
         )
     }

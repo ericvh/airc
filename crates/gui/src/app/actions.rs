@@ -171,6 +171,9 @@ impl Chat {
                             }),
                     ),
                     Request::ChannelRequestKeys { .. } => PendingWrite::RequestKeys,
+                    Request::MessageEdit { .. } | Request::MessageRetract { .. } => {
+                        PendingWrite::Revise
+                    }
                     _ => PendingWrite::Dialog,
                 };
                 self.begin_write(request, target);
@@ -313,10 +316,39 @@ impl Chat {
                     .or_else(|| self.app.thread.as_ref()?.timeline.item(&id))
                     .cloned();
                 if let Some(item) = item {
-                    self.app.open(Content::Message(item));
+                    self.app.open(Content::Message(Box::new(item)));
                 }
             }
             Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
+            Action::Message(message::Action::Edit(id)) => {
+                let item = self
+                    .app
+                    .timeline
+                    .item(&id)
+                    .or_else(|| self.app.thread.as_ref()?.timeline.item(&id))
+                    .cloned();
+                if let (Some(item), Some(stream)) = (item, &self.app.stream) {
+                    let form = crate::dialog::EditForm {
+                        channel: stream.channel.clone(),
+                        message: id,
+                        text: item.text,
+                        people: self.app.people(),
+                    };
+                    self.app.open(Content::Edit(form));
+                }
+            }
+            Action::Message(message::Action::Retract { id, moderation }) => {
+                if let Some(stream) = &self.app.stream {
+                    let form =
+                        crate::dialog::RetractForm::new(stream.channel.clone(), id, moderation);
+                    self.app.open(Content::Retract(form));
+                }
+            }
+            Action::Message(message::Action::Revisions(id)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.lookup(Query::Revisions(stream.channel.clone(), id));
+                }
+            }
             Action::Message(message::Action::Watch { id, watch }) => {
                 if let Some(stream) = &self.app.stream {
                     self.begin_write(

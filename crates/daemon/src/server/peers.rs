@@ -74,9 +74,9 @@ impl Shared {
                     .map_err(super::node_error)?;
                 let peer = self.peer(&core, &parsed.peer, Some(addr), Vec::new());
                 let lookup = super::names::NameLookup::new(&mut core);
-                result(api::NamedPeer {
+                result(api::Peer {
                     name: self.peer_name(&mut core, &lookup, &parsed.peer),
-                    peer,
+                    ..peer
                 })
             }
             Request::PeerList => {
@@ -110,9 +110,9 @@ impl Shared {
                 let lookup = super::names::NameLookup::new(&mut core);
                 let peers: Vec<_> = peers
                     .into_iter()
-                    .map(|(id, peer)| api::NamedPeer {
+                    .map(|(id, peer)| api::Peer {
                         name: self.peer_name(&mut core, &lookup, &id),
-                        peer,
+                        ..peer
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -247,6 +247,7 @@ impl Shared {
             connected_ms,
             failing_since_ms: contact.failing_since_ms,
             failure: contact.failure,
+            name: None,
         }
     }
 

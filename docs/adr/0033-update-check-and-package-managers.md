@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed. The update check, `airc update check`, is implemented. The
-desktop client's part (the question, the `gui.yaml` setting, the daily
-check, and the notice in the daemon window) is not.
+Proposed. The update check, `airc update check`, and the desktop client's
+part (the question, the `gui.yaml` setting, the daily check, and the
+notice in the daemon window) are implemented.
 
 ## Context
 
@@ -91,9 +91,20 @@ Implemented and tested:
   closed without an answer. Test builds take the address from `AIRC_TEST_UPDATE_URL`;
   release builds ignore it.
 
-Not run or not implemented:
+- Desktop: `gui.yaml` version 8 adds `preferences.update_check` and
+  `update_checked_ms`; the upgrade test in `crates/gui/src/settings.rs`
+  reads versions 1 to 7, keeps each as `gui.yaml.vN`, and finds the check
+  not asked. Unit tests in `crates/gui/src/update_check.rs` of the daily
+  schedule, the parsing of the command's answer, the refusal of a release
+  page off GitHub, and that only a newer release is shown. A display-free
+  test in `crates/gui/src/app/tests/revisions.rs`: the question, answered
+  with **Check daily**, writes `update_check: true` and is not asked again;
+  **Preferences** turns it off; a newer release shows in the daemon window
+  with its install command and release page.
 
-- The desktop client's part and its `gui.yaml` upgrade test: the desktop
-  is not changed yet.
+Not run:
+
+- The desktop client running `airc update check` against GitHub: tests run
+  no command.
 - A manual check of the daemon window notice for a cask install.
 - A check on Linux or Windows, where `curl` comes from `PATH`.

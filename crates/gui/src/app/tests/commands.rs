@@ -121,6 +121,7 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
             history: api::History::Full,
             ttl_ms: 60_000,
             uses: 1,
+            name: true,
         })
         .unwrap();
     reader_api

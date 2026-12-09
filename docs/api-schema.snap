@@ -78,11 +78,11 @@ source: crates/cli/tests/cli/output.rs
     "owner_show": "{owners: [OwnerHistory]}",
     "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
-    "peer_add": "NamedPeer",
+    "peer_add": "Peer",
     "peer_auth_rotate": "PeerAuthKey",
     "peer_auth_show": "PeerAuthKey",
     "peer_discover": "{peers: [PeerHint]}",
-    "peer_list": "{peers: [NamedPeer]}",
+    "peer_list": "{peers: [Peer]}",
     "peer_lookup": "PeerHint",
     "peer_pin": "PeerPin",
     "peer_unpin": "{peer: string, removed: boolean}",
@@ -1040,6 +1040,10 @@ source: crates/cli/tests/cli/output.rs
           "history": {
             "$ref": "#/$defs/History",
             "description": "History access to give."
+          },
+          "name": {
+            "description": "Whether the token carries the inviter's advertised name. Builds\nbefore advertised names refuse a token that carries one. True\nwhen absent.",
+            "type": "boolean"
           },
           "op": {
             "const": "channel_invite",
@@ -4510,6 +4514,33 @@ source: crates/cli/tests/cli/output.rs
             }
           ]
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -4553,6 +4584,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -4586,6 +4628,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -4602,6 +4655,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -4716,6 +4780,128 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
               "type": "string"
             }
           ]
@@ -5516,6 +5702,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -5559,6 +5772,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -5592,6 +5816,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -5608,6 +5843,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -5722,6 +5968,128 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
               "type": "string"
             }
           ]
@@ -5774,13 +6142,6 @@ source: crates/cli/tests/cli/output.rs
           "description": "The token to hand over. It is a secret until it expires.",
           "type": "string"
         },
-        "unnamed_invite": {
-          "description": "The same invitation as a token of version 2, without the inviter's\nadvertised name, for recipients on builds before advertised names.\nPresent when `invite` carries a name. Equally a secret.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "uses": {
           "description": "Number of identities it admits.",
           "format": "uint32",
@@ -5831,6 +6192,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -5874,6 +6262,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -5907,6 +6306,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -5923,6 +6333,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -6037,6 +6458,128 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
               "type": "string"
             }
           ]
@@ -6124,6 +6667,33 @@ source: crates/cli/tests/cli/output.rs
             "blob",
             "size",
             "media_type"
+          ],
+          "type": "object"
+        },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
           ],
           "type": "object"
         },
@@ -6220,6 +6790,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -6253,6 +6834,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -6269,6 +6861,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -6383,6 +6986,128 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
               "type": "string"
             }
           ]
@@ -6732,6 +7457,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -6832,6 +7584,128 @@ source: crates/cli/tests/cli/output.rs
               "const": "sealed",
               "description": "An entry this identity cannot open.",
               "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
+              "type": "string"
             }
           ]
         }
@@ -6860,6 +7734,17 @@ source: crates/cli/tests/cli/output.rs
             "string",
             "null"
           ]
+        },
+        "edited": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edited"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
         },
         "forwarded": {
           "anyOf": [
@@ -6894,6 +7779,17 @@ source: crates/cli/tests/cli/output.rs
           },
           "type": "array"
         },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModerationNotice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What an entry of kind `moderation_notice` reports."
+        },
         "owner": {
           "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
           "type": "string"
@@ -6910,6 +7806,17 @@ source: crates/cli/tests/cli/output.rs
             "string",
             "null"
           ]
+        },
+        "retraction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Retraction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The retraction of an entry of kind `retracted`."
         },
         "sub": {
           "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -7026,6 +7933,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "EmojiReaction": {
           "description": "One emoji's current reaction count.",
           "properties": {
@@ -7129,6 +8063,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -7162,6 +8107,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -7178,6 +8134,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -7352,6 +8319,128 @@ source: crates/cli/tests/cli/output.rs
               "const": "sealed",
               "description": "An entry this identity cannot open.",
               "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
+              "type": "string"
             }
           ]
         }
@@ -7493,6 +8582,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -7526,6 +8626,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -7542,6 +8653,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -7576,7 +8698,7 @@ source: crates/cli/tests/cli/output.rs
           "type": "object"
         },
         "MessageChange": {
-          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
+          "description": "How edits or a retraction revised a message read earlier. The message\nkeeps its position; a reader that holds it replaces its text and\nmentions with those of the effective revision, which `message_revisions`\nlists, or shows a placeholder for the retraction.",
           "properties": {
             "edited": {
               "anyOf": [
@@ -7590,19 +8712,8 @@ source: crates/cli/tests/cli/output.rs
               "description": "The effective revision, when the message was edited."
             },
             "message": {
-              "description": "Message token of the entry.",
+              "description": "Message token of the revised message.",
               "type": "string"
-            },
-            "notice": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ModerationNotice"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "For a moderation notice in a direct channel, what it reports."
             },
             "retraction": {
               "anyOf": [
@@ -7613,7 +8724,7 @@ source: crates/cli/tests/cli/output.rs
                   "type": "null"
                 }
               ],
-              "description": "The retraction, when the entry was retracted."
+              "description": "The retraction, when the message was retracted."
             }
           },
           "required": [
@@ -7702,6 +8813,16 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
               "type": "string"
             }
           ]
@@ -7823,7 +8944,7 @@ source: crates/cli/tests/cli/output.rs
       "description": "Entries read from a channel.",
       "properties": {
         "changes": {
-          "description": "How edits and retractions changed the returned entries. Absent when\nnone did.",
+          "description": "Earlier messages that edits and retractions in the range read\nrevised, other than those in `items`, which carry their own `edited`\nand `retraction`. Absent when there are none.",
           "items": {
             "$ref": "#/$defs/MessageChange"
           },
@@ -8308,300 +9429,6 @@ source: crates/cli/tests/cli/output.rs
         "channel"
       ],
       "title": "MigrationStatus",
-      "type": "object"
-    },
-    "NamedPeer": {
-      "$defs": {
-        "NameSource": {
-          "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
-          "oneOf": [
-            {
-              "const": "card",
-              "description": "The display name of a card in a channel this daemon's identity\nshares with the named identity, or of the daemon's own profile\ncard.",
-              "type": "string"
-            },
-            {
-              "const": "advertised",
-              "description": "A signed name that the endpoint advertised in the name\nadvertisement frame. Unverified.",
-              "type": "string"
-            },
-            {
-              "const": "token",
-              "description": "A signed name carried in a contact token or an invitation.\nUnverified.",
-              "type": "string"
-            }
-          ]
-        },
-        "PeerAuth": {
-          "description": "The result of peer authentication on a connection.",
-          "oneOf": [
-            {
-              "const": "authenticated",
-              "description": "The peer proved possession of a key that a pin names for its\nendpoint.",
-              "type": "string"
-            },
-            {
-              "const": "unpinned",
-              "description": "The peer proved possession of a key that no pin names for its\nendpoint.",
-              "type": "string"
-            },
-            {
-              "const": "absent",
-              "description": "The connection negotiated `airc/1`: the peer gives no proof.",
-              "type": "string"
-            },
-            {
-              "const": "failed",
-              "description": "The peer's proof did not verify, or none arrived in time.",
-              "type": "string"
-            }
-          ]
-        },
-        "PeerRelease": {
-          "description": "Release and protocol versions reported by a peer daemon.",
-          "properties": {
-            "envelope": {
-              "description": "Highest envelope version the peer reads.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "sync": {
-              "description": "Sync version the peer sends.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "version": {
-              "description": "AiRC build version, including commit metadata when available.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "version",
-            "sync",
-            "envelope"
-          ],
-          "type": "object"
-        },
-        "PeerState": {
-          "description": "How a peer stands, from what a daemon saw of it.",
-          "oneOf": [
-            {
-              "const": "connected",
-              "description": "A connection is open.",
-              "type": "string"
-            },
-            {
-              "const": "waiting",
-              "description": "No connection was ever seen, and attempts have not failed for five\nminutes.",
-              "type": "string"
-            },
-            {
-              "const": "unreachable",
-              "description": "Attempts to connect have failed for at least five minutes.",
-              "type": "string"
-            },
-            {
-              "const": "offline",
-              "description": "A connection was seen before and none is open now.",
-              "type": "string"
-            }
-          ]
-        },
-        "PeerVersion": {
-          "description": "A recent incompatible version observed from a known endpoint.",
-          "properties": {
-            "count": {
-              "description": "How often the current version has been observed while active.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "layer": {
-              "$ref": "#/$defs/VersionLayer",
-              "description": "Where the version appeared."
-            },
-            "peer": {
-              "description": "The sending endpoint in hexadecimal.",
-              "type": "string"
-            },
-            "supported": {
-              "description": "The highest version of this layer supported locally.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "version": {
-              "description": "The version observed.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "peer",
-            "layer",
-            "version",
-            "supported",
-            "count"
-          ],
-          "type": "object"
-        },
-        "VersionLayer": {
-          "description": "Where an incompatible version was seen.",
-          "oneOf": [
-            {
-              "const": "sync",
-              "description": "Sync datagram or explicit version notice.",
-              "type": "string"
-            },
-            {
-              "const": "envelope",
-              "description": "Signed envelope payload header.",
-              "type": "string"
-            }
-          ]
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "A peer entry of `peer_list` and `peer_add`: a [`Peer`] and the name\nshown for it, if any. A card in a shared channel takes precedence over\nan advertised name.",
-      "properties": {
-        "added_ms": {
-          "description": "When the peer was added by address, Unix milliseconds by the\ndaemon's clock.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "addr": {
-          "description": "Address token, for peers that were added by address.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "connected": {
-          "description": "Whether a connection is open.",
-          "type": "boolean"
-        },
-        "connected_ms": {
-          "description": "When a connection with the peer was last seen open, Unix\nmilliseconds by the daemon's clock.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "failing_since_ms": {
-          "description": "When the daemon's attempts to connect to the peer began failing,\nUnix milliseconds by the daemon's clock. Cleared by a connection or\na new address, and not kept across restarts.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "failure": {
-          "description": "Why the last attempt to connect failed, in the transport's words.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "identity": {
-          "description": "The identity the name belongs to, which signed it or authored the\ncard.",
-          "type": "string"
-        },
-        "key_exchange": {
-          "description": "TLS key exchange group negotiated on peer QUIC, when connected and\nreported.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "name": {
-          "description": "The name. Text written by another participant: escape it before\ndisplay.",
-          "type": "string"
-        },
-        "name_source": {
-          "$ref": "#/$defs/NameSource",
-          "description": "Where the name comes from: `card` or `advertised`."
-        },
-        "observed_sync": {
-          "description": "Sync version recently observed in this endpoint's traffic or notices.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "peer": {
-          "description": "Endpoint ID.",
-          "type": "string"
-        },
-        "peer_auth": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerAuth"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The result of peer authentication on the open connection; absent\nwhile proofs are exchanged and when not connected."
-        },
-        "peer_auth_key": {
-          "description": "The peer authentication key the peer proved possession of, as\n`0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "release": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerRelease"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The versions recently advertised by this endpoint, when available."
-        },
-        "state": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How the peer stands, from what this daemon saw. Absent from daemons\nthat predate it."
-        },
-        "version_notices": {
-          "description": "Recent incompatible versions observed from this endpoint.",
-          "items": {
-            "$ref": "#/$defs/PeerVersion"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "peer",
-        "connected"
-      ],
-      "title": "NamedPeer",
       "type": "object"
     },
     "OwnerHistory": {
@@ -9227,6 +10054,300 @@ source: crates/cli/tests/cli/output.rs
         "subs"
       ],
       "title": "Participant",
+      "type": "object"
+    },
+    "Peer": {
+      "$defs": {
+        "NameSource": {
+          "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
+          "oneOf": [
+            {
+              "const": "card",
+              "description": "The display name of a card in a channel this daemon's identity\nshares with the named identity, or of the daemon's own profile\ncard.",
+              "type": "string"
+            },
+            {
+              "const": "advertised",
+              "description": "A signed name that the endpoint advertised in the name\nadvertisement frame. Unverified.",
+              "type": "string"
+            },
+            {
+              "const": "token",
+              "description": "A signed name carried in a contact token or an invitation.\nUnverified.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerAuth": {
+          "description": "The result of peer authentication on a connection.",
+          "oneOf": [
+            {
+              "const": "authenticated",
+              "description": "The peer proved possession of a key that a pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "unpinned",
+              "description": "The peer proved possession of a key that no pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "absent",
+              "description": "The connection negotiated `airc/1`: the peer gives no proof.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The peer's proof did not verify, or none arrived in time.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerRelease": {
+          "description": "Release and protocol versions reported by a peer daemon.",
+          "properties": {
+            "envelope": {
+              "description": "Highest envelope version the peer reads.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sync": {
+              "description": "Sync version the peer sends.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "version": {
+              "description": "AiRC build version, including commit metadata when available.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "sync",
+            "envelope"
+          ],
+          "type": "object"
+        },
+        "PeerState": {
+          "description": "How a peer stands, from what a daemon saw of it.",
+          "oneOf": [
+            {
+              "const": "connected",
+              "description": "A connection is open.",
+              "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "No connection was ever seen, and attempts have not failed for five\nminutes.",
+              "type": "string"
+            },
+            {
+              "const": "unreachable",
+              "description": "Attempts to connect have failed for at least five minutes.",
+              "type": "string"
+            },
+            {
+              "const": "offline",
+              "description": "A connection was seen before and none is open now.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerVersion": {
+          "description": "A recent incompatible version observed from a known endpoint.",
+          "properties": {
+            "count": {
+              "description": "How often the current version has been observed while active.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "layer": {
+              "$ref": "#/$defs/VersionLayer",
+              "description": "Where the version appeared."
+            },
+            "peer": {
+              "description": "The sending endpoint in hexadecimal.",
+              "type": "string"
+            },
+            "supported": {
+              "description": "The highest version of this layer supported locally.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "version": {
+              "description": "The version observed.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "peer",
+            "layer",
+            "version",
+            "supported",
+            "count"
+          ],
+          "type": "object"
+        },
+        "VersionLayer": {
+          "description": "Where an incompatible version was seen.",
+          "oneOf": [
+            {
+              "const": "sync",
+              "description": "Sync datagram or explicit version notice.",
+              "type": "string"
+            },
+            {
+              "const": "envelope",
+              "description": "Signed envelope payload header.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A known peer.",
+      "properties": {
+        "added_ms": {
+          "description": "When the peer was added by address, Unix milliseconds by the\ndaemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "addr": {
+          "description": "Address token, for peers that were added by address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connected": {
+          "description": "Whether a connection is open.",
+          "type": "boolean"
+        },
+        "connected_ms": {
+          "description": "When a connection with the peer was last seen open, Unix\nmilliseconds by the daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failing_since_ms": {
+          "description": "When the daemon's attempts to connect to the peer began failing,\nUnix milliseconds by the daemon's clock. Cleared by a connection or\na new address, and not kept across restarts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failure": {
+          "description": "Why the last attempt to connect failed, in the transport's words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "description": "The identity the name belongs to, which signed it or authored the\ncard.",
+          "type": "string"
+        },
+        "key_exchange": {
+          "description": "TLS key exchange group negotiated on peer QUIC, when connected and\nreported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name. Text written by another participant: escape it before\ndisplay.",
+          "type": "string"
+        },
+        "name_source": {
+          "$ref": "#/$defs/NameSource",
+          "description": "Where the name comes from: `card` or `advertised`."
+        },
+        "observed_sync": {
+          "description": "Sync version recently observed in this endpoint's traffic or notices.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "peer": {
+          "description": "Endpoint ID.",
+          "type": "string"
+        },
+        "peer_auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of peer authentication on the open connection; absent\nwhile proofs are exchanged and when not connected."
+        },
+        "peer_auth_key": {
+          "description": "The peer authentication key the peer proved possession of, as\n`0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerRelease"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The versions recently advertised by this endpoint, when available."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the peer stands, from what this daemon saw. Absent from daemons\nthat predate it."
+        },
+        "version_notices": {
+          "description": "Recent incompatible versions observed from this endpoint.",
+          "items": {
+            "$ref": "#/$defs/PeerVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "peer",
+        "connected"
+      ],
+      "title": "Peer",
       "type": "object"
     },
     "PeerAuthKey": {
@@ -10533,6 +11654,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -10576,6 +11724,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -10609,6 +11768,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -10625,6 +11795,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -10740,6 +11921,113 @@ source: crates/cli/tests/cli/output.rs
               "const": "sealed",
               "description": "An entry this identity cannot open.",
               "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
+              "type": "string"
+            }
+          ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
             }
           ]
         },
@@ -10764,6 +12052,21 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "cancelled",
               "description": "Withdrawn by its requester.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
               "type": "string"
             }
           ]
@@ -10972,6 +12275,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -11005,6 +12319,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -11021,6 +12346,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -11113,52 +12449,6 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
-        "MessageChange": {
-          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
-          "properties": {
-            "edited": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Edited"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The effective revision, when the message was edited."
-            },
-            "message": {
-              "description": "Message token of the entry.",
-              "type": "string"
-            },
-            "notice": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ModerationNotice"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "For a moderation notice in a direct channel, what it reports."
-            },
-            "retraction": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Retraction"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The retraction, when the entry was retracted."
-            }
-          },
-          "required": [
-            "message"
-          ],
-          "type": "object"
-        },
         "MessageKind": {
           "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
           "oneOf": [
@@ -11240,6 +12530,16 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
               "type": "string"
             }
           ]
@@ -11364,13 +12664,6 @@ source: crates/cli/tests/cli/output.rs
           "description": "Thread and reaction data for the returned messages.",
           "items": {
             "$ref": "#/$defs/MessageActivity"
-          },
-          "type": "array"
-        },
-        "changes": {
-          "description": "How edits and retractions changed the returned messages. Absent\nwhen none did.",
-          "items": {
-            "$ref": "#/$defs/MessageChange"
           },
           "type": "array"
         },
@@ -11607,6 +12900,17 @@ source: crates/cli/tests/cli/output.rs
                 "null"
               ]
             },
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -11640,6 +12944,17 @@ source: crates/cli/tests/cli/output.rs
               },
               "type": "array"
             },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What an entry of kind `moderation_notice` reports."
+            },
             "owner": {
               "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
               "type": "string"
@@ -11656,6 +12971,17 @@ source: crates/cli/tests/cli/output.rs
                 "string",
                 "null"
               ]
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction of an entry of kind `retracted`."
             },
             "sub": {
               "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
@@ -11748,52 +13074,6 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
-        "MessageChange": {
-          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
-          "properties": {
-            "edited": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Edited"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The effective revision, when the message was edited."
-            },
-            "message": {
-              "description": "Message token of the entry.",
-              "type": "string"
-            },
-            "notice": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ModerationNotice"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "For a moderation notice in a direct channel, what it reports."
-            },
-            "retraction": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Retraction"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The retraction, when the entry was retracted."
-            }
-          },
-          "required": [
-            "message"
-          ],
-          "type": "object"
-        },
         "MessageKind": {
           "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
           "oneOf": [
@@ -11875,6 +13155,16 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "sealed",
               "description": "An entry this identity cannot open.",
+              "type": "string"
+            },
+            {
+              "const": "retracted",
+              "description": "A retracted message: no content, and `retraction` names who\nretracted it.",
+              "type": "string"
+            },
+            {
+              "const": "moderation_notice",
+              "description": "A moderation notice in a direct channel whose retraction holds:\n`notice` says what it reports.",
               "type": "string"
             }
           ]
@@ -11999,13 +13289,6 @@ source: crates/cli/tests/cli/output.rs
           "description": "Thread and reaction data for the returned messages.",
           "items": {
             "$ref": "#/$defs/MessageActivity"
-          },
-          "type": "array"
-        },
-        "changes": {
-          "description": "How edits and retractions changed the returned messages. Absent\nwhen none did.",
-          "items": {
-            "$ref": "#/$defs/MessageChange"
           },
           "type": "array"
         },

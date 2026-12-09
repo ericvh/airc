@@ -22,6 +22,7 @@ mod daemon_window;
 mod drop;
 mod fixture;
 mod notify;
+mod revisions;
 use fixture::{Fixture, FixtureApi, Screen};
 
 fn wait_api(client: &FixtureApi<'_>, request: Request, field: &str) {
@@ -1037,6 +1038,7 @@ fn direct_messages_are_named_before_they_are_opened() {
             history: api::History::Full,
             ttl_ms: 60_000,
             uses: 1,
+            name: true,
         })
         .unwrap();
     friend_api

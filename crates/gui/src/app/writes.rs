@@ -28,6 +28,8 @@ pub(super) enum PendingWrite {
     Profile,
     /// A pending entry written again in the successor.
     Resend,
+    /// An edit or a retraction of a chat message.
+    Revise,
 }
 
 impl Chat {
@@ -120,7 +122,7 @@ impl Chat {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                let error = error_text(&error);
+                let error = revision_error(&error).unwrap_or_else(|| error_text(&error));
                 if let Some(dialog) = &mut self.app.modal {
                     dialog.error = Some(error);
                 } else if matches!(target, PendingWrite::Direct(_)) {
@@ -130,6 +132,10 @@ impl Chat {
             }
         };
         self.app.modal = None;
+        if matches!(target, PendingWrite::Revise) {
+            self.thread_poll.invalidate();
+            self.activity_poll.invalidate();
+        }
         if matches!(target, PendingWrite::RequestKeys) {
             self.app.note = Some(("Channel key request sent.".to_owned(), false));
         }
@@ -202,5 +208,25 @@ impl Chat {
             self.group_poll.invalidate();
             self.detail_poll.invalidate();
         }
+    }
+}
+
+/// The words for a refused edit or retraction.
+fn revision_error(error: &airc_api::client::Error) -> Option<String> {
+    let airc_api::client::Error::Api(error) = error else {
+        return None;
+    };
+    match error.code.as_str() {
+        "not_editable" => Some(
+            "This message cannot be edited: you are not its author, it is more than 5 \
+             minutes old, it was retracted, or the channel policy denies edits."
+                .to_owned(),
+        ),
+        "not_retractable" => Some(
+            "You cannot retract this message: only its author, an admin, or an operator \
+             the channel policy permits can, and no admin retracts another admin's."
+                .to_owned(),
+        ),
+        _ => None,
     }
 }

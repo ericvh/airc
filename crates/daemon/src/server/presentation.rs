@@ -5,9 +5,42 @@ use airc_node::{Item, RetractionKind};
 use airc_proto::{Body, Visibility};
 
 use super::{api, kind_out, text};
+use api::MessageChange;
 
-pub(super) fn message_out(item: &Item) -> api::Message {
+/// The API form of `item` as `me` reads it. An edited message carries its
+/// effective revision, a retracted one kind `retracted` and its
+/// retraction. A moderation notice is of kind `moderation_notice` only when
+/// `node` holds the retraction it names, by its author, for an entry of
+/// `me` or of `me`'s helper.
+pub(super) fn message_out(
+    node: &mut airc_node::Node,
+    me: &airc_crypto::PublicKey,
+    item: &Item,
+) -> api::Message {
     let body = describe(&item.body);
+    let (edited, retraction) = revision(item);
+    let notice = match &item.body {
+        Body::ModerationNotice {
+            channel,
+            target,
+            retraction,
+            reason: why,
+        } if node.notice_holds(me, &item.envelope.author, channel, target, retraction) => {
+            Some(api::ModerationNotice {
+                channel: text::channel(channel),
+                message: text::message(target),
+                reason: reason(why),
+            })
+        }
+        _ => None,
+    };
+    let kind = if retraction.is_some() {
+        api::MessageKind::Retracted
+    } else if notice.is_some() {
+        api::MessageKind::ModerationNotice
+    } else {
+        body.kind
+    };
     api::Message {
         position: item.position,
         id: text::message(&item.id),
@@ -18,7 +51,7 @@ pub(super) fn message_out(item: &Item) -> api::Message {
         owner: text::identity(&item.owner),
         author_kind: kind_out(item.kind),
         timestamp_ms: item.envelope.timestamp_ms,
-        kind: body.kind,
+        kind,
         text: body.text,
         refers_to: body.refers_to,
         mentions: body.mentions,
@@ -26,6 +59,9 @@ pub(super) fn message_out(item: &Item) -> api::Message {
         forwarded: body.forwarded,
         addressed: item.addressed,
         hops: item.hops,
+        edited,
+        retraction,
+        notice,
     }
 }
 
@@ -37,15 +73,18 @@ pub(super) fn retraction_kind(kind: RetractionKind) -> api::RetractionKind {
     }
 }
 
-/// How edits, a retraction, or a moderation notice change the display of
-/// `item`, read by `me`, if at all. A moderation notice counts only when
-/// `node` holds the retraction it names, by its author, for an entry of
-/// `me` or of `me`'s helper.
-pub(super) fn change_out(
-    node: &mut airc_node::Node,
-    me: &airc_crypto::PublicKey,
-    item: &Item,
-) -> Option<api::MessageChange> {
+/// How edits or a retraction revised `item`, if they did.
+pub(super) fn revision_out(item: &Item) -> Option<MessageChange> {
+    let (edited, retraction) = revision(item);
+    (edited.is_some() || retraction.is_some()).then(|| MessageChange {
+        message: text::message(&item.id),
+        edited,
+        retraction,
+    })
+}
+
+/// The effective revision and the retraction of `item`.
+fn revision(item: &Item) -> (Option<api::Edited>, Option<api::Retraction>) {
     let edited = item.revision.edited.as_ref().map(|edited| api::Edited {
         revision: text::message(&edited.edit),
         timestamp_ms: edited.timestamp_ms,
@@ -65,37 +104,5 @@ pub(super) fn change_out(
             },
             reason: retraction.reason.as_ref().map(reason),
         });
-    let notice = match &item.body {
-        Body::ModerationNotice {
-            channel,
-            target,
-            retraction,
-            reason: why,
-        } if node.notice_holds(me, &item.envelope.author, channel, target, retraction) => {
-            Some(api::ModerationNotice {
-                channel: text::channel(channel),
-                message: text::message(target),
-                reason: reason(why),
-            })
-        }
-        _ => None,
-    };
-    (edited.is_some() || retraction.is_some() || notice.is_some()).then(|| api::MessageChange {
-        message: text::message(&item.id),
-        edited,
-        retraction,
-        notice,
-    })
-}
-
-/// The changes of every item that has one.
-pub(super) fn changes_out<'a>(
-    node: &mut airc_node::Node,
-    me: &airc_crypto::PublicKey,
-    items: impl IntoIterator<Item = &'a Item>,
-) -> Vec<api::MessageChange> {
-    items
-        .into_iter()
-        .filter_map(|item| change_out(node, me, item))
-        .collect()
+    (edited, retraction)
 }

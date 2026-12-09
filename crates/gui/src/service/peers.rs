@@ -179,6 +179,7 @@ impl DaemonPane {
                     connected_ms: None,
                     failing_since_ms: None,
                     failure: None,
+                    name: None,
                 }),
             }
         }
@@ -445,6 +446,34 @@ fn state_line(peer: &api::Peer, now: u64) -> String {
     }
 }
 
+/// The name shown beside a peer's daemon ID, escaped: a card name as it
+/// is, an advertised name or one from a token marked unverified, in the
+/// words the participant pane uses for a self-declared kind.
+pub(crate) fn name_label(name: &api::PeerName) -> String {
+    let shown = literal(&name.name, false);
+    match name.name_source {
+        api::NameSource::Card => shown,
+        api::NameSource::Advertised => format!("{shown} · advertised, unverified"),
+        api::NameSource::Token => format!("{shown} · from a token, unverified"),
+    }
+}
+
+/// Whose claim a peer's name is.
+fn name_hover(name: &api::PeerName) -> String {
+    let identity = literal(&name.identity, false);
+    match name.name_source {
+        api::NameSource::Card => {
+            format!("The display name of {identity}'s card in a channel you share")
+        }
+        api::NameSource::Advertised => {
+            format!("Advertised by the daemon; claimed by {identity}; not verified")
+        }
+        api::NameSource::Token => {
+            format!("Carried in a token; claimed by {identity}; not verified")
+        }
+    }
+}
+
 /// A peer of the list. Returns its address when Retry was clicked.
 fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<String> {
     let state = state(peer);
@@ -475,6 +504,10 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
             .clicked()
         {
             ui.ctx().copy_text(peer.peer.clone());
+        }
+        if let Some(name) = &peer.name {
+            ui.label(caption(name_label(name)))
+                .on_hover_text(name_hover(name));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             widgets::tag(ui, word, health);
@@ -558,7 +591,26 @@ mod tests {
             connected_ms: None,
             failing_since_ms: None,
             failure: None,
+            name: None,
         }
+    }
+
+    #[test]
+    fn an_advertised_name_is_marked_unverified_and_a_card_name_is_not() {
+        let name = |name_source| api::PeerName {
+            identity: "0001:aa".into(),
+            name: "Ada\u{202e}".into(),
+            name_source,
+        };
+        assert_eq!(
+            name_label(&name(api::NameSource::Advertised)),
+            "Ada\u{fffd} · advertised, unverified"
+        );
+        assert_eq!(
+            name_label(&name(api::NameSource::Token)),
+            "Ada\u{fffd} · from a token, unverified"
+        );
+        assert_eq!(name_label(&name(api::NameSource::Card)), "Ada\u{fffd}");
     }
 
     #[test]

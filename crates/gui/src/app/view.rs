@@ -349,7 +349,9 @@ impl Chat {
     fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let can_write = self.app.can_write();
         let people = self.app.people();
+        let revise = self.app.revise_permissions();
         if let Some(thread) = &mut self.app.thread {
+            thread.revise = revise;
             let draft = thread.root.as_ref().map(|root| {
                 self.app
                     .drafts
@@ -628,6 +630,7 @@ impl Chat {
             write: can_write,
             watch: self.app.can_watch_timeline(),
             unread: self.app.online,
+            revising: self.app.revise_permissions(),
         };
         let previews = previews::View {
             cache: &mut self.app.previews,

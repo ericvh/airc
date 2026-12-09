@@ -407,6 +407,7 @@ pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
         history: api::History::Full,
         ttl_ms: 86_400_000,
         uses: 1,
+        name: true,
     });
     let _: Value = guest.call(&Request::ChannelJoin {
         channel: invite.invite,

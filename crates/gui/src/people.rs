@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::imaging;
-use crate::theme::{BACKGROUND, MUTED, TEXT};
+use crate::theme::{BACKGROUND, MUTED, TEXT, literal};
 use airc_api::api::StatusText;
 use airc_proto::limits::MAX_AVATAR_BYTES;
 use egui::{
@@ -26,6 +26,10 @@ pub(crate) struct People {
     pub statuses: HashMap<String, StatusText>,
     /// What a glance shows of each participant beyond picture and status.
     pub glances: HashMap<String, crate::participant::Glance>,
+    /// Display names of cards read from group channels, by identity.
+    pub names: HashMap<String, String>,
+    /// The identity the workspace acts as.
+    pub me: Option<String>,
 }
 
 impl People {
@@ -41,6 +45,20 @@ impl People {
     pub fn get(ctx: &Context) -> Arc<Self> {
         ctx.data(|data| data.get_temp::<Arc<Self>>(Self::id()))
             .unwrap_or_default()
+    }
+}
+
+/// The name shown for the identity of a pasted token, escaped: the
+/// display name of a card read in a channel, which is preferred, else the
+/// token's signed name marked unverified. None without either.
+pub(crate) fn token_name(card: Option<&str>, token: Option<&str>) -> Option<String> {
+    match (card, token) {
+        (Some(card), _) => Some(literal(card, false)),
+        (None, Some(token)) => Some(format!(
+            "{} · from the token, unverified",
+            literal(token, false)
+        )),
+        (None, None) => None,
     }
 }
 
@@ -241,6 +259,16 @@ pub(crate) fn inline_status(ui: &Ui, at: Pos2, id: Id, status: &StatusText) -> f
 mod tests {
     use super::*;
     use image::DynamicImage;
+
+    #[test]
+    fn a_card_name_is_preferred_to_a_token_name_which_is_unverified() {
+        assert_eq!(
+            token_name(None, Some("Ada\u{202e}")).unwrap(),
+            "Ada\u{fffd} · from the token, unverified"
+        );
+        assert_eq!(token_name(Some("Ada L."), Some("Ada")).unwrap(), "Ada L.");
+        assert_eq!(token_name(None, None), None);
+    }
 
     #[test]
     fn initials_come_from_the_name_else_the_key() {

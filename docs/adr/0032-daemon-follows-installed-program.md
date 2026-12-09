@@ -2,12 +2,14 @@
 
 ## Status
 
-Proposed. Implemented in the daemon, the local API, and the command line:
-the program check, the restart of a service daemon with status 75, and
-`restart_needed` in `daemon status`. The desktop client's part, copying its
-bundled command at launch, is pending: the desktop client copies it only
-before its [daemon window](../gui.md#daemon-window) starts or restarts the
-daemon. The manual checks with Homebrew have not been run.
+Proposed. Implemented in the daemon, the local API, the command line, and
+the desktop client: the program check, the restart of a service daemon with
+status 75, `restart_needed` in `daemon status`, and the desktop client's
+copy of its bundled command at launch, which also shows `restart_needed`
+in its [daemon window](../gui.md#daemon-window). The desktop client now
+copies the command at launch as well as before a start or restart, and in
+both cases only when the bundled build is not older than the installed
+one. The manual checks with Homebrew have not been run.
 
 ## Context
 
@@ -67,7 +69,10 @@ The desktop client's part is to install its bundled command.
 - **Desktop client.** At launch, the desktop client copies its bundled
   command to `~/.local/bin/airc` when the service names that path and the
   file differs, by one rename as before a start or restart of the daemon.
-  The daemon's program check then restarts it. The desktop client reconnects as it does after any daemon
+  Both copies happen only when the bundled command's `--version` is not
+  older than the installed file's, or the installed file reports none, so
+  an older application never puts back a build that refuses the upgraded
+  journal. The daemon's program check then restarts it. The desktop client reconnects as it does after any daemon
   restart.
 - **Invariants.**
   - The daemon never exits for a file that its state directory cannot be
@@ -101,8 +106,6 @@ Alternatives:
   remove this failure. That is a separate decision.
 - A cask upgrade reaches the daemon only when the desktop client next
   starts, because only the desktop client installs `~/.local/bin/airc`.
-  Until the copy at launch is implemented, it reaches a running service
-  only when the daemon window next starts or restarts the daemon.
 - A downgrade or a broken file leaves the earlier daemon running, and the
   log says why.
 - A service started by invoking a versioned `Cellar` path directly names
@@ -139,6 +142,13 @@ Implemented and tested:
   files: a file replaced while its `--version` runs is not accepted, its
   replacement is validated and accepted, and a return to the starting
   build clears `restart_needed`.
+- Desktop: unit tests in `crates/gui/src/service/command.rs` of the
+  install decision (the service's program is the installed path, the
+  bytes differ, and the bundled version is not older; an older bundled
+  build is refused), of concurrent installs leaving one whole file, and of
+  the time limit on `--version`. A display-free test in
+  `crates/gui/src/app/tests/revisions.rs` shows a `restart_needed` value
+  set in the test's status in the daemon window.
 
 Not run:
 
@@ -148,3 +158,7 @@ Not run:
   version with protected keys in the credential store.
 - A restart by launchd itself: the process test sets `XPC_SERVICE_NAME`
   and observes exit status 75; it does not load a launchd job.
+- The launch copy from `AiRC.app` against a real service: tests run no
+  command, so neither `airc service info` nor `--version` of a real build
+  is called from the desktop tests, and no foreground daemon reports
+  `restart_needed` to the desktop.

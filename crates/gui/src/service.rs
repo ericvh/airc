@@ -32,6 +32,7 @@ pub(crate) use connections::Choices;
 pub(crate) use connections::PICKER;
 
 use command::tool;
+pub(crate) use command::{install_at_launch, output_within, update_command};
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 

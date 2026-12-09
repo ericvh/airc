@@ -111,6 +111,10 @@ pub struct Preferences {
     /// Whether desktop notifications are held back. Unread counts and
     /// Activity are unchanged.
     pub do_not_disturb: bool,
+    /// Whether the client runs the update check once a day. Absent until
+    /// the user answers the question; off until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_check: Option<bool>,
 }
 
 impl Default for Preferences {
@@ -121,6 +125,7 @@ impl Default for Preferences {
             pictures: true,
             quick_reactions: QuickReactions::default(),
             do_not_disturb: false,
+            update_check: None,
         }
     }
 }

@@ -108,6 +108,7 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
             history: api::History::Full,
             ttl_ms: 60_000,
             uses: 1,
+            name: true,
         })
         .unwrap();
     friend_api

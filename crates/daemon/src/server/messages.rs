@@ -33,13 +33,14 @@ impl Shared {
             ),
             Request::MessagePending { channel: token } => {
                 let id = channel(&token)?;
-                let items: Vec<_> = self
-                    .core()
+                let mut core = self.core();
+                let pending = core
                     .node
                     .pending_resends(&self.me, &id)
-                    .map_err(super::node_error)?
+                    .map_err(super::node_error)?;
+                let items: Vec<_> = pending
                     .iter()
-                    .map(super::message_out)
+                    .map(|item| super::message_out(&mut core.node, &self.me, item))
                     .collect();
                 Ok(json!({ "items": items }))
             }

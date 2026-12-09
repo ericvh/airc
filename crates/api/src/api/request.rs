@@ -291,6 +291,11 @@ pub enum Request {
         ttl_ms: u64,
         /// Number of identities admitted.
         uses: u32,
+        /// Whether the token carries the inviter's advertised name. Builds
+        /// before advertised names refuse a token that carries one. True
+        /// when absent.
+        #[serde(default = "yes", skip_serializing_if = "is_yes")]
+        name: bool,
     },
     /// Lists tracked channels. Result: `{"channels":[Channel]}`.
     ChannelList,
@@ -1344,4 +1349,18 @@ impl Request {
             _ => false,
         }
     }
+}
+
+/// The default of a flag that is on when absent.
+fn yes() -> bool {
+    true
+}
+
+/// Whether a flag that is on when absent is on, and so left out.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_yes(flag: &bool) -> bool {
+    *flag
 }

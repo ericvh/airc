@@ -142,7 +142,9 @@ impl Shared {
                     });
                 api::LaterItem {
                     due: entry.remind_ms.is_some_and(|at| at <= now_ms),
-                    entry: held.as_ref().map(message_out),
+                    entry: held
+                        .as_ref()
+                        .map(|item| message_out(&mut core.node, &self.me, item)),
                     channel,
                     message,
                     saved_ms: entry.saved_ms,

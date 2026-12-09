@@ -92,7 +92,7 @@ The documents that state the rules are linked from each section.
 | Advertised name | The display name of a primary identity's profile card, signed by the identity and shown to participants that share no channel with it: in its contact token, its invitations, and, when enabled, the name advertisement frame. A claim, never verified and never an address. Not "friendly name" | API `name`, `--advertise-name`, `advertise_name`, `--no-name` |
 | Signed name | An identity's signature over its advertised name and the card revision, and in the name advertisement frame also over the sender's endpoint key | `SignedName`, `airc/peer-name/v1` |
 | Name advertisement frame | The control frame, family `05`, in which a daemon sends its primary identity's signed name to connected endpoints | `NameAdvertisement` |
-| Name source | Where a shown name comes from: `card` (a card in a shared channel, or the daemon's own profile card), `advertised` (the name advertisement frame), or `token` (a contact token or an invitation) | API `name_source`, `NameSource`; a peer entry's name with its identity and source is `PeerName`, in `NamedPeer` |
+| Name source | Where a shown name comes from: `card` (a card in a shared channel, or the daemon's own profile card), `advertised` (the name advertisement frame), or `token` (a contact token or an invitation) | API `name_source`, `NameSource`; a peer entry's name with its identity and source is `PeerName`, flattened into `Peer` |
 | Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's profile window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
@@ -102,10 +102,10 @@ The documents that state the rules are linked from each section.
 | Held position | A log position held as a signed header without its body: it verifies, keeps its place, and forms fork proofs | `Envelope::has_body`, `Entry::holds_body` |
 | Edit | An entry by a chat message's author that replaces the message's text and mentions within the edit window | `Body::Edit`, `message_edit`, `airc message edit` |
 | Effective revision | A chat message's text and mentions as its valid edit with the highest log position sets them; the original without one | `Edited`, `Revision`, `message_revisions` |
-| Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract` |
+| Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract`; API kind `retracted` |
 | Self retraction, moderation retraction | A retraction by the author, an issuer of its delegation, or its seat's successor; and one by an admin, or by an operator where the channel policy permits | `RetractionKind::SelfRetraction`, `RetractionKind::Moderation`; API `self`, `moderation` |
 | Reason code | Why a moderator retracted: `spam`, `harassment`, `personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or `other`, with optional text | `ReasonCode`, `Reason` |
-| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why | `Body::ModerationNotice`, `PendingNotice`, API `notice` |
+| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why | `Body::ModerationNotice`, `PendingNotice`, API `notice` and kind `moderation_notice` |
 
 [Envelope](protocol.md#envelope) · [Bodies](protocol.md) · [Edits and retractions](protocol.md#edits-and-retractions)
 
@@ -162,7 +162,7 @@ The documents that state the rules are linked from each section.
 | Program check | The daemon's check of its program file every 10 s, which accepts a replacement that reports a version not earlier than its own and that reads the state directory. A service daemon then exits with status 75 for launchd to start the new file | `airc_daemon::ProgramCheck` |
 | Restart needed | A foreground daemon whose program check accepted a replacement: `daemon status` reports its version until the program file is again the build the daemon started from. A service daemon in that state ends with status 75 | `restart_needed`, `RestartNeeded`, `Options::program_check`, `Ended::RestartNeeded` |
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
-| Update check | One request for the latest release, reporting whether it is newer than the running build and how to install it. It installs nothing | `airc update check`, `update_check` |
+| Update check | One request for the latest release, reporting whether it is newer than the running build and how to install it. It installs nothing | `airc update check`, `update_check`; in `gui.yaml`, `preferences.update_check` and `update_checked_ms` |
 | Installation method | How a copy of `airc` was installed, which decides the command that installs a newer release: the Homebrew formula, the Homebrew cask (including a copy of the cask's command, such as `~/.local/bin/airc`), or another way | `installation` in `airc update check` |
 | Seat rotation, owner key rotation | Two different rotations: a member moves its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor); an owner replaces its root key in its key history. Not "group seat rotation" | `Rotate`, owner history |
 

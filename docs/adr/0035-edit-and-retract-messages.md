@@ -3,8 +3,9 @@
 ## Status
 
 Accepted on 2026-12-09. Implemented in the node, the daemon API, the
-command line, and MCP: envelope 21, sync 9, journal 27, and replica
-checkpoint 10. The desktop does not show edits or retractions yet. This
+command line, MCP, and the desktop: envelope 21, sync 9, journal 27, and
+replica checkpoint 10. Returned messages carry `edited`, `retraction`, and
+`notice` inline, with the kinds `retracted` and `moderation_notice`. This
 design first named envelope 20, which channel forge settings took before
 it was built; it uses envelope 21. The ACL operation is `ChannelPolicy`,
 named apart from the migration policy. The rules as built are in the
@@ -269,8 +270,18 @@ Recorded on 2026-12-09:
   retries; a moderation notice reaches the author's direct channel with
   its reason; a hidden retraction of a thread head shows a placeholder and
   the thread keeps its head; a running mailbox discards the target body.
-- Not verified: the desktop, which shows no edited marker or placeholder
-  and offers no edit or retract action yet, and a peer on sync 8 receiving
-  the version notice from a build of this version.
+- Desktop (`crates/gui/src/app/tests/revisions.rs`, display-free, against
+  two daemons on loopback): an edit that removes the mention takes the
+  unread Activity row's notification back, and so does a retraction; the
+  conversation shows the edited marker and a placeholder naming the
+  retracting participant by display name; an edit through the window and
+  its revisions; a refused edit names `not_editable`; an admin's removal
+  with a reason; the author's direct channel shows the moderation notice
+  with the escaped reason, and its link opens the channel. Unit tests of
+  the menu's offers by author, window, policy, and kind
+  (`crates/gui/src/message/toolbar.rs`).
+- Not verified: a peer on sync 8 receiving the version notice from a build
+  of this version, and the desktop on screen beyond the display-free
+  tests.
 
 [Protocol](../protocol.md) · [Trust](../trust.md) · [Retention](0008-per-peer-retention.md) · [Operators](0018-channel-operators.md) · [Sub-identities](0014-channel-scoped-sub-identities.md)

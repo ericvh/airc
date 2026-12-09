@@ -83,9 +83,9 @@ pub use profiles::{
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
-    API_VERSION, Changes, NameSource, NamedPeer, Peer, PeerAuth, PeerAuthKey, PeerHint, PeerName,
-    PeerPin, PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer, Status, Sub,
-    SuiteNotice, VersionLayer,
+    API_VERSION, Changes, NameSource, Peer, PeerAuth, PeerAuthKey, PeerHint, PeerName, PeerPin,
+    PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer, Status, Sub, SuiteNotice,
+    VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 
@@ -240,6 +240,8 @@ mod name_tests {
             (MessageKind::AttachmentPiece, "attachment_piece"),
             (MessageKind::Reaction, "reaction"),
             (MessageKind::Sealed, "sealed"),
+            (MessageKind::Retracted, "retracted"),
+            (MessageKind::ModerationNotice, "moderation_notice"),
         ] {
             assert_eq!(name(&kind), text);
             assert_eq!(read::<MessageKind>(text), kind);

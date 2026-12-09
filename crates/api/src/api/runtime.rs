@@ -210,6 +210,11 @@ pub struct Peer {
     /// Why the last attempt to connect failed, in the transport's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// The name shown for the peer, if any: a card in a shared channel
+    /// takes precedence over an advertised name. Absent from daemons that
+    /// predate it.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<PeerName>,
 }
 
 /// Where a shown name comes from. Every name is a claim, shown beside the
@@ -241,19 +246,6 @@ pub struct PeerName {
     pub name: String,
     /// Where the name comes from: `card` or `advertised`.
     pub name_source: NameSource,
-}
-
-/// A peer entry of `peer_list` and `peer_add`: a [`Peer`] and the name
-/// shown for it, if any. A card in a shared channel takes precedence over
-/// an advertised name.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct NamedPeer {
-    /// The peer.
-    #[serde(flatten)]
-    pub peer: Peer,
-    /// The name shown for it. Absent from daemons that predate it.
-    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<PeerName>,
 }
 
 /// How a peer stands, from what a daemon saw of it.

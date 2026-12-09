@@ -32,6 +32,9 @@ pub struct Settings {
     /// Conversations that raise no desktop notification.
     #[serde(skip_serializing_if = "Muted::is_empty")]
     pub muted: Muted,
+    /// When the update check last answered, Unix milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_checked_ms: Option<u64>,
 }
 
 /// Conversations that raise no notification, kept in `gui.yaml`. A muted
@@ -152,10 +155,10 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 7;
+    pub const VERSION: u32 = 8;
 
     /// One step per earlier version, from 1 on. Each addition has a default.
-    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
+    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
 
     /// Reads `gui.yaml` without changing it. An absent file gives the defaults.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
@@ -212,7 +215,7 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 7\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
+            "version: 8\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -241,13 +244,30 @@ mod tests {
         assert_eq!(Settings::load(&paths).unwrap(), settings);
         std::fs::write(
             paths.gui_settings(),
-            "version: 7\nmuted:\n- channel: ch:a\n  mode: all\n",
+            "version: 8\nmuted:\n- channel: ch:a\n  mode: all\n",
         )
         .unwrap();
         assert!(matches!(
             Settings::load(&paths),
             Err(Error::Settings { .. })
         ));
+    }
+
+    #[test]
+    fn the_update_check_answer_and_time_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut settings = Settings::default();
+        settings.preferences.update_check = Some(true);
+        settings.update_checked_ms = Some(1_785_000_000_000);
+        settings.save(&paths).unwrap();
+        let text = std::fs::read_to_string(paths.gui_settings()).unwrap();
+        assert!(text.contains("  update_check: true\n"), "{text}");
+        assert!(
+            text.ends_with("update_checked_ms: 1785000000000\n"),
+            "{text}"
+        );
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
 
     #[test]
@@ -274,6 +294,7 @@ mod tests {
         let fourth = third.replacen("version: 3", "version: 4", 1);
         let fifth = third.replacen("version: 3", "version: 5", 1);
         let sixth = third.replacen("version: 3", "version: 6", 1);
+        let seventh = "version: 7\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
         for (version, text, pictures) in [
             (1, first, true),
             (2, second, false),
@@ -281,6 +302,7 @@ mod tests {
             (4, fourth.as_str(), false),
             (5, fifth.as_str(), false),
             (6, sixth.as_str(), false),
+            (7, seventh, false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -291,6 +313,9 @@ mod tests {
             assert!(settings.ssh_connections.is_empty());
             assert!(settings.muted.is_empty());
             assert!(!settings.preferences.do_not_disturb);
+            // Version 8: the update check is not asked yet, and off.
+            assert_eq!(settings.preferences.update_check, None);
+            assert_eq!(settings.update_checked_ms, None);
             assert_eq!(settings.preferences.pictures, pictures);
             assert_eq!(
                 settings.preferences.clock,
@@ -320,7 +345,8 @@ mod tests {
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(std::fs::read(&backup).unwrap(), text.as_bytes());
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
-            assert!(saved.starts_with("version: 7\n"), "{saved}");
+            assert!(saved.starts_with("version: 8\n"), "{saved}");
+            assert!(!saved.contains("update_check"), "{saved}");
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(
                 std::fs::read_to_string(paths.gui_settings()).unwrap(),
@@ -335,7 +361,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let before = Settings::load(&paths).unwrap();
-        let text = "version: 8\nwindow:\n  width: 900\nlayout: wide\n";
+        let text = "version: 9\nwindow:\n  width: 900\nlayout: wide\n";
         std::fs::write(paths.gui_settings(), text).unwrap();
         for error in [
             Settings::load(&paths).unwrap_err(),
@@ -347,8 +373,8 @@ mod tests {
                 error,
                 Error::NewerVersion {
                     path,
-                    found: 8,
-                    supported: 7,
+                    found: 9,
+                    supported: 8,
                 } if path == paths.gui_settings()
             ));
         }
@@ -362,7 +388,7 @@ mod tests {
     fn a_field_update_uses_the_latest_file_and_skips_unchanged_settings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let current = "# keep this comment\r\nversion: 7\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
+        let current = "# keep this comment\r\nversion: 8\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
         std::fs::write(paths.gui_settings(), current).unwrap();
         assert_eq!(Settings::open(&paths).unwrap().window.width, 900);
         Settings::update(&paths, |settings| settings.window.width = 900).unwrap();

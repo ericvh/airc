@@ -30,6 +30,9 @@ fn a_forward_shows_its_original_once_it_is_read() {
         }),
         addressed: false,
         hops: 0,
+        edited: None,
+        retraction: None,
+        notice: None,
     };
     let key = ("ch:source".to_owned(), "msg:original".to_owned());
     let names = HashMap::new();
@@ -118,6 +121,9 @@ fn a_saved_message_says_so_above_its_author() {
         forwarded: None,
         addressed: false,
         hops: 0,
+        edited: None,
+        retraction: None,
+        notice: None,
     };
     let item = |id: &str, remind_ms: Option<u64>, due: bool| LaterItem {
         channel: "ch:a".into(),

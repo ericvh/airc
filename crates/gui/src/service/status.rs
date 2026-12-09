@@ -49,6 +49,12 @@ impl DaemonPane {
         } else {
             self.service_card(ui, status);
         }
+        if let Some(restart) = status.and_then(|status| status.restart_needed.as_ref()) {
+            self.restart_needed(ui, restart, status);
+        }
+        if let Some(release) = crate::update_check::Release::newer(ui.ctx()) {
+            release_notice(ui, &release);
+        }
         widgets::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 7.0;
             if let Some(remote) = &self.remote {
@@ -119,6 +125,34 @@ impl DaemonPane {
             }
         });
         action
+    }
+
+    /// A foreground daemon whose program file was replaced by a newer build
+    /// it does not run yet.
+    fn restart_needed(
+        &mut self,
+        ui: &mut Ui,
+        restart: &api::RestartNeeded,
+        status: Option<&api::Status>,
+    ) {
+        let restart_now = widgets::banner(ui, Tone::Warning, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Restart needed: {} now holds AiRC {}.",
+                    literal(&restart.program, false),
+                    literal(&restart.version, false)
+                ))
+                .color(TEXT),
+            );
+            ui.label(caption(
+                "This daemon was started outside the login service and keeps running the \
+                 build it started with until it is restarted.",
+            ));
+            self.can_restart(status) && ui.button("Restart now").clicked()
+        });
+        if restart_now {
+            self.restart(ui.ctx(), status);
+        }
     }
 
     /// The state of a local daemon and its service, with the actions that
@@ -354,4 +388,26 @@ impl DaemonPane {
             None => local_name(&self.paths.dir, &self.home),
         }
     }
+}
+
+/// A newer release the update check found: its version, the command that
+/// installs it or the release page, and a link to the page.
+fn release_notice(ui: &mut Ui, release: &crate::update_check::Release) {
+    widgets::banner(ui, Tone::Info, |ui| {
+        ui.label(
+            RichText::new(format!(
+                "AiRC {} is available",
+                literal(&release.latest, false)
+            ))
+            .family(theme::bold_family())
+            .color(TEXT),
+        );
+        match &release.install {
+            Some(install) => look::fact(ui, "Install with", install, Some(install)),
+            None => {
+                ui.label(RichText::new("Download from the release page").color(TEXT));
+            }
+        }
+        ui.hyperlink_to("Release page", &release.release_page);
+    });
 }

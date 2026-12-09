@@ -1,7 +1,8 @@
 //! Locates, installs, and invokes the CLI used by the daemon window.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use airc_state::Paths;
 
@@ -76,7 +77,11 @@ fn install(from: &Path, to: &Path) -> std::io::Result<()> {
     let bytes = std::fs::read(from)?;
     let dir = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(dir)?;
-    let partial = dir.join(format!(".{NAME}.{}", std::process::id()));
+    // Each call writes its own partial file: the launch install and a job
+    // of the daemon window may run at once, and the last rename wins whole.
+    static PARTIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = PARTIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = dir.join(format!(".{NAME}.{}.{serial}", std::process::id()));
     let written = std::fs::write(&partial, bytes)
         .and_then(|()| executable(&partial))
         .and_then(|()| std::fs::rename(&partial, to));
@@ -97,6 +102,130 @@ fn executable(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The command that runs the update check: the bundled one in a bundle,
+/// else [`tool`].
+pub(crate) fn update_command() -> Option<PathBuf> {
+    bundled().or_else(tool)
+}
+
+/// Longest run of `--version`: 10 s, as the daemon's program check.
+const VERSION_LIMIT: Duration = Duration::from_secs(10);
+
+/// Runs `command` with its output collected, and kills it after `limit`.
+pub(crate) fn output_within(command: &mut Command, limit: Duration) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("could not be run: {error}"))?;
+    // The pipes are read beside the wait, so a full pipe cannot stall it.
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("did not finish within {} s", limit.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// The version `program --version` reports, if it answers in time with
+/// `airc VERSION`.
+fn version(program: &Path) -> Option<String> {
+    let output = output_within(Command::new(program).arg("--version"), VERSION_LIMIT).ok()?;
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let version = stdout.trim().strip_prefix("airc ")?.trim();
+    (output.status.success() && airc_api::release::compare(version, version).is_some())
+        .then(|| version.to_owned())
+}
+
+/// Whether the bundled command replaces the installed one: their bytes
+/// differ and the bundled build is not older. A bundled command that
+/// reports no version replaces nothing; an installed file that reports
+/// none, missing or damaged, is replaced. An older application opened
+/// from a download thus never puts back a build that refuses the journal
+/// a newer one upgraded.
+fn replaces(differ: bool, bundled: Option<&str>, installed: Option<&str>) -> bool {
+    differ
+        && match (bundled, installed) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(bundled), Some(installed)) => airc_api::release::compare(bundled, installed)
+                .is_some_and(|order| order != std::cmp::Ordering::Less),
+        }
+}
+
+/// Whether the launch installs the bundled command: the service's program
+/// is the installed path, and the bundled command [`replaces`] it.
+fn installs_at_launch(
+    program: Option<&str>,
+    installed: &Path,
+    differ: bool,
+    bundled_version: Option<&str>,
+    installed_version: Option<&str>,
+) -> bool {
+    program.is_some_and(|program| Path::new(program) == installed)
+        && replaces(differ, bundled_version, installed_version)
+}
+
+/// At launch, from a bundle: installs the bundled command when the login
+/// service of `paths` names the installed path and that file holds an
+/// older build or other bytes of the same version, as after the
+/// application was updated while its daemon ran. The program check of the
+/// running daemon then restarts it (ADR 0032). Returns the path installed,
+/// if any. Runs commands: call it off the UI thread.
+pub(crate) fn install_at_launch(paths: &Paths) -> Result<Option<PathBuf>, String> {
+    let (Some(from), Some(to)) = (bundled(), installed()) else {
+        return Ok(None);
+    };
+    if !SERVICE {
+        return Ok(None);
+    }
+    let tool = tool().unwrap_or_else(|| from.clone());
+    let info = invoke(&tool, explicit(paths).as_deref(), &["service", "info"])?;
+    let program = info["program"].as_str();
+    let differ = !same(&from, &to);
+    // The versions are asked for only when the service names the file and
+    // the bytes differ.
+    if !differ || program.is_none_or(|program| Path::new(program) != to) {
+        return Ok(None);
+    }
+    let (bundled_version, installed_version) = (version(&from), version(&to));
+    if !installs_at_launch(
+        program,
+        &to,
+        differ,
+        bundled_version.as_deref(),
+        installed_version.as_deref(),
+    ) {
+        return Ok(None);
+    }
+    install(&from, &to)
+        .map(|()| Some(to.clone()))
+        .map_err(|error| format!("airc could not be installed at {}: {error}", to.display()))
+}
+
 /// The command `job` runs. A job that starts the daemon first installs the
 /// bundled command, when this executable is in a bundle, and runs the
 /// installed one. On failure: the command as it was, and why.
@@ -108,6 +237,13 @@ pub(super) fn prepare(tool: PathBuf, job: Job) -> Result<PathBuf, (PathBuf, Stri
     let (Some(from), Some(to)) = (bundled().filter(|_| starts), installed()) else {
         return Ok(tool);
     };
+    let differ = !same(&from, &to);
+    if differ && !replaces(true, version(&from).as_deref(), version(&to).as_deref()) {
+        // The installed build is newer, or the bundled one reports no
+        // version: the installed command starts the daemon, as the launch
+        // install would leave it.
+        return Ok(if to.is_file() { to } else { tool });
+    }
     match install(&from, &to) {
         Ok(()) => Ok(to),
         Err(error) => Err((
@@ -239,7 +375,7 @@ fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, install};
+    use super::{answer, install, installs_at_launch, output_within, replaces};
     use crate::service::Service;
 
     #[test]
@@ -288,5 +424,72 @@ mod tests {
         // Nothing but the command is left in its directory.
         assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
         assert!(install(&dir.path().join("absent"), &to).is_err());
+    }
+
+    #[test]
+    fn a_launch_installs_only_a_build_not_older_for_a_service_that_names_it() {
+        let installed = std::path::Path::new("/home/me/.local/bin/airc");
+        let named = Some("/home/me/.local/bin/airc");
+        let decide = |program, differ, bundled, held| {
+            installs_at_launch(program, installed, differ, bundled, held)
+        };
+        assert!(decide(named, true, Some("0.3.0"), Some("0.2.0")));
+        // Another build of the same version.
+        assert!(decide(named, true, Some("0.2.0+gaa"), Some("0.2.0+gbb")));
+        // An older application never puts back an older build.
+        assert!(!decide(named, true, Some("0.2.0"), Some("0.3.0")));
+        // The same bytes, another program, or none: nothing to do.
+        assert!(!decide(named, false, Some("0.3.0"), Some("0.2.0")));
+        assert!(!decide(
+            Some("/opt/homebrew/bin/airc"),
+            true,
+            Some("0.3.0"),
+            Some("0.2.0")
+        ));
+        assert!(!decide(None, true, Some("0.3.0"), Some("0.2.0")));
+        // A bundled command that reports no version replaces nothing; an
+        // installed file that reports none is replaced.
+        assert!(!decide(named, true, None, Some("0.2.0")));
+        assert!(decide(named, true, Some("0.3.0"), None));
+        // The daemon window's install follows the same rule.
+        assert!(!replaces(true, Some("0.1.0"), Some("0.2.0")));
+        assert!(replaces(true, Some("0.2.0"), Some("0.2.0")));
+    }
+
+    #[test]
+    fn concurrent_installs_leave_one_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("bin/airc");
+        let sources: Vec<_> = (0..4u8)
+            .map(|index| {
+                let from = dir.path().join(format!("source-{index}"));
+                std::fs::write(&from, vec![index; 1 << 20]).unwrap();
+                from
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            for from in &sources {
+                let to = &to;
+                scope.spawn(move || install(from, to).unwrap());
+            }
+        });
+        let written = std::fs::read(&to).unwrap();
+        assert_eq!(written.len(), 1 << 20);
+        assert!(written.iter().all(|byte| *byte == written[0]));
+        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_does_not_finish_is_killed_at_the_limit() {
+        let started = std::time::Instant::now();
+        let mut sleep = std::process::Command::new("/bin/sleep");
+        sleep.arg("30");
+        assert!(output_within(&mut sleep, std::time::Duration::from_millis(200)).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let mut echo = std::process::Command::new("/bin/echo");
+        echo.arg("airc 0.2.0");
+        let output = output_within(&mut echo, std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(output.stdout, b"airc 0.2.0\n");
     }
 }

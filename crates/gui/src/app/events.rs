@@ -370,6 +370,7 @@ impl Chat {
                                 );
                                 self.app.names = names;
                             }
+                            self.app.revisions |= group.policy.is_some();
                             self.app.group = Some(group);
                             self.app.refresh_forge(&self.ctx);
                             self.request_faces();
@@ -567,6 +568,10 @@ impl Chat {
                     .mark_timeline_layout(crate::message::LayoutUpdate::Original(&key));
                 crate::forward::store(&self.ctx, key, original);
             }
+            Event::Revisions(result) => match result {
+                Ok(revisions) => self.app.open(crate::dialog::Content::Revisions(revisions)),
+                Err(error) => self.app.note = Some((error_text(&error), true)),
+            },
             Event::ActivityRead(event, result) => {
                 match result {
                     Ok(read) => self.app.activity.mark_seen(&event, read.marked),

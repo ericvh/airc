@@ -13,8 +13,8 @@ use super::body::BodyLayout;
 use super::kind::{Kind, RowStyle};
 use super::quote::Quote;
 use super::{
-    CARD_HEIGHT, INSET, REFERENCE_HEIGHT, Row, SAVED_HEIGHT, TEXT_LEFT, details, gutter,
-    header_layout, saved_layout,
+    CARD_HEIGHT, EDITED_HEIGHT, INSET, REFERENCE_HEIGHT, Row, SAVED_HEIGHT, TEXT_LEFT, details,
+    gutter, header_layout, saved_layout,
 };
 use crate::previews;
 use crate::typography::Typography;
@@ -103,7 +103,8 @@ impl Row {
         let presentation = kind.presentation();
         let typography = Typography::get(ui.ctx());
         let (author, at, header) = header_layout(ui, message, name, &typography, layout);
-        let reference = message.refers_to.as_ref().map(|_| kind.reference_label());
+        let reference = (message.refers_to.is_some() || message.notice.is_some())
+            .then(|| kind.reference_label());
         let card = matches!(presentation.style, RowStyle::Card);
         // Prose wraps at the measure or the width available beside the toolbar.
         let text_width = typography.column(
@@ -142,6 +143,11 @@ impl Row {
             } else {
                 0.0
             }
+            + if message.edited.is_some() {
+                EDITED_HEIGHT
+            } else {
+                0.0
+            }
             + if layout.continued && matches!(presentation.style, RowStyle::Event) {
                 17.0
             } else {
@@ -163,6 +169,7 @@ impl Row {
             attachments,
             quote,
             saved,
+            edited: message.edited.is_some(),
         }
     }
 
@@ -196,6 +203,11 @@ impl Row {
                     self.kind == Kind::Membership
                         && details::membership_subject(&message.text)
                             .is_some_and(|(_, id)| changed(id))
+                        || self.kind == Kind::Retracted
+                            && message
+                                .retraction
+                                .as_ref()
+                                .is_some_and(|retraction| changed(&retraction.by))
                 };
                 self.stale.activity |= activity.is_some_and(|activity| {
                     activity

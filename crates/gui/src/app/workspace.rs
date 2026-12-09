@@ -6,6 +6,7 @@ use airc_api::api::{self, Request, Role};
 
 use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, Dialog};
+use crate::message;
 use crate::panels;
 use crate::participant::{self, ParticipantView};
 use crate::people::{self, People};
@@ -230,7 +231,10 @@ impl Chat {
     /// Publishes pictures and statuses of the channel in view, and of the
     /// local identity, to the views painted from now on.
     pub(super) fn refresh_people(&self) {
-        let mut people = People::default();
+        let mut people = People {
+            names: self.app.known.clone(),
+            ..People::default()
+        };
         if let Some(group) = &self.app.group {
             for card in &group.cards {
                 if let Some(face) = card
@@ -251,6 +255,7 @@ impl Chat {
         }
         if let Some(workspace) = &self.app.workspace {
             let me = &workspace.identity.identity;
+            people.me = Some(me.clone());
             if let Some((_, face)) = &self.app.own_face {
                 people
                     .faces
@@ -287,6 +292,11 @@ impl Chat {
         if before.pictures != preferences.pictures {
             self.request_faces();
             self.refresh_people();
+        }
+        if before.update_check != preferences.update_check {
+            self.updates.asking = false;
+            self.updates
+                .check_if_due(&self.ctx, preferences.update_check);
         }
     }
 }
@@ -395,6 +405,45 @@ impl App {
                                 .any(|member| member.me && member.role != Role::Reader)
                         }))
             })
+    }
+
+    /// Whether the reader may edit its chat messages here, and whether it
+    /// may retract other members' as a moderator. Nothing is offered in a
+    /// group channel whose policy could not be read: its daemon may
+    /// predate edits, or the read failed. A direct channel has no channel
+    /// policy: both members edit and retract their own, once a policy read
+    /// of a group channel showed that the daemon knows edits.
+    pub(super) fn revise_permissions(&self) -> message::Revising {
+        if !self.is_group() {
+            return message::Revising {
+                edit: self.revisions,
+                retract: self.revisions,
+                moderate: false,
+            };
+        }
+        let Some((group, policy)) = self
+            .group
+            .as_ref()
+            .and_then(|group| Some((group, group.policy.as_ref()?)))
+        else {
+            return message::Revising::default();
+        };
+        let (edits, operators) = (policy.edits, policy.operator_retraction);
+        let role = group
+            .members
+            .iter()
+            .find(|member| member.me)
+            .map(|member| member.role);
+        let moderate = match role {
+            Some(Role::Admin) => true,
+            Some(Role::Operator) => operators,
+            _ => false,
+        };
+        message::Revising {
+            edit: edits,
+            retract: true,
+            moderate,
+        }
     }
 
     pub(super) fn channel_title(&self) -> String {
