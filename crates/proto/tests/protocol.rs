@@ -922,6 +922,7 @@ fn wire_messages_round_trip() {
                 bare: vec![BareLog {
                     author: alice,
                     ranges: vec![(4, 6)],
+                    heads: vec![MsgId(channel.digest().clone())],
                 }],
             }],
             reply: true,

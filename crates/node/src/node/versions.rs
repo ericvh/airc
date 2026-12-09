@@ -244,19 +244,22 @@ impl Node {
             .or_else(|| self.versions.current_sync.get(peer).copied())
     }
 
-    /// The sync version datagrams to `peer` are written in: the supported
-    /// version it last sent, else the one its release advertisement
-    /// reports, else this build's.
+    /// The sync version datagrams to `peer` are written in: the higher of
+    /// the supported version it last sent and the one its release
+    /// advertisement reports, at most this build's; this build's when
+    /// neither is known.
+    ///
+    /// Both peers of a pair write the version last received, so the
+    /// advertisement is what lifts an upgraded pair out of sync 9.
     pub(super) fn sync_version_for(&self, peer: &PeerId) -> u8 {
-        self.versions
-            .current_sync
-            .get(peer)
-            .copied()
-            .or_else(|| {
-                self.peer_release(peer)
-                    .map(|release| release.sync)
-                    .filter(|version| supports_wire_version(*version))
-            })
+        let sent = self.versions.current_sync.get(peer).copied();
+        let advertised = self
+            .peer_release(peer)
+            .map(|release| release.sync.min(WIRE_VERSION));
+        sent.into_iter()
+            .chain(advertised)
+            .filter(|version| supports_wire_version(*version))
+            .max()
             .unwrap_or(WIRE_VERSION)
     }
 
