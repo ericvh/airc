@@ -494,9 +494,12 @@ peer gives no proof without waiting for a timeout.
 
 On `airc/2` the dialer opens one bidirectional stream before any other.
 It writes the byte `01` and its `PeerAuthProof`, then finishes its side.
-The acceptor reads them, writes its own proof, and finishes; it answers
-also when the dialer's proof was refused, so that the dialer records a
-result. A discovery request on a later bidirectional stream begins with
+The acceptor reads them, writes its own proof, and finishes. Without
+`--require-peer-auth` it answers also when the dialer's proof was refused,
+so that the dialer records a result. With `--require-peer-auth` it answers
+only a dialer whose verified key a pin names, and closes the connection
+otherwise: an unpinned dialer does not learn the acceptor's key. A dialer
+discloses its own key to every endpoint it dials. A discovery request on a later bidirectional stream begins with
 ASCII text, never `01`.
 
 A `PeerAuthProof`, version 1, is the canonical postcard encoding of the
@@ -520,7 +523,9 @@ statement of the sender's role with this connection's exporter and
 endpoint keys. A proof from another connection, for other endpoint keys,
 or reflected back to its signer does not verify. A proof is at most
 8 KiB (a proof is 5,467 bytes) and must verify within 10 seconds of the
-connection's admission.
+connection's admission. A dial waits at most 10 seconds for the QUIC
+handshake, so a connection is used or closed within 20 seconds; a daemon
+and a mailbox bound each send by 30 seconds.
 
 The result is one of:
 

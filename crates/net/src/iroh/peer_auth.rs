@@ -2,7 +2,9 @@
 //! dialer as its first, carries one [`PeerAuthProof`] each way.
 //!
 //! The dialer writes [`STREAM_TYPE`] and its proof and finishes its side.
-//! The acceptor reads it, writes its own proof, and finishes. Each proof
+//! The acceptor reads it, writes its own proof, and finishes; with required
+//! peer authentication it writes its proof only to a dialer whose verified
+//! key a pin names, and closes the connection otherwise. Each proof
 //! signs the connection's TLS exporter output, both endpoint keys, and the
 //! signer's role, so a proof from another connection, for other endpoints,
 //! or reflected back to its signer does not verify.
@@ -121,13 +123,17 @@ pub(super) async fn dial(
 }
 
 /// The acceptor's half: accepts the first bidirectional stream, verifies
-/// the dialer's proof, and answers with its own, also when the dialer's
-/// was refused, so that the dialer records a result.
+/// the dialer's proof, and answers with its own when `answers` admits the
+/// verified key, or the refusal (`None`). Compatibility mode answers every
+/// dialer, so that the dialer records a result; required mode answers only
+/// a dialer whose key a pin names, and others do not learn the acceptor's
+/// key.
 pub(super) async fn accept(
     connection: &Connection,
     local: EndpointId,
     secret: &SecretKey,
     registry: &Registry,
+    answers: impl FnOnce(Option<&PublicKey>) -> bool,
 ) -> Result<PublicKey, Refusal> {
     let failed = |error: &dyn std::fmt::Display| format!("stream failed: {error}");
     let (mut send, mut recv) = connection.accept_bi().await.map_err(|e| failed(&e))?;
@@ -139,6 +145,9 @@ pub(super) async fn accept(
         Some((&STREAM_TYPE, proof)) => verify(connection, local, false, proof, registry),
         _ => Err("the first stream is not a peer authentication stream".to_owned()),
     };
+    if !answers(verdict.as_ref().ok()) {
+        return verdict;
+    }
     let mine = sign(connection, local, false, secret, registry)?;
     send.write_all(&mine).await.map_err(|e| failed(&e))?;
     send.finish().map_err(|e| failed(&e))?;

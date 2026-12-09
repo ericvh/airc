@@ -88,7 +88,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 27, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": 28, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -102,7 +102,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 27, "reads_version": 27, "upgrade": false, "backup": null
+        "journal_version": 28, "reads_version": 28, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -113,7 +113,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 27\n"
+        "Local file formats checked\nJournal: format version 28\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -284,6 +284,23 @@ fn startup_gives_version_2_keys_a_peer_authentication_key_and_keeps_it() {
 
     party.start();
     assert_eq!(text(&party.json(&["peer", "auth", "show"]), "key"), key);
+    party.stop();
+
+    // Protecting the keys removes the backup that holds them in clear.
+    let passphrase = party.dir.join("passphrase");
+    fs::write(&passphrase, "backup removal\n").unwrap();
+    let backup = party.dir.join("keys.json.v2");
+    let protected = party.json(&[
+        "identity",
+        "protect",
+        "--new-passphrase-file",
+        passphrase.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        protected,
+        json!({ "protected": true, "removed_backups": [backup] })
+    );
+    assert!(!backup.exists());
 }
 
 #[test]

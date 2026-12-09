@@ -6,12 +6,18 @@
 ;; symbolic links resolved:
 ;;   STATE  the daemon's state directory: socket, keys, journal
 ;;   HOME   the launching user's home directory
-;;   WORK   the only directory the helper process may write
+;;   WORK     the only directory the helper process may read or write besides
+;;            the system directories
+;;   RUNTIME  the installation prefix of the program the helper runs, for
+;;            example a Python framework under /opt/homebrew/Cellar; read only
 ;;
-;; The profile denies by default. It allows reading the system and installed
-;; programs, writing WORK, starting programs, and inspecting or signalling only
-;; processes in the same sandbox. It denies all network access, which includes
-;; connecting to the daemon's Unix socket, and all access to STATE and HOME.
+;; The profile denies by default. It allows reading the system directories,
+;; RUNTIME, and WORK, writing WORK, starting programs, and inspecting or
+;; signalling only processes in the same sandbox. Other directories, such as
+;; another helper's WORK under /private/var/folders or /private/tmp, cannot be
+;; read; only their metadata along the paths to WORK and RUNTIME is visible.
+;; It denies all network access, which includes connecting to the daemon's
+;; Unix socket, and all access to STATE and HOME.
 (version 1)
 (deny default)
 
@@ -21,7 +27,21 @@
 (allow signal (target same-sandbox))
 (allow sysctl-read)
 
-(allow file-read* (subpath "/"))
+;; dyld reads the root directory itself; that lists only top-level names.
+(allow file-read*
+       (literal "/")
+       (subpath "/usr") (subpath "/System") (subpath "/Library")
+       (subpath "/bin") (subpath "/sbin") (subpath "/private/etc")
+       (subpath "/private/var/db/timezone") (subpath "/private/var/select")
+       (subpath "/dev")
+       (subpath (param "RUNTIME")))
+;; Resolving a path reads the metadata of each directory on it, and the
+;; symbolic links /etc, /tmp, and /var.
+(allow file-read-metadata
+       (literal "/etc") (literal "/tmp") (literal "/var")
+       (literal "/private") (literal "/private/var") (literal "/private/tmp")
+       (literal "/private/var/folders")
+       (path-ancestors (param "WORK")) (path-ancestors (param "RUNTIME")))
 (allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero")
        (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper"))
 (allow file-ioctl (literal "/dev/dtracehelper"))

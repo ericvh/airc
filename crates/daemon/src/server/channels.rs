@@ -227,6 +227,22 @@ impl Shared {
         core.node
             .check_join_authority(me, &invite.channel, at)
             .map_err(super::node_error)?;
+        // An invitation adds a pin and never replaces one: a pin of another
+        // key for the inviter's endpoint is changed by `peer pin` only.
+        if let Some(key) = &invite.peer_auth {
+            let pinned = super::peers::pins(&core.owner_pins, &core.saved.peer_pins);
+            let mut keys = pinned
+                .iter()
+                .filter(|(peer, _)| *peer == invite.addr.peer)
+                .map(|(_, pinned)| pinned)
+                .peekable();
+            if keys.peek().is_some() && !keys.any(|pinned| pinned == key) {
+                return Err(api::Error::new(
+                    "peer_pin_conflict",
+                    "the invitation names another peer authentication key than the pin of the inviter's endpoint",
+                ));
+            }
+        }
         self.transport
             .add_peer(&invite.addr)
             .map_err(|_| api::Error::argument("invitation"))?;

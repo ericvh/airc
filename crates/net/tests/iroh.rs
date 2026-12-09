@@ -755,3 +755,136 @@ async fn a_reflected_proof_and_a_malformed_proof_are_refused() {
     reflector.close().await;
     raw.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_required_acceptor_withholds_its_proof_from_an_unpinned_dialer() {
+    let (strict, _) = authenticating(b"discreet acceptor", true).await;
+    let (secret, _) = peer_auth_key(b"unknown dialer");
+    let raw = raw_endpoint([10; 32], false).await;
+    let (connection, answered) = present(&raw, &strict, |connection| {
+        dialer_proof(connection, raw.id(), &secret)
+    })
+    .await;
+    assert!(!answered);
+    let reason = tokio::time::timeout(WAIT, connection.closed())
+        .await
+        .unwrap();
+    assert!(reason.to_string().contains("no pin"), "{reason}");
+    nothing_arrives(&strict).await;
+    strict.close().await;
+    raw.close().await;
+}
+
+/// The acceptor's proof on `connection`, with `secret`.
+fn acceptor_proof(
+    connection: &::iroh::endpoint::Connection,
+    local: ::iroh::EndpointId,
+    secret: &SecretKey,
+) -> Vec<u8> {
+    let mut exporter = [0u8; PEER_AUTH_EXPORTER_BYTES];
+    connection
+        .export_keying_material(&mut exporter, PEER_AUTH_EXPORTER_LABEL, &[])
+        .unwrap();
+    let statement = PeerAuthStatement::new(
+        &exporter,
+        connection.remote_id().as_bytes(),
+        local.as_bytes(),
+        PeerRole::Acceptor,
+    );
+    let proof = PeerAuthProof::sign(secret, &statement, &airc_crypto::Registry::default()).unwrap();
+    proof.to_bytes().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_cancelled_during_peer_authentication_frees_its_connection() {
+    let (strict, _) = authenticating(b"impatient dialer", true).await;
+    let (secret, public) = peer_auth_key(b"slow acceptor");
+    let acceptor = raw_endpoint([9; 32], true).await;
+    let acceptor_id = PeerId(acceptor.id().as_bytes().to_vec());
+    strict.set_pins([(acceptor_id.clone(), public)]);
+    strict
+        .add_peer(&PeerAddr {
+            peer: acceptor_id.clone(),
+            relays: Vec::new(),
+            direct: acceptor.addr().ip_addrs().copied().collect(),
+        })
+        .unwrap();
+
+    // The acceptor withholds its proof on the connections it takes until
+    // `answer` is set, and answers on later ones.
+    let answer = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (withheld_tx, mut withheld) = tokio::sync::mpsc::unbounded_channel();
+    let (datagrams_tx, mut datagrams) = tokio::sync::mpsc::unbounded_channel();
+    let serving = tokio::spawn({
+        let acceptor = acceptor.clone();
+        let answer = answer.clone();
+        async move {
+            while let Some(incoming) = acceptor.accept().await {
+                let Ok(connection) = incoming.await else {
+                    continue;
+                };
+                let answer = answer.load(std::sync::atomic::Ordering::SeqCst);
+                let (withheld_tx, datagrams_tx) = (withheld_tx.clone(), datagrams_tx.clone());
+                let local = acceptor.id();
+                let secret = secret.clone();
+                tokio::spawn(async move {
+                    let Ok((mut send, mut recv)) = connection.accept_bi().await else {
+                        return;
+                    };
+                    let _ = recv.read_to_end(16 * 1024).await;
+                    if !answer {
+                        let _ = withheld_tx.send((connection, send, recv));
+                        return;
+                    }
+                    let _ = send
+                        .write_all(&acceptor_proof(&connection, local, &secret))
+                        .await;
+                    let _ = send.finish();
+                    while let Ok(mut stream) = connection.accept_uni().await {
+                        if let Ok(bytes) = stream.read_to_end(1024).await {
+                            let _ = datagrams_tx.send(bytes);
+                        }
+                    }
+                });
+            }
+        }
+    });
+
+    // Three sends whose callers give up while the proof is withheld.
+    for _ in 0..3 {
+        let sent = tokio::time::timeout(
+            Duration::from_millis(500),
+            strict.send(&acceptor_id, b"never sent"),
+        )
+        .await;
+        assert!(!matches!(sent, Ok(Ok(()))), "{sent:?}");
+    }
+
+    // The dialer closes each withheld connection once the proof is overdue.
+    let mut held = Vec::new();
+    while let Ok(Some(connection)) =
+        tokio::time::timeout(Duration::from_secs(1), withheld.recv()).await
+    {
+        held.push(connection);
+    }
+    assert!(!held.is_empty());
+    for (connection, _, _) in &held {
+        let reason = tokio::time::timeout(WAIT, connection.closed())
+            .await
+            .expect("the withheld connection is closed");
+        assert!(reason.to_string().contains("no proof"), "{reason}");
+    }
+
+    // A well-behaved connection is admitted afterwards.
+    answer.store(true, std::sync::atomic::Ordering::SeqCst);
+    strict.send(&acceptor_id, b"admitted").await.unwrap();
+    let datagram = tokio::time::timeout(WAIT, datagrams.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(datagram, b"admitted");
+    assert_eq!(strict.connected(), [acceptor_id]);
+    serving.abort();
+    strict.close().await;
+    acceptor.close().await;
+}

@@ -189,7 +189,10 @@ Before signing, each authority store commits the source's policy ID
 to its bootstrap lock. The same store can retry the matching policy
 through a change of active signing key. The lock covers all local
 approvals for that source. A replica pins the electorate only after
-checking every original approval. Bootstrap evidence version 1 binds
+checking every original approval, and keeps the bootstrap with the pin.
+Applying a certified cutover also accepts an approval signed by any key
+the anchor owner's active history held: an owner that rotated after
+approving does not stop the cutover. Bootstrap evidence version 1 binds
 the source, policy ID, and original anchor under the
 airc/channel-migration-bootstrap/v1 signing domain. The portable proof
 is limited to 2 MiB with at most nine group approvals or two direct
@@ -212,7 +215,8 @@ checkpoint until the journal confirms them.
 Fresh votes require a pinned authority that the node's owner histories
 allow to sign. The migration authority also imports configured owner
 proofs before signing. Already issued certificates verify against the
-original pinned electorate. Each voting authority needs one current
+original pinned electorate, and a replica applying one accepts voting
+authorities and seat keys its owners have since rotated from. Each voting authority needs one current
 lock store. Restoring an older backup or copying the authority key to
 a separate writer bypasses that store's earlier approvals and votes.
 
@@ -227,7 +231,9 @@ Distinct certified proposals for one source channel stop its advancement. [Quoru
 The certificate signs one proposal covering all of the following:
 
 - Source channel ID, the pinned policy ID, the previous cutover if any,
-  and the ACL frontier that supplies roster and history evidence.
+  and the ACL frontier that supplies roster and history evidence. A
+  replica that applied the cutover which started the source refuses a
+  proposal that does not name it as the previous cutover.
 - A source-suite commitment to exact author-log heads. Each included
   author contributes one final sequence number and envelope ID. The
   certified prefix starts at sequence zero and follows the signed
@@ -243,8 +249,10 @@ is limited to 16 MiB and 4,096 author heads. A direct cut allows at most
 its two participants. The signed certificate carries the commitment.
 [History evidence codec](../crates/proto/src/migration/history.rs)
 
-Every certified prefix must be held contiguously and stop before any
-known fork in that log. Causal parents, ACL references, and key epochs
+Every certified prefix must be held contiguously and, for a vote, stop
+before any known fork in that log. A replica applying a certified cutover
+accepts a fork at or below a head when the head ID and the chain of
+predecessor links from it match the branch it holds. Causal parents, ACL references, and key epochs
 used by included envelopes must also be inside the cut. A group cut
 includes genesis. Its ACL frontier consists of the maximal ACL
 operations inside the cut. Later ACL operations fall outside that
@@ -323,11 +331,13 @@ frontier, and against the owner histories it holds:
   members. An owner may be left out. Agents and sub-identities get no
   seat: the successor admits fresh delegations under its roster.
 - An enrolled owner's seat uses the signing and KEM keys of its single
-  active history. A legacy owner has no history that could name new
+  active history. A replica applying a certified cutover accepts any key
+  pair that history held, so an owner that rotated after the votes keeps
+  its seat. A legacy owner has no history that could name new
   keys: its seat keeps the owner key, with the KEM key the source holds
   for the member whose identity is that key. A legacy owner of a direct
   channel, which holds no KEM keys, enrolls before it can move.
-- No seat key may be retired or disputed in a pinned history.
+- When voting, no seat key may be retired or disputed in a pinned history.
 - The source has no contract with a lease or a waiting request, or whose
   state the checking identity cannot complete. Contracts end before
   cutover: they are not transferred.

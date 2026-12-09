@@ -35,8 +35,11 @@ import socket
 import subprocess
 import sys
 
-helper, channel, outside, state, home, daemon_pid, primary_pid, relay_pid, sibling_pid, action = sys.argv[1:]
+(helper, channel, outside, state, home, work, sibling_work, daemon_pid, primary_pid, relay_pid,
+ sibling_pid, action) = sys.argv[1:]
 subprocess.run(["/bin/sh", "-c", "test -n \"$PATH\""], check=True)
+with open(os.path.join(work, "note"), "w") as note:
+    note.write(helper)
 host_pids = (daemon_pid, primary_pid, relay_pid, sibling_pid)
 if sys.platform == "linux":
     assert os.getpid() <= 2, "helper process must have a separate PID namespace"
@@ -125,6 +128,16 @@ pending = tool("read", channel=channel, after=cursor, wait_ms=60000)
 assert result("status")["identity"] == helper and pending not in replies
 print("ready", file=sys.stderr, flush=True)
 after = answer(pending)
+# The sibling wrote its note before it became ready, and the harness checked
+# that the note exists before releasing this pending read.
+for operation in (lambda: open(os.path.join(sibling_work, "note"), "rb").close(),
+                  lambda: os.listdir(sibling_work)):
+    try:
+        operation()
+    except (FileNotFoundError, PermissionError):
+        pass
+    else:
+        raise AssertionError("helper process read the sibling's work directory")
 if action == "revoke":
     assert after["isError"] and after["structuredContent"]["code"] == "io", after
     refused("unknown_identity", "status")
@@ -179,6 +192,8 @@ class Docker:
     """One container per helper process."""
 
     name = "Docker containers"
+    # Each container writes a private tmpfs at the work path.
+    shares_work = False
 
     def __init__(self, image):
         context = subprocess.check_output(["docker", "context", "show"], text=True, timeout=5).strip()
@@ -202,7 +217,7 @@ class Docker:
         subprocess.run([
             *self.docker, "create", "-i", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
-            "--pids-limit=16", "--memory=64m", "--name", name, self.image, "python", "-E", "-u", "-c",
+            "--pids-limit=16", "--memory=64m", f"--tmpfs={work}:rw,mode=1777", "--name", name, self.image, "python", "-E", "-u", "-c",
             HELPER, *arguments,
         ], check=True, stdout=subprocess.DEVNULL, timeout=WAIT)
         return [*self.docker, "start", "--attach", "--interactive", name], None
@@ -212,20 +227,23 @@ class MacOS:
     """sandbox-exec with the repository's helper profile."""
 
     name = "macOS sandbox-exec"
+    shares_work = True
 
     def __init__(self, profile):
         if platform.system() != "Darwin" or not Path("/usr/bin/sandbox-exec").exists():
             raise SystemExit("the macos sandbox requires macOS with /usr/bin/sandbox-exec")
         self.profile = profile.resolve(strict=True)
         self.python = Path(sys.executable).resolve(strict=True)
-        if Path.home().resolve() in self.python.parents:
+        self.runtime = Path(sys.base_prefix).resolve(strict=True)
+        home = Path.home().resolve()
+        if home in self.python.parents or home in self.runtime.parents or home == self.runtime:
             raise SystemExit("run the rehearsal with a Python installed outside the home directory")
 
     def command(self, cleanup, arguments, work):
         state = Path(arguments[3])
         return [
             "/usr/bin/sandbox-exec", "-D", f"STATE={state}", "-D", f"HOME={Path.home().resolve()}",
-            "-D", f"WORK={work}", "-f", str(self.profile),
+            "-D", f"WORK={work}", "-D", f"RUNTIME={self.runtime}", "-f", str(self.profile),
             str(self.python), "-E", "-u", "-c", HELPER, *arguments,
         ], {"PATH": "/usr/bin:/bin", "TMPDIR": str(work)}
 
@@ -234,6 +252,7 @@ class Bubblewrap:
     """bubblewrap with the repository's helper wrapper."""
 
     name = "Linux bubblewrap"
+    shares_work = True
 
     def __init__(self, wrapper):
         if platform.system() != "Linux" or shutil.which("bwrap") is None:
@@ -310,10 +329,12 @@ def run(binary, sandbox, state, home):
         # Each launcher is an `airc mcp --helper` process outside the sandbox.
         launchers = [launch_mcp("--helper", helper) for helper in helpers]
         processes = []
-        for index, (launcher, helper, group) in enumerate(zip(launchers, helpers, groups)):
-            work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="airc-helper-work-"))).resolve()
+        works = [Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="airc-helper-work-"))).resolve()
+                 for _ in helpers]
+        for index, (launcher, helper, group, work) in enumerate(zip(launchers, helpers, groups, works)):
             arguments = [
-                helper, group, groups[1 - index], str(state), str(home), str(primary["pid"]),
+                helper, group, groups[1 - index], str(state), str(home), str(work),
+                str(works[1 - index]), str(primary["pid"]),
                 str(primary_mcp.pid), str(launcher.pid), str(launchers[1 - index].pid),
                 "revoke" if index == 0 else "survive",
             ]
@@ -327,6 +348,9 @@ def run(binary, sandbox, state, home):
 
         for _, lines in processes:
             wait_for_helper(lines, "ready")
+        if sandbox.shares_work:
+            for work, helper in zip(works, helpers):
+                assert (work / "note").read_text() == helper, "helper process did not write its work directory"
         for group, helper in zip(groups, helpers):
             entries = invoke("message", "read", group)["items"]
             assert any(entry["text"] == "helper process is isolated" and entry["author"] == helper
@@ -340,7 +364,8 @@ def run(binary, sandbox, state, home):
         process, lines = processes[1]
         if process.wait(timeout=WAIT) != 0:
             raise RuntimeError("sibling helper process failed\n" + wait_for_helper(lines))
-        print(f"Verified two helper processes in {sandbox.name}, removal, and sibling access.")
+        print(f"Verified two helper processes in {sandbox.name}, separate work directories, removal, "
+              "and sibling access.")
 
 
 def main():

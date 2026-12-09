@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 27;
+pub const VERSION: u32 = 28;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -299,6 +299,10 @@ fn step(
         // their bodies keep their bytes. Version 9 checkpoints stay
         // readable and the next one writes 10.
         26 => Ok(()),
+        // 28 adds the record of a migration pin with the bootstrap it was
+        // verified from. Version 10 checkpoints stay readable and the next
+        // one writes 11.
+        27 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

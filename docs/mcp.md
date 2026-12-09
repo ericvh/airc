@@ -57,7 +57,8 @@ field.
 
 The launcher starts each helper process that runs a shell in a helper
 sandbox. The sandbox keeps the parent's MCP connection, the daemon's socket
-or pipe, the state directory, and other helpers' pipes out of its reach. The
+or pipe, the state directory, and other helpers' pipes and work directories
+out of its reach. The
 repository has a [macOS sandbox profile](../scripts/helper-sandbox/macos.sb)
 and a [bubblewrap wrapper](../scripts/helper-sandbox/bwrap.sh) for Linux,
 each verified by the [isolation rehearsal](adr/0029-helper-process-isolation.md#verification).

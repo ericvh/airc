@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::authoring::derived_idem;
 use super::{ChannelTerms, MemberAdmission, Node, Stored};
+use crate::channel::MigrationStage;
 
 /// The evidence of one certified cutover, each part in its detached format.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -28,8 +29,9 @@ pub struct CutoverEvidence {
     /// [`MigrationRoster::to_bytes`].
     pub roster: Vec<u8>,
     /// [`MigrationBootstrap::to_bytes`] of the source's first policy, when
-    /// the replica that applied the cutover pinned the policy from it. A
-    /// replica without the pin can then authenticate the electorate.
+    /// the replica that applied the cutover pinned the policy from it or
+    /// was given it. A replica without the pin can then authenticate the
+    /// electorate.
     pub bootstrap: Option<Vec<u8>>,
 }
 
@@ -189,6 +191,13 @@ impl Node {
     /// [`Node::restore`]. A cutover already known needs no record. A second
     /// certified cutover of the same source is recorded too: it marks the
     /// succession disputed.
+    ///
+    /// What changed after the votes does not stop the cutover: keys an
+    /// owner rotated from still count for its approvals, voting authority,
+    /// and seats, and an author's fork at or below its head is accepted
+    /// when the held branch is the certified one. A `bootstrap` must
+    /// authenticate the source's pinned policy, if it has one. The cutover
+    /// record carries the bootstrap kept with the pin, or else `bootstrap`.
     pub fn apply_migration(
         &mut self,
         certificate: &MigrationCertificate,
@@ -198,30 +207,54 @@ impl Node {
     ) -> crate::Result<Vec<Stored>> {
         self.require_migration_authority()?;
         let proposal = certificate.proposal();
+        let pinned = self.migrations.policy(&proposal.source).cloned();
         let mut records = Vec::new();
-        let policy = match self.migrations.policy(&proposal.source) {
-            Ok(policy) => policy.clone(),
-            Err(unpinned) => {
-                let Some(bootstrap) = bootstrap.filter(|b| b.policy().source() == &proposal.source)
-                else {
-                    return Err(unpinned);
-                };
-                records.extend(self.prepare_migration_bootstrap(bootstrap)?);
-                bootstrap.policy().clone()
+        if let Some(bootstrap) = bootstrap {
+            if bootstrap.policy().source() != &proposal.source
+                || pinned
+                    .as_ref()
+                    .is_ok_and(|policy| policy != bootstrap.policy())
+            {
+                return Err(airc_proto::Error::Invalid(
+                    "migration bootstrap does not authenticate the pinned policy",
+                )
+                .into());
             }
-        };
+            records.extend(self.pin_bootstrap(bootstrap, MigrationStage::Applying)?);
+        }
+        let policy =
+            pinned.or_else(|unpinned| bootstrap.map(|b| b.policy().clone()).ok_or(unpinned))?;
         let id = self.verify_certificate_under(certificate, &policy)?;
-        self.validate_migration_source(proposal, history)?;
-        self.check_roster(proposal, roster)?;
+        self.check_migration_source(proposal, history, MigrationStage::Applying)?;
+        self.check_roster(proposal, roster, MigrationStage::Applying)?;
         if !self.cutovers.knows(&proposal.source, &id) {
+            let kept = self.migrations.evidence(&proposal.source).or(bootstrap);
             records.push(Stored::MigrationCutover(CutoverEvidence::new(
                 certificate,
                 history,
                 roster,
-                bootstrap,
+                kept,
             )?));
         }
         Ok(records)
+    }
+
+    /// The evidence of a held cutover as this replica passes it on: with
+    /// the bootstrap kept with the source's pin when the evidence holds
+    /// none, such as evidence applied before the bootstrap was kept.
+    pub(super) fn served_evidence(
+        &self,
+        source: &ChannelId,
+        id: &MigrationId,
+    ) -> Option<CutoverEvidence> {
+        let mut evidence = self.cutovers.evidence(source, id)?.clone();
+        if evidence.bootstrap.is_none() {
+            evidence.bootstrap = self
+                .migrations
+                .evidence(source)
+                .and_then(|bootstrap| bootstrap.to_bytes().ok());
+        }
+        Some(evidence)
     }
 
     /// Checks what a replica can check of a cutover whose successor suite
@@ -243,12 +276,11 @@ impl Node {
                 let bootstrap = bootstrap
                     .filter(|b| b.policy().source() == &proposal.source)
                     .ok_or(unpinned)?;
-                let approvers = self.migration_approvers(bootstrap.policy())?;
-                bootstrap.verify(&approvers, &self.registry)?;
+                self.verify_bootstrap(bootstrap, MigrationStage::Applying)?;
                 self.verify_certificate_under(certificate, bootstrap.policy())?
             }
         };
-        self.validate_migration_source(proposal, history)?;
+        self.check_migration_source(proposal, history, MigrationStage::Applying)?;
         Ok(id)
     }
 

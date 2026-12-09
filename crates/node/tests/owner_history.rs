@@ -2503,3 +2503,147 @@ fn a_history_archive_gives_a_new_key_the_source_keys_it_can_check() {
     let missing = fresh.missing_history(&fresh_key, &source).unwrap();
     assert_eq!(missing, vec![content_epoch]);
 }
+
+#[test]
+fn a_certified_cutover_applies_after_a_seat_and_voter_owner_rotates() {
+    use airc_proto::migration::{
+        MigrationApproval, MigrationBootstrap, MigrationCertificate, MigrationHistory,
+        MigrationOwner, MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat,
+        MigrationStanding, MigrationVoter,
+    };
+
+    let a = Enrollment::new();
+    let b = Enrollment::with_seeds(11, [12, 13]);
+    let registry = a.registry.clone();
+    let next = a.classic(100);
+    let rotated = a.classic(101);
+    let mut x = device(b"alice device");
+    let mut y = device(b"bob device");
+    let mut z = device(b"bob second device");
+    let alice = x
+        .add_identity(a.owner.secret.clone(), a.owner.kem.clone(), &[], 1)
+        .unwrap();
+    let bob = y
+        .add_identity(b.owner.secret.clone(), b.owner.kem.clone(), &[], 1)
+        .unwrap();
+    z.add_identity(b.owner.secret.clone(), b.owner.kem.clone(), &[], 1)
+        .unwrap();
+    for node in [&mut x, &mut y, &mut z] {
+        node.pin_owner(a.pin.clone(), std::slice::from_ref(&a.root))
+            .unwrap();
+        node.pin_owner(b.pin.clone(), std::slice::from_ref(&b.root))
+            .unwrap();
+    }
+    let (source, alice_head) = x
+        .dm(
+            &alice,
+            &bob,
+            Some(&b.owner.keys.encapsulation),
+            Content::text("Before the recovery"),
+            IdemKey([1; 16]),
+            2,
+        )
+        .unwrap();
+    settle(&mut [&mut x, &mut y], 3);
+    z.join(&source);
+    settle(&mut [&mut y, &mut z], 3);
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![head_of(&x, &source, &alice_head, &registry)],
+        &registry,
+    )
+    .unwrap();
+    let recovered = a.recovered(&next);
+    for node in [&mut x, &mut y, &mut z] {
+        node.pin_owner(a.pin.clone(), &recovered).unwrap();
+    }
+
+    // Alice's owner, recovered to `next`, approves the first policy, votes,
+    // and takes its seat with `next`.
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        2,
+        0,
+        vec![
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(a.pin.clone()),
+                authority: next.keys.signing.clone(),
+            },
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(b.pin.clone()),
+                authority: bob.clone(),
+            },
+        ],
+        &registry,
+    )
+    .unwrap();
+    let approve = |node: &mut Node, anchor: &airc_crypto::PublicKey, secret: &SecretKey| {
+        let lock = node
+            .prepare_migration_approval(&policy, anchor, secret)
+            .unwrap()
+            .unwrap();
+        node.restore(lock).unwrap();
+        node.endorse_migration_bootstrap(&policy, anchor, secret)
+            .unwrap()
+    };
+    let approvals: Vec<MigrationApproval> = vec![
+        approve(&mut x, &alice, &next.secret),
+        approve(&mut y, &bob, &b.owner.secret),
+    ];
+    let bootstrap = MigrationBootstrap::new(policy.clone(), approvals).unwrap();
+    let party = |owner: &OwnerId, keys: &OwnerKeys| MigrationSeat {
+        owner: MigrationOwner::Enrolled(owner.clone()),
+        identity: keys.signing.clone(),
+        kem_key: keys.encapsulation.clone(),
+        standing: MigrationStanding::Party,
+    };
+    let roster = MigrationRoster::direct(
+        vec![party(&a.pin, &next.keys), party(&b.pin, &b.owner.keys)],
+        &registry,
+    )
+    .unwrap();
+    let proposal = MigrationProposal {
+        source: source.clone(),
+        policy: policy.id(&registry).unwrap(),
+        previous: None,
+        acl: vec![],
+        history: history.commitment(&registry).unwrap(),
+        successor: roster.successor().clone(),
+        successor_version: airc_proto::PROTOCOL_VERSION,
+        roster: roster.commitment(&registry).unwrap(),
+    };
+    let votes = [&next.secret, &b.owner.secret]
+        .map(|secret| {
+            proposal
+                .endorse(&proposal.policy, &policy, secret, &registry)
+                .unwrap()
+        })
+        .to_vec();
+    let certificate = MigrationCertificate::new(proposal, votes).unwrap();
+    for node in [&mut x, &mut y] {
+        for record in node
+            .apply_migration(&certificate, &history, &roster, Some(&bootstrap))
+            .unwrap()
+        {
+            node.restore(record).unwrap();
+        }
+    }
+
+    // The owner then rotates from `next`; the late replica learns the
+    // rotation before the cutover.
+    let rotation = a.rotation(&a.verify(&recovered[1..]).unwrap(), &next, &rotated);
+    let mut path = recovered.to_vec();
+    path.push(rotation);
+    z.pin_owner(a.pin, &path).unwrap();
+    // A new pin from the stale approvals is refused...
+    assert!(z.prepare_migration_bootstrap(&bootstrap).is_err());
+    // ...and the certified cutover still applies.
+    let records = z
+        .apply_migration(&certificate, &history, &roster, Some(&bootstrap))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        z.restore(record).unwrap();
+    }
+    assert_eq!(z.succession(&source), y.succession(&source));
+}

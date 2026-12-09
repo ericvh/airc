@@ -70,7 +70,8 @@ a cursor or enter durable history.
 
 A mailbox has at most 64 datagram sends in flight; further datagrams wait
 in order for a free place. A daemon starts every send at once. Each send is
-bounded by 10 seconds. A datagram still waiting at shutdown is dropped; the
+bounded by 30 seconds: a dial takes at most 20 seconds to connect and
+authenticate the peer, and the rest is for writing. A datagram still waiting at shutdown is dropped; the
 next sync exchange repairs it.
 
 ## Checkpoints

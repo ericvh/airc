@@ -19,6 +19,8 @@ use crate::{self as state, Error, io_at};
 mod daemon;
 
 pub use daemon::{Daemon, RelayFlags, is_relay_url};
+/// The YAML values an [`Upgrade`] step rewrites.
+pub use serde_yaml_ng::{Mapping, Value};
 
 pub(crate) fn refused(path: &Path, reason: impl ToString) -> Error {
     Error::Settings {

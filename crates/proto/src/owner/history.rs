@@ -19,6 +19,7 @@ pub struct VerifiedOwnerHistory {
     records: Vec<OwnerRecordId>,
     authority: Vec<OwnerRecordId>,
     signing_keys: BTreeSet<PublicKey>,
+    pairs: Vec<OwnerKeys>,
 }
 
 impl VerifiedOwnerHistory {
@@ -49,6 +50,7 @@ impl VerifiedOwnerHistory {
         let mut history = Self {
             owner: pin.clone(),
             signing_keys: BTreeSet::from([keys.signing.clone()]),
+            pairs: vec![keys.clone()],
             keys,
             recovery,
             records: vec![id.clone()],
@@ -128,6 +130,7 @@ impl VerifiedOwnerHistory {
                     "replacement owner keys must be fresh and independent",
                 ));
             }
+            history.pairs.push(replacement.clone());
             history.keys = replacement;
             history.records.push(id);
         }
@@ -234,6 +237,12 @@ impl VerifiedOwnerHistory {
     /// Every operational signer verified on this path, including the active key.
     pub fn signing_keys(&self) -> impl Iterator<Item = &PublicKey> {
         self.signing_keys.iter()
+    }
+
+    /// Every key pair this path made active, in path order, ending with the
+    /// active pair.
+    pub fn key_pairs(&self) -> &[OwnerKeys] {
+        &self.pairs
     }
 
     /// Current independent policy at the end of this path.

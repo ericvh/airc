@@ -17,8 +17,27 @@ use crate::{settings, state, text};
 /// endpoint.
 const VERSION: u32 = 2;
 /// The step from version 1, whose routes are address tokens: version 2
-/// reads them unchanged.
-const UPGRADES: &[settings::Upgrade] = &[|_| {}];
+/// reads them unchanged. A route map, which version 1 does not have, is
+/// replaced by [`VERSION_1_ROUTE_MAP`], which loading refuses.
+const UPGRADES: &[settings::Upgrade] = &[mark_version_1_route_maps];
+/// What the upgrade from version 1 puts in place of a route map.
+const VERSION_1_ROUTE_MAP: &str = "a route map in a version 1 file";
+
+fn mark_version_1_route_maps(keys: &mut settings::Mapping) {
+    use settings::Value;
+    let Some(Value::Sequence(owners)) = keys.get_mut("owners") else {
+        return;
+    };
+    for owner in owners {
+        for list in ["watch", "share"] {
+            if let Some(Value::Sequence(routes)) = owner.get_mut(list) {
+                for route in routes.iter_mut().filter(|route| route.is_mapping()) {
+                    *route = Value::String(VERSION_1_ROUTE_MAP.to_owned());
+                }
+            }
+        }
+    }
+}
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OWNERS: usize = 256;
 const MAX_ROUTES: usize = 1024;
@@ -132,6 +151,11 @@ impl Pairings {
                         .into_iter()
                         .map(|token| {
                             let (token, peer_auth) = match token {
+                                RouteToken::Addr(addr) if addr == VERSION_1_ROUTE_MAP => {
+                                    return Err(invalid(
+                                        "a route with 'addr' and 'peer_auth' needs 'version: 2'",
+                                    ));
+                                }
                                 RouteToken::Addr(addr) => (addr, None),
                                 RouteToken::Paired(PairedRoute { addr, peer_auth }) => {
                                     (addr, peer_auth)
@@ -333,6 +357,24 @@ mod tests {
             std::fs::read(paths.dir.join("owner-contacts.yaml")).unwrap(),
             before
         );
+    }
+
+    #[test]
+    fn a_version_1_file_refuses_a_route_map() {
+        let (_, key) = Hybrid.sig_keygen(&mut OsEntropy).unwrap();
+        for route in [
+            serde_json::json!({"addr": addr(), "peer_auth": text::peer_auth_key(&key)}),
+            serde_json::json!({"addr": addr()}),
+        ] {
+            let (_temp, paths) = fixture(1, serde_json::json!([addr(), route]));
+            match Pairings::load(&paths) {
+                Err(state::Error::Settings { reason, .. }) => {
+                    assert!(reason.contains("needs 'version: 2'"), "{reason}");
+                }
+                Err(error) => panic!("{error}"),
+                Ok(pairings) => panic!("accepted: {:?}", pairings.peer_auth_pins()),
+            }
+        }
     }
 
     #[test]

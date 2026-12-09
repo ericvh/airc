@@ -4,19 +4,22 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use airc_crypto::{KemPublicKey, PublicKey, Registry, SecretKey, SuiteId};
 use airc_proto::migration::{
-    MigrationCertificate, MigrationHistory, MigrationId, MigrationOwner, MigrationPolicy,
-    MigrationPolicyId, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
-    MigrationVote, MigrationVoter, SuccessorTerms,
+    MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationId, MigrationOwner,
+    MigrationPolicy, MigrationPolicyId, MigrationProposal, MigrationRoster, MigrationSeat,
+    MigrationStanding, MigrationVote, MigrationVoter, SuccessorTerms,
 };
 use airc_proto::{ChannelId, Error as ProtocolError, HistoryAccess, Role};
 use serde::{Deserialize, Serialize};
 
 use super::{Node, Stored};
 use crate::OwnerResolution;
-use crate::channel::SourceSeat;
+use crate::channel::{MigrationStage, SourceSeat};
 
 type VoteSlot = (ChannelId, MigrationOwner);
 pub(super) type BootstrapLocks = BTreeMap<ChannelId, MigrationPolicyId>;
+/// The verified bootstrap a pin was made from, by source, each in
+/// [`MigrationBootstrap::to_bytes`] form, as the checkpoint keeps them.
+pub(super) type BootstrapEvidence = BTreeMap<ChannelId, Vec<u8>>;
 
 /// The durable policy pins and vote locks, as the checkpoint decodes them.
 #[derive(Default, Deserialize, Serialize)]
@@ -111,6 +114,10 @@ pub(super) struct Migrations {
     policies: Reservations<ChannelId, MigrationPolicy>,
     locks: Reservations<VoteSlot, MigrationId>,
     bootstraps: Reservations<ChannelId, MigrationPolicyId>,
+    /// The bootstrap each durable pin was verified from, where it was.
+    /// Kept with the pin and attached to the evidence of a cutover, so a
+    /// replica without the pin can authenticate the electorate.
+    evidence: BTreeMap<ChannelId, (MigrationBootstrap, Vec<u8>)>,
 }
 
 const POLICY_CONFLICT: &str = "conflicting channel migration policy";
@@ -121,6 +128,7 @@ impl Migrations {
     pub(super) fn from_saved(
         saved: SavedMigrations,
         bootstraps: BootstrapLocks,
+        evidence: BootstrapEvidence,
         registry: &Registry,
     ) -> crate::Result<Self> {
         for (source, policy) in &saved.policies {
@@ -135,9 +143,22 @@ impl Migrations {
             policies: Reservations::from_saved(saved.policies),
             locks: Reservations::from_saved(saved.locks),
             bootstraps: Reservations::default(),
+            evidence: BTreeMap::new(),
         };
         for (source, policy) in bootstraps {
             migrations.restore_bootstrap(source, policy, registry)?;
+        }
+        for (source, bytes) in evidence {
+            let bootstrap = MigrationBootstrap::from_bytes(&bytes)?;
+            if bootstrap.policy().source() != &source
+                || migrations.policies.durable(&source) != Some(bootstrap.policy())
+            {
+                return Err(ProtocolError::Invalid(
+                    "migration bootstrap evidence does not match the pin",
+                )
+                .into());
+            }
+            migrations.evidence.insert(source, (bootstrap, bytes));
         }
         for (slot, proposal) in &migrations.locks.saved {
             migrations.validate_lock(slot, proposal, registry)?;
@@ -156,8 +177,38 @@ impl Migrations {
         &self.bootstraps.saved
     }
 
+    pub(super) fn evidence_snapshot(&self) -> BTreeMap<&ChannelId, &Vec<u8>> {
+        self.evidence
+            .iter()
+            .map(|(source, (_, bytes))| (source, bytes))
+            .collect()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.policies.saved.is_empty() && self.bootstraps.saved.is_empty() && !self.has_pending()
+        self.policies.saved.is_empty()
+            && self.bootstraps.saved.is_empty()
+            && self.evidence.is_empty()
+            && !self.has_pending()
+    }
+
+    /// The verified bootstrap the source's durable pin was made from.
+    pub(super) fn evidence(&self, source: &ChannelId) -> Option<&MigrationBootstrap> {
+        self.evidence.get(source).map(|(bootstrap, _)| bootstrap)
+    }
+
+    /// Commits a pin and the bootstrap it was verified from, replayed from
+    /// durable storage. The first bootstrap kept for a source stays.
+    pub(super) fn restore_bootstrap_pin(
+        &mut self,
+        bytes: Vec<u8>,
+        registry: &Registry,
+    ) -> crate::Result<()> {
+        let bootstrap = MigrationBootstrap::from_bytes(&bytes)?;
+        self.restore_policy(bootstrap.policy().clone(), registry)?;
+        self.evidence
+            .entry(bootstrap.policy().source().clone())
+            .or_insert((bootstrap, bytes));
+        Ok(())
     }
 
     pub(super) fn has_pending(&self) -> bool {
@@ -322,20 +373,40 @@ impl Node {
         expected: &MigrationPolicyId,
         policy: &MigrationPolicy,
     ) -> crate::Result<Option<Stored>> {
+        self.reserve_pin(expected, policy, None, MigrationStage::Voting)
+    }
+
+    /// Reserves a pin of `policy`, and keeps `bootstrap`, the evidence it
+    /// was verified from, when the source holds none. Returns the record to
+    /// journal, or nothing when both are already durable.
+    pub(super) fn reserve_pin(
+        &mut self,
+        expected: &MigrationPolicyId,
+        policy: &MigrationPolicy,
+        bootstrap: Option<&MigrationBootstrap>,
+        stage: MigrationStage,
+    ) -> crate::Result<Option<Stored>> {
         self.require_migration_authority()?;
         if &policy.id(&self.registry)? != expected {
             return Err(ProtocolError::Invalid("untrusted channel migration policy").into());
         }
-        if self.migrations.policies.durable(policy.source()) == Some(policy) {
+        let pinned = self.migrations.policies.durable(policy.source()) == Some(policy);
+        let evidence = bootstrap.filter(|_| self.migrations.evidence(policy.source()).is_none());
+        if pinned && evidence.is_none() {
             return Ok(None);
         }
-        self.require_available_migration_voters(policy)?;
-        Ok(self
-            .migrations
-            .reserve_policy(policy, expected)?
-            .then(|| Stored::MigrationPolicy {
+        if !pinned {
+            self.require_available_migration_voters(policy, stage)?;
+            self.migrations.reserve_policy(policy, expected)?;
+        }
+        Ok(Some(match evidence {
+            Some(bootstrap) => Stored::MigrationBootstrapPin {
+                bootstrap: bootstrap.to_bytes()?,
+            },
+            None => Stored::MigrationPolicy {
                 policy: policy.clone(),
-            }))
+            },
+        }))
     }
 
     /// The source's durably pinned migration policy.
@@ -391,7 +462,7 @@ impl Node {
             voters,
             &self.registry,
         )?;
-        self.require_available_migration_voters(&policy)?;
+        self.require_available_migration_voters(&policy, MigrationStage::Voting)?;
         Ok(policy)
     }
 
@@ -515,14 +586,34 @@ impl Node {
         Ok(())
     }
 
+    /// Refuses a policy whose voting keys are not current signers. When
+    /// applying a certified cutover, an enrolled voter's authority may be
+    /// any key its owner's verified history held.
     pub(super) fn require_available_migration_voters(
         &self,
         policy: &MigrationPolicy,
+        stage: MigrationStage,
     ) -> crate::Result<()> {
         for voter in policy.voters() {
-            self.require_current_signer(&voter.authority)?;
+            if stage == MigrationStage::Voting
+                || !self.owner_held_key(&voter.owner, &voter.authority)
+            {
+                self.require_current_signer(&voter.authority)?;
+            }
         }
         Ok(())
+    }
+
+    /// Whether `key` is a signing key on the trusted active history of the
+    /// enrolled `owner`.
+    pub(super) fn owner_held_key(&self, owner: &MigrationOwner, key: &PublicKey) -> bool {
+        let MigrationOwner::Enrolled(owner) = owner else {
+            return false;
+        };
+        matches!(
+            self.owner_contact(owner),
+            OwnerResolution::Active(history) if history.signing_keys().any(|held| held == key)
+        )
     }
 
     /// Reserves one cutover proposal per source channel and stable voter.
@@ -639,16 +730,20 @@ impl Node {
             )
             .into());
         }
-        self.check_roster(proposal, roster)
+        self.check_roster(proposal, roster, MigrationStage::Voting)
     }
 
     /// The roster checks of [`Node::validate_migration_roster`] other than
     /// the contract precondition, which holds when votes are cast: entries
-    /// written after the cut cannot undo a certified cutover.
+    /// written after the cut cannot undo a certified cutover. When
+    /// applying, a seat's keys may be any pair its owner's verified history
+    /// held: an owner that rotated after the votes keeps the seat they
+    /// certified, as on the replicas that applied before the rotation.
     pub(super) fn check_roster(
         &mut self,
         proposal: &MigrationProposal,
         roster: &MigrationRoster,
+        stage: MigrationStage,
     ) -> crate::Result<()> {
         if roster.successor() != &proposal.successor
             || roster.commitment(&self.registry)? != proposal.roster
@@ -699,10 +794,15 @@ impl Node {
             }
             let active = match &seat.owner {
                 MigrationOwner::Enrolled(owner) => match self.owner_contact(owner) {
-                    OwnerResolution::Active(history) => {
-                        seat.identity == history.keys().signing
-                            && seat.kem_key == history.keys().encapsulation
-                    }
+                    OwnerResolution::Active(history) => match stage {
+                        MigrationStage::Voting => {
+                            seat.identity == history.keys().signing
+                                && seat.kem_key == history.keys().encapsulation
+                        }
+                        MigrationStage::Applying => history.key_pairs().iter().any(|pair| {
+                            seat.identity == pair.signing && seat.kem_key == pair.encapsulation
+                        }),
+                    },
                     _ => return Err(crate::Error::UnavailableSigner),
                 },
                 // A legacy owner has no history to name new keys: it keeps
@@ -717,7 +817,9 @@ impl Node {
                 )
                 .into());
             }
-            self.require_current_signer(&seat.identity)?;
+            if stage == MigrationStage::Voting {
+                self.require_current_signer(&seat.identity)?;
+            }
         }
         Ok(())
     }
@@ -771,6 +873,29 @@ impl Node {
         proposal: &MigrationProposal,
         history: &MigrationHistory,
     ) -> crate::Result<()> {
+        self.check_migration_source(proposal, history, MigrationStage::Voting)
+    }
+
+    /// The checks of [`Node::validate_migration_source`] for `stage`. A
+    /// proposal for the successor of a cutover this replica applied must
+    /// name that cutover as its previous one.
+    pub(super) fn check_migration_source(
+        &self,
+        proposal: &MigrationProposal,
+        history: &MigrationHistory,
+        stage: MigrationStage,
+    ) -> crate::Result<()> {
+        let previous = self
+            .cutovers
+            .predecessor(&proposal.source)
+            .and_then(|predecessor| self.cutovers.succession(predecessor))
+            .map(|succession| succession.migration);
+        if previous.is_some() && proposal.previous != previous {
+            return Err(ProtocolError::Invalid(
+                "migration proposal does not name the cutover that started its source",
+            )
+            .into());
+        }
         if history.source() != &proposal.source
             || history.commitment(&self.registry)? != proposal.history
         {
@@ -782,7 +907,7 @@ impl Node {
             .channels
             .get(&proposal.source)
             .ok_or(crate::Error::UnknownChannel)?;
-        Ok(replica.verify_migration_cut(history, &proposal.acl)?)
+        Ok(replica.verify_migration_cut(history, &proposal.acl, stage)?)
     }
 
     fn migration_vote_context(
