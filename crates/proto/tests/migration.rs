@@ -978,6 +978,12 @@ fn benchmark_largest_migration_evidence() {
     use airc_proto::limits::{MAX_MIGRATION_HISTORY_HEADS, MAX_MIGRATION_ROSTER_SEATS};
     use std::time::{Duration, Instant};
 
+    /// The result of `f` and the time it took.
+    fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
+        let start = Instant::now();
+        (f(), start.elapsed())
+    }
+
     let registry = Registry::default();
     for (name, id) in [("classic", Classic::ID), ("hybrid", Hybrid::ID)] {
         let suite = registry.get(id).unwrap();
@@ -1000,16 +1006,12 @@ fn benchmark_largest_migration_evidence() {
                 id: MsgId(digest(&registry, id, &index.to_le_bytes())),
             })
             .collect();
-        let start = Instant::now();
-        let history = MigrationHistory::new(source, heads, &registry).unwrap();
-        let history_new = start.elapsed();
+        let (history, history_new) =
+            timed(|| MigrationHistory::new(source, heads, &registry).unwrap());
         let bytes = history.to_bytes().unwrap();
-        let start = Instant::now();
-        let decoded = MigrationHistory::from_bytes(&bytes, &registry).unwrap();
-        let history_decode = start.elapsed();
-        let start = Instant::now();
-        decoded.commitment(&registry).unwrap();
-        let history_commit = start.elapsed();
+        let (decoded, history_decode) =
+            timed(|| MigrationHistory::from_bytes(&bytes, &registry).unwrap());
+        let (_, history_commit) = timed(|| decoded.commitment(&registry).unwrap());
 
         let seat_count = if id == Hybrid::ID {
             2048
@@ -1040,16 +1042,12 @@ fn benchmark_largest_migration_evidence() {
             sub_lifetime_ms: 60_000,
             max_subs: 0,
         };
-        let start = Instant::now();
-        let roster = MigrationRoster::group(terms, seats, &registry).unwrap();
-        let roster_new = start.elapsed();
+        let (roster, roster_new) =
+            timed(|| MigrationRoster::group(terms, seats, &registry).unwrap());
         let roster_bytes = roster.to_bytes().unwrap();
-        let start = Instant::now();
-        let decoded = MigrationRoster::from_bytes(&roster_bytes, &registry).unwrap();
-        let roster_decode = start.elapsed();
-        let start = Instant::now();
-        decoded.commitment(&registry).unwrap();
-        let roster_commit = start.elapsed();
+        let (decoded, roster_decode) =
+            timed(|| MigrationRoster::from_bytes(&roster_bytes, &registry).unwrap());
+        let (_, roster_commit) = timed(|| decoded.commitment(&registry).unwrap());
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         println!(
             "suite={name} heads={MAX_MIGRATION_HISTORY_HEADS} history_bytes={} \

@@ -1,8 +1,10 @@
 //! Fixtures shared by the node's test targets: identities and owner
 //! enrollments, nodes, sync between nodes without a simulated network,
-//! reading, and migration steps.
+//! reading, migration steps, and benchmark timing.
 
 #![allow(dead_code, reason = "each test target uses a subset")]
+
+pub mod bench;
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId, suites};
 use airc_net::{Datagram, PeerId};

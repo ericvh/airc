@@ -9,7 +9,7 @@ fn mention(target: &PublicKey) -> Mention {
     }
 }
 
-fn edit(
+pub(super) fn edit(
     world: &mut World,
     peer: &PeerId,
     me: &PublicKey,

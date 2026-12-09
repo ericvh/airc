@@ -529,17 +529,7 @@ impl Node {
         if !self.mailbox && !reply {
             frames.extend(self.awaited_direct.iter().map(|channel| Wire::Sync {
                 bindings: first_bindings.to_vec(),
-                summaries: vec![Summary {
-                    channel: channel.clone(),
-                    have: Vec::new(),
-                    forks: BTreeMap::new(),
-                    retain_since_ms: None,
-                    retain_from_ms: None,
-                    subscribed: BTreeSet::new(),
-                    window: airc_proto::LogWindow::default(),
-                    main: true,
-                    bare: Vec::new(),
-                }],
+                summaries: vec![Summary::empty(channel.clone())],
                 reply: true,
             }));
         }

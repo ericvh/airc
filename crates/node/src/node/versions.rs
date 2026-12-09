@@ -68,12 +68,41 @@ struct PeerObservations {
     last_reply_ms: Option<u64>,
 }
 
+/// The latest value each endpoint reported, for at most [`MAX_PEERS`]
+/// endpoints, until [`ACTIVE_MS`] after the report.
+struct Recent<T>(BTreeMap<PeerId, (T, u64)>);
+
+impl<T> Default for Recent<T> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<T> Recent<T> {
+    /// Records `value` from `peer`, unless the endpoints are at their limit
+    /// and `peer` is not among them.
+    fn insert(&mut self, peer: &PeerId, value: T, now_ms: u64) {
+        if self.0.len() < MAX_PEERS || self.0.contains_key(peer) {
+            self.0.insert(peer.clone(), (value, now_ms));
+        }
+    }
+
+    fn get(&self, peer: &PeerId) -> Option<&T> {
+        self.0.get(peer).map(|(value, _)| value)
+    }
+
+    fn expire(&mut self, now_ms: u64) {
+        self.0
+            .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Observations {
     peers: BTreeMap<PeerId, PeerObservations>,
-    releases: BTreeMap<PeerId, (PeerRelease, u64)>,
-    /// The supported sync version each endpoint last sent, and when.
-    current_sync: BTreeMap<PeerId, (u8, u64)>,
+    releases: Recent<PeerRelease>,
+    /// The supported sync version each endpoint last sent.
+    current_sync: Recent<u8>,
     successors: BTreeMap<MigrationId, UnsupportedSuccessor>,
     revision: u64,
 }
@@ -118,9 +147,7 @@ impl Observations {
     }
 
     fn note_current_sync(&mut self, peer: &PeerId, version: u8, now_ms: u64) {
-        if self.current_sync.len() < MAX_PEERS || self.current_sync.contains_key(peer) {
-            self.current_sync.insert(peer.clone(), (version, now_ms));
-        }
+        self.current_sync.insert(peer, version, now_ms);
         if let Some(entry) = self.peers.get_mut(peer)
             && entry.sync.take().is_some()
         {
@@ -178,10 +205,8 @@ impl Observations {
         if self.successors.len() != successors {
             self.revision = self.revision.wrapping_add(1);
         }
-        self.releases
-            .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
-        self.current_sync
-            .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
+        self.releases.expire(now_ms);
+        self.current_sync.expire(now_ms);
         self.peers.retain(|_, entry| {
             for observed in [&mut entry.sync, &mut entry.envelope] {
                 if observed.is_some_and(|value| now_ms.saturating_sub(value.seen_ms) >= ACTIVE_MS) {
@@ -206,7 +231,7 @@ impl Node {
 
     /// A release recently reported by an authenticated transport endpoint.
     pub fn peer_release(&self, peer: &PeerId) -> Option<&PeerRelease> {
-        self.versions.releases.get(peer).map(|(release, _)| release)
+        self.versions.releases.get(peer)
     }
 
     /// The sync version recently observed in traffic from this endpoint.
@@ -216,12 +241,7 @@ impl Node {
             .get(peer)
             .and_then(|observed| observed.sync)
             .map(|notice| notice.version)
-            .or_else(|| {
-                self.versions
-                    .current_sync
-                    .get(peer)
-                    .map(|(version, _)| *version)
-            })
+            .or_else(|| self.versions.current_sync.get(peer).copied())
     }
 
     /// The sync version datagrams to `peer` are written in: the supported
@@ -231,7 +251,7 @@ impl Node {
         self.versions
             .current_sync
             .get(peer)
-            .map(|(version, _)| *version)
+            .copied()
             .or_else(|| {
                 self.peer_release(peer)
                     .map(|release| release.sync)
@@ -293,12 +313,7 @@ impl Node {
         };
         let from = &datagram.from;
         if let Some(release) = PeerRelease::from_bytes(&datagram.bytes) {
-            if self.versions.releases.len() < MAX_PEERS || self.versions.releases.contains_key(from)
-            {
-                self.versions
-                    .releases
-                    .insert(from.clone(), (release, now_ms));
-            }
+            self.versions.releases.insert(from, release, now_ms);
             return;
         }
         let (version, answer) = if first == 0 {

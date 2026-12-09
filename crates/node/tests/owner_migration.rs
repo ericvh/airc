@@ -1370,10 +1370,9 @@ fn a_certified_cutover_applies_after_a_seat_and_voter_owner_rotates() {
 #[test]
 #[ignore = "release benchmark"]
 fn benchmark_history_archive() {
-    use std::time::Instant;
+    use common::bench::{millis, setting, timed};
 
-    let epochs: u32 = std::env::var("AIRC_ARCHIVE_EPOCHS")
-        .map_or(1_000, |value| value.parse().expect("AIRC_ARCHIVE_EPOCHS"));
+    let epochs: u32 = setting("AIRC_ARCHIVE_EPOCHS", 1_000);
     let registry = airc_crypto::Registry::default();
     let creator = Identity::named(&registry, suites::Classic::ID, "creator");
     let recipient = Identity::named(&registry, suites::Classic::ID, "recipient");
@@ -1384,7 +1383,7 @@ fn benchmark_history_archive() {
     let source = holder
         .create_channel(&me, "source", &[], IdemKey([1; 16]), 1)
         .unwrap();
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     for epoch in 0..epochs {
         let member = Identity::named(&registry, suites::Classic::ID, &format!("member {epoch}"));
         let idem = |kind: u8| {
@@ -1422,24 +1421,18 @@ fn benchmark_history_archive() {
             .unwrap();
     }
     let build = start.elapsed();
-    let start = Instant::now();
-    let export = holder
-        .history_export(&me, &source, &recipient.keys.encapsulation)
-        .unwrap();
-    let exported = start.elapsed();
+    let (export, exported) = timed(|| {
+        holder
+            .history_export(&me, &source, &recipient.keys.encapsulation)
+            .unwrap()
+    });
     let (mut device, reader) = device_with(b"recipient device", recipient);
-    let start = Instant::now();
-    let imported = device.history_import(&export.archive).unwrap();
-    let import = start.elapsed();
-    let start = Instant::now();
-    let read = readable(&mut device, &reader, &source).len();
-    let first_read = start.elapsed();
+    let (imported, import) = timed(|| device.history_import(&export.archive).unwrap());
+    let (read, first_read) = timed(|| readable(&mut device, &reader, &source).len());
     assert_eq!(read, epochs as usize);
-    let start = Instant::now();
-    let again = device.history_import(&export.archive).unwrap();
-    let repeat = start.elapsed();
+    let (again, repeat) = timed(|| device.history_import(&export.archive).unwrap());
     assert_eq!(again.installed, 0);
-    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+    let ms = millis;
     println!(
         "epochs={} envelopes={} archive_bytes={} build_ms={:.0} export_ms={:.1} import_ms={:.1} \
          installed={} first_read_ms={:.1} repeat_import_ms={:.1}",

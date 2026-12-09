@@ -63,8 +63,8 @@ pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,
 };
 pub use sync::{
-    AuthorLog, BareLog, JoinRequest, LogWindow, MIN_WIRE_VERSION, PeerRelease, Summary,
-    VersionNotice, WIRE_VERSION, Wire, supports_wire_version,
+    AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, LogWindow, MIN_WIRE_VERSION, PeerRelease,
+    Summary, VersionNotice, WIRE_VERSION, Wire, supports_wire_version,
 };
 
 /// Workspace release version with commit metadata when built from a Git checkout.
