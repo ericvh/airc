@@ -476,7 +476,7 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
 fn version_warning_opens_the_endpoint_in_peer_connections() {
     use airc_net::iroh::Transport;
     use airc_net::{Config, Relays};
-    use airc_proto::WIRE_VERSION;
+    use airc_proto::MIN_WIRE_VERSION;
 
     let fixture = Fixture::new(2);
     let paths = fixture.state("version-warning");
@@ -504,7 +504,7 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     runtime.block_on(async {
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            peer.send(&address.peer, &[WIRE_VERSION - 1, 0, 0, 0, 1]),
+            peer.send(&address.peer, &[MIN_WIRE_VERSION - 1, 0, 0, 0, 1]),
         )
         .await
         .unwrap()
@@ -516,7 +516,7 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     screen.until("Peers stay saved while offline.");
     screen.until(short(&saved.peer));
     screen.until("Peer needs an update");
-    screen.until(&format!("Sync {} on peer", WIRE_VERSION - 1));
+    screen.until(&format!("Sync {} on peer", MIN_WIRE_VERSION - 1));
     runtime.block_on(peer.close());
 }
 

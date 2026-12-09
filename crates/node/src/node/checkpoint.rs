@@ -276,13 +276,6 @@ impl Node {
         self.encode_checkpoint(true, version)
     }
 
-    /// [`Node::checkpoint_at_version`] of version 6. Kept for the daemon's
-    /// tests until they call that method.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_6(&self) -> crate::Result<Checkpoint> {
-        self.checkpoint_at_version(VERSION_WITH_MIGRATION_VOTES)
-    }
-
     fn encode_checkpoint(&self, all: bool, version: u8) -> crate::Result<Checkpoint> {
         if self.migrations.has_pending() {
             return Err(airc_proto::Error::Invalid(

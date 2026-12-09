@@ -273,7 +273,7 @@ fn migration_bootstrap_lock_survives_journal_replay_and_compaction() {
             .prepare_migration_approval(&second, &owner, &secret)
             .is_err()
     );
-    assert!(restarted.checkpoint_version_6().is_err());
+    assert!(restarted.checkpoint_at_version(6).is_err());
     journal.checkpoint(&mut restarted).unwrap();
     journal.compact().unwrap();
     drop(journal);
