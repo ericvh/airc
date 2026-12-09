@@ -25,16 +25,6 @@ pub(crate) struct Move {
 /// Identity-to-owner mapping fixed for one electorate epoch.
 pub(crate) type Voters = BTreeMap<PublicKey, PublicKey>;
 
-pub(crate) fn roster_id(
-    channel: &ChannelId,
-    voters: &Voters,
-    registry: &Registry,
-) -> airc_proto::Result<MsgId> {
-    let suite = registry.get(channel.suite())?;
-    let bytes = airc_proto::encode(voters)?;
-    Ok(MsgId(suite.hash(&[b"airc/quorum-roster/v1", &bytes])))
-}
-
 /// Two contradictory signatures from one owner.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Equivocation {
@@ -126,16 +116,28 @@ struct Candidate {
     valid: bool,
 }
 
+/// A contract's derived state, with what local participation needs.
 pub(crate) struct Evaluation {
     pub state: QuorumState,
     pub voters: Voters,
-    pub suggested: Option<QuorumProposal>,
-    pub published: BTreeSet<MsgId>,
-    pub published_candidates: BTreeSet<MsgId>,
-    pub publish_declaration: Option<Signed<Envelope>>,
+    pub participation: Participation,
     pub owner_claims: BTreeMap<PublicKey, Vec<QuorumClaim>>,
     pub latest_time: BTreeMap<PublicKey, u64>,
     pub waiting_for_lease: bool,
+}
+
+/// What a local participant may publish next. Derived from the same set
+/// of entries as the state, so it is independent of arrival order.
+pub(crate) struct Participation {
+    /// The next transition the rules allow, if none is pending.
+    pub suggested: Option<QuorumProposal>,
+    /// Statements already published in the channel.
+    pub published: BTreeSet<MsgId>,
+    /// Candidates already published in the channel.
+    pub published_candidates: BTreeSet<MsgId>,
+    /// A held declaration entry to publish: the contract has final
+    /// decisions and no valid published copy of its declaration is held.
+    pub publish_declaration: Option<Signed<Envelope>>,
 }
 
 struct Transcript<'a> {
@@ -684,7 +686,7 @@ pub(crate) fn evaluate(
         let Some(current) = resolve_voters(current_auth, &declaration.electorate, None) else {
             continue;
         };
-        let Ok(current_roster) = roster_id(channel, &current, registry) else {
+        let Ok(current_roster) = airc_proto::roster_id(channel, &current, registry) else {
             continue;
         };
         let initial = QuorumPosition {
@@ -806,10 +808,12 @@ pub(crate) fn evaluate(
                 contracts.push(Evaluation {
                     state,
                     voters,
-                    suggested,
-                    published: trace.published.clone(),
-                    published_candidates: trace.published_candidates.clone(),
-                    publish_declaration: None,
+                    participation: Participation {
+                        suggested,
+                        published: trace.published.clone(),
+                        published_candidates: trace.published_candidates.clone(),
+                        publish_declaration: None,
+                    },
                     owner_claims,
                     latest_time,
                     waiting_for_lease,

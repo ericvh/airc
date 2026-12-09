@@ -4,8 +4,9 @@ use std::num::NonZeroU8;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use airc_daemon::text::{parse_peer_addr, peer_addr};
-use airc_net::iroh::{Config, Relays, Transport};
+use airc_api::text::{parse_peer_addr, peer_addr};
+use airc_net::iroh::Transport;
+use airc_net::{Config, Relays};
 use airc_proto::{
     BUILD_VERSION, MAX_ENVELOPE_VERSION, PeerRelease, VersionNotice, WIRE_VERSION, Wire,
 };

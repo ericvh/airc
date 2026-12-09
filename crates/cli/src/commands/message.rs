@@ -3,8 +3,8 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::client::Client;
+use airc_api::api::{self, Request};
+use airc_api::client::Client;
 
 use super::Session;
 use super::batch::{self, BatchCommand};

@@ -31,7 +31,7 @@ pub(crate) struct Line {
 }
 
 impl Line {
-    pub(crate) fn include_numbers(&self, (old, new): (u32, u32)) -> (u32, u32) {
+    pub(super) fn include_numbers(&self, (old, new): (u32, u32)) -> (u32, u32) {
         (
             old.max(self.old.unwrap_or_default()),
             new.max(self.new.unwrap_or_default()),

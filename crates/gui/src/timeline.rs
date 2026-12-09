@@ -1,18 +1,20 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::ops::Range;
 
-use airc_daemon::api::{HistoryPage, Message, MessageActivity};
+use airc_api::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
-use jiff::{civil::Date, tz::TimeZone};
+use jiff::tz::TimeZone;
+
+mod chronology;
 
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
+use chronology::{Change, Chronology, Snapshot, by_message, change, chronology, index_of};
 
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
 const DAY_HEIGHT: f32 = 38.0;
-const GROUP_GAP_MS: u64 = 5 * 60 * 1000;
 const OVERSCAN: f32 = 160.0;
 
 pub(crate) struct Timeline {
@@ -45,47 +47,10 @@ pub(crate) struct Timeline {
     builds: usize,
 }
 
-struct Chronology {
-    divider: Option<String>,
-    continued: bool,
-}
-
 impl Chronology {
     fn divider_height(&self) -> f32 {
         self.divider.as_ref().map_or(0.0, |_| DAY_HEIGHT)
     }
-}
-
-fn chronology(items: &[Message], zone: &TimeZone) -> Vec<Chronology> {
-    let mut previous: Option<(&Message, Option<Date>)> = None;
-    items
-        .iter()
-        .map(|item| {
-            let day = theme::timestamp(item.timestamp_ms)
-                .map(|time| time.to_zoned_datetime(zone.clone()).date());
-            let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
-                Some(day.map_or_else(
-                    || "Date unavailable".into(),
-                    |day| day.strftime("%A, %B %-d, %Y").to_string(),
-                ))
-            } else {
-                None
-            };
-            let continued = previous.is_some_and(|(prior, prior_day)| {
-                day.is_some()
-                    && day == prior_day
-                    && item.author == prior.author
-                    && item.owner == prior.owner
-                    && item.author_kind == prior.author_kind
-                    && item
-                        .timestamp_ms
-                        .checked_sub(prior.timestamp_ms)
-                        .is_some_and(|gap| gap <= GROUP_GAP_MS)
-            });
-            previous = Some((item, day));
-            Chronology { divider, continued }
-        })
-        .collect()
 }
 
 enum Jump {
@@ -148,10 +113,7 @@ impl Timeline {
     }
 
     pub fn accept_with_activity(&mut self, page: HistoryPage, activity: Vec<MessageActivity>) {
-        let activity: HashMap<_, _> = activity
-            .into_iter()
-            .map(|item| (item.message.clone(), item))
-            .collect();
+        let activity = by_message(activity);
         if self.page.as_ref() == Some(&page) && self.activity == activity {
             return;
         }
@@ -167,27 +129,25 @@ impl Timeline {
             .flatten();
         let chronology = chronology(&page.items, &self.zone);
         if let Some(previous) = &self.page {
-            self.rows.retain(|position, row| {
-                let old = previous
-                    .items
-                    .binary_search_by_key(position, |message| message.position);
-                let new = page
-                    .items
-                    .binary_search_by_key(position, |message| message.position);
-                old.ok().zip(new.ok()).is_some_and(|(old, new)| {
-                    if previous.items[old] != page.items[new]
-                        || self.chronology[old].continued != chronology[new].continued
-                    {
-                        return false;
-                    }
-                    if self.activity.get(&previous.items[old].id)
-                        != activity.get(&page.items[new].id)
-                    {
+            let before = Snapshot {
+                items: &previous.items,
+                chronology: &self.chronology,
+                activity: &self.activity,
+            };
+            let after = Snapshot {
+                items: &page.items,
+                chronology: &chronology,
+                activity: &activity,
+            };
+            self.rows
+                .retain(|&position, row| match change(&before, &after, position) {
+                    Change::Gone => false,
+                    Change::Same => true,
+                    Change::Activity => {
                         row.mark_activity_changed();
+                        true
                     }
-                    true
-                })
-            });
+                });
         }
         self.page = Some(page);
         self.activity = activity;
@@ -195,9 +155,10 @@ impl Timeline {
         self.reindex();
         self.pin_end = self.at_end && self.jump.is_none();
         if let Some((position, intra)) = anchor {
-            let index = self.page.as_ref().map_or(0, |page| {
-                page.items.partition_point(|m| m.position < position)
-            });
+            let index = self
+                .page
+                .as_ref()
+                .map_or(0, |page| index_of(&page.items, position));
             self.next_offset = Some(self.row_top(index) + intra);
         }
     }

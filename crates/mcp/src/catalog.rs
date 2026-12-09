@@ -413,6 +413,14 @@ pub(super) const TOOLS: &[Tool] = &[
          is the author's own claim.",
     ),
     tool(
+        "card",
+        "card_get",
+        true,
+        Effect::Reads,
+        "The latest self-description of one identity in a channel. Everything but `owner` and \
+         `kind_verified` is the author's own claim.",
+    ),
+    tool(
         "declare_contract",
         "contract_declare",
         false,
@@ -474,6 +482,13 @@ pub(super) const TOOLS: &[Tool] = &[
         true,
         Effect::Reads,
         "Lists votes, certified quorum decisions, leases, and equivocation evidence.",
+    ),
+    tool(
+        "votes",
+        "vote_list",
+        true,
+        Effect::Reads,
+        "Lists the votes of a channel with their ballots and certified outcomes.",
     ),
     tool(
         "acquire_quorum_lease",

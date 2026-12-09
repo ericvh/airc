@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
-use airc_net::iroh::{Config, Error, Limits, MAX_DATAGRAM_BYTES, PeerAddr, Relays, Transport};
+use airc_net::iroh::{Error, MAX_DATAGRAM_BYTES, Transport};
+use airc_net::{Config, Limits, PeerAddr, Relays};
 
 const WAIT: Duration = Duration::from_secs(30);
 

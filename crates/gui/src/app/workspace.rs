@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use airc_daemon::api::{self, Request, Role};
+use airc_api::api::{self, Request, Role};
 
 use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, Dialog};
@@ -14,10 +14,7 @@ use crate::profile::{self, ProfilePane};
 use crate::theme::{literal, short};
 use crate::thread::Thread;
 
-use super::{
-    App, Chat, JumpSource, PendingJump,
-    actions::{Action, PendingWrite},
-};
+use super::{App, Chat, JumpSource, PendingJump, actions::Action, writes::PendingWrite};
 
 impl Chat {
     pub(super) fn select(&mut self, stream: Stream) {
@@ -336,7 +333,7 @@ impl App {
         self.channel().map_or_else(
             || {
                 self.stream.as_ref().is_some_and(|s| {
-                    airc_daemon::text::parse_channel(&s.channel).is_some_and(|id| !id.is_direct())
+                    airc_api::text::parse_channel(&s.channel).is_some_and(|id| !id.is_direct())
                 })
             },
             |channel| channel.kind == "group",

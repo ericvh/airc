@@ -12,7 +12,9 @@ publish.workspace = true
 iroh = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:n0-future", "dep:noq", "dep:postcard", "dep:tokio", "dep:thiserror", "dep:tracing"]
 # A relay on the loopback interface and acceptance of its self-signed
 # certificate. For tests only.
-test-utils = ["iroh", "iroh/test-utils"]
+test-utils = ["iroh", "iroh/test-utils", "sim"]
+# The deterministic simulated network, for node tests.
+sim = []
 
 [[test]]
 name = "iroh"

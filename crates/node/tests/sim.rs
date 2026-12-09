@@ -10,8 +10,9 @@ use airc_crypto::{
 use airc_net::sim::SimNet;
 use airc_net::{Datagram, PeerId};
 use airc_node::{
-    Error, ForwardMessage, LeaseRequest, MemberAdmission, Node, QuorumLeaseRequest, Quota,
-    ReactionUpdate, Reject, Stored, SubIdentityAdmission, SubchannelDraft,
+    ActivityPreview, Error, ForwardMessage, LeaseRequest, MemberAdmission, Node,
+    QuorumLeaseRequest, Quota, ReactionUpdate, Reject, Stored, SubIdentityAdmission,
+    SubchannelDraft,
 };
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, ChannelScope, Content, ContractOp, Declaration, Delegation,

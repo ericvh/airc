@@ -1,0 +1,25 @@
+[package]
+name = "airc-keys"
+description = "The key file of an identity: its secret keys at rest, under a passphrase or in the system credential store."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+airc-crypto.workspace = true
+airc-state.workspace = true
+argon2 = "0.6"
+hex = "0.4"
+keyring = "4"
+secrecy = "0.10"
+serde.workspace = true
+serde_json.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

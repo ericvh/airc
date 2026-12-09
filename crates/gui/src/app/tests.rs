@@ -1,8 +1,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use airc_api::api::{self, Invite, Request, Status, Written};
 use airc_daemon::{
-    api::{self, Invite, Request, Status, Written},
     identity::{self, Terms},
     state::Keys,
 };
@@ -41,7 +41,7 @@ fn wait_api(client: &FixtureApi<'_>, request: Request, field: &str) {
 }
 
 fn loopback_ticket(invite: &Invite) -> String {
-    let mut token = airc_daemon::text::parse_invite(&invite.invite).unwrap();
+    let mut token = airc_api::text::parse_invite(&invite.invite).unwrap();
     // These daemons share a host. Exercise ticket admission over loopback
     // independently of local-network permissions for the test executable.
     for route in &mut token.addr.direct {
@@ -58,7 +58,7 @@ fn loopback_ticket(invite: &Invite) -> String {
         !token.addr.direct.is_empty(),
         "fixture daemon has no direct address"
     );
-    airc_daemon::text::invite(&token)
+    airc_api::text::invite(&token)
 }
 
 #[test]
@@ -962,7 +962,7 @@ fn a_hidden_window_reads_nothing_until_it_shows_again() {
 #[test]
 fn closing_search_and_activity_cancels_only_its_own_jump() {
     use super::{JumpSource, PendingJump, actions::Action};
-    use crate::discovery::FinderAction;
+    use crate::finder::FinderAction;
 
     let fixture = Fixture::new(1);
     let paths = fixture.state("pane-jumps");

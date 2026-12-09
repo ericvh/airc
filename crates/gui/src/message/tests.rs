@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use airc_daemon::api::{Forwarded, Message};
+use airc_api::api::{Forwarded, Message};
 use egui::{Context, RawInput};
 use jiff::tz::TimeZone;
 
@@ -98,7 +98,7 @@ fn a_forward_shows_its_original_once_it_is_read() {
 
 #[test]
 fn a_saved_message_says_so_above_its_author() {
-    use airc_daemon::api::{LaterItem, LaterList};
+    use airc_api::api::{LaterItem, LaterList};
 
     let ctx = Context::default();
     crate::theme::install(&ctx);

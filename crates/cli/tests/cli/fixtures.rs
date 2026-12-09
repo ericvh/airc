@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use airc_daemon::state::Paths;
+use airc_state::Paths;
 
 use crate::common::{
     Party, daemon_tempdir_in,

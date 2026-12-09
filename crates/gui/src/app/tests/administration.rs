@@ -1,5 +1,5 @@
+use airc_api::api::{self, Invite, Request, Role, Status, Written};
 use airc_daemon::{
-    api::{self, Invite, Request, Role, Status, Written},
     identity::{self, Terms},
     state::Keys,
 };

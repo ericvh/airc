@@ -216,10 +216,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `request_lease`, `renew_lease`, `release_lease` | `lease_request`, `lease_renew`, `lease_release` | entry |
 | `declare_vote`, `cast_vote` | `vote_declare`, `vote_cast` | entry |
 | `declare_quorum` | `quorum_declare` | entry |
-| `quorums` | `quorum_list` | |
+| `quorums`, `votes` | `quorum_list`, `vote_list` | `votes` lists votes only |
 | `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |
 | `propose_quorum`, `acknowledge_quorum` | `quorum_propose`, `quorum_ack` | entry |
-| `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
+| `cards`, `card`, `set_card` | `card_list`, `card_get`, `card_set` | entry, for `set_card` |
 | `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
@@ -250,8 +250,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 - A refused operation returns `isError: true` with JSON containing
   `code`, `message`, and `retryable`. The server passes daemon errors
   through and adds `no_daemon` for a missing daemon, `io` for a connection
-  failure, `busy` when all waiting slots are occupied, and `unsupported_daemon`
-  when a bound server's daemon lacks `sub_bind`. These messages omit local
+  failure, `busy` when all waiting slots are occupied, `unsupported_daemon`
+  when a bound server's daemon lacks `sub_bind`, and `api_version` when the
+  daemon's `status` reports another local API version. The server checks
+  the version once, before the first call it forwards. These messages omit local
   paths. Invalid tool arguments give `invalid_argument`.
 - An unknown tool or method is a JSON-RPC error (`-32602`, `-32601`).
 

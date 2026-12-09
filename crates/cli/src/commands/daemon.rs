@@ -1,14 +1,15 @@
 //! Foreground daemon lifecycle and status commands.
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::state::{self, Keys, Paths};
-use airc_daemon::{Options, settings};
-use airc_net::iroh::Relays;
+use airc_api::api::{self, Request};
+use airc_daemon::Options;
+use airc_daemon::state;
+use airc_state::Paths;
+use airc_state::settings;
 use secrecy::SecretString;
 use serde_json::json;
 
 use super::{Passphrases, Session};
-use crate::args::{DaemonCommand, DaemonRunArgs, RunArgs};
+use crate::args::{DaemonCommand, DaemonRunArgs};
 use crate::output::{Failure, Output, failure, label, typed, utc};
 
 pub(super) fn execute(
@@ -35,7 +36,7 @@ pub(super) fn execute(
             })
         }
         DaemonCommand::Status => {
-            let value = session.call(Request::Status)?;
+            let value = session.call_any_version(Request::Status)?;
             let status: api::Status = typed(&value)?;
             let relays = if status.relays.is_empty() {
                 "none".to_owned()
@@ -97,14 +98,8 @@ pub(super) fn execute(
             })
         }
         DaemonCommand::Check => {
-            Keys::public(paths)?;
-            settings::Daemon::load(paths).map_err(settings_failure)?;
-            airc_daemon::check_owner_contacts(paths)
-                .map_err(|error| failure("invalid_settings", error.to_string()))?;
-            state::Saved::load(paths)?;
-            state::Profile::load(paths)?;
-            state::SubStore::validate(paths)?;
-            let journal = state::Journal::rehearse(paths)?;
+            let journal = airc_daemon::check(paths)
+                .map_err(|error| failure(error.code(), error.to_string()))?;
             let line = match (journal.found, &journal.backup) {
                 (None, _) => "none yet".to_owned(),
                 (Some(found), Some(backup)) => format!(
@@ -134,7 +129,7 @@ pub(super) fn execute(
         }
         DaemonCommand::Stop => Ok(Output {
             plain: None,
-            value: session.call(Request::Stop)?,
+            value: session.call_any_version(Request::Stop)?,
             text: "Daemon stopping".to_owned(),
         }),
     }
@@ -176,18 +171,7 @@ fn run_daemon(
         .block_on(airc_daemon::run(options, || {
             eprintln!("airc: daemon running for {dir}");
         }))
-        .map_err(|e| {
-            let code = match &e {
-                airc_daemon::Error::Running(_) => "daemon_already_running",
-                airc_daemon::Error::OwnerContacts(_) => "invalid_settings",
-                airc_daemon::Error::State(state::Error::Uninitialized(_)) => "not_initialized",
-                airc_daemon::Error::State(state::Error::CredentialStore(_)) => "keyring",
-                airc_daemon::Error::State(state::Error::Passphrase) => "wrong_passphrase",
-                airc_daemon::Error::State(state::Error::Locked(_)) => "keys_locked",
-                _ => "daemon_failed",
-            };
-            failure(code, e.to_string())
-        })?;
+        .map_err(|e| failure(e.code(), e.to_string()))?;
     Ok(Output {
         plain: None,
         value: json!({}),
@@ -199,34 +183,7 @@ fn run_daemon(
 /// of its setting.
 fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
     let mut settings = settings::Daemon::open(paths).map_err(settings_failure)?;
-    let DaemonRunArgs {
-        transport:
-            RunArgs {
-                relay,
-                no_relay,
-                relay_only,
-                require_hybrid: _,
-            },
-        share_known_peers,
-        discover_lan,
-        dns_discovery,
-        loopback: _,
-    } = args;
-    if no_relay {
-        // Without a relay only direct paths remain.
-        settings.relays = Relays::Disabled;
-        settings.direct = true;
-    } else if !relay.is_empty() {
-        settings.relays = Relays::Custom(relay);
-    }
-    if relay_only {
-        settings.direct = false;
-    }
-    settings.share_known_peers |= share_known_peers;
-    settings.discover_lan |= discover_lan;
-    if dns_discovery.is_some() {
-        settings.dns_discovery = dns_discovery;
-    }
+    args.apply(&mut settings);
     settings.check().map_err(|reason| {
         failure(
             "invalid_settings",

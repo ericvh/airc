@@ -1791,6 +1791,34 @@ source: crates/cli/tests/mcp.rs
         "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "The latest self-description of one identity in a channel. Everything but `owner` and `kind_verified` is the author's own claim.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "The identity.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      "name": "card"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
         "readOnlyHint": false
       },
       "description": "Declares an arbiter-mode lease contract with a fixed number of slots per token.",
@@ -2195,6 +2223,29 @@ source: crates/cli/tests/mcp.rs
         "type": "object"
       },
       "name": "quorums"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the votes of a channel with their ballots and certified outcomes.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "votes"
     },
     {
       "annotations": {

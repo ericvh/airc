@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use airc_node::SearchMatch;
 use airc_proto::limits::MAX_TEXT_BYTES;
 use serde_json::Value;
 
@@ -18,14 +19,17 @@ impl Shared {
         if query.is_empty() || query.len() > MAX_TEXT_BYTES {
             return Err(api::Error::argument("query"));
         }
-        let query = query.to_lowercase();
         let limit = page_limit(limit)?;
 
         let channels = self.scoped_channels(&self.core())?;
         let mut matches = BTreeMap::new();
         let mut more = false;
         for channel in channels {
-            let subs = self.core().node.subchannels(&self.me, &channel)?;
+            let subs = self
+                .core()
+                .node
+                .subchannels(&self.me, &channel)
+                .map_err(super::node_error)?;
             let streams = std::iter::once(None).chain(subs.iter().map(Some));
             for stream in streams {
                 let sub = stream.map(|sub| &sub.id);
@@ -34,17 +38,14 @@ impl Shared {
                 let sub_path = stream.map(|sub| sub.path.as_ref().unwrap_or(&sub.name));
                 let mut before = None;
                 loop {
-                    let items = self
+                    let page = self
                         .core()
                         .node
-                        .read_before(&self.me, &channel, sub, before, CHUNK)?;
-                    let received = items.len();
-                    before = items.last().map(|item| item.position);
-                    for item in items {
+                        .search_before(&self.me, &channel, sub, query, before, CHUNK)
+                        .map_err(super::node_error)?;
+                    before = page.last;
+                    for SearchMatch { item, offset } in page.matches {
                         let Some(content) = item.body.content() else {
-                            continue;
-                        };
-                        let Some(offset) = content.text.to_lowercase().find(&query) else {
                             continue;
                         };
                         let time = item.envelope.timestamp_ms;
@@ -74,7 +75,7 @@ impl Shared {
                             matches.pop_first();
                         }
                     }
-                    if received < CHUNK {
+                    if page.scanned < CHUNK {
                         break;
                     }
                     tokio::task::yield_now().await;

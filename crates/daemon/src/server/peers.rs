@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use airc_net::PeerAddr;
 use airc_net::PeerId;
-use airc_net::iroh::{Error, PeerAddr};
+use airc_net::iroh::Error;
 use serde_json::{Value, json};
 
 use super::{Core, Request, Shared, api, now, result, text};
@@ -28,7 +29,9 @@ impl Shared {
                 core.update_saved(&self.paths, |saved| {
                     saved.remember_peer(&parsed.peer, addr.clone(), now());
                 })?;
-                core.node.sync(&parsed.peer, now())?;
+                core.node
+                    .sync(&parsed.peer, now())
+                    .map_err(super::node_error)?;
                 result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
             }
             Request::PeerList => {

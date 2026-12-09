@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Encoders of earlier checkpoint versions, for upgrade tests of other crates.
+test-utils = []
+
 [dependencies]
 airc-crypto.workspace = true
 airc-proto.workspace = true
@@ -17,8 +21,9 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-airc-crypto = { workspace = true, features = ["hybrid-preview"] }
+airc-crypto = { workspace = true, features = ["hybrid-preview", "test-utils"] }
 airc-net = { workspace = true, features = ["test-utils"] }
+airc-node = { workspace = true, features = ["test-utils"] }
 proptest = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
 

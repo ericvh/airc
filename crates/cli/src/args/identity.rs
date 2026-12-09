@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use airc_daemon::api;
+use airc_api::api;
 use clap::{Args, Subcommand, ValueEnum};
 
 use super::{Idem, InviteRoleArg};

@@ -277,39 +277,58 @@ impl Body {
                     _ => {}
                 }
             }
-            Self::Card(card) => {
-                check_name("display name", &card.display_name)?;
-                check_max(
-                    "delegation chain",
-                    limits::MAX_CHAIN_LINKS,
-                    card.chain.len(),
-                )?;
-                check_max("skills", limits::MAX_SKILLS, card.skills.len())?;
-                check_max("about", limits::MAX_ABOUT_BYTES, card.about.len())?;
-                for label in card.skills.iter().chain(card.model.iter()) {
-                    check_name("label", label)?;
-                }
-                if let Some(avatar) = &card.avatar {
-                    check_max("avatar", limits::MAX_AVATAR_BYTES, avatar.bytes.len())?;
-                    if AvatarFormat::detect(&avatar.bytes) != Some(avatar.format) {
-                        return Err(Error::Invalid("avatar bytes do not match its format"));
-                    }
-                }
-            }
-            Self::Status(status) => {
-                check_max("status", limits::MAX_STATUS_BYTES, status.text.len())?;
-                if status
-                    .emoji
-                    .as_deref()
-                    .is_some_and(|emoji| !crate::is_reaction_emoji(emoji))
-                {
-                    return Err(Error::Invalid("status emoji must be one Unicode emoji"));
-                }
-                if status.is_clear() && status.until_ms.is_some() {
-                    return Err(Error::Invalid("a cleared status has no expiry"));
-                }
-            }
+            Self::Card(card) => card.check()?,
+            Self::Status(status) => status.check()?,
             _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl super::Card {
+    /// The stateless checks of a card: name, model, and skill lengths, the
+    /// number of skills and chain links, the description's size, and the
+    /// avatar's size and format.
+    pub fn check(&self) -> Result<()> {
+        use crate::encoding::check_name;
+        check_name("display name", "display name is empty", &self.display_name)?;
+        check_max(
+            "delegation chain",
+            limits::MAX_CHAIN_LINKS,
+            self.chain.len(),
+        )?;
+        check_max("skills", limits::MAX_SKILLS, self.skills.len())?;
+        check_max("about", limits::MAX_ABOUT_BYTES, self.about.len())?;
+        for skill in &self.skills {
+            check_name("skill", "skill is empty", skill)?;
+        }
+        if let Some(model) = &self.model {
+            check_name("model", "model is empty", model)?;
+        }
+        if let Some(avatar) = &self.avatar {
+            check_max("avatar", limits::MAX_AVATAR_BYTES, avatar.bytes.len())?;
+            if AvatarFormat::detect(&avatar.bytes) != Some(avatar.format) {
+                return Err(Error::Invalid("avatar bytes do not match its format"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl super::Status {
+    /// The stateless checks of a status: the text's size, the emoji, and
+    /// that a cleared status has no expiry.
+    pub fn check(&self) -> Result<()> {
+        check_max("status", limits::MAX_STATUS_BYTES, self.text.len())?;
+        if self
+            .emoji
+            .as_deref()
+            .is_some_and(|emoji| !crate::is_reaction_emoji(emoji))
+        {
+            return Err(Error::Invalid("status emoji must be one Unicode emoji"));
+        }
+        if self.is_clear() && self.until_ms.is_some() {
+            return Err(Error::Invalid("a cleared status has no expiry"));
         }
         Ok(())
     }

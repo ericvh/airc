@@ -1,6 +1,6 @@
 //! Desktop notifications, Do Not Disturb, and muted conversations.
 
-use airc_daemon::api::ActivityPage;
+use airc_api::api::ActivityPage;
 use egui::ViewportCommand;
 
 use crate::daemon::Stream;

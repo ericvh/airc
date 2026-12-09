@@ -1,8 +1,9 @@
 use super::*;
 use crate::state::{Error as StateError, Paths, create_state_dir};
-use airc_crypto::{SeededEntropy, suites::Classic};
+use airc_crypto::{OsEntropy, SeededEntropy, suites::Classic};
+use airc_net::PeerId;
 use airc_proto::migration::{MigrationCertificate, MigrationOwner, MigrationVoter};
-use airc_proto::{ChannelId, MsgId};
+use airc_proto::{ChannelId, MsgId, TransportKind};
 
 struct Fixture {
     registry: Registry,

@@ -47,7 +47,7 @@ grows with history. [Next measurements](../roadmap.md#journal-growth)
 The simulation compares row-based checkpoints with full checkpoints at each
 step through writes, cursor updates, pruning, refetch, and restart.
 The daemon's SQLite test restores a checkpoint with a replayed tail.
-[Checkpoint simulation](../../crates/node/tests/sim/checkpoints.rs) · [Daemon checkpoint tests](../../crates/daemon/src/state/journal.rs)
+[Checkpoint simulation](../../crates/node/tests/sim/checkpoints.rs) · [Daemon checkpoint tests](../../crates/runtime/src/journal.rs)
 
 ```sh
 AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture

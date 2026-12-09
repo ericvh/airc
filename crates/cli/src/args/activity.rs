@@ -1,6 +1,6 @@
 //! Activity paging and seen-state arguments.
 
-use airc_daemon::api;
+use airc_api::api;
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Args)]

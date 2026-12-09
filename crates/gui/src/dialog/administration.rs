@@ -1,4 +1,4 @@
-use airc_daemon::{
+use airc_api::{
     api::{History, Member, Request, Role},
     text,
 };

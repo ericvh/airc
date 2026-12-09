@@ -1,5 +1,5 @@
 use crate::common::{Party, items, pair, text};
-use airc_daemon::api::Request;
+use airc_api::api::Request;
 use serde_json::{Value, json};
 
 #[test]
@@ -101,10 +101,10 @@ fn an_agent_acts_under_its_owners_delegation() {
 
     // A contact that presents another identity's chain is refused.
     let theirs =
-        airc_daemon::text::parse_contact(&text(&stranger.json(&["identity", "show"]), "contact"))
+        airc_api::text::parse_contact(&text(&stranger.json(&["identity", "show"]), "contact"))
             .unwrap();
-    let chain = airc_daemon::text::parse_delegation(&delegation).unwrap();
-    let forged = airc_daemon::text::contact(&theirs.identity, &theirs.kem, &chain);
+    let chain = airc_api::text::parse_delegation(&delegation).unwrap();
+    let forged = airc_api::text::contact(&theirs.identity, &theirs.kem, &chain);
     assert_eq!(
         admin.error(&["channel", "grant", &channel, &forged]),
         ("delegation".into(), 1)

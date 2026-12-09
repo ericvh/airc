@@ -1,0 +1,150 @@
+//! Work the daemon does on its schedule, outside requests: successions,
+//! admission through issued invitations, and repeated join requests.
+
+use airc_proto::HistoryAccess;
+
+use super::{Core, Shared, idem, now, text};
+
+impl Shared {
+    /// Keeps the successions this replica applied going: tracks each
+    /// undisputed successor, starts it when this identity holds its
+    /// creator seat, and delivers the source's history keys this identity
+    /// holds to the successor's other seats. Each step is idempotent.
+    pub(super) fn tend_successions(&self, core: &mut Core) {
+        let at = now();
+        for (source, succession) in core.node.successions() {
+            if succession.disputed {
+                continue;
+            }
+            core.node.join(&succession.successor);
+            let token = text::channel(&succession.successor);
+            if !core.saved.channels.contains(&token) {
+                core.saved.channels.push(token);
+                core.store_saved_or_warn(&self.paths, "successor channel");
+            }
+            if let Err(error) = core.node.activate_successor(&self.me, &source, at) {
+                tracing::debug!(%error, "successor not started");
+            }
+            for seat in core.node.successor_seats(&source) {
+                if seat != self.me {
+                    // A holder that is no member of the successor yet, or
+                    // holds no source key, delivers nothing.
+                    let _ = core.node.deliver_history(&self.me, &source, &seat, at);
+                }
+            }
+        }
+    }
+
+    /// Admits the identities whose join requests name an invitation this
+    /// daemon still honours.
+    pub(super) fn admit(&self) {
+        let mut core = self.core();
+        let requests = core.node.take_join_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let at = now();
+        let mut changed = false;
+        for request in requests {
+            let channel = text::channel(&request.channel);
+            let secret = text::hex(&request.secret);
+            let Some(index) = core.saved.invites.iter().position(|i| {
+                // The comparison takes the same time wherever the secrets differ.
+                let differing = i
+                    .secret
+                    .bytes()
+                    .zip(secret.bytes())
+                    .fold(i.secret.len() ^ secret.len(), |d, (a, b)| {
+                        d | usize::from(a ^ b)
+                    });
+                differing == 0 && i.channel == channel && i.expires_ms > at && i.uses > 0
+            }) else {
+                continue;
+            };
+            let Ok(members) = core.node.members(&request.channel) else {
+                continue;
+            };
+            // An invitation does not bring back an identity the channel
+            // removed; that takes a grant.
+            if members.contains_key(&request.identity)
+                || core
+                    .node
+                    .removed(&request.channel, &request.identity)
+                    .unwrap_or(true)
+            {
+                continue;
+            }
+            let invite = core.saved.invites[index].clone();
+            let Ok(key) = idem(None) else {
+                continue;
+            };
+            let granted = core.node.grant(
+                &self.me,
+                &request.channel,
+                airc_node::MemberAdmission {
+                    subject: &request.identity,
+                    kem_key: &request.kem_key,
+                    chain: &request.chain,
+                    role: if invite.writer {
+                        airc_proto::Role::Writer
+                    } else {
+                        airc_proto::Role::Reader
+                    },
+                    history: if invite.full_history {
+                        HistoryAccess::Full
+                    } else {
+                        HistoryAccess::FromGrant
+                    },
+                },
+                key,
+                at,
+            );
+            if granted.is_ok() {
+                core.saved.invites[index].uses -= 1;
+                changed = true;
+            }
+        }
+        if changed {
+            core.saved
+                .invites
+                .retain(|i| i.uses > 0 && i.expires_ms > at);
+            core.store_saved_or_warn(&self.paths, "issued invitations");
+        }
+    }
+
+    /// Repeats the join requests not yet answered and forgets the answered
+    /// ones.
+    pub(super) fn rejoin(&self, core: &mut Core) {
+        if core.saved.joins.is_empty() {
+            return;
+        }
+        let me = self.me.clone();
+        let before = core.saved.joins.len();
+        let mut pending = Vec::new();
+        for token in std::mem::take(&mut core.saved.joins) {
+            let Some(invite) = text::parse_invite(&token) else {
+                continue;
+            };
+            let member = core
+                .node
+                .members(&invite.channel)
+                .is_ok_and(|members| members.contains_key(&me));
+            if member || invite.expires_ms <= now() {
+                continue;
+            }
+            let _ = core.node.request_join(
+                &me,
+                &invite.addr.peer,
+                &invite.channel,
+                invite.secret,
+                now(),
+            );
+            pending.push(token);
+        }
+        let changed = pending.len() != before;
+        core.saved.joins = pending;
+        if changed {
+            core.store_saved_or_warn(&self.paths, "pending joins");
+        }
+    }
+}

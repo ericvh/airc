@@ -187,6 +187,8 @@ mod launchd {
                 "last_exit": null,
                 "plist": null,
                 "log": log,
+                "run_options": null,
+                "network": null,
             })
         );
         assert_eq!(
@@ -227,6 +229,32 @@ mod launchd {
             assert!(definition.contains(&format!("<string>{argument}</string>")));
         }
         assert!(!definition.contains("--passphrase-file"));
+        let info = service.json(&["service", "info"]);
+        assert_eq!(
+            info["run_options"],
+            serde_json::json!({
+                "relay": [],
+                "no_relay": true,
+                "relay_only": false,
+                "require_hybrid": false,
+                "share_known_peers": false,
+                "discover_lan": false,
+                "dns_discovery": null,
+                "loopback": false,
+            })
+        );
+        assert_eq!(
+            info["network"],
+            serde_json::json!({
+                "relays": "none",
+                "direct": true,
+                "share_known_peers": false,
+                "discover_lan": false,
+                "dns_discovery": null,
+                "require_hybrid": false,
+                "loopback": false,
+            })
+        );
 
         // The same request again changes nothing.
         assert_eq!(

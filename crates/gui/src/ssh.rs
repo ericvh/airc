@@ -1,7 +1,7 @@
 //! Named SSH targets for the daemon's local API.
 
 #[cfg(unix)]
-use airc_daemon::state::Paths;
+use airc_state::Paths;
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Endpoint;
@@ -24,7 +24,7 @@ impl Profile {
     /// The profile with its identity checked as well as its target.
     pub(crate) fn checked(self) -> Result<Self, String> {
         let mut profile = self.target()?;
-        profile.identity = airc_daemon::text::parse_identity(profile.identity.trim())
+        profile.identity = airc_api::text::parse_identity(profile.identity.trim())
             .ok_or("Enter the remote daemon's full AiRC identity key.")?
             .to_string();
         Ok(profile)
@@ -111,11 +111,11 @@ fn found(output: &str) -> Vec<Found> {
     let mut defaults = Vec::new();
     for line in output.lines() {
         if let Some(record) = line.strip_prefix("record ") {
-            let Ok(daemon) = serde_json::from_str::<airc_daemon::discovery::LocalDaemon>(record)
+            let Ok(daemon) = serde_json::from_str::<airc_api::discovery::LocalDaemon>(record)
             else {
                 continue;
             };
-            let Some(identity) = airc_daemon::text::parse_identity(&daemon.identity) else {
+            let Some(identity) = airc_api::text::parse_identity(&daemon.identity) else {
                 continue;
             };
             let socket = daemon.directory.join("daemon.sock");
@@ -290,7 +290,7 @@ pub(super) fn identify_with(
     profile: &Profile,
     program: &std::path::Path,
 ) -> Result<String, String> {
-    use airc_daemon::api;
+    use airc_api::api;
     use std::time::Duration;
 
     let (paths, mut child, _directory) = forward(profile, program)?;
@@ -301,13 +301,7 @@ pub(super) fn identify_with(
     let _ = child.kill();
     let _ = child.wait();
     let status = status?;
-    if status.api_version != api::API_VERSION {
-        return Err(format!(
-            "The remote daemon speaks API version {}; this application speaks {}.",
-            status.api_version,
-            api::API_VERSION
-        ));
-    }
+    airc_api::client::check_version(&status).map_err(|error| error.to_string())?;
     Ok(status.identity)
 }
 
@@ -413,7 +407,7 @@ mod tests {
         ]
         .join("\n");
         let found = found(&output);
-        let identity = airc_daemon::text::parse_identity(&identity).map(|key| key.to_string());
+        let identity = airc_api::text::parse_identity(&identity).map(|key| key.to_string());
         assert_eq!(
             found,
             [

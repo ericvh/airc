@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use airc_daemon::api::{HistoryPage, ThreadPage};
+use airc_api::api::{HistoryPage, ThreadPage};
 use egui::{Align, Id, Layout, Panel, RichText, Ui};
 
 use crate::app::Draft;
@@ -62,7 +62,7 @@ impl Thread {
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
         self.newer = page.newer;
-        self.watched = airc_daemon::text::parse_channel(&self.key.stream.channel)
+        self.watched = airc_api::text::parse_channel(&self.key.stream.channel)
             .filter(|channel| !channel.is_direct())
             .map(|_| page.watched);
         self.error = None;
@@ -102,7 +102,7 @@ impl Thread {
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
-        people: &composer::People,
+        people: &crate::mention::People,
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,

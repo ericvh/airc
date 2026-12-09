@@ -1,7 +1,7 @@
 //! The forms of the invitation, subscription, and forward dialogs, and the
 //! body of a generated invitation.
 
-use airc_daemon::api::{History, Invite, Request, Role};
+use airc_api::api::{History, Invite, Request, Role};
 use egui::{RichText, ScrollArea, Ui};
 
 use crate::theme::{self, caption, time};

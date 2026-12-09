@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
+use airc_api::api::{EmojiReaction, Message, MessageActivity};
 use egui::{FontId, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use jiff::{Timestamp, tz::TimeZone};
 

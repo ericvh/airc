@@ -79,10 +79,10 @@ dns_discovery: null       # DNS zone for endpoint lookups
 ```
 
 - An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers` and `--discover-lan` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
-- A relay URL list must contain at least one URL. A configuration with
+- A relay URL list must contain at least one URL, and each must be an `http` or `https` URL with a host. The same rule applies to `--relay`. A configuration with
   `direct: false` requires a relay and disallows `discover_lan: true`.
   The daemon validates the file and the settings after applying command-line options.
-- A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above.
+- A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above. `airc mailbox run` takes the same relay options over the defaults; it reads no `daemon.yaml`.
 
 `gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
 
@@ -103,7 +103,7 @@ owners:
     share: []
 ```
 
-`id` uses `airc_daemon::text::owner`. Each `records` item is the hexadecimal
+`id` uses `airc_api::text::owner`. Each `records` item is the hexadecimal
 encoding of one `OwnerRecord::to_bytes()` value, ordered from enrollment
 to tip. A configured path supports up to 1,024 records and 16 MiB of
 decoded evidence. The file supports up to 256 owner entries and
@@ -331,6 +331,7 @@ airc service info
 - `restart` unloads the job and loads the recorded definition again. With none recorded it acts as `start` without options.
 - `stop` and `kill` unload the job, which ends the daemon with SIGTERM, and return once launchd no longer holds it. `stop` also removes both definitions. Both succeed when there is nothing to stop.
 - The JSON result of every verb holds `label`, `state_dir`, `registered` (a definition is in `~/Library/LaunchAgents`), `loaded`, `running`, `pid`, `last_exit`, `plist`, and `log`; every verb but `info` adds `changed`.
+- It also holds `run_options` and `network`, read from the definition in `plist`; both are null without a definition. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, and `loopback`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, and `dns_discovery`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
 - On other systems every verb fails with `service_unsupported`.
 
 ## Text forms
@@ -574,13 +575,13 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 ## Output contract
 
 - Text is the default: a short result on stdout, errors on stderr prefixed `airc:`. Text may change between versions.
-- `--plain` is the stable form for shell pipelines. A list is printed as one record per line with tab-separated fields; a command that writes an entry prints its message token, `channel create` and `channel join` print the channel token, `identity delegate` the delegation token, `message ack` the cursor, `message unread` the cursor and the sub-channel. Inside a field, tab, newline, carriage return, and backslash are written `\t`, `\n`, `\r`, and `\\`, and any other character a terminal or a line reader acts on (controls, U+2028, U+2029, direction overrides) as `\u{…}` with its code in hexadecimal; a comma inside an element of a list field is written `\,`; an absent value is `-`; booleans are `yes` and `no`. Fields are only ever added at the end. A command without a plain form prints its text.
+- `--plain` is the stable form for shell pipelines. A list is printed as one record per line with tab-separated fields; a command that writes an entry prints its message token, `channel create` and `channel join` print the channel token, `identity delegate` the delegation token, `message ack` the cursor, `message unread` the cursor and the sub-channel. Inside a field, tab, newline, carriage return, and backslash are written `\t`, `\n`, `\r`, and `\\`, and any other character a terminal or a line reader acts on (controls, U+2028, U+2029, direction marks and overrides, and the invisible U+00AD, U+200B, U+2060–U+206F, and U+FEFF) as `\u{…}` with its code in hexadecimal; a comma inside an element of a list field is written `\,`; an absent value is `-`; booleans are `yes` and `no`. Fields are only ever added at the end. A command without a plain form prints its text.
 - `--json` prints exactly one JSON object on stdout and nothing on stderr: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`. Fields may be added; existing fields keep their names and types.
 - `message read --follow --json` prints one message object per line, and `--batch` one result object per record.
 - `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.snap` is that output; a test fails when the two differ.
 - Every entry in every result names its author, the owner answerable for the author, and the kind the owner asserts (`author`, `owner`, `author_kind`).
 - `--quiet` prints nothing on success.
-- In text output, characters of other parties' text that a terminal acts on (controls, line separators, direction overrides) are replaced, and each further line of an entry starts with `|`, so text cannot pass for a line of the listing. JSON output carries the text as written; it is untrusted input.
+- In text output, characters of other parties' text that a terminal acts on (controls, line separators, direction marks and overrides, and invisible characters that hide or join others) are replaced with U+FFFD. The set is `airc_api::text::acts`, shared with the desktop, and each further line of an entry starts with `|`, so text cannot pass for a line of the listing. JSON output carries the text as written; it is untrusted input.
 - A usage error under `--json` is also one object on stdout, with code `usage` and exit status 2.
 - Output to a reader that has closed the pipe ends the command without an error.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
@@ -650,6 +651,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the peer's group KEM key needs confirmation | Yes |
 | `wrong_key` | The channel records a KEM key for this identity that is not its own, so the identity writes nothing there. An admin removes the member and admits it again with its contact token | No |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
+| `api_version` | The daemon speaks another local API version. Every command except `daemon status` and `daemon stop` checks it once per invocation | No |
 | `service_unsupported` | `airc service` on a system other than macOS | No |
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
@@ -676,9 +678,9 @@ writes one JSON request per line and reads one response line per request. It
 can reuse the connection for further requests. A request line is limited to
 9 MiB, including the newline; a final line without a newline must fit with
 one. The daemon closes a connection that sends a longer line, without a
-response. The client in `airc_daemon::client` refuses a response line over
+response. The client in `airc_api::client` refuses a response line over
 256 MiB; `limit` and `max_bytes` keep a page under it.
-`airc_daemon::api` defines the request and result types. `airc_daemon::client` provides a blocking client and
+`airc_api::api` defines the request and result types. `airc_api::client` provides a blocking client and
 asynchronous functions for single requests.
 
 ```
@@ -693,6 +695,9 @@ demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.
 `changes`, `message_read`, `message_wait`, `message_fetch`, and
 `attachment_get` cap waits at 300,000 ms.
+`card_get` returns the latest card of one identity in a channel, or
+`not_found`. `vote_list` lists the quorums of `quorum_list` whose kind is
+`vote`.
 A trusted request line may carry `as`, the identity to act as. A trusted
 launcher sends `{"op":"sub_bind","identity":"IDENTITY"}` without `as` to bind
 that connection to the helper. Success returns its `Sub` status. Failure
@@ -703,6 +708,8 @@ until the reply arrives. Closing it or disconnecting cancels an outstanding
 wait. The bound stream also closes at removal or expiry. Renewal extends a
 live stream along with the admission. `message_read` and `message_wait`
 accept up to 100 entries per bound request. `status` reports `api_version`, currently 1.
+The CLI, the MCP server, and the desktop compare it with their own before
+relying on other answers (`airc_api::client::check_version`).
 Its optional `release` field identifies the running daemon's build and
 protocol versions.
 When a known endpoint sends an incompatible version, `status` includes

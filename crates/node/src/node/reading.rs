@@ -6,6 +6,27 @@ use airc_proto::{Body, ChannelId, MsgId};
 use super::{Error, Item, Node};
 use crate::channel::{Channel, ReadOrder, Reader};
 
+/// An entry whose message text contains a search query.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SearchMatch {
+    /// The entry. Its body has content.
+    pub item: Item,
+    /// Byte offset of the match in the lowercased message text.
+    pub offset: usize,
+}
+
+/// One step of a search through a stream.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SearchPage {
+    /// Matching entries, newest first.
+    pub matches: Vec<SearchMatch>,
+    /// Entries read, matching or not. Fewer than the limit means the
+    /// stream has no earlier entries.
+    pub scanned: usize,
+    /// Position of the earliest entry read: `before` of the next step.
+    pub last: Option<u64>,
+}
+
 impl Node {
     /// Reads the main-stream entries that address `me` after a cursor.
     pub fn read_addressed(
@@ -66,6 +87,37 @@ impl Node {
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
         self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
+    }
+
+    /// Searches up to `limit` valid entries before a stream position,
+    /// newest first, as [`Node::read_before`] reads them, for message text
+    /// that contains `query` without regard to case. Matches keep the order
+    /// of the entries read.
+    pub fn search_before(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        query: &str,
+        before: Option<u64>,
+        limit: usize,
+    ) -> crate::Result<SearchPage> {
+        let items = self.read_before(me, channel, sub, before, limit)?;
+        let needle = query.to_lowercase();
+        let scanned = items.len();
+        let last = items.last().map(|item| item.position);
+        let matches = items
+            .into_iter()
+            .filter_map(|item| {
+                let offset = item.body.content()?.text.to_lowercase().find(&needle)?;
+                Some(SearchMatch { item, offset })
+            })
+            .collect();
+        Ok(SearchPage {
+            matches,
+            scanned,
+            last,
+        })
     }
 
     /// Finds a readable top-level entry by stated time. The smallest time

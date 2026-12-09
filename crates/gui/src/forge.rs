@@ -83,7 +83,7 @@ impl Links {
         }
         let mut links = Self::default();
         for rule in file.streams {
-            use airc_daemon::text;
+            use airc_api::text;
             let channel = text::parse_channel(&rule.channel).ok_or("Invalid channel token")?;
             let sub = match rule.sub {
                 Some(token) => {

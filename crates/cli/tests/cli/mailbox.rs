@@ -3,11 +3,12 @@
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use airc_api::text::{parse_channel, parse_message, parse_peer_addr};
 use airc_crypto::{OsEntropy, Registry};
-use airc_daemon::state::{Journal, Paths};
-use airc_daemon::text::{parse_channel, parse_message, parse_peer_addr};
+use airc_daemon::state::Journal;
 use airc_node::Node;
 use airc_proto::TransportKind;
+use airc_state::Paths;
 use serde_json::Value;
 
 use crate::common::process::LineProcess;

@@ -9,6 +9,7 @@ source: crates/cli/tests/cli/output.rs
     "activity_read": "ActivityRead",
     "attachment_get": "AttachmentData",
     "avatar_get": "AvatarData",
+    "card_get": "Card",
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
     "changes": "Changes",
@@ -92,7 +93,8 @@ source: crates/cli/tests/cli/output.rs
     "task_request": "Written",
     "task_result": "Written",
     "vote_cast": "Written",
-    "vote_declare": "Written"
+    "vote_declare": "Written",
+    "vote_list": "{quorums: [Quorum]}"
   },
   "request": {
     "$defs": {
@@ -2465,6 +2467,29 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Reads the latest card of one identity in a channel. Result:\n[`Card`]. Refused with `not_found` when the identity has no card\nthere.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "The identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "card_get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Reads the avatar of an identity's latest card. Result: [`AvatarData`].",
         "properties": {
           "channel": {
@@ -2851,6 +2876,24 @@ source: crates/cli/tests/cli/output.rs
           },
           "op": {
             "const": "quorum_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the votes of a channel: the quorums of `quorum_list` whose\nkind is `vote`. Result: `{\"quorums\":[Quorum]}`.",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "vote_list",
             "type": "string"
           }
         },

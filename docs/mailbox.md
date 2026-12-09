@@ -60,11 +60,20 @@ Use `airc message fetch CHANNEL MESSAGE` to request a specific older message
 from a known peer. A readable answer has position zero and does not advance
 a cursor or enter durable history.
 
+## Sending
+
+A mailbox has at most 64 datagram sends in flight; further datagrams wait
+in order for a free place. A daemon starts every send at once. Each send is
+bounded by 10 seconds. A datagram still waiting at shutdown is dropped; the
+next sync exchange repairs it.
+
 ## Checkpoints
 
 A daemon and a mailbox write a SQLite checkpoint once the journal tail
 holds 256 records or one sixteenth of the entries held, whichever is more.
-A daemon also checkpoints when its retention cutoff changes.
+Both also checkpoint when a retention cutoff changes or the node asks for
+compaction, so that pruned entries leave the journal. One driver,
+`airc_runtime::driver`, records and sends for both.
 [Interval and measurements](adr/0015-incremental-checkpoints.md#checkpoint-interval)
 
 - A checkpoint holds the verified replica indexes, held signed envelopes,
@@ -85,7 +94,7 @@ of its own; an append or checkpoint that comes during it waits for it to
 end. A compaction attempt does not wait for SQLite locks. A failure leaves the committed checkpoint
 available, is logged at `warn`, and is retried on a flush at least five
 seconds later. A mailbox makes one final attempt at shutdown, after its
-last checkpoint. `AIRC_LOG` sets the diagnostic level, or a level per target
+last checkpoint, then closes its endpoint. `AIRC_LOG` sets the diagnostic level, or a level per target
 (`iroh=warn,airc_net=debug`), and defaults to `warn`.
 [Syntax](daemon.md#running) The daemon and mailbox open journals through the same upgrade path.
 [Supported journal versions and backups](daemon.md#state-directory)

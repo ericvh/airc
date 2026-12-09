@@ -79,7 +79,8 @@ impl Shared {
                 let key = idem(key.as_deref())?;
                 let written = core
                     .node
-                    .author(me, &id, Body::Cancel { task }, Some(key), now())?;
+                    .author(me, &id, Body::Cancel { task }, Some(key), now())
+                    .map_err(super::node_error)?;
                 Self::written(&written, &id)
             }
             Request::TaskList {
@@ -122,7 +123,10 @@ impl Shared {
         core: &mut Core,
         id: &ChannelId,
     ) -> Result<Vec<api::Task>, api::Error> {
-        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
+        let items = core
+            .node
+            .read(&self.me, id, 0, usize::MAX)
+            .map_err(super::node_error)?;
         let mut tasks: Vec<api::Task> = Vec::new();
         let mut index: std::collections::BTreeMap<airc_proto::MsgId, usize> = Default::default();
         for item in &items {

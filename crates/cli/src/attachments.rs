@@ -1,8 +1,8 @@
 //! Local file I/O for the attachment commands.
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::text;
-use airc_proto::limits::MAX_BLOB_BYTES;
+use airc_api::api::{self, Request};
+use airc_api::attachment::Attachment;
+use airc_api::limits::MAX_BLOB_BYTES;
 use serde_json::{Value, json};
 
 use crate::args::{AttachArgs, DownloadArgs};
@@ -25,16 +25,18 @@ pub(crate) fn attach(
         .map(|name| name.to_string_lossy().into_owned());
     written(
         "Attached",
-        call(Request::MessageAttach {
-            channel: args.channel,
-            sub: args.sub,
-            text: args.text,
-            reply_to: args.reply_to,
-            data: text::hex(&bytes),
-            media_type: args.media_type,
-            name,
-            idem: args.idem.idem,
-        })?,
+        call(
+            Attachment {
+                channel: args.channel,
+                sub: args.sub,
+                text: args.text,
+                reply_to: args.reply_to,
+                media_type: args.media_type,
+                name,
+                idem: args.idem.idem,
+            }
+            .request(&bytes),
+        )?,
     )
 }
 

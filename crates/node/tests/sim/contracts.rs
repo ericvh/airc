@@ -134,7 +134,7 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .activity_entries(&holder, NOW + 1_000)
         .unwrap();
     assert_eq!(elapsed.len(), 1);
-    assert_eq!(elapsed[0].preview, "Lease expired by the local clock");
+    assert_eq!(elapsed[0].preview, ActivityPreview::LeaseExpiredLocally);
 
     // The first holder disappears. The waiter's request crosses a lossy
     // network while the observer is isolated with the old grant.

@@ -27,12 +27,12 @@ pub use binding::{TransportBinding, TransportKind};
 pub use body::{
     AclOp, Avatar, AvatarFormat, BlobChunk, BlobRef, Body, Card, Content, ContractOp, Declaration,
     Dependent, EndReason, EntryRef, Genesis, Grant, HistoryAccess, Mention, MentionTarget,
-    Observer, Outcome, Role, Span, Status,
+    Observer, Outcome, Role, Span, Status, attachment_digest,
 };
 pub use delegation::{
     ChannelScope, Delegation, ParticipantKind, Principal, SubTerms, verify_chain, verify_chain_with,
 };
-pub use emoji::is_reaction_emoji;
+pub use emoji::{is_reaction_emoji, normalize_reaction_emoji};
 pub use encoding::{decode_strict, encode};
 pub use envelope::{
     DEMOTION_ENVELOPE_VERSION, Envelope, FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION,
@@ -44,7 +44,7 @@ pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,
-    QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold,
+    QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold, roster_id,
 };
 pub use rotation::Rotation;
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};

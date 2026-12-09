@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use airc_daemon::settings::{self, Upgrade};
-use airc_daemon::state::{Error, Paths};
+use airc_state::settings::{self, Upgrade};
+use airc_state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Stream;

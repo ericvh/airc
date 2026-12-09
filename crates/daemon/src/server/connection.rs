@@ -49,18 +49,7 @@ impl Connection {
     }
 
     async fn write(&mut self, outcome: Result<Value, api::Error>) -> std::io::Result<()> {
-        let response = match outcome {
-            Ok(value) => Response {
-                ok: true,
-                result: Some(value),
-                error: None,
-            },
-            Err(error) => Response {
-                ok: false,
-                result: None,
-                error: Some(error),
-            },
-        };
+        let response = Response::from(outcome);
         let mut bytes = serde_json::to_vec(&response).expect("response serializes");
         bytes.push(b'\n');
         self.stream.get_mut().get_mut().write_all(&bytes).await
@@ -83,29 +72,6 @@ impl Drop for Connection {
             pipe.inner().assume_flushed();
         }
     }
-}
-
-/// Whether a successful request changes what clients read without storing an entry.
-fn changes_local_state(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::MessageAck { .. }
-            | Request::MessageUnread { .. }
-            | Request::MessageSave { .. }
-            | Request::MessageMentionRead { .. }
-            | Request::ActivityRead { .. }
-            | Request::MessageWatch { .. }
-            | Request::ChannelJoin { .. }
-            | Request::ChannelMigrate { .. }
-            | Request::ChannelDirect { .. }
-            | Request::PeerAdd { .. }
-            | Request::SubchannelSubscribe { .. }
-            | Request::ChannelRetain { .. }
-            | Request::IdentityReload
-            | Request::IdentityAdopt { .. }
-            | Request::ProfileSet { .. }
-            | Request::ProfileStatus { .. }
-    )
 }
 
 /// Completes at expiry or when the daemon forgets the admission. Renewal
@@ -142,8 +108,8 @@ impl Shared {
         })
     }
 
-    async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
-        let local = changes_local_state(&request);
+    async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Value, api::Error> {
+        let local = super::requests::classify(&mut request).changes_local_state;
         let reminder_changed = matches!(request, Request::MessageSave { .. });
         let outcome = self.handle(request).await;
         if local && outcome.is_ok() {

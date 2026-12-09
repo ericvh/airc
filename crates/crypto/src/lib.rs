@@ -15,7 +15,9 @@ mod suite;
 pub mod suites;
 mod types;
 
-pub use entropy::{Entropy, OsEntropy, SeededEntropy};
+#[cfg(any(test, feature = "test-utils"))]
+pub use entropy::SeededEntropy;
+pub use entropy::{Entropy, OsEntropy};
 pub use error::Error;
 pub use registry::Registry;
 pub use suite::Suite;

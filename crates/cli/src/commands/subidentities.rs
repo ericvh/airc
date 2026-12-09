@@ -3,7 +3,7 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
-use airc_daemon::{
+use airc_api::{
     api::{self, Request},
     client,
 };

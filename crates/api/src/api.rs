@@ -1,0 +1,204 @@
+//! The local API.
+//!
+//! A client connects to the local socket or named pipe and writes one JSON request per
+//! line. The daemon answers each with one line:
+//! `{"ok":true,"result":…}` or
+//! `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`.
+//!
+//! Keys, channels, messages, and addresses are strings in the forms of
+//! [`crate::text`]. Times are Unix milliseconds. Fields may be added to
+//! results; a client ignores fields it does not know.
+//!
+//! A daemon holds one identity and the sub-identities it admitted. A request
+//! line may carry `"as": "<identity>"` beside `op` to act as one of them;
+//! without it the request acts as the daemon's own identity. See [`Call`].
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Implements `From` in both directions between an API enum and the
+/// protocol or node enum whose unit variants it mirrors, one pair per
+/// variant.
+macro_rules! mirror {
+    ($api:ident <=> $other:ty { $($a:ident <=> $b:ident),+ $(,)? }) => {
+        impl From<$other> for $api {
+            fn from(value: $other) -> Self {
+                match value {
+                    $(<$other>::$b => Self::$a,)+
+                }
+            }
+        }
+
+        impl From<$api> for $other {
+            fn from(value: $api) -> Self {
+                match value {
+                    $($api::$a => Self::$b,)+
+                }
+            }
+        }
+    };
+}
+
+mod activity;
+mod channels;
+mod coordination;
+mod messages;
+mod profiles;
+mod request;
+mod runtime;
+mod schema;
+
+pub use activity::{
+    ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
+};
+pub use channels::{Channel, History, Invite, Member, Retention, Role, Subchannel, Subscriptions};
+pub use coordination::{
+    Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumLease, QuorumOptions,
+    QuorumProof, ReleaseReason, Threshold,
+};
+pub use messages::{
+    Addressed, AttachmentData, AttachmentRef, EmojiReaction, Forwarded, HistoryPage, LaterItem,
+    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
+    MessageAt, MessageContext, Messages, SearchHit, SearchResults, Task, TaskState, ThreadPage,
+    ThreadWatch, TimelinePage, Written,
+};
+pub use profiles::{
+    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, ProfileCard, ProfileState,
+    StatusText,
+};
+pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
+pub use runtime::{
+    API_VERSION, Changes, Peer, PeerHint, PeerRelease, PeerState, PeerVersion, RotationOffer,
+    Status, Sub, VersionLayer,
+};
+pub use schema::{RESULTS, schema};
+
+/// The name a unit enum variant of the API has in JSON, such as `"writer"`
+/// for [`Role::Writer`]. Text output uses it so that it names a value as
+/// JSON does.
+///
+/// # Panics
+///
+/// When `value` does not serialize to a JSON string, which no unit variant
+/// of the API does.
+pub fn name<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        other => panic!("not a unit enum variant: {other:?}"),
+    }
+}
+
+/// Why a request failed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema, thiserror::Error)]
+#[error("{message}")]
+pub struct Error {
+    /// Stable identifier, listed with its meaning in the error code table
+    /// of `docs/daemon.md`.
+    pub code: String,
+    /// Description for a person.
+    pub message: String,
+    /// Whether the same request can succeed later without other action.
+    pub retryable: bool,
+}
+
+impl Error {
+    /// An error that retrying does not fix.
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: message.into(),
+            retryable: false,
+        }
+    }
+
+    /// An error that the same request can overcome later without other
+    /// action, such as a peer that did not answer yet.
+    pub fn retryable(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            retryable: true,
+            ..Self::new(code, message)
+        }
+    }
+
+    /// A failure of the daemon itself rather than of the request.
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        Self::new("internal", error.to_string())
+    }
+
+    /// A malformed argument, named by `what`: "invalid {what}".
+    pub fn argument(what: &str) -> Self {
+        Self::new("invalid_argument", format!("invalid {what}"))
+    }
+
+    /// An argument refused for the reason `message` states in full.
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid_argument", message)
+    }
+}
+
+/// One line of the daemon's answer.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Response {
+    /// Whether the request succeeded.
+    pub ok: bool,
+    /// The result, when `ok`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    /// The failure, when not `ok`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Error>,
+}
+
+impl From<Result<serde_json::Value, Error>> for Response {
+    fn from(outcome: Result<serde_json::Value, Error>) -> Self {
+        match outcome {
+            Ok(value) => Self {
+                ok: true,
+                result: Some(value),
+                error: None,
+            },
+            Err(error) => Self {
+                ok: false,
+                result: None,
+                error: Some(error),
+            },
+        }
+    }
+}
+
+impl Response {
+    /// The outcome the line reports; `None` when `ok` does not match the
+    /// field that is present.
+    pub fn into_result(self) -> Option<Result<serde_json::Value, Error>> {
+        match (self.ok, self.result, self.error) {
+            (true, Some(result), _) => Some(Ok(result)),
+            (false, _, Some(error)) => Some(Err(error)),
+            _ => None,
+        }
+    }
+}
+
+/// A state-directory failure as reported by the daemon: `delegation` for an
+/// invalid delegation chain, `internal` otherwise.
+impl From<airc_state::Error> for Error {
+    fn from(error: airc_state::Error) -> Self {
+        let code = match error {
+            airc_state::Error::Delegation(_) => "delegation",
+            _ => "internal",
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_named_as_json_names_it() {
+        assert_eq!(name(&Role::Writer), "writer");
+        assert_eq!(name(&History::Full), "full");
+        assert_eq!(name(&PeerState::Unreachable), "unreachable");
+        assert_eq!(name(&Kind::Agent), "agent");
+    }
+}

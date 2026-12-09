@@ -33,6 +33,13 @@ pub fn is_reaction_emoji(value: &str) -> bool {
         })
 }
 
+/// The form of a reaction emoji under which reactions are counted
+/// together: the emoji without variation selector 16 (U+FE0F), so `❤️`
+/// and `❤` are one reaction.
+pub fn normalize_reaction_emoji(emoji: &str) -> String {
+    emoji.replace('\u{fe0f}', "")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +53,12 @@ mod tests {
         for bad in ["", "hello", "7", "👍👍", "👍 text", "👍\u{200d}", "🇵", "🏽"] {
             assert!(!is_reaction_emoji(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn normalization_removes_variation_selector_16() {
+        assert_eq!(normalize_reaction_emoji("❤\u{fe0f}"), "❤");
+        assert_eq!(normalize_reaction_emoji("1\u{fe0f}\u{20e3}"), "1\u{20e3}");
+        assert_eq!(normalize_reaction_emoji("👍🏽"), "👍🏽");
     }
 }

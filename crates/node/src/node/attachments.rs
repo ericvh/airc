@@ -1,19 +1,13 @@
 //! Attaching and reading content-addressed files.
 
-use airc_crypto::{Digest, PublicKey, Suite};
-use airc_proto::{BlobChunk, BlobRef, Body, Chain, ChannelId, Content, IdemKey, MsgId, limits};
+use airc_crypto::{Digest, PublicKey};
+use airc_proto::{
+    BlobChunk, BlobRef, Body, Chain, ChannelId, Content, IdemKey, MsgId, attachment_digest, limits,
+};
 
 use super::authoring::derived_idem;
 use super::{Error, Node};
-
-/// The decrypted contents of a referenced attachment.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Attachment {
-    /// Metadata signed in the message.
-    pub reference: BlobRef,
-    /// Bytes verified against the signed length and digest.
-    pub bytes: Vec<u8>,
-}
+pub use crate::channel::Attachment;
 
 /// One file and the message that files it in a stream.
 pub struct AttachmentUpload<'a> {
@@ -31,10 +25,6 @@ pub struct AttachmentUpload<'a> {
     pub name: Option<String>,
     /// Retry key of the whole operation.
     pub idem: IdemKey,
-}
-
-pub(crate) fn attachment_digest(suite: &dyn Suite, bytes: &[u8]) -> Digest {
-    suite.hash(&[b"airc/attachment/v1".as_slice(), bytes])
 }
 
 impl Node {

@@ -1,8 +1,8 @@
 //! Native launcher for the airc daemon client.
 
-use airc_daemon::state::Paths;
 use airc_gui::Chat;
 use airc_gui::settings::{Settings, Window};
+use airc_state::Paths;
 
 #[cfg(target_os = "macos")]
 mod native_menu;

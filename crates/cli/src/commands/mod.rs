@@ -1,8 +1,8 @@
 //! Dispatch for commands that use the local state directory.
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::client::Client;
-use airc_daemon::state::Paths;
+use airc_api::api::{self, Request};
+use airc_api::client::Client;
+use airc_state::Paths;
 use serde_json::Value;
 
 use crate::args::{AgentCommand, Cli, CodexCommand, Command};
@@ -78,15 +78,31 @@ fn log_filter(value: &str) -> Option<tracing_subscriber::filter::Targets> {
 struct Session {
     paths: Paths,
     acting: Option<String>,
+    /// Set once the daemon's local API version was found to match.
+    checked: std::cell::OnceCell<()>,
 }
 
 impl Session {
+    /// A connection to a daemon of this build's local API version.
     fn connect(&self) -> Result<Client, Failure> {
-        Ok(Client::connect(&self.paths)?.acting(self.acting.clone()))
+        let mut client = Client::connect(&self.paths)?;
+        if self.checked.get().is_none() {
+            client.check_version()?;
+            let _ = self.checked.set(());
+        }
+        Ok(client.acting(self.acting.clone()))
     }
 
     fn call(&self, request: Request) -> Result<Value, Failure> {
         Ok(self.connect()?.call(&request)?)
+    }
+
+    /// [`Self::call`] without the version check, for the requests that
+    /// inspect or stop a daemon of another version.
+    fn call_any_version(&self, request: Request) -> Result<Value, Failure> {
+        Ok(Client::connect(&self.paths)?
+            .acting(self.acting.clone())
+            .call(&request)?)
     }
 }
 
@@ -102,6 +118,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
     let session = Session {
         paths: Paths::resolve(cli.state_dir)?,
         acting: cli.acting,
+        checked: std::cell::OnceCell::new(),
     };
     let input = Passphrases {
         file: cli.passphrase_file,

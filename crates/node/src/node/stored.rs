@@ -1,0 +1,196 @@
+//! The records a driver persists, and their replay.
+
+use std::collections::BTreeSet;
+
+use airc_crypto::PublicKey;
+use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId};
+use airc_proto::owner::OwnerId;
+use airc_proto::{ChannelId, Envelope, IdemKey, MsgId, Signed};
+
+use super::ingest::Arrival;
+use super::{CutoverEvidence, Node};
+use crate::channel::Retention;
+use crate::subchannel::Subscription;
+
+/// Something a node holds that a driver must keep across restarts.
+///
+/// Records come in two classes. Most are applied first and journaled
+/// after: the node changes its state, queues the record, and the driver
+/// collects it with [`Node::take_stored`]. Migration policy pins, vote
+/// locks, and bootstrap locks are journaled first and applied after: a
+/// `prepare_*` method reserves the value and returns the record, and the
+/// node acts on it only once the driver has written it and replayed it with
+/// [`Node::restore`]. A signature is therefore never released for a lock
+/// that storage did not confirm. A cutover is journaled first when the
+/// driver applies it, and applied first when the node learns its evidence
+/// from a peer, as a learned owner history is: either way it releases no
+/// signature.
+///
+/// The serde layout is persisted: append variants, never reorder them.
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Stored {
+    /// An accepted envelope.
+    Envelope(Signed<Envelope>),
+    /// Proof that an author signed two entries for one log position.
+    Fork(Signed<Envelope>, Signed<Envelope>),
+    /// A local standing policy to renew a request.
+    Renewal {
+        /// Identity holding the request.
+        identity: PublicKey,
+        /// Channel containing the request.
+        channel: ChannelId,
+        /// Entry that asked for the lease.
+        request: MsgId,
+        /// Whether to keep renewing the request.
+        enabled: bool,
+    },
+    /// Replaces one local identity's subscription patterns.
+    Subscription {
+        /// Identity whose subscriptions changed.
+        identity: PublicKey,
+        /// The group channel.
+        channel: ChannelId,
+        /// Retry key scoped to this local preference.
+        idem: IdemKey,
+        /// The new subscriptions.
+        patterns: BTreeSet<Subscription>,
+    },
+    /// A change to a replica's history retention policy.
+    Retention {
+        /// The channel to which the local policy applies.
+        channel: ChannelId,
+        /// Retry key of the local change.
+        idem: IdemKey,
+        /// Original outcome before any further epochs arrived.
+        policy: Retention,
+    },
+    /// An accepted envelope with its local admission time.
+    TimedEnvelope {
+        /// The signed entry.
+        signed: Signed<Envelope>,
+        /// The receiving replica's clock when it stored the entry.
+        arrived_ms: u64,
+    },
+    /// Evidence received for a locally pinned owner, including its enrollment.
+    OwnerHistory {
+        /// Independently authenticated owner pin.
+        owner: OwnerId,
+        /// Ordered, canonical owner records comprising one verified path.
+        records: Vec<Vec<u8>>,
+    },
+    /// Electorate whose policy ID was independently authenticated.
+    MigrationPolicy {
+        /// Full policy pinned to its source channel.
+        policy: MigrationPolicy,
+    },
+    /// Durable decision to sign one statement for one source and owner.
+    MigrationVoteLock {
+        /// Channel whose succession is being decided.
+        source: ChannelId,
+        /// Stable owner recorded in the pinned policy.
+        owner: MigrationOwner,
+        /// The only cutover statement this owner may sign for this source.
+        proposal: MigrationId,
+    },
+    /// Durable decision to approve one first policy in this authority store.
+    MigrationBootstrapLock {
+        /// Original channel whose first policy this store may approve.
+        source: ChannelId,
+        /// The exact policy this store may approve for the source.
+        policy: MigrationPolicyId,
+    },
+    /// A certified cutover this replica verified and applies.
+    MigrationCutover(CutoverEvidence),
+}
+
+impl Stored {
+    /// The signed entry in an envelope record, including the legacy format.
+    pub fn envelope(&self) -> Option<&Signed<Envelope>> {
+        match self {
+            Self::Envelope(signed) | Self::TimedEnvelope { signed, .. } => Some(signed),
+            _ => None,
+        }
+    }
+}
+
+impl Node {
+    /// Loads something saved from [`Node::take_stored`]. The identities the
+    /// node held when it was stored must have been added first. Nothing is
+    /// sent and nothing is reported as stored again.
+    pub fn restore(&mut self, stored: Stored) -> crate::Result<()> {
+        let (outbox, kept) = (self.outbox.len(), self.stored.len());
+        match stored {
+            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
+            Stored::TimedEnvelope { signed, arrived_ms } => {
+                self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
+            }
+            Stored::Fork(first, second) => self.on_fork(None, first, second),
+            Stored::Renewal {
+                identity,
+                channel,
+                request,
+                enabled,
+            } => self.set_renewing(&identity, &channel, &request, enabled),
+            Stored::Subscription {
+                identity,
+                channel,
+                idem,
+                patterns,
+            } => {
+                self.store_subscription(identity, channel, idem, patterns);
+            }
+            Stored::Retention {
+                channel,
+                idem,
+                policy,
+            } => {
+                self.join(&channel);
+                if let Some(replica) = self.channels.get_mut(&channel) {
+                    replica.set_retention(policy.since_ms);
+                }
+                self.retention_retries.insert((channel, idem), policy);
+            }
+            Stored::OwnerHistory { owner, records } => {
+                self.restore_owner_history(&owner, records)?
+            }
+            Stored::MigrationPolicy { policy } => {
+                self.require_migration_authority()?;
+                self.migrations.restore_policy(policy, &self.registry)?;
+            }
+            Stored::MigrationVoteLock {
+                source,
+                owner,
+                proposal,
+            } => {
+                self.require_migration_authority()?;
+                self.migrations
+                    .restore_vote(source, owner, proposal, &self.registry)?;
+            }
+            Stored::MigrationBootstrapLock { source, policy } => {
+                self.require_migration_authority()?;
+                self.migrations
+                    .restore_bootstrap(source, policy, &self.registry)?;
+            }
+            Stored::MigrationCutover(evidence) => {
+                self.require_migration_authority()?;
+                self.restore_cutover(evidence)?;
+            }
+        }
+        self.outbox.truncate(outbox);
+        self.stored.truncate(kept);
+        Ok(())
+    }
+
+    /// Ends a series of [`Node::restore`] calls. Wraps that did not open
+    /// during the replay were dealt with before the restart and cause no
+    /// new key request.
+    pub fn restored(&mut self) {
+        for replica in self.channels.values_mut() {
+            replica.take_failed();
+        }
+        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        for channel in channels {
+            self.absorb_history(&channel);
+        }
+    }
+}

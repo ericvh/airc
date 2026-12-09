@@ -13,6 +13,18 @@ use airc_proto::{
 use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
 use crate::channel::MailboxAccess;
 
+/// Bound on the bytes a signed envelope adds to its payload: the payload's
+/// length prefix, and a signature of a built-in suite (at most 3,413 bytes)
+/// with its suite ID and length prefix.
+const SIGNED_FRAMING_BYTES: usize = 16 * 1024;
+
+// A fork proof is one datagram: the wire version, the `Wire::Fork` tag, and
+// two signed envelopes of up to `MAX_ENVELOPE_BYTES` each.
+const _: () = assert!(
+    2 + 2 * (limits::MAX_ENVELOPE_BYTES + SIGNED_FRAMING_BYTES) <= MAX_DATAGRAM_BYTES,
+    "a datagram cannot carry a fork proof of two envelopes of the largest size"
+);
+
 const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
 const PAGES_PER_SYNC: usize = 4;
@@ -528,5 +540,26 @@ impl Node {
             to: to.clone(),
             bytes,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::{Registry, SeededEntropy};
+
+    use super::SIGNED_FRAMING_BYTES;
+
+    #[test]
+    fn signatures_fit_the_framing_bound() {
+        let registry = Registry::default();
+        for id in registry.ids() {
+            let suite = registry.get(id).unwrap();
+            let (secret, _) = suite
+                .sig_keygen(&mut SeededEntropy::new(b"framing"))
+                .unwrap();
+            let signature = suite.sign(&secret, b"fork").unwrap();
+            let framed = airc_proto::encode(&signature).unwrap().len() + 10;
+            assert!(framed <= SIGNED_FRAMING_BYTES, "suite {id}");
+        }
     }
 }

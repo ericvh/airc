@@ -1,7 +1,7 @@
 //! Typed readers for the daemon's list results. Each result is an object
 //! whose one named field holds the list.
 
-use airc_daemon::{
+use airc_api::{
     api::{self, Request},
     client::{Client, Error},
 };

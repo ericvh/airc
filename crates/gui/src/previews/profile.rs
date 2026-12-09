@@ -1,5 +1,7 @@
 use super::*;
+use image::DynamicImage;
 use std::hint::black_box;
+use std::io::Cursor;
 
 const RUNS: usize = 30;
 

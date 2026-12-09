@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use airc_daemon::api::{self, Request, Status};
+use airc_api::api::{self, Request, Status};
 use egui::{Id, Modifiers};
 
 use super::fixture::{Fixture, FixtureApi, Screen};
@@ -137,7 +137,7 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     };
     let first_draft = screen.chat.app.drafts.entry(destination(&first_channel));
     first_draft.or_default().text = "Draft for the first identity".into();
-    let discovered = airc_daemon::discovery::running().unwrap();
+    let discovered = airc_api::discovery::running().unwrap();
     assert!(discovered.iter().any(|daemon| {
         daemon.directory == second.dir && daemon.identity == second_status.identity
     }));
@@ -367,7 +367,7 @@ exit 1
 
 #[test]
 fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_lost() {
-    use airc_daemon::settings::Daemon;
+    use airc_state::settings::Daemon;
 
     let fixture = Fixture::new(3);
     let first = fixture.state("first");
@@ -389,8 +389,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
     sender.click("Copy address");
     let copied = sender.copied_text.clone().unwrap();
     sender.click("Cancel");
-    let original = airc_daemon::text::parse_peer_addr(&first_status.addr).unwrap();
-    let mut address = airc_daemon::text::parse_peer_addr(&copied).unwrap();
+    let original = airc_api::text::parse_peer_addr(&first_status.addr).unwrap();
+    let mut address = airc_api::text::parse_peer_addr(&copied).unwrap();
     assert_eq!(address.peer, original.peer);
     assert_eq!(address.direct, original.direct);
     assert!(!address.direct.is_empty());
@@ -408,7 +408,7 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
     receiver.input("not an address");
     receiver.until("This is not a pairing address.");
     receiver.key(egui::Key::A, Modifiers::COMMAND);
-    receiver.input(&airc_daemon::text::peer_addr(&address));
+    receiver.input(&airc_api::text::peer_addr(&address));
     receiver.click("Add peer");
     receiver.until("Peer added.");
     let peers = second_daemon.call(&Request::PeerList).unwrap();
@@ -497,14 +497,15 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
 
 #[test]
 fn version_warning_opens_the_endpoint_in_peer_connections() {
-    use airc_net::iroh::{Config, Relays, Transport};
+    use airc_net::iroh::Transport;
+    use airc_net::{Config, Relays};
     use airc_proto::WIRE_VERSION;
 
     let fixture = Fixture::new(2);
     let paths = fixture.state("version-warning");
     let daemon = fixture.start(&paths);
     let status: Status = daemon.call_as(&Request::Status).unwrap();
-    let address = airc_daemon::text::parse_peer_addr(&status.addr).unwrap();
+    let address = airc_api::text::parse_peer_addr(&status.addr).unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -520,7 +521,7 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     peer.add_peer(&address).unwrap();
     let saved: api::Peer = daemon
         .call_as(&Request::PeerAdd {
-            addr: airc_daemon::text::peer_addr(&peer.addr()),
+            addr: airc_api::text::peer_addr(&peer.addr()),
         })
         .unwrap();
     runtime.block_on(async {

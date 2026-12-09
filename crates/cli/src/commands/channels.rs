@@ -1,6 +1,6 @@
 //! Channel lifecycle, membership, and retention commands.
 
-use airc_daemon::api::{self, Request};
+use airc_api::api::{self, Request};
 use serde_json::Value;
 
 use super::Session;
@@ -279,11 +279,11 @@ fn retention_output(value: Value) -> Result<Output, Failure> {
 fn evidence(path: &std::path::Path) -> Result<String, Failure> {
     let bytes = crate::files::read_bounded(
         path,
-        airc_proto::limits::MAX_MIGRATION_TRANSFER_BYTES,
+        airc_api::limits::MAX_MIGRATION_TRANSFER_BYTES,
         "evidence file",
         "evidence file exceeds 40 MiB",
     )?;
-    Ok(airc_daemon::text::hex(&bytes))
+    Ok(airc_api::text::hex(&bytes))
 }
 
 fn channel_line(channel: &api::Channel) -> String {

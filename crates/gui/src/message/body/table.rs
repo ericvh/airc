@@ -1,7 +1,6 @@
 //! Measures tables before their message rows are positioned in the timeline.
 
-use egui::{Align, Id, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use pulldown_cmark::Alignment;
+use egui::{Id, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use super::Text;
 use crate::markdown;
@@ -67,11 +66,7 @@ impl Table {
                     .zip(columns.iter().zip(&table.alignments))
                     .map(|(mut cell, (&width, alignment))| {
                         cell.job.wrap.max_width = width - 2.0 * HORIZONTAL_PADDING;
-                        cell.job.halign = match alignment {
-                            Alignment::None | Alignment::Left => Align::LEFT,
-                            Alignment::Center => Align::Center,
-                            Alignment::Right => Align::RIGHT,
-                        };
+                        cell.job.halign = *alignment;
                         let cell = Text::new(ui, cell);
                         row_height = row_height.max(cell.galley.size().y);
                         cell

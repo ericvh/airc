@@ -1,6 +1,6 @@
 //! Activity list and seen-state commands.
 
-use airc_daemon::api::{self, Request};
+use airc_api::api::{self, Request};
 
 use super::Session;
 use crate::args::{ActivityArgs, ActivityCommand};
@@ -69,35 +69,12 @@ pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, F
 }
 
 fn encode(cursor: &api::ActivityCursor) -> String {
-    format!(
-        "{}:{}:{}",
-        u8::from(cursor.local),
-        cursor.timestamp_ms,
-        cursor.event
-    )
+    cursor.token()
 }
 
 fn parse(cursor: &str) -> Result<api::ActivityCursor, Failure> {
-    let mut parts = cursor.splitn(3, ':');
-    let invalid = || failure("invalid_argument", "invalid activity cursor");
-    let local = match parts.next() {
-        Some("1") => true,
-        Some("0") => false,
-        _ => return Err(invalid()),
-    };
-    let timestamp_ms = parts
-        .next()
-        .and_then(|time| time.parse().ok())
-        .ok_or_else(invalid)?;
-    let event = parts
-        .next()
-        .filter(|token| airc_daemon::text::parse_message(token).is_some())
-        .ok_or_else(invalid)?;
-    Ok(api::ActivityCursor {
-        local,
-        timestamp_ms,
-        event: event.to_owned(),
-    })
+    api::ActivityCursor::parse(cursor)
+        .ok_or_else(|| failure("invalid_argument", "invalid activity cursor"))
 }
 
 fn category(kind: api::ActivityKind) -> &'static str {

@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use airc_daemon::api;
-use airc_daemon::settings::Daemon;
-use airc_daemon::state::Paths;
+use airc_api::api;
+use airc_state::Paths;
+use airc_state::settings::Daemon;
 use egui::{Context, Frame, Id, Margin, Modal, RichText, ScrollArea, Ui};
 
 use crate::daemon_label::Presence;

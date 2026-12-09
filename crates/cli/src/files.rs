@@ -1,8 +1,9 @@
 //! File input and output shared by commands that send or save data.
 
-use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::Path;
+
+use airc_api::attachment::ReadError;
 
 use crate::output::{Failure, failure};
 
@@ -14,20 +15,16 @@ pub(crate) fn read_bounded(
     what: &str,
     too_large: &str,
 ) -> Result<Vec<u8>, Failure> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| failure("invalid_argument", format!("cannot read {what}: {e}")))?;
-    if bytes.len() > limit {
-        return Err(failure("invalid_argument", too_large));
-    }
-    Ok(bytes)
+    airc_api::attachment::read_bounded(path, limit).map_err(|error| match error {
+        ReadError::Io(e) => failure("invalid_argument", format!("cannot read {what}: {e}")),
+        ReadError::TooLarge { .. } => failure("invalid_argument", too_large),
+    })
 }
 
 /// Decodes the hexadecimal `data` of `size` bytes that the daemon sent and
 /// writes it to a new file at `path`. `what` names the data in errors.
 pub(crate) fn save_hex(path: &Path, data: &str, size: u64, what: &str) -> Result<(), Failure> {
-    let bytes = airc_daemon::text::unhex(data)
+    let bytes = airc_api::text::unhex(data)
         .filter(|bytes| bytes.len() as u64 == size)
         .ok_or_else(|| failure("connection_failed", format!("unexpected {what} data")))?;
     write_new(path, &bytes)

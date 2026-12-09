@@ -2,10 +2,11 @@
 
 Reference: [docs/daemon.md](../../docs/daemon.md).
 
-- The local API (`src/api.rs`) uses JSON lines over a Unix socket or Windows named pipe. Frontends use the checked-in [API schema](../../docs/api-schema.snap). See [the CLI test instructions](../cli/AGENTS.md#tests) for updating it.
+- The local API's types, client, and transport are in [airc-api](../api/AGENTS.md); request handlers are in `src/server`, one function per operation. A new request gets a row in `classify` (`server/requests.rs`): its authority and whether it changes local state.
+- Scheduled work outside requests is in `server/background.rs`. Owner contacts and the offline authority node are in `src/owner_contacts.rs`; `daemon check` is `src/check.rs`.
+- Card and status checks are `airc_proto::Card::check` and `Status::check`; the daemon adds only what needs the identity, such as the delegation's kind.
 - Error codes are stable identifiers. A new failure gets a code and a row in `daemon.md`.
 - A journal write that fails stops the daemon: an entry sent and not recorded becomes a fork after restart.
-- Files in the state directory are replaced atomically through `state::replace` and have mode 0600.
-- Passphrases are `secrecy::SecretString`. They are never read from an argument or the value of an environment variable, and never logged.
-- The key file uses Argon2id here and the suite AEAD from `airc-crypto`. No other primitive is used in this crate.
+- Files in the state directory are replaced atomically through `airc_state::replace` and have mode 0600.
+- The key file is [airc-keys](../keys/AGENTS.md); the journal and the event driver are [airc-runtime](../runtime/AGENTS.md).
 - Diagnostics go through `tracing`.

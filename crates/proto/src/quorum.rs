@@ -1,10 +1,32 @@
 //! Signed inputs to owner-counted votes and quorum lease contracts.
 
+use std::collections::BTreeMap;
+
 use airc_crypto::{PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{check_max, check_name, domain_hash, encode};
 use crate::{ChannelId, Envelope, Error, MsgId, Result, Role, Signable, Signed, limits};
+
+const ROSTER_DOMAIN: &[u8] = b"airc/quorum-roster/v1";
+
+/// Identifier of an electorate roster, the `roster` of
+/// [`QuorumOp::Declare`] and [`Decision::Reconfigure`]: the channel
+/// suite's hash of `airc/quorum-roster/v1` followed by the canonical
+/// encoding of `voters`, which maps each voting identity to its owner.
+///
+/// The domain is hashed as raw bytes, without the length prefix that other
+/// domain-separated IDs carry. A different construction changes the IDs of
+/// existing entries.
+pub fn roster_id(
+    channel: &ChannelId,
+    voters: &BTreeMap<PublicKey, PublicKey>,
+    registry: &Registry,
+) -> Result<MsgId> {
+    let suite = registry.get(channel.suite())?;
+    let bytes = encode(voters)?;
+    Ok(MsgId(suite.hash(&[ROSTER_DOMAIN, &bytes])))
+}
 
 /// Minimum acknowledgements required for a decision.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

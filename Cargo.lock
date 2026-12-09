@@ -211,9 +211,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "airc-api"
+version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-net",
+ "airc-proto",
+ "airc-state",
+ "etcetera",
+ "futures-core",
+ "hex",
+ "interprocess",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "widestring",
+]
+
+[[package]]
 name = "airc-cli"
 version = "0.1.0"
 dependencies = [
+ "airc-api",
  "airc-crypto",
  "airc-daemon",
  "airc-mailbox",
@@ -221,6 +244,7 @@ dependencies = [
  "airc-net",
  "airc-node",
  "airc-proto",
+ "airc-state",
  "assert_cmd",
  "clap",
  "clap_complete",
@@ -266,28 +290,24 @@ dependencies = [
 name = "airc-daemon"
 version = "0.1.0"
 dependencies = [
+ "airc-api",
  "airc-crypto",
+ "airc-keys",
  "airc-net",
  "airc-node",
  "airc-proto",
+ "airc-runtime",
+ "airc-state",
  "airc-store",
- "argon2",
- "etcetera",
- "futures-core",
  "hex",
- "interprocess",
- "keyring",
- "schemars",
  "secrecy",
  "serde",
  "serde_json",
- "serde_yaml_ng",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tracing",
- "widestring",
  "zeroize",
 ]
 
@@ -295,9 +315,11 @@ dependencies = [
 name = "airc-gui"
 version = "0.1.0"
 dependencies = [
+ "airc-api",
  "airc-daemon",
  "airc-net",
  "airc-proto",
+ "airc-state",
  "arboard",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",
@@ -333,14 +355,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "airc-keys"
+version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-state",
+ "argon2",
+ "hex",
+ "keyring",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "airc-mailbox"
 version = "0.1.0"
 dependencies = [
  "airc-crypto",
- "airc-daemon",
  "airc-net",
  "airc-node",
  "airc-proto",
+ "airc-runtime",
+ "airc-state",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -349,7 +388,8 @@ dependencies = [
 name = "airc-mcp"
 version = "0.1.0"
 dependencies = [
- "airc-daemon",
+ "airc-api",
+ "airc-state",
  "rmcp",
  "schemars",
  "serde_json",
@@ -376,6 +416,7 @@ version = "0.1.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
+ "airc-node",
  "airc-proto",
  "hashlink",
  "proptest",
@@ -398,9 +439,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "airc-runtime"
+version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-net",
+ "airc-node",
+ "airc-proto",
+ "airc-state",
+ "airc-store",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "airc-state"
+version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-net",
+ "etcetera",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "airc-store"
 version = "0.1.0"
 dependencies = [
+ "airc-state",
  "rusqlite",
  "same-file",
  "tempfile",

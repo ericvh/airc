@@ -1,6 +1,6 @@
 //! Task requests, progress reports, results, and listings.
 
-use airc_daemon::api::{self, Request};
+use airc_api::api::{self, Request};
 
 use super::Session;
 use super::batch::{self, BatchCommand};

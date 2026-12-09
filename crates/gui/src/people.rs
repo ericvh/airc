@@ -1,19 +1,17 @@
 //! Pictures and statuses of participants, shared by every view of a frame.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
-use airc_daemon::api::StatusText;
+use crate::imaging;
+use crate::theme::{BACKGROUND, MUTED, TEXT};
+use airc_api::api::StatusText;
 use airc_proto::limits::MAX_AVATAR_BYTES;
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Id, Pos2, Rect, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui, vec2,
 };
-use image::{DynamicImage, ImageFormat, imageops::FilterType};
-
-use crate::theme::{BACKGROUND, MUTED, TEXT};
 
 /// Side of the square avatar that is published, in pixels.
 const AVATAR_SIDE: u32 = 128;
@@ -57,46 +55,9 @@ pub(crate) fn prepare(path: &Path) -> Result<Vec<u8>, String> {
     }
     let bytes =
         std::fs::read(path).map_err(|error| format!("Could not read the image: {error}"))?;
-    let image = crate::previews::decode_full(&bytes)
+    let image = imaging::decode_full(&bytes)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
-    encode(&square(image))
-}
-
-fn square(image: DynamicImage) -> DynamicImage {
-    let side = image.width().min(image.height());
-    let cropped = image.crop_imm(
-        (image.width() - side) / 2,
-        (image.height() - side) / 2,
-        side,
-        side,
-    );
-    if side > AVATAR_SIDE {
-        cropped.resize_exact(AVATAR_SIDE, AVATAR_SIDE, FilterType::Lanczos3)
-    } else {
-        cropped
-    }
-}
-
-fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
-    let mut png = Vec::new();
-    image
-        .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-        .map_err(|error| format!("Could not encode the picture: {error}"))?;
-    if png.len() <= MAX_AVATAR_BYTES {
-        return Ok(png);
-    }
-    let rgb = DynamicImage::ImageRgb8(image.to_rgb8());
-    for quality in [88, 80, 70, 60, 50, 40] {
-        let mut jpeg = Vec::new();
-        let mut cursor = Cursor::new(&mut jpeg);
-        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, quality);
-        rgb.write_with_encoder(encoder)
-            .map_err(|error| format!("Could not encode the picture: {error}"))?;
-        if jpeg.len() <= MAX_AVATAR_BYTES {
-            return Ok(jpeg);
-        }
-    }
-    Err("This picture cannot be made small enough. Choose a simpler image.".into())
+    imaging::encode(&imaging::square(image, AVATAR_SIDE), MAX_AVATAR_BYTES)
 }
 
 /// Decodes an avatar into a texture. Bytes from other participants are
@@ -105,8 +66,8 @@ pub(crate) fn texture(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
     if bytes.len() > MAX_AVATAR_BYTES {
         return None;
     }
-    let image = crate::previews::decode_bounded(bytes, MAX_RECEIVED_SIDE)?;
-    let image = crate::previews::preview_pixels(image, (AVATAR_SIDE, AVATAR_SIDE));
+    let image = imaging::decode_bounded(bytes, MAX_RECEIVED_SIDE)?;
+    let image = imaging::preview_pixels(image, (AVATAR_SIDE, AVATAR_SIDE));
     Some(ctx.load_texture("avatar", image, TextureOptions::LINEAR))
 }
 
@@ -279,6 +240,7 @@ pub(crate) fn inline_status(ui: &Ui, at: Pos2, id: Id, status: &StatusText) -> f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::DynamicImage;
 
     #[test]
     fn initials_come_from_the_name_else_the_key() {
@@ -299,7 +261,11 @@ mod tests {
                 ((x ^ y) % 239) as u8,
             ]);
         }
-        let encoded = encode(&square(DynamicImage::ImageRgb8(image))).unwrap();
+        let encoded = imaging::encode(
+            &imaging::square(DynamicImage::ImageRgb8(image), AVATAR_SIDE),
+            MAX_AVATAR_BYTES,
+        )
+        .unwrap();
         assert!(encoded.len() <= MAX_AVATAR_BYTES, "{}", encoded.len());
         assert!(airc_proto::AvatarFormat::detect(&encoded).is_some());
         let decoded = image::load_from_memory(&encoded).unwrap();

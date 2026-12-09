@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use airc_daemon::api::{self, Invite, Request, Written};
+use airc_api::api::{self, Invite, Request, Written};
 use airc_daemon::state::Keys;
 use egui::RawInput;
 

@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use airc_daemon::api;
-use airc_daemon::discovery::{self, LocalDaemon};
+use airc_api::api;
+use airc_api::discovery::{self, LocalDaemon};
 use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::SshProfile;
@@ -437,8 +437,7 @@ impl DaemonPane {
                 })
                 .inner;
             let chosen = expand(path.trim());
-            let found =
-                !path.trim().is_empty() && airc_daemon::state::Paths::at(&chosen).keys().is_file();
+            let found = !path.trim().is_empty() && airc_state::Paths::at(&chosen).keys().is_file();
             if !path.trim().is_empty() {
                 if found {
                     let name = local_name(&chosen, &self.home);

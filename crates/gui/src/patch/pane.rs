@@ -272,7 +272,7 @@ fn file_panel(ui: &mut Ui, file: &File, index: usize, width: f32, height: f32) {
             return;
         }
         let rows = RowMetrics::new(ui);
-        let numbers = LineNumbers::new(file.max_numbers);
+        let numbers = LineNumbers::for_file(file);
         ScrollArea::both()
             .id_salt(("patch-lines", index))
             .max_height((height - 42.0).max(28.0))

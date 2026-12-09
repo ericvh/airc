@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use airc_daemon::state::Paths;
+use airc_state::Paths;
 
 use super::{Failure, Job, Keys, SERVICE, Suite};
 

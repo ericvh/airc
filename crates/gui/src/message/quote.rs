@@ -30,7 +30,7 @@ impl Quote {
 
     pub(super) fn layout(
         ui: &Ui,
-        original: &airc_daemon::api::Forwarded,
+        original: &airc_api::api::Forwarded,
         width: f32,
         typography: &Typography,
     ) -> Self {

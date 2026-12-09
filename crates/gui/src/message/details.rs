@@ -1,4 +1,4 @@
-use airc_daemon::api::Message;
+use airc_api::api::Message;
 use egui::{Align, Frame, Id, Label, Layout, Margin, RichText, Stroke, Ui, text::LayoutJob, vec2};
 
 use super::Kind;
@@ -211,7 +211,7 @@ pub(super) fn membership_text(
 pub(super) fn membership_subject(body: &str) -> Option<(&str, &str)> {
     let (summary, subject) = body.rsplit_once(' ')?;
     let (suite, key) = subject.split_once(':')?;
-    (suite.len() == 4 && key.len() >= 64 && airc_daemon::text::parse_identity(subject).is_some())
+    (suite.len() == 4 && key.len() >= 64 && airc_api::text::parse_identity(subject).is_some())
         .then_some((summary, subject))
 }
 

@@ -546,7 +546,13 @@ fn activity_keeps_only_task_updates_that_affect_a_readable_request() {
     }
     world.settle();
     let feed = world.node(a).activity_entries(requester, NOW + 10).unwrap();
-    let previews: BTreeSet<_> = feed.iter().map(|entry| entry.preview.as_str()).collect();
+    let previews: BTreeSet<_> = feed
+        .iter()
+        .map(|entry| match &entry.preview {
+            ActivityPreview::Text(text) => text.as_str(),
+            other => panic!("unexpected preview {other:?}"),
+        })
+        .collect();
     assert_eq!(previews, BTreeSet::from(["valid progress", "valid result"]));
 }
 

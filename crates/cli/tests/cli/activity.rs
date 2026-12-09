@@ -46,7 +46,7 @@ fn activity_pages_and_marks_entries_seen_across_restart() {
 #[test]
 fn reaction_group_marks_survive_newer_reactions_and_removals() {
     use crate::common::{Party, invite_writer};
-    use airc_daemon::api::{self, Request};
+    use airc_api::api::{self, Request};
 
     let (mut author, first, channel) = pair(("reaction-author", "reaction-first"));
     let mut second = Party::new("reaction-second");

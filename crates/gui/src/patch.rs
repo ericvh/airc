@@ -33,6 +33,12 @@ impl LineNumbers {
         }
     }
 
+    /// Columns wide enough for every line number of `file`.
+    pub(crate) fn for_file(file: &parse::File) -> Self {
+        Self::new(file.max_numbers)
+    }
+
+    /// Columns wide enough for the line numbers of `lines`.
     pub(crate) fn for_preview(lines: &[parse::Line]) -> Self {
         Self::new(
             lines

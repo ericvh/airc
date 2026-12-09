@@ -16,7 +16,7 @@ unicode-segmentation = "=1.13.3"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
-airc-crypto = { workspace = true, features = ["insecure-test-suite", "hybrid-preview"] }
+airc-crypto = { workspace = true, features = ["insecure-test-suite", "hybrid-preview", "test-utils"] }
 
 [lints]
 workspace = true

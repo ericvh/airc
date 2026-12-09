@@ -1,7 +1,7 @@
 //! The profile window: how others see this identity, its status, local
 //! preferences, and the keys and contact token others need.
 
-use airc_daemon::api::{self, ProfileCard, Request, StatusText};
+use airc_api::api::{self, Request, StatusText};
 use egui::{
     Align, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, TextEdit, TextureHandle, Ui,
     pos2, vec2,
@@ -21,80 +21,10 @@ const WIDTH: f32 = 470.0;
 const TABS: f32 = 30.0;
 const AVATAR: f32 = 68.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tab {
-    Profile,
-    Status,
-    Preferences,
-    Identity,
-}
+mod form;
 
-/// A change of picture not yet saved.
-enum Picture {
-    Unchanged,
-    New(Vec<u8>, TextureHandle),
-    Removed,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ClearAfter {
-    Never,
-    Minutes(u64),
-    Today,
-    ThisWeek,
-}
-
-impl ClearAfter {
-    const ALL: [Self; 6] = [
-        Self::Never,
-        Self::Minutes(30),
-        Self::Minutes(60),
-        Self::Minutes(240),
-        Self::Today,
-        Self::ThisWeek,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Never => "Don’t clear",
-            Self::Minutes(30) => "30 minutes",
-            Self::Minutes(60) => "1 hour",
-            Self::Minutes(240) => "4 hours",
-            Self::Minutes(_) => "Later",
-            Self::Today => "Today",
-            Self::ThisWeek => "This week",
-        }
-    }
-
-    /// The moment the status ends, in Unix milliseconds, by the local
-    /// clock and time zone.
-    fn until_ms(self) -> Option<u64> {
-        let now = jiff::ZonedDateTime::now();
-        let end = match self {
-            Self::Never => return None,
-            Self::Minutes(minutes) => now.checked_add(jiff::SignedDuration::from_mins(
-                i64::try_from(minutes).unwrap_or(i64::MAX),
-            )),
-            Self::Today => now.end_of_day(),
-            Self::ThisWeek => {
-                let days = 7 - i64::from(now.weekday().to_monday_zero_offset());
-                now.start_of_day()
-                    .and_then(|day| day.checked_add(jiff::Span::new().days(days)))
-            }
-        };
-        end.ok()
-            .and_then(|end| u64::try_from(end.timestamp().as_millisecond()).ok())
-    }
-}
-
-const PRESETS: [(&str, &str, ClearAfter); 6] = [
-    ("📅", "In a meeting", ClearAfter::Minutes(60)),
-    ("🎧", "Focusing", ClearAfter::Minutes(240)),
-    ("🚌", "Commuting", ClearAfter::Minutes(30)),
-    ("🤒", "Out sick", ClearAfter::Today),
-    ("🏡", "Working remotely", ClearAfter::Today),
-    ("🌴", "On holiday", ClearAfter::Never),
-];
+use form::{ClearAfter, PRESETS, Picture};
+pub(crate) use form::{ProfilePane, Tab};
 
 pub(crate) enum ProfileAction {
     Close,
@@ -103,89 +33,7 @@ pub(crate) enum ProfileAction {
     Preferences(Preferences),
 }
 
-pub(crate) struct ProfilePane {
-    tab: Tab,
-    name: String,
-    about: String,
-    picture: Picture,
-    emoji: Option<String>,
-    status: String,
-    clear_after: ClearAfter,
-    pub error: Option<String>,
-    pub notice: Option<String>,
-    pub preparing: bool,
-}
-
 impl ProfilePane {
-    pub fn new(workspace: &Workspace, tab: Tab) -> Self {
-        let card = workspace.profile.card.as_ref();
-        let status = workspace.profile.status.as_ref();
-        Self {
-            tab,
-            name: card
-                .map(|card| card.display_name.clone())
-                .unwrap_or_default(),
-            about: card.map(|card| card.about.clone()).unwrap_or_default(),
-            picture: Picture::Unchanged,
-            emoji: status.and_then(|status| status.emoji.clone()),
-            status: status.map(|status| status.text.clone()).unwrap_or_default(),
-            clear_after: ClearAfter::Never,
-            error: None,
-            notice: None,
-            preparing: false,
-        }
-    }
-
-    pub fn picture_ready(&mut self, ctx: &Context, result: Result<Vec<u8>, String>) {
-        self.preparing = false;
-        match result.and_then(|bytes| {
-            people::texture(ctx, &bytes)
-                .map(|texture| (bytes, texture))
-                .ok_or_else(|| "This picture cannot be shown.".to_owned())
-        }) {
-            Ok((bytes, texture)) => {
-                self.picture = Picture::New(bytes, texture);
-                self.error = None;
-            }
-            Err(error) => self.error = Some(error),
-        }
-    }
-
-    /// Takes the result of a profile write.
-    pub fn saved(&mut self, state: &api::ProfileState) {
-        self.picture = Picture::Unchanged;
-        self.error = None;
-        self.notice = Some(if state.pending == 0 {
-            format!(
-                "Saved and published to {} {}.",
-                state.published,
-                plural(state.published, "channel", "channels")
-            )
-        } else {
-            format!(
-                "Saved. {} more {} will receive it once they accept new entries.",
-                state.pending,
-                plural(state.pending, "channel", "channels")
-            )
-        });
-    }
-
-    fn card(&self, workspace: &Workspace) -> ProfileCard {
-        let current = workspace.profile.card.as_ref();
-        ProfileCard {
-            display_name: self.name.trim().to_owned(),
-            kind: current.and_then(|card| card.kind),
-            model: current.and_then(|card| card.model.clone()),
-            skills: current.map(|card| card.skills.clone()).unwrap_or_default(),
-            about: self.about.trim().to_owned(),
-            avatar: match &self.picture {
-                Picture::Unchanged => current.and_then(|card| card.avatar.clone()),
-                Picture::New(bytes, _) => Some(hex::encode(bytes)),
-                Picture::Removed => None,
-            },
-        }
-    }
-
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -592,10 +440,6 @@ fn abbreviated(key: &str) -> String {
         .collect();
     let tail: String = chars[chars.len() - 10..].iter().collect();
     format!("{head}…{tail}")
-}
-
-fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
-    if count == 1 { one } else { many }
 }
 
 fn label(ui: &mut Ui, text: &str) {

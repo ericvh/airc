@@ -7,9 +7,8 @@ use serde_json::{Value, json};
 
 use super::{Core, Request, Shared, api, kind_out, result, text};
 
-/// The authority a request needs at the local API boundary. Listing every
-/// operation here requires new requests to choose a scope before dispatch.
-enum RequestScope<'a> {
+/// The authority a request needs at the local API boundary.
+pub(super) enum RequestScope<'a> {
     Daemon,
     DaemonChannel(&'a mut String),
     Identity,
@@ -20,8 +19,21 @@ enum RequestScope<'a> {
     },
 }
 
-fn request_scope(request: &mut Request) -> RequestScope<'_> {
-    match request {
+/// How the local API boundary treats one request.
+pub(super) struct RequestClass<'a> {
+    /// The authority the request needs, with its channel arguments.
+    pub scope: RequestScope<'a>,
+    /// Whether a successful request changes what clients read without
+    /// storing an entry, so that the change counter advances.
+    pub changes_local_state: bool,
+}
+
+/// The one classification of requests. Listing every operation here
+/// requires a new request to choose its scope and whether it changes local
+/// state before dispatch.
+pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
+    use RequestScope::{Channel, Daemon, DaemonChannel, Identity};
+    let (scope, changes_local_state) = match request {
         Request::IdentityRotationProof { channel, .. }
         | Request::ChannelInvite { channel, .. }
         | Request::ChannelGrant { channel, .. }
@@ -29,26 +41,26 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::ChannelRotate { channel, .. }
         | Request::ChannelRevoke { channel, .. }
         | Request::MailboxSet { channel, .. }
-        | Request::ChannelRetain { channel, .. }
         | Request::SubCreate { channel, .. }
-        | Request::SubRenew { channel, .. } => RequestScope::DaemonChannel(channel),
+        | Request::SubRenew { channel, .. } => (DaemonChannel(channel), false),
+        Request::ChannelRetain { channel, .. } => (DaemonChannel(channel), true),
         Request::Changes { .. }
         | Request::Stop
         | Request::SubBind { .. }
-        | Request::IdentityReload
-        | Request::IdentityAdopt { .. }
-        | Request::PeerAdd { .. }
         | Request::PeerList
         | Request::PeerDiscover { .. }
         | Request::PeerLookup { .. }
         | Request::ChannelCreate { .. }
+        | Request::MessageDm { .. }
+        | Request::ProfileGet => (Daemon, false),
+        Request::IdentityReload
+        | Request::IdentityAdopt { .. }
+        | Request::PeerAdd { .. }
         | Request::ChannelJoin { .. }
         | Request::ChannelMigrate { .. }
         | Request::ChannelDirect { .. }
-        | Request::MessageDm { .. }
-        | Request::ProfileGet
         | Request::ProfileSet { .. }
-        | Request::ProfileStatus { .. } => RequestScope::Daemon,
+        | Request::ProfileStatus { .. } => (Daemon, true),
 
         // These handlers use only the acting identity and its channel view.
         Request::Status
@@ -57,11 +69,13 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::MessageWait { .. }
         | Request::MessageMentions { .. }
         | Request::ActivityList { .. }
-        | Request::ActivityRead { .. }
         | Request::MessageLater { .. }
-        | Request::SubList => RequestScope::Identity,
+        | Request::SubList => (Identity, false),
+        Request::ActivityRead { .. } => (Identity, true),
 
-        Request::MessageForward { channel, from, .. } => RequestScope::Forward { channel, from },
+        Request::MessageForward { channel, from, .. } => {
+            (RequestScope::Forward { channel, from }, false)
+        }
         Request::ChannelMembers { channel }
         | Request::ChannelRequestKeys { channel }
         | Request::ChannelLeave { channel, .. }
@@ -71,7 +85,6 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::SubchannelRename { channel, .. }
         | Request::SubchannelDescribe { channel, .. }
         | Request::SubchannelArchive { channel, .. }
-        | Request::SubchannelSubscribe { channel, .. }
         | Request::SubchannelSubscriptions { channel }
         | Request::MessageSend { channel, .. }
         | Request::MessageAttach { channel, .. }
@@ -81,11 +94,9 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::MessageHistory { channel, .. }
         | Request::MessageTimeline { channel, .. }
         | Request::MessageThread { channel, .. }
-        | Request::MessageWatch { channel, .. }
         | Request::MessageReact { channel, .. }
         | Request::MessageAt { channel, .. }
         | Request::MessageContext { channel, .. }
-        | Request::MessageMentionRead { channel, .. }
         | Request::TaskRequest { channel, .. }
         | Request::TaskProgress { channel, .. }
         | Request::TaskResult { channel, .. }
@@ -98,27 +109,36 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::LeaseRelease { channel, .. }
         | Request::CardSet { channel, .. }
         | Request::CardList { channel }
+        | Request::CardGet { channel, .. }
         | Request::AvatarGet { channel, .. }
         | Request::StatusSet { channel, .. }
         | Request::StatusList { channel }
         | Request::VoteDeclare { channel, .. }
         | Request::VoteCast { channel, .. }
         | Request::QuorumDeclare { channel, .. }
-        | Request::QuorumList { channel, .. }
+        | Request::QuorumList { channel }
+        | Request::VoteList { channel }
         | Request::QuorumAcquire { channel, .. }
         | Request::QuorumRenew { channel, .. }
         | Request::QuorumRelease { channel, .. }
         | Request::QuorumPropose { channel, .. }
-        | Request::QuorumAck { channel, .. }
+        | Request::QuorumAck { channel, .. } => (Channel(channel), false),
+        Request::SubchannelSubscribe { channel, .. }
+        | Request::MessageWatch { channel, .. }
+        | Request::MessageMentionRead { channel, .. }
         | Request::MessageAck { channel, .. }
         | Request::MessageUnread { channel, .. }
-        | Request::MessageSave { channel, .. } => RequestScope::Channel(channel),
+        | Request::MessageSave { channel, .. } => (Channel(channel), true),
+    };
+    RequestClass {
+        scope,
+        changes_local_state,
     }
 }
 
 impl Shared {
     fn authorize_request(&self, request: &mut Request) -> Result<(), api::Error> {
-        let scope = request_scope(request);
+        let scope = classify(request).scope;
         if self.me == self.main {
             return match scope {
                 RequestScope::Daemon | RequestScope::Identity => Ok(()),
@@ -322,6 +342,7 @@ impl Shared {
             | Request::VoteCast { .. }
             | Request::QuorumDeclare { .. }
             | Request::QuorumList { .. }
+            | Request::VoteList { .. }
             | Request::QuorumAcquire { .. }
             | Request::QuorumRenew { .. }
             | Request::QuorumRelease { .. }
@@ -334,6 +355,7 @@ impl Shared {
             | Request::LeaseRelease { .. }) => self.handle_lease(request),
             request @ (Request::CardSet { .. }
             | Request::CardList { .. }
+            | Request::CardGet { .. }
             | Request::AvatarGet { .. }
             | Request::StatusSet { .. }
             | Request::StatusList { .. }

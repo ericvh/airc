@@ -3,8 +3,8 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use airc_daemon::api;
-use airc_daemon::state::Paths;
+use airc_api::api;
+use airc_state::Paths;
 use clap::Parser;
 
 mod args;

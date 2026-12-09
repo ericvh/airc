@@ -1,0 +1,23 @@
+[package]
+name = "airc-state"
+description = "The state directory: paths, atomic replacement, locks, upgrade backups, and settings files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+airc-crypto.workspace = true
+airc-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+thiserror.workspace = true
+tempfile = "3"
+etcetera = "0.11"
+zeroize = { version = "1", features = ["derive"] }
+url = "2.5"
+
+[lints]
+workspace = true

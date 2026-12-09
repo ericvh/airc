@@ -166,8 +166,8 @@ fn tinted(ui: &mut egui::Ui, text: &str, label: Color, states: [(Rgb, Rgb); 3]) 
     .inner
 }
 
-pub(crate) fn role(role: airc_daemon::api::Role) -> &'static str {
-    use airc_daemon::api::Role;
+pub(crate) fn role(role: airc_api::api::Role) -> &'static str {
+    use airc_api::api::Role;
     match role {
         Role::Admin => "Admin",
         Role::Operator => "Operator",
@@ -197,15 +197,7 @@ fn escape(text: &str, multiline: bool, tabs: bool) -> String {
         '\n' if multiline => '\n',
         '\t' if tabs => '\t',
         '\n' | '\t' => ' ',
-        '\u{00ad}'
-        | '\u{061c}'
-        | '\u{200b}'
-        | '\u{200e}'
-        | '\u{200f}'
-        | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}'
-        | '\u{feff}' => '\u{fffd}',
-        c if c.is_control() => '\u{fffd}',
+        c if airc_api::text::acts(c) => '\u{fffd}',
         c => c,
     }));
     output

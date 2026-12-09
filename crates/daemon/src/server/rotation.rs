@@ -16,7 +16,8 @@ impl Shared {
                 let proof = self
                     .core()
                     .node
-                    .rotation_proof(&self.me, &channel, &former, now())?;
+                    .rotation_proof(&self.me, &channel, &former, now())
+                    .map_err(super::node_error)?;
                 result(api::RotationOffer {
                     rotation: text::rotation(&proof),
                 })
@@ -28,7 +29,8 @@ impl Shared {
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let proof = text::parse_rotation(&rotation)
                     .ok_or_else(|| api::Error::argument("rotation token"))?;
-                Ok(node.rotate_identity(me, id, proof, key, at)?)
+                node.rotate_identity(me, id, proof, key, at)
+                    .map_err(super::node_error)
             }),
             _ => unreachable!("rotation request"),
         }

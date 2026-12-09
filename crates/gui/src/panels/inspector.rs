@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use airc_daemon::api::{self, Contract, Member, Task, TaskState};
+use airc_api::api::{self, Contract, Member, Task, TaskState};
 use egui::{
     Align, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo,
     pos2, vec2,

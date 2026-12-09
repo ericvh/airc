@@ -47,7 +47,8 @@ impl Shared {
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
             let mut items: Vec<_> = core
                 .node
-                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))?
+                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))
+                .map_err(super::node_error)?
                 .iter()
                 .map(message_out)
                 .collect();
@@ -73,7 +74,11 @@ impl Shared {
                 Some(last) if ack => self.ack(&mut core, id, sub, last.position)?,
                 _ => core.node.cursor_in(me, id, sub),
             };
-            let more = !core.node.read_in(me, id, sub, next, 1)?.is_empty();
+            let more = !core
+                .node
+                .read_in(me, id, sub, next, 1)
+                .map_err(super::node_error)?
+                .is_empty();
             result(api::Messages {
                 items,
                 cursor,
@@ -96,7 +101,8 @@ impl Shared {
         let mut core = self.core();
         let mut items = core
             .node
-            .read_before(&self.me, id, sub, before, limit + 1)?;
+            .read_before(&self.me, id, sub, before, limit + 1)
+            .map_err(super::node_error)?;
         let older = items.len() > limit;
         items.truncate(limit);
         result(api::HistoryPage {

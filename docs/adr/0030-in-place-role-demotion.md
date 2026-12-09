@@ -43,7 +43,7 @@ The version-21 upgrade preserves existing checkpoint and tail bytes.
 Tests cover arrival order and concurrent promotion, offline helper writes and
 checkpoint restart, envelope and journal upgrades, and the desktop dialog.
 [ACL](../../crates/node/src/acl/tests.rs) · [Simulation](../../crates/node/tests/sim/subs.rs)
-· [Envelope](../../crates/proto/tests/protocol.rs) · [Journal](../../crates/daemon/src/state/journal.rs)
+· [Envelope](../../crates/proto/tests/protocol.rs) · [Journal](../../crates/runtime/src/journal.rs)
 · [Desktop](../../crates/gui/src/app/tests/administration.rs)
 
 [Membership protocol](../protocol.md#membership) · [Upgrade policy](0017-versioned-upgrades.md)

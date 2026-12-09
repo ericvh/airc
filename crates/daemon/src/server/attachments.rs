@@ -1,21 +1,14 @@
 //! Attachment operations for local clients.
 
 use airc_node::{AttachmentUpload, Error};
-use airc_proto::{BlobRef, Content, limits};
+use airc_proto::{Content, limits};
 use serde_json::Value;
 use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
 use super::{Request, Shared, api, channel, message, optional_message, result, text};
 
-pub(super) fn reference_out(reference: &BlobRef) -> api::AttachmentRef {
-    api::AttachmentRef {
-        blob: text::blob(&reference.hash),
-        size: reference.size,
-        media_type: reference.media_type.clone(),
-        name: reference.name.clone(),
-    }
-}
+pub(super) use airc_api::presentation::attachment as reference_out;
 
 impl Shared {
     pub(super) async fn handle_attachment(&self, request: Request) -> Result<Value, api::Error> {
@@ -47,7 +40,7 @@ impl Shared {
                         name,
                         idem: key,
                     };
-                    Ok(node.attach(me, id, upload, at)?)
+                    node.attach(me, id, upload, at).map_err(super::node_error)
                 })
             }
             Request::AttachmentGet {
@@ -75,7 +68,7 @@ impl Shared {
                         Err(Error::NotSynced) if Instant::now() < deadline => {
                             Ok(Wait::Until(deadline))
                         }
-                        Err(error) => Err(error.into()),
+                        Err(error) => Err(super::node_error(error)),
                     }
                 })
                 .await

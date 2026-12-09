@@ -6,12 +6,11 @@
 use std::fs;
 use std::io;
 
-use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry};
-use airc_net::PeerId;
+use airc_crypto::{KemPublicKey, PublicKey, Registry};
 use airc_node::Node;
 use airc_proto::{ChannelId, ChannelScope, Delegation, ParticipantKind, Signed, verify_chain};
 
-use crate::server::owner_contacts::Pairings;
+use crate::owner_contacts::offline_authority;
 use crate::state::{Error, Journal, Keys, Paths, io_at};
 use crate::text;
 
@@ -133,15 +132,9 @@ pub fn adopt(paths: &Paths, chain: &[Signed<Delegation>], now_ms: u64) -> Result
 }
 
 fn owner_authority(paths: &Paths) -> Result<Node, Error> {
-    let mut authority = Node::new(
-        Registry::default(),
-        PeerId(Vec::new()),
-        airc_proto::TransportKind::InMemory,
-        Box::new(OsEntropy),
-    );
-    Journal::restore_owner_evidence(paths, &mut authority)?;
-    Pairings::load(paths)?.restore_pins(&mut authority)?;
-    Ok(authority)
+    offline_authority(paths, Registry::default(), |node| {
+        Journal::restore_owner_evidence(paths, node)
+    })
 }
 
 fn verify_current(

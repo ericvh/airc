@@ -21,8 +21,10 @@ impl Entropy for OsEntropy {
 /// Deterministic byte stream derived from a seed.
 ///
 /// For tests and simulation only. The output is predictable from the seed.
+#[cfg(any(test, feature = "test-utils"))]
 pub struct SeededEntropy(blake3::OutputReader);
 
+#[cfg(any(test, feature = "test-utils"))]
 impl SeededEntropy {
     /// Creates a stream determined by `seed`.
     pub fn new(seed: &[u8]) -> Self {
@@ -32,6 +34,7 @@ impl SeededEntropy {
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 impl Entropy for SeededEntropy {
     fn fill(&mut self, buf: &mut [u8]) -> Result<()> {
         self.0.fill(buf);

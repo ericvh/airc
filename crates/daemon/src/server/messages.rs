@@ -15,56 +15,28 @@ impl Shared {
         self: &Arc<Self>,
         request: Request,
     ) -> Result<Value, api::Error> {
-        let me = &self.me;
         match request {
             Request::MessageSend {
                 channel,
                 sub,
-                text: body,
+                text,
                 mentions,
                 reply_to,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let sub = optional_message(sub.as_deref())?;
-                let content = content(body, &mentions)?;
-                let reply_to = optional_message(reply_to.as_deref())?;
-                let body = Body::Chat { content, reply_to };
-                Ok(node.author_in(me, id, sub.as_ref(), body, Some(key), at)?)
-            }),
-            Request::MessageForward {
-                channel,
-                sub,
-                from,
-                message: original,
-                text: body,
-                mentions,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let sub = optional_message(sub.as_deref())?;
-                let forward = airc_node::ForwardMessage {
-                    source: &super::channel(&from)?,
-                    message: message(&original)?,
-                    comment: content(body, &mentions)?,
-                };
-                Ok(node.forward(me, id, sub.as_ref(), forward, key, at)?)
-            }),
+            } => self.message_send(
+                &channel,
+                sub.as_deref(),
+                text,
+                &mentions,
+                reply_to.as_deref(),
+                idem.as_deref(),
+            ),
+            request @ Request::MessageForward { .. } => self.message_forward(request),
             Request::MessageDm {
-                contact: to,
-                text: body,
-                idem: key,
-            } => {
-                let to = contact(&to)?;
-                let key = idem(key.as_deref())?;
-                let (id, written) = self.core().node.dm(
-                    me,
-                    &to.identity,
-                    Some(&to.kem),
-                    Content::text(body),
-                    key,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                contact,
+                text,
+                idem,
+            } => self.message_dm(&contact, text, idem.as_deref()),
             Request::MessageFetch {
                 channel: token,
                 message: target,
@@ -138,37 +110,17 @@ impl Shared {
             Request::MessageLater { limit } => self.later(limit),
             Request::MessageReact {
                 channel,
-                message: target,
+                message,
                 emoji,
                 active,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let update = airc_node::ReactionUpdate {
-                    target: message(&target)?,
-                    emoji,
-                    active,
-                };
-                Ok(node.react(me, id, update, key, at)?)
-            }),
+            } => self.message_react(&channel, &message, emoji, active, idem.as_deref()),
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
             Request::MessageAt {
-                channel: token,
+                channel,
                 sub,
                 at_ms,
-            } => {
-                let id = channel(&token)?;
-                let sub = optional_message(sub.as_deref())?;
-                let anchor = self
-                    .core()
-                    .node
-                    .anchor_at(me, &id, sub.as_ref(), at_ms)?
-                    .map(|item| api::MessageAnchor {
-                        message: crate::text::message(&item.id),
-                        position: item.position,
-                        timestamp_ms: item.envelope.timestamp_ms,
-                    });
-                result(api::MessageAt { anchor })
-            }
+            } => self.message_at(&channel, sub.as_deref(), at_ms),
             Request::MessageContext {
                 channel: token,
                 message: target,
@@ -178,25 +130,136 @@ impl Shared {
             Request::MessageMentionRead { channel, notice } => self.mention_read(&channel, &notice),
             Request::MessageWait { wait_ms, limit } => self.wait_messages(wait_ms, limit).await,
             Request::MessageAck {
-                channel: token,
+                channel,
                 sub,
                 position,
-            } => {
-                let id = channel(&token)?;
-                let sub = optional_message(sub.as_deref())?;
-                let mut core = self.core();
-                core.node.members(&id)?;
-                if let Some(sub) = &sub {
-                    core.node.subchannel(me, &id, sub)?;
-                }
-                let cursor = self.ack(&mut core, &id, sub.as_ref(), position)?;
-                Ok(json!({ "cursor": cursor }))
-            }
+            } => self.message_ack(&channel, sub.as_deref(), position),
             Request::MessageUnread {
                 channel: token,
                 message: target,
             } => self.unread(&channel(&token)?, &message(&target)?),
             _ => unreachable!("request belongs to the message dispatcher"),
         }
+    }
+
+    fn message_send(
+        &self,
+        channel: &str,
+        sub: Option<&str>,
+        body: String,
+        mentions: &[String],
+        reply_to: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let sub = optional_message(sub)?;
+            let content = content(body, mentions)?;
+            let reply_to = optional_message(reply_to)?;
+            let body = Body::Chat { content, reply_to };
+            node.author_in(me, id, sub.as_ref(), body, Some(key), at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn message_forward(&self, request: Request) -> Result<Value, api::Error> {
+        let Request::MessageForward {
+            channel,
+            sub,
+            from,
+            message: original,
+            text: body,
+            mentions,
+            idem,
+        } = request
+        else {
+            unreachable!("a forward request");
+        };
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let sub = optional_message(sub.as_deref())?;
+            let forward = airc_node::ForwardMessage {
+                source: &super::channel(&from)?,
+                message: message(&original)?,
+                comment: content(body, &mentions)?,
+            };
+            node.forward(me, id, sub.as_ref(), forward, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn message_dm(&self, to: &str, body: String, key: Option<&str>) -> Result<Value, api::Error> {
+        let to = contact(to)?;
+        let key = idem(key)?;
+        let (id, written) = self
+            .core()
+            .node
+            .dm(
+                &self.me,
+                &to.identity,
+                Some(&to.kem),
+                Content::text(body),
+                key,
+                now(),
+            )
+            .map_err(super::node_error)?;
+        Self::written(&written, &id)
+    }
+
+    fn message_react(
+        &self,
+        channel: &str,
+        target: &str,
+        emoji: String,
+        active: bool,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let update = airc_node::ReactionUpdate {
+                target: message(target)?,
+                emoji,
+                active,
+            };
+            node.react(me, id, update, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn message_at(
+        &self,
+        token: &str,
+        sub: Option<&str>,
+        at_ms: Option<u64>,
+    ) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let sub = optional_message(sub)?;
+        let anchor = self
+            .core()
+            .node
+            .anchor_at(&self.me, &id, sub.as_ref(), at_ms)
+            .map_err(super::node_error)?
+            .map(|item| api::MessageAnchor {
+                message: crate::text::message(&item.id),
+                position: item.position,
+                timestamp_ms: item.envelope.timestamp_ms,
+            });
+        result(api::MessageAt { anchor })
+    }
+
+    fn message_ack(
+        &self,
+        token: &str,
+        sub: Option<&str>,
+        position: u64,
+    ) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let sub = optional_message(sub)?;
+        let mut core = self.core();
+        core.node.members(&id).map_err(super::node_error)?;
+        if let Some(sub) = &sub {
+            core.node
+                .subchannel(&self.me, &id, sub)
+                .map_err(super::node_error)?;
+        }
+        let cursor = self.ack(&mut core, &id, sub.as_ref(), position)?;
+        Ok(json!({ "cursor": cursor }))
     }
 }

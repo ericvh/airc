@@ -1,7 +1,7 @@
 //! The Status section of the daemon window: the daemon's state and login
 //! service, its facts, the first setup, and the confirmation to stop it.
 
-use airc_daemon::api;
+use airc_api::api;
 use egui::{Context, RichText, Ui};
 
 use super::job::{Job, Keys, Service, Suite};

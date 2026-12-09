@@ -4,9 +4,8 @@
 //! is a deterministic function of a set of operations, so peers holding the
 //! same set agree. See `docs/protocol.md`, "Membership".
 
-use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use hashlink::LruCache;
@@ -14,6 +13,11 @@ use roaring::RoaringBitmap;
 
 use airc_crypto::{KemPublicKey, PublicKey};
 use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role, TransportKind};
+
+mod ancestry;
+
+pub(crate) use ancestry::inline_ancestry;
+use ancestry::{Ancestors, Ancestry};
 
 /// A member of a group channel.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -348,156 +352,6 @@ fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
 /// resolves its membership again.
 const MEMO_CAPACITY: usize = 64;
 
-thread_local! {
-    /// Whether [`AclGraph`] encodes and decodes its ancestry as checkpoint
-    /// versions 3 to 8 did.
-    static INLINE_ANCESTRY: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Runs `encoding` with ACL graphs encoded and decoded as checkpoint
-/// versions 3 to 8 did: with the ancestors of every operation in the
-/// state. Decoding discards them and derives them again.
-pub(crate) fn inline_ancestry<T>(encoding: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            INLINE_ANCESTRY.set(self.0);
-        }
-    }
-    let _reset = Reset(INLINE_ANCESTRY.replace(true));
-    encoding()
-}
-
-/// Strict ancestors of each operation ever inserted, as sets of local
-/// indexes. An ID receives an index when an operation or a reference first
-/// names it. Indexes are not saved and are converted back to IDs before
-/// resolution, so their assignment does not affect derived state.
-#[derive(Default)]
-struct Ancestry {
-    index: HashMap<MsgId, u32>,
-    ids: Vec<MsgId>,
-    /// By index; none for an ID named only as a reference.
-    of: Vec<Option<RoaringBitmap>>,
-}
-
-impl Ancestry {
-    fn intern(&mut self, id: &MsgId) -> u32 {
-        if let Some(index) = self.index.get(id) {
-            return *index;
-        }
-        let index = u32::try_from(self.ids.len()).expect("fewer than 2^32 ACL operations");
-        self.index.insert(id.clone(), index);
-        self.ids.push(id.clone());
-        self.of.push(None);
-        index
-    }
-
-    fn insert(&mut self, id: &MsgId, parents: &[MsgId]) {
-        let mut set = RoaringBitmap::new();
-        for parent in parents {
-            let index = self.intern(parent);
-            if let Some(above) = &self.of[index as usize] {
-                set |= above;
-            }
-            set.insert(index);
-        }
-        // Ancestors are mostly runs of indexes assigned in arrival order.
-        set.optimize();
-        let index = self.intern(id);
-        self.of[index as usize] = Some(set);
-    }
-
-    fn get(&self, id: &MsgId) -> Option<Ancestors<'_>> {
-        let index = *self.index.get(id)?;
-        let set = self.of[index as usize].as_ref()?;
-        Some(Ancestors {
-            ancestry: self,
-            set,
-        })
-    }
-
-    fn ids<'a>(&'a self, set: &'a RoaringBitmap) -> impl Iterator<Item = &'a MsgId> {
-        set.iter().map(|index| &self.ids[index as usize])
-    }
-
-    /// The ancestry of `ops` and `archive`, inserted in a topological
-    /// order: the same sets of ancestors as inserting them as they arrived.
-    fn derive(ops: &BTreeMap<MsgId, AclEntry>, archive: &BTreeMap<MsgId, AclEntry>) -> Self {
-        let held = |id: &MsgId| ops.get(id).or_else(|| archive.get(id));
-        let mut ancestry = Self::default();
-        let mut entered: HashSet<&MsgId> = HashSet::new();
-        let mut placed: HashSet<&MsgId> = HashSet::new();
-        for root in ops.keys().chain(archive.keys()) {
-            // Depth first: an operation is inserted after its held parents.
-            let mut stack: Vec<(&MsgId, bool)> = vec![(root, false)];
-            while let Some((id, expanded)) = stack.pop() {
-                let Some(entry) = held(id) else { continue };
-                if expanded {
-                    placed.insert(id);
-                    ancestry.insert(id, &entry.auth);
-                    continue;
-                }
-                // An ID entered and not placed is on the stack below: a
-                // cycle, which content-addressed IDs cannot form.
-                if !entered.insert(id) {
-                    continue;
-                }
-                stack.push((id, true));
-                stack.extend(
-                    entry
-                        .auth
-                        .iter()
-                        .filter(|parent| !placed.contains(parent))
-                        .map(|parent| (parent, false)),
-                );
-            }
-        }
-        ancestry
-    }
-}
-
-impl serde::Serialize for Ancestry {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !INLINE_ANCESTRY.get() {
-            return serializer.serialize_unit();
-        }
-        let inline: BTreeMap<&MsgId, BTreeSet<&MsgId>> = self
-            .ids
-            .iter()
-            .zip(&self.of)
-            .filter_map(|(id, set)| Some((id, self.ids(set.as_ref()?).collect())))
-            .collect();
-        serde::Serialize::serialize(&inline, serializer)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Ancestry {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if INLINE_ANCESTRY.get() {
-            <BTreeMap<MsgId, BTreeSet<MsgId>>>::deserialize(deserializer)?;
-        } else {
-            <()>::deserialize(deserializer)?;
-        }
-        Ok(Self::default())
-    }
-}
-
-/// The strict ancestors of one operation.
-#[derive(Clone, Copy)]
-struct Ancestors<'a> {
-    ancestry: &'a Ancestry,
-    set: &'a RoaringBitmap,
-}
-
-impl Ancestors<'_> {
-    fn contains(&self, id: &MsgId) -> bool {
-        self.ancestry
-            .index
-            .get(id)
-            .is_some_and(|index| self.set.contains(*index))
-    }
-}
-
 /// The ACL operations of a channel and the memberships they resolve to.
 ///
 /// The ancestry is not saved. Since checkpoint version 9 its field encodes
@@ -786,331 +640,455 @@ impl AclGraph {
     fn resolve(&self, set: &BTreeSet<MsgId>, historical: bool) -> Resolution {
         let order = self.linearize(set, historical);
         let mut banned: BTreeSet<MsgId> = BTreeSet::new();
-        'pass: loop {
-            let mut state = Resolution::default();
-            let mut applied: Vec<&MsgId> = Vec::new();
-            let mut prior_roles: BTreeMap<PublicKey, Vec<(&MsgId, Role)>> = BTreeMap::new();
-            let mut removed_mailboxes: BTreeMap<(TransportKind, &[u8]), BTreeSet<&MsgId>> =
-                BTreeMap::new();
-            for id in &order {
-                if banned.contains(id) {
-                    continue;
-                }
-                let entry = self.operation(id, historical);
-                let ancestors = self
-                    .ancestry
-                    .get(id)
-                    .expect("every inserted operation has an ancestry");
-                if is_cut(state.cutoffs.get(&entry.author), entry.seq, |r| {
-                    ancestors.contains(r)
-                }) || state
-                    .role_limit(&entry.author, entry.seq, |r| ancestors.contains(r))
-                    .is_some()
-                {
-                    continue;
-                }
-                // Acknowledged changes use the new role. A concurrent operation
-                // within the signed cutoff retains its earlier authority.
-                let role = prior_roles
-                    .get(&entry.author)
-                    .and_then(|changes| {
-                        changes
-                            .iter()
-                            .find(|(change, _)| !ancestors.contains(change))
-                    })
-                    .map(|(_, role)| *role)
-                    .or_else(|| state.members.get(&entry.author).map(|m| m.role))
-                    .or_else(|| {
-                        state
-                            .former
-                            .get(&entry.author)
-                            .filter(|(removal, _)| !ancestors.contains(removal))
-                            .map(|(_, role)| *role)
-                    });
-                let removal = match &entry.op {
-                    Op::Create {
-                        owner,
-                        kind,
-                        creator_kem,
-                        observers,
-                        max_subs,
-                    } => {
-                        if state.creator.is_some() || entry.seq != 0 {
-                            continue;
-                        }
-                        state.creator = Some(entry.author.clone());
-                        state.max_subs = *max_subs;
-                        state.changes.insert(id.clone());
-                        state.members.insert(
-                            entry.author.clone(),
-                            Member {
-                                permanent: true,
-                                kind: *kind,
-                                ..Member::admitted(id, creator_kem, owner.clone(), Role::Admin)
-                            },
-                        );
-                        for (observer, kem_key) in observers {
-                            state.members.insert(
-                                observer.clone(),
-                                Member {
-                                    permanent: true,
-                                    ..Member::admitted(id, kem_key, observer.clone(), Role::Reader)
-                                },
-                            );
-                        }
-                        None
-                    }
-                    Op::Grant {
-                        subject,
-                        owner,
-                        kind,
-                        role: granted,
-                        history,
-                        kem_key,
-                        sub,
-                    } => {
-                        match sub {
-                            None => {
-                                // The membership of a sub-identity changes
-                                // through its issuer alone.
-                                if !role.is_some_and(|role| {
-                                    state.may_grant_member(role, subject, *granted, *history)
-                                }) {
-                                    continue;
-                                }
-                            }
-                            Some((issuer, _)) => {
-                                // The issuer admits its own sub-identity,
-                                // below the admin role and within its own,
-                                // without earlier history, and while it is a
-                                // member that is not itself a sub-identity.
-                                if !state.may_grant_sub(
-                                    &entry.author,
-                                    issuer,
-                                    subject,
-                                    *granted,
-                                    *history,
-                                ) {
-                                    continue;
-                                }
-                            }
-                        }
-                        let owner = state.owner(owner).clone();
-                        // A removal the grant does not acknowledge wins.
-                        if state
-                            .cutoffs
-                            .get(subject)
-                            .is_some_and(|c| c.iter().any(|(r, _)| !ancestors.contains(r)))
-                        {
-                            continue;
-                        }
-                        // Only a grant that observes a demotion may restore the role.
-                        if state
-                            .role_cutoffs
-                            .get(subject)
-                            .is_some_and(|cuts| cuts.iter().any(|cut| !ancestors.contains(&cut.id)))
-                        {
-                            continue;
-                        }
-                        match state.members.get_mut(subject) {
-                            Some(member) => {
-                                if *granted > member.role {
-                                    member.role = *granted;
-                                    member.role_by = id.clone();
-                                }
-                                member.history = member.history.max(*history);
-                                if let Some((_, end)) = sub {
-                                    member.expires_ms = member.expires_ms.max(Some(*end));
-                                }
-                            }
-                            None => {
-                                state.changes.insert(id.clone());
-                                state.members.insert(
-                                    subject.clone(),
-                                    Member {
-                                        history: *history,
-                                        kind: *kind,
-                                        issuer: sub.as_ref().map(|(issuer, _)| issuer.clone()),
-                                        expires_ms: sub.as_ref().map(|(_, end)| *end),
-                                        ..Member::admitted(id, kem_key, owner, *granted)
-                                    },
-                                );
-                            }
-                        }
-                        None
-                    }
-                    Op::Revoke {
-                        subject, through, ..
-                    } => {
-                        if !role.is_some_and(|role| state.may_revoke(&entry.author, role, subject))
-                        {
-                            continue;
-                        }
-                        Some((subject, *through))
-                    }
-                    Op::Demote {
-                        subject,
-                        admission,
-                        role: lower,
-                        through,
-                        dependents,
-                    } => {
-                        if !role.is_some_and(|actor| {
-                            state.may_demote(actor, subject, admission, *lower)
-                        }) {
-                            continue;
-                        }
-                        let cutoffs: BTreeMap<_, _> = std::iter::once((subject.clone(), *through))
-                            .chain(state.demoted_helpers(subject, *lower).map(|helper| {
-                                let through = dependents
-                                    .binary_search_by(|(id, _)| id.cmp(helper))
-                                    .ok()
-                                    .and_then(|index| dependents[index].1);
-                                (helper.clone(), through)
-                            }))
-                            .collect();
-                        let late = self.past_cutoffs(&applied, historical, |author| {
-                            cutoffs.get(author).copied()
-                        });
-                        if !late.is_empty() {
-                            banned.extend(late);
-                            continue 'pass;
-                        }
-                        for (identity, through) in cutoffs {
-                            let member = state
-                                .members
-                                .get_mut(&identity)
-                                .expect("member being demoted");
-                            prior_roles
-                                .entry(identity.clone())
-                                .or_default()
-                                .push((id, member.role));
-                            member.role = *lower;
-                            member.role_by = id.clone();
-                            state
-                                .role_cutoffs
-                                .entry(identity)
-                                .or_default()
-                                .push(RoleCutoff {
-                                    id: id.clone(),
-                                    through,
-                                    role: *lower,
-                                });
-                        }
-                        None
-                    }
-                    Op::Mailbox {
-                        transport,
-                        endpoint,
-                        enabled,
-                    } => {
-                        if role != Some(Role::Admin) {
-                            continue;
-                        }
-                        let allowed = state.mailboxes.entry(*transport).or_default();
-                        let removed = removed_mailboxes.entry((*transport, endpoint)).or_default();
-                        if *enabled {
-                            if removed.iter().any(|id| !ancestors.contains(id)) {
-                                continue;
-                            }
-                            allowed.insert(endpoint.clone());
-                            state
-                                .known_mailboxes
-                                .entry(*transport)
-                                .or_default()
-                                .insert(endpoint.clone());
-                        } else {
-                            removed.insert(id);
-                            allowed.remove(endpoint);
-                        }
-                        None
-                    }
-                    Op::Rekey => {
-                        if role.is_none_or(|role| role < Role::Operator) {
-                            continue;
-                        }
-                        None
-                    }
-                    Op::Rotate {
-                        successor,
-                        kem_key,
-                        owner,
-                        kind,
-                        fresh,
-                    } => {
-                        let Some(mut previous) = state.members.get(&entry.author).cloned() else {
-                            continue;
-                        };
-                        // A sub-identity is replaced by a new one, not rotated.
-                        if previous.issuer.is_some()
-                            || !state.can_rotate_to(&entry.author, successor, owner, *kind)
-                        {
-                            continue;
-                        }
-                        if *fresh {
-                            if state.creator.as_ref() == Some(&entry.author) {
-                                state.creator = Some(successor.clone());
-                            }
-                            if previous.kind.is_none() {
-                                state
-                                    .rotated_owners
-                                    .insert(successor.clone(), previous.owner.clone());
-                            }
-                            previous.prior_identities.insert(entry.author.clone());
-                            previous.kem_key = kem_key.clone();
-                            previous.admitted_by = id.clone();
-                            previous.role_by = id.clone();
-                            state.members.insert(successor.clone(), previous);
-                            Some((&entry.author, Some(entry.seq)))
-                        } else {
-                            None
-                        }
-                    }
-                    Op::Leave => {
-                        if role.is_none() || permanent(&state, &entry.author) {
-                            continue;
-                        }
-                        Some((&entry.author, Some(entry.seq)))
-                    }
-                };
-                if let Some((subject, through)) = removal {
-                    // Operations the subject wrote past the cutoff were placed
-                    // earlier only by tie-break. Void them and start over.
-                    let late = self.past_cutoffs(&applied, historical, |author| {
-                        (author == subject).then_some(through)
-                    });
-                    if !late.is_empty() {
-                        banned.extend(late);
-                        continue 'pass;
-                    }
-                    state.changes.insert(id.clone());
-                    state.remove(subject, id, through);
-                    // The sub-identities of a removed member go with it. One
-                    // the removal does not list keeps no entry that does not
-                    // acknowledge the removal.
-                    let listed: &[(PublicKey, Option<u64>)] = match &entry.op {
-                        Op::Revoke { dependents, .. } => dependents,
-                        _ => &[],
-                    };
-                    let subs: Vec<PublicKey> = state
-                        .members
-                        .iter()
-                        .filter(|(_, member)| member.issued_by(subject))
-                        .map(|(identity, _)| identity.clone())
-                        .collect();
-                    for sub in subs {
-                        let through = listed
-                            .iter()
-                            .find(|(identity, _)| *identity == sub)
-                            .and_then(|(_, through)| *through);
-                        state.remove(&sub, id, through);
-                    }
-                }
-                state.valid.insert(id.clone());
-                applied.push(id);
+        loop {
+            match self.resolve_pass(&order, &banned, historical) {
+                Ok(state) => return state,
+                Err(late) => banned.extend(late),
             }
-            return state;
         }
+    }
+
+    /// Applies the operations of `order` other than `banned`. Fails with
+    /// the operations to ban when an operation sets a cutoff that operations
+    /// already applied are past: they were placed earlier only by
+    /// tie-break, and the resolution starts over without them.
+    fn resolve_pass<'a>(
+        &'a self,
+        order: &'a [MsgId],
+        banned: &BTreeSet<MsgId>,
+        historical: bool,
+    ) -> Result<Resolution, Vec<MsgId>> {
+        let mut pass = Pass {
+            graph: self,
+            historical,
+            state: Resolution::default(),
+            applied: Vec::new(),
+            prior_roles: BTreeMap::new(),
+            removed_mailboxes: BTreeMap::new(),
+        };
+        for id in order {
+            if banned.contains(id) {
+                continue;
+            }
+            let entry = self.operation(id, historical);
+            let ancestors = self
+                .ancestry
+                .get(id)
+                .expect("every inserted operation has an ancestry");
+            if is_cut(pass.state.cutoffs.get(&entry.author), entry.seq, |r| {
+                ancestors.contains(r)
+            }) || pass
+                .state
+                .role_limit(&entry.author, entry.seq, |r| ancestors.contains(r))
+                .is_some()
+            {
+                continue;
+            }
+            let at = Placing {
+                id,
+                entry,
+                ancestors,
+                role: pass.role(entry, ancestors),
+            };
+            let removal = match pass.place(&at) {
+                Step::Skip => continue,
+                Step::Restart(late) => return Err(late),
+                Step::Apply(removal) => removal,
+            };
+            if let Some((subject, through)) = removal {
+                pass.remove(&at, subject, through)?;
+            }
+            pass.state.valid.insert(id.clone());
+            pass.applied.push(id);
+        }
+        Ok(pass.state)
+    }
+}
+
+/// What placing one operation does in a resolution pass.
+enum Step<'a> {
+    /// The operation does not apply under the state.
+    Skip,
+    /// The operation applies. It removes a subject through a log position
+    /// when one is given.
+    Apply(Option<(&'a PublicKey, Option<u64>)>),
+    /// The operation sets a cutoff that these applied operations are past.
+    Restart(Vec<MsgId>),
+}
+
+/// An operation being placed, with what the pass knows of it.
+struct Placing<'a> {
+    id: &'a MsgId,
+    entry: &'a AclEntry,
+    ancestors: Ancestors<'a>,
+    /// The author's role for this operation.
+    role: Option<Role>,
+}
+
+/// One pass of [`AclGraph::resolve`] over the linearized operations.
+struct Pass<'a> {
+    graph: &'a AclGraph,
+    historical: bool,
+    state: Resolution,
+    applied: Vec<&'a MsgId>,
+    /// Roles members held before each demotion, by member.
+    prior_roles: BTreeMap<PublicKey, Vec<(&'a MsgId, Role)>>,
+    /// Removals of each mailbox endpoint.
+    removed_mailboxes: BTreeMap<(TransportKind, &'a [u8]), BTreeSet<&'a MsgId>>,
+}
+
+impl<'a> Pass<'a> {
+    /// The role `entry`'s author acts with. Acknowledged changes use the
+    /// new role. A concurrent operation within the signed cutoff retains
+    /// its earlier authority.
+    fn role(&self, entry: &AclEntry, ancestors: Ancestors<'_>) -> Option<Role> {
+        self.prior_roles
+            .get(&entry.author)
+            .and_then(|changes| {
+                changes
+                    .iter()
+                    .find(|(change, _)| !ancestors.contains(change))
+            })
+            .map(|(_, role)| *role)
+            .or_else(|| self.state.members.get(&entry.author).map(|m| m.role))
+            .or_else(|| {
+                self.state
+                    .former
+                    .get(&entry.author)
+                    .filter(|(removal, _)| !ancestors.contains(removal))
+                    .map(|(_, role)| *role)
+            })
+    }
+
+    fn place(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let entry: &'a AclEntry = at.entry;
+        match &entry.op {
+            Op::Create { .. } => self.create(at),
+            Op::Grant { .. } => self.grant(at),
+            Op::Revoke {
+                subject, through, ..
+            } => {
+                if !at
+                    .role
+                    .is_some_and(|role| self.state.may_revoke(&entry.author, role, subject))
+                {
+                    return Step::Skip;
+                }
+                Step::Apply(Some((subject, *through)))
+            }
+            Op::Demote { .. } => self.demote(at),
+            Op::Mailbox { .. } => self.mailbox(at),
+            Op::Rekey => {
+                if at.role.is_none_or(|role| role < Role::Operator) {
+                    return Step::Skip;
+                }
+                Step::Apply(None)
+            }
+            Op::Rotate { .. } => self.rotate(at),
+            Op::Leave => {
+                if at.role.is_none() || permanent(&self.state, &entry.author) {
+                    return Step::Skip;
+                }
+                Step::Apply(Some((&entry.author, Some(entry.seq))))
+            }
+        }
+    }
+
+    fn create(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let Op::Create {
+            owner,
+            kind,
+            creator_kem,
+            observers,
+            max_subs,
+        } = &at.entry.op
+        else {
+            unreachable!("placed as a creation")
+        };
+        let (id, state) = (at.id, &mut self.state);
+        if state.creator.is_some() || at.entry.seq != 0 {
+            return Step::Skip;
+        }
+        state.creator = Some(at.entry.author.clone());
+        state.max_subs = *max_subs;
+        state.changes.insert(id.clone());
+        state.members.insert(
+            at.entry.author.clone(),
+            Member {
+                permanent: true,
+                kind: *kind,
+                ..Member::admitted(id, creator_kem, owner.clone(), Role::Admin)
+            },
+        );
+        for (observer, kem_key) in observers {
+            state.members.insert(
+                observer.clone(),
+                Member {
+                    permanent: true,
+                    ..Member::admitted(id, kem_key, observer.clone(), Role::Reader)
+                },
+            );
+        }
+        Step::Apply(None)
+    }
+
+    fn grant(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let Op::Grant {
+            subject,
+            owner,
+            kind,
+            role: granted,
+            history,
+            kem_key,
+            sub,
+        } = &at.entry.op
+        else {
+            unreachable!("placed as a grant")
+        };
+        let (id, ancestors, state) = (at.id, at.ancestors, &mut self.state);
+        match sub {
+            None => {
+                // The membership of a sub-identity changes
+                // through its issuer alone.
+                if !at
+                    .role
+                    .is_some_and(|role| state.may_grant_member(role, subject, *granted, *history))
+                {
+                    return Step::Skip;
+                }
+            }
+            Some((issuer, _)) => {
+                // The issuer admits its own sub-identity,
+                // below the admin role and within its own,
+                // without earlier history, and while it is a
+                // member that is not itself a sub-identity.
+                if !state.may_grant_sub(&at.entry.author, issuer, subject, *granted, *history) {
+                    return Step::Skip;
+                }
+            }
+        }
+        let owner = state.owner(owner).clone();
+        // A removal the grant does not acknowledge wins.
+        if state
+            .cutoffs
+            .get(subject)
+            .is_some_and(|c| c.iter().any(|(r, _)| !ancestors.contains(r)))
+        {
+            return Step::Skip;
+        }
+        // Only a grant that observes a demotion may restore the role.
+        if state
+            .role_cutoffs
+            .get(subject)
+            .is_some_and(|cuts| cuts.iter().any(|cut| !ancestors.contains(&cut.id)))
+        {
+            return Step::Skip;
+        }
+        match state.members.get_mut(subject) {
+            Some(member) => {
+                if *granted > member.role {
+                    member.role = *granted;
+                    member.role_by = id.clone();
+                }
+                member.history = member.history.max(*history);
+                if let Some((_, end)) = sub {
+                    member.expires_ms = member.expires_ms.max(Some(*end));
+                }
+            }
+            None => {
+                state.changes.insert(id.clone());
+                state.members.insert(
+                    subject.clone(),
+                    Member {
+                        history: *history,
+                        kind: *kind,
+                        issuer: sub.as_ref().map(|(issuer, _)| issuer.clone()),
+                        expires_ms: sub.as_ref().map(|(_, end)| *end),
+                        ..Member::admitted(id, kem_key, owner, *granted)
+                    },
+                );
+            }
+        }
+        Step::Apply(None)
+    }
+
+    fn demote(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let Op::Demote {
+            subject,
+            admission,
+            role: lower,
+            through,
+            dependents,
+        } = &at.entry.op
+        else {
+            unreachable!("placed as a demotion")
+        };
+        let id = at.id;
+        if !at
+            .role
+            .is_some_and(|actor| self.state.may_demote(actor, subject, admission, *lower))
+        {
+            return Step::Skip;
+        }
+        let cutoffs: BTreeMap<_, _> = std::iter::once((subject.clone(), *through))
+            .chain(self.state.demoted_helpers(subject, *lower).map(|helper| {
+                let through = dependents
+                    .binary_search_by(|(id, _)| id.cmp(helper))
+                    .ok()
+                    .and_then(|index| dependents[index].1);
+                (helper.clone(), through)
+            }))
+            .collect();
+        let late = self
+            .graph
+            .past_cutoffs(&self.applied, self.historical, |author| {
+                cutoffs.get(author).copied()
+            });
+        if !late.is_empty() {
+            return Step::Restart(late);
+        }
+        for (identity, through) in cutoffs {
+            let member = self
+                .state
+                .members
+                .get_mut(&identity)
+                .expect("member being demoted");
+            self.prior_roles
+                .entry(identity.clone())
+                .or_default()
+                .push((id, member.role));
+            member.role = *lower;
+            member.role_by = id.clone();
+            self.state
+                .role_cutoffs
+                .entry(identity)
+                .or_default()
+                .push(RoleCutoff {
+                    id: id.clone(),
+                    through,
+                    role: *lower,
+                });
+        }
+        Step::Apply(None)
+    }
+
+    fn mailbox(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let entry: &'a AclEntry = at.entry;
+        let Op::Mailbox {
+            transport,
+            endpoint,
+            enabled,
+        } = &entry.op
+        else {
+            unreachable!("placed as a mailbox change")
+        };
+        if at.role != Some(Role::Admin) {
+            return Step::Skip;
+        }
+        let allowed = self.state.mailboxes.entry(*transport).or_default();
+        let removed = self
+            .removed_mailboxes
+            .entry((*transport, endpoint))
+            .or_default();
+        if *enabled {
+            if removed.iter().any(|id| !at.ancestors.contains(id)) {
+                return Step::Skip;
+            }
+            allowed.insert(endpoint.clone());
+            self.state
+                .known_mailboxes
+                .entry(*transport)
+                .or_default()
+                .insert(endpoint.clone());
+        } else {
+            removed.insert(at.id);
+            allowed.remove(endpoint);
+        }
+        Step::Apply(None)
+    }
+
+    fn rotate(&mut self, at: &Placing<'a>) -> Step<'a> {
+        let entry: &'a AclEntry = at.entry;
+        let Op::Rotate {
+            successor,
+            kem_key,
+            owner,
+            kind,
+            fresh,
+        } = &entry.op
+        else {
+            unreachable!("placed as a rotation")
+        };
+        let state = &mut self.state;
+        let Some(mut previous) = state.members.get(&entry.author).cloned() else {
+            return Step::Skip;
+        };
+        // A sub-identity is replaced by a new one, not rotated.
+        if previous.issuer.is_some() || !state.can_rotate_to(&entry.author, successor, owner, *kind)
+        {
+            return Step::Skip;
+        }
+        if !*fresh {
+            return Step::Apply(None);
+        }
+        if state.creator.as_ref() == Some(&entry.author) {
+            state.creator = Some(successor.clone());
+        }
+        if previous.kind.is_none() {
+            state
+                .rotated_owners
+                .insert(successor.clone(), previous.owner.clone());
+        }
+        previous.prior_identities.insert(entry.author.clone());
+        previous.kem_key = kem_key.clone();
+        previous.admitted_by = at.id.clone();
+        previous.role_by = at.id.clone();
+        state.members.insert(successor.clone(), previous);
+        Step::Apply(Some((&entry.author, Some(entry.seq))))
+    }
+
+    /// Removes `subject` through log position `through`, with its
+    /// sub-identities. Fails with the operations to ban when operations
+    /// the subject wrote past the cutoff were applied: they were placed
+    /// earlier only by tie-break.
+    fn remove(
+        &mut self,
+        at: &Placing<'a>,
+        subject: &PublicKey,
+        through: Option<u64>,
+    ) -> Result<(), Vec<MsgId>> {
+        let late = self
+            .graph
+            .past_cutoffs(&self.applied, self.historical, |author| {
+                (author == subject).then_some(through)
+            });
+        if !late.is_empty() {
+            return Err(late);
+        }
+        let (id, state) = (at.id, &mut self.state);
+        state.changes.insert(id.clone());
+        state.remove(subject, id, through);
+        // The sub-identities of a removed member go with it. One
+        // the removal does not list keeps no entry that does not
+        // acknowledge the removal.
+        let listed: &[(PublicKey, Option<u64>)] = match &at.entry.op {
+            Op::Revoke { dependents, .. } => dependents,
+            _ => &[],
+        };
+        let subs: Vec<PublicKey> = state
+            .members
+            .iter()
+            .filter(|(_, member)| member.issued_by(subject))
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        for sub in subs {
+            let through = listed
+                .iter()
+                .find(|(identity, _)| *identity == sub)
+                .and_then(|(_, through)| *through);
+            state.remove(&sub, id, through);
+        }
+        Ok(())
     }
 }
 

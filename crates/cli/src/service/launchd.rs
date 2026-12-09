@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::client::Client;
-use airc_daemon::state::Paths;
+use airc_api::api::{self, Request};
+use airc_api::client::Client;
+use airc_state::Paths;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -488,6 +488,8 @@ impl Service {
             .or_else(|| registered.then(|| self.agent.clone()))
             .or_else(|| self.session.is_file().then(|| self.session.clone()));
         let pid = job.as_ref().and_then(|job| job.pid);
+        let recorded = plist.as_deref().and_then(recorded_options);
+        let network = recorded.as_ref().map(|options| self.network(options));
         Ok(json!({
             "label": self.label,
             "state_dir": self.paths.dir.to_string_lossy(),
@@ -498,6 +500,40 @@ impl Service {
             "last_exit": job.as_ref().and_then(|job| job.last_exit),
             "plist": plist.map(|path| path.to_string_lossy().into_owned()),
             "log": self.log.to_string_lossy(),
+            "run_options": recorded.as_ref().map(DaemonRunArgs::fields),
+            "network": network.flatten(),
+        }))
+    }
+
+    /// The network settings a daemon started with `options` runs with:
+    /// `daemon.yaml` with the options applied, as `airc daemon run` applies
+    /// them, and the options that have no setting. `None` when
+    /// `daemon.yaml` cannot be read or the result does not combine.
+    fn network(&self, options: &DaemonRunArgs) -> Option<Value> {
+        let mut settings = airc_state::settings::Daemon::load(&self.paths).ok()?;
+        options.clone().apply(&mut settings);
+        settings.check().ok()?;
+        let airc_state::settings::Daemon {
+            version: _,
+            relays,
+            direct,
+            share_known_peers,
+            discover_lan,
+            dns_discovery,
+        } = settings;
+        let relays = match relays {
+            airc_net::Relays::Public => json!("public"),
+            airc_net::Relays::Disabled => json!("none"),
+            airc_net::Relays::Custom(urls) => json!(urls),
+        };
+        Some(json!({
+            "relays": relays,
+            "direct": direct,
+            "share_known_peers": share_known_peers,
+            "discover_lan": discover_lan,
+            "dns_discovery": dns_discovery,
+            "require_hybrid": options.transport.require_hybrid,
+            "loopback": options.loopback,
         }))
     }
 
@@ -523,6 +559,24 @@ impl Service {
             text,
             value,
         })
+    }
+}
+
+/// The `daemon run` options of the definition at `path`, read back from its
+/// program arguments with the command-line grammar. `None` when the file
+/// cannot be read or does not run `airc daemon run`.
+fn recorded_options(path: &Path) -> Option<DaemonRunArgs> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Recorded {
+        program_arguments: Vec<String>,
+    }
+    let recorded: Recorded = plist::from_file(path).ok()?;
+    let cli =
+        <crate::args::Cli as clap::Parser>::try_parse_from(recorded.program_arguments).ok()?;
+    match cli.command {
+        crate::args::Command::Daemon(crate::args::DaemonCommand::Run(options)) => Some(options),
+        _ => None,
     }
 }
 

@@ -45,7 +45,11 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport, local and DNS address lookup | Implemented |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter and quorum contracts, votes, sub-channels, owner histories, cutovers, hooks to save and restore state | Implemented in memory; the daemon persists it |
 | `airc-store` | SQLite append-only record log used as the daemon's journal: a checkpoint of a compressed value and keyed rows, an append-only tail, compaction | Implemented |
-| `airc-daemon` | State directory, node driver, local API on a Unix socket or Windows named pipe, API client | Implemented with one primary identity, its delegation chain, and its sub-identities |
+| `airc-state` | State directory: paths, atomic file replacement, locks, upgrade backups, settings files, and their error type. No SQLite, credential store, or transport | Implemented |
+| `airc-keys` | Key file: identity, KEM, and endpoint secret keys in clear, under a passphrase, or in the system credential store | Implemented |
+| `airc-runtime` | What drives a node in a process: the journal, recording and sending after each event, the shutdown signal | Implemented; used by the daemon and the mailbox |
+| `airc-api` | Local API contract: request and response types and schema, client, Unix socket or Windows named pipe, registry of running daemons, text forms of tokens | Implemented |
+| `airc-daemon` | The daemon: node driver loop, request handlers, saved local state, sub-identities, profile, offline delegation | Implemented with one primary identity, its delegation chain, and its sub-identities |
 | `airc-cli` | The `airc` binary: daemon, mailbox, MCP server, and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see [mcp.md](mcp.md) |
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
@@ -55,33 +59,45 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 
 | Crate | Depends on |
 |---|---|
-| `airc-crypto`, `airc-net`, `airc-store` | No workspace crate |
+| `airc-crypto`, `airc-net` | No workspace crate |
 | `airc-proto` | `airc-crypto` |
+| `airc-state` | `airc-crypto`, `airc-net` |
+| `airc-store` | `airc-state` |
 | `airc-node` | `airc-crypto`, `airc-proto`, `airc-net` |
-| `airc-daemon` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-node`, `airc-store` |
-| `airc-mcp` | `airc-daemon` |
-| `airc-mailbox` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-node`, `airc-daemon` |
-| `airc-gui` | `airc-proto`, `airc-net` (iroh), `airc-daemon` |
-| `airc-cli` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-node`, `airc-daemon`, `airc-mcp`, `airc-mailbox` |
+| `airc-keys` | `airc-crypto`, `airc-state` |
+| `airc-runtime` | `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
+| `airc-api` | `airc-crypto`, `airc-net`, `airc-proto`, `airc-state` |
+| `airc-daemon` | `airc-api`, `airc-keys`, `airc-runtime`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
+| `airc-mcp` | `airc-api`, `airc-state` |
+| `airc-mailbox` | `airc-runtime`, `airc-state`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto` |
+| `airc-gui` | `airc-api`, `airc-state`, `airc-proto`, `airc-net`; `airc-daemon` in tests |
+| `airc-cli` | `airc-api`, `airc-daemon`, `airc-state`, `airc-mcp`, `airc-mailbox`, `airc-crypto`, `airc-proto`, `airc-net` (iroh) |
+
+`airc-net` builds its iroh transport only with the `iroh` feature; its
+address and configuration types need no feature. The MCP server and the
+desktop therefore link no iroh, SQLite, credential store, node, or daemon.
 
 The node uses the protocol, crypto, and transport abstractions. The daemon
-drives the node with iroh and persists it through the store. Frontends issue
-live operations through `airc_daemon::api` and `airc_daemon::client`, and
-reuse local state paths, token formatting, and setup helpers. The `airc`
+and the mailbox drive their nodes with iroh through `airc-runtime`, which
+records them in the store. Frontends issue live operations through
+`airc_api::api` and `airc_api::client`, and reuse state paths from
+`airc-state` and token formatting from `airc_api::text`. The `airc`
 binary runs the daemon, MCP server, or mailbox in process when invoked in
 the corresponding mode.
 
 ## Command handling
 
-The daemon's [request dispatcher](../crates/daemon/src/server/requests.rs) owns identity selection, channel-name resolution, and replies. Domain handlers in [server](../crates/daemon/src/server), one module per area (for example `identity.rs` for delegation updates, `subs.rs` for sub-identities, `quorum.rs` for votes and quorums), execute requests through the node. All replies pass through the same journal flush.
+The daemon's [request dispatcher](../crates/daemon/src/server/requests.rs) owns identity selection, channel-name resolution, and replies. Its `classify` is the one table of requests: the authority each needs and whether it changes local state without storing an entry, which advances the change counter. Domain handlers in [server](../crates/daemon/src/server), one module per area (for example `identity.rs` for delegation updates, `subs.rs` for sub-identities, `quorum.rs` for votes and quorums), execute requests through the node, one function per operation. Work on the daemon's schedule (successions, admission through issued invitations, repeated join requests) is in [background.rs](../crates/daemon/src/server/background.rs). All replies pass through the same journal flush.
 
-The daemon's [API module](../crates/daemon/src/api.rs) re-exports its request and response types for clients. Requests are declared in [request.rs](../crates/daemon/src/api/request.rs). Each operation's result declaration registers the corresponding schemas in [schema.rs](../crates/daemon/src/api/schema.rs).
+Outside `server`, [owner_contacts.rs](../crates/daemon/src/owner_contacts.rs) reads `owner-contacts.yaml` and builds the transportless node that offline delegation and migration voting check owner evidence with, and [check.rs](../crates/daemon/src/check.rs) runs `airc daemon check`. `airc_daemon::Error::code` and `CheckError::code` give the error codes of a failed start or check; `airc_state::Error::code` those of state-directory files.
+
+The [API module](../crates/api/src/api.rs) of `airc-api` holds the request and response types for clients. Requests are declared in [request.rs](../crates/api/src/api/request.rs). Each operation's result declaration registers the corresponding schemas in [schema.rs](../crates/api/src/api/schema.rs). [presentation.rs](../crates/api/src/presentation.rs) gives the kind and English summary of a protocol body that a `Message` carries; [attachment.rs](../crates/api/src/attachment.rs) reads a file within a limit and builds `message_attach`; [limits.rs](../crates/api/src/limits.rs) re-exports the protocol limits clients check.
 
 The CLI groups command grammar under [args](../crates/cli/src/args.rs) and routes commands through [commands](../crates/cli/src/commands/mod.rs), one module per command family (for example `profile.rs`, `quorum.rs`). A shared session applies the selected daemon and acting identity. Batch commands use the same reader and reporting code, while buffered commands send one result through the shared output formatter.
 
 The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon operations and declares their descriptions, effects, and peer-text flags. The MCP server derives argument fields from the daemon's request schema and checks them before dispatch.
 
-The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and atomic replacement. Separate modules own the encoding and lifecycle of the key file, journal, saved state, and profile.
+[`airc-state`](../crates/state/src/lib.rs) owns file paths, atomic replacement, locks, and upgrade backups. Its [settings](../crates/state/src/settings.rs) module holds the versioned YAML engine, and [settings/daemon.rs](../crates/state/src/settings/daemon.rs) the `daemon.yaml` schema with the relay options of `daemon run` and `mailbox run`. [`airc-keys`](../crates/keys/src/lib.rs) owns the key file and [`airc-runtime`](../crates/runtime/src/journal.rs) the journal. The daemon's [state module](../crates/daemon/src/state.rs) owns the encoding and lifecycle of the saved state, sub-identities, and profile, and `finish_upgrades` completes the upgrades of those files and the key file once the node is restored.
 
 ## Node and replica
 
@@ -89,6 +105,7 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 
 | Responsibility | Source |
 |---|---|
+| Local identities, delegation chains, and KEM key confirmation | [node/identities.rs](../crates/node/src/node/identities.rs) and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
 | Inbound envelope validation, admission, deferred entries, and fork proofs | [node/ingest.rs](../crates/node/src/node/ingest.rs) and [channel/admission.rs](../crates/node/src/channel/admission.rs) |
 | Stateless checks on clear protocol bodies | [body/validate.rs](../crates/proto/src/body/validate.rs) |
 | Local entry submission and retry keys | [node/authoring.rs](../crates/node/src/node/authoring.rs) |
@@ -96,17 +113,19 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 | Member admission, revocation, and leaving a channel | [node/membership.rs](../crates/node/src/node/membership.rs) |
 | Sub-identities | [node/subs.rs](../crates/node/src/node/subs.rs) |
 | Consensual group seat rotation | [node/rotation.rs](../crates/node/src/node/rotation.rs) |
-| ACL resolution and content or control key epochs | [acl.rs](../crates/node/src/acl.rs), [node/epochs.rs](../crates/node/src/node/epochs.rs), and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
+| ACL resolution and content or control key epochs, key requests, and key entitlement | [acl.rs](../crates/node/src/acl.rs), [acl/ancestry.rs](../crates/node/src/acl/ancestry.rs), [node/epochs.rs](../crates/node/src/node/epochs.rs), and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
 | Sync, history requests, and replication by author log | [node/sync.rs](../crates/node/src/node/sync.rs), [node/history.rs](../crates/node/src/node/history.rs), and [channel/replication.rs](../crates/node/src/channel/replication.rs) |
 | Peer release advertisements and version mismatches | [node/versions.rs](../crates/node/src/node/versions.rs) |
-| Per-identity reads, read positions, and addressed entries | [node/reading.rs](../crates/node/src/node/reading.rs), [channel/views.rs](../crates/node/src/channel/views.rs), and [channel/addressing.rs](../crates/node/src/channel/addressing.rs) |
-| Threads, reactions, and the Activity feed | [node/social.rs](../crates/node/src/node/social.rs), [channel/social.rs](../crates/node/src/channel/social.rs), [node/activity_feed.rs](../crates/node/src/node/activity_feed.rs), and [channel/activity_feed.rs](../crates/node/src/channel/activity_feed.rs) |
-| Attachments | [node/attachments.rs](../crates/node/src/node/attachments.rs) and [channel/attachments.rs](../crates/node/src/channel/attachments.rs) |
-| Sub-channel resolution and subscription interest | [subchannel.rs](../crates/node/src/subchannel.rs) and [node/subchannels.rs](../crates/node/src/node/subchannels.rs) |
+| Per-identity reads, read positions, addressed entries, and text search | [node/reading.rs](../crates/node/src/node/reading.rs), [channel/views.rs](../crates/node/src/channel/views.rs), and [channel/addressing.rs](../crates/node/src/channel/addressing.rs) |
+| Threads, reactions, and the Activity feed. Activity rows carry an `ActivityPreview`; the daemon writes the text of events ([server/activity.rs](../crates/daemon/src/server/activity.rs)) | [node/social.rs](../crates/node/src/node/social.rs), [channel/social.rs](../crates/node/src/channel/social.rs), [node/activity_feed.rs](../crates/node/src/node/activity_feed.rs), and [channel/activity_feed.rs](../crates/node/src/channel/activity_feed.rs) |
+| Attachments. The content digest is `airc_proto::attachment_digest` | [node/attachments.rs](../crates/node/src/node/attachments.rs) and [channel/attachments.rs](../crates/node/src/channel/attachments.rs) |
+| Sub-channel resolution and subscription interest. Depth and pattern bounds are in `airc_proto::limits` | [subchannel.rs](../crates/node/src/subchannel.rs) and [node/subchannels.rs](../crates/node/src/node/subchannels.rs) |
 | Arbiter contracts and leases | [contract.rs](../crates/node/src/contract.rs), [channel/contracts.rs](../crates/node/src/channel/contracts.rs), and [node/leases.rs](../crates/node/src/node/leases.rs) |
-| Quorum evidence and participation | [quorum.rs](../crates/node/src/quorum.rs), [channel/quorum.rs](../crates/node/src/channel/quorum.rs), and [node/quorum.rs](../crates/node/src/node/quorum.rs) |
+| Quorum evidence and participation. The roster ID is `airc_proto::roster_id` | [quorum.rs](../crates/node/src/quorum.rs), [channel/quorum.rs](../crates/node/src/channel/quorum.rs), and [node/quorum.rs](../crates/node/src/node/quorum.rs) |
 | Per-replica retention on key-epoch boundaries | [channel/retention.rs](../crates/node/src/channel/retention.rs) |
 | Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
+| Journal records (`Stored`) and their replay | [node/stored.rs](../crates/node/src/node/stored.rs) |
+| Errors of local operations | [error.rs](../crates/node/src/error.rs) |
 | Owner path resolution, pinned owner histories, and retirement of peer bindings | [owner.rs](../crates/node/src/owner.rs) and [node/contacts.rs](../crates/node/src/node/contacts.rs) |
 | Detached evidence exchange: owner histories and cutovers, with shared pacing | [node/owner_exchange.rs](../crates/node/src/node/owner_exchange.rs), [node/cutover_exchange.rs](../crates/node/src/node/cutover_exchange.rs), and [node/exchange.rs](../crates/node/src/node/exchange.rs) |
 | Migration policy, votes, certificate checks, and source-history checks | [node/migration.rs](../crates/node/src/node/migration.rs), [node/migration_bootstrap.rs](../crates/node/src/node/migration_bootstrap.rs), and [channel/migration.rs](../crates/node/src/channel/migration.rs) |
@@ -158,19 +177,30 @@ actions produced by that frame before updating its watches.
 |---|---|
 | Workspace frame lifecycle | [app.rs](../crates/gui/src/app.rs) |
 | Panel layout and drawing | [app/view.rs](../crates/gui/src/app/view.rs) |
-| User actions and queued writes | [app/actions.rs](../crates/gui/src/app/actions.rs) |
+| User actions | [app/actions.rs](../crates/gui/src/app/actions.rs) |
+| Queued writes and what their results change | [app/writes.rs](../crates/gui/src/app/writes.rs) |
+| Composer submissions: send requests, mentions, staged images | [app/compose.rs](../crates/gui/src/app/compose.rs) |
 | Daemon watches and completed queries | [app/events.rs](../crates/gui/src/app/events.rs) |
 | Conversation selection and state shared by panels | [app/workspace.rs](../crates/gui/src/app/workspace.rs) |
 | Local API requests from worker threads and typed list results | [daemon.rs](../crates/gui/src/daemon.rs) and [daemon/lists.rs](../crates/gui/src/daemon/lists.rs) |
-| Timeline paging, grouping, and row-height index | [timeline.rs](../crates/gui/src/timeline.rs) |
+| Timeline paging and row-height index | [timeline.rs](../crates/gui/src/timeline.rs) |
+| Day and author grouping, rows kept across a refreshed page | [timeline/chronology.rs](../crates/gui/src/timeline/chronology.rs) |
 | Invitation, subscription, forward, grant, and lease dialogs | [dialog.rs](../crates/gui/src/dialog.rs), [dialog/forms.rs](../crates/gui/src/dialog/forms.rs), and [dialog/administration.rs](../crates/gui/src/dialog/administration.rs) |
-| Image previews and their least-recently-used texture cache | [previews.rs](../crates/gui/src/previews.rs) and [previews/lru.rs](../crates/gui/src/previews/lru.rs) |
+| Image previews and their least-recently-used texture cache | [previews.rs](../crates/gui/src/previews.rs) |
+| Bounded decoding, downsampling, and encoding of images | [imaging.rs](../crates/gui/src/imaging.rs) |
+| Sidebar model: filter, sort, sub-channel tree, next conversation | [panels/sidebar.rs](../crates/gui/src/panels/sidebar.rs) |
+| A participant's profile and glance, assembled from shared channels | [person/model.rs](../crates/gui/src/person/model.rs) |
+| Profile window form and status expiry | [profile/form.rs](../crates/gui/src/profile/form.rs) |
+| `@mention` matching for the composer and message text | [mention.rs](../crates/gui/src/mention.rs) |
+| Search window | [finder.rs](../crates/gui/src/finder.rs) |
 | Daemon window: attached daemon, service, peers, network settings, setup | [service.rs](../crates/gui/src/service.rs) |
 
 The conversation timeline and thread pane share a message row renderer. One
 ordered control list determines the toolbar's geometry, keyboard focus, and
 drawing. The reaction and reply footer and forwarded preview each own their
-layout and interactions. [Message row](../crates/gui/src/message.rs) ·
+layout and interactions. A row caches its layout and rebuilds only the parts a
+change makes stale. [Message row](../crates/gui/src/message.rs) ·
+[Row layout cache](../crates/gui/src/message/layout.rs) ·
 [Toolbar](../crates/gui/src/message/toolbar.rs) ·
 [Activity footer](../crates/gui/src/message/activity.rs) ·
 [Forwarded preview](../crates/gui/src/message/quote.rs)

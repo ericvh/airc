@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use airc_daemon::api::Message;
+use airc_api::api::Message;
 use egui::Color32;
 
 use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal};

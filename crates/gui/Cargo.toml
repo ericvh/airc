@@ -16,8 +16,9 @@ native = ["dep:eframe", "dep:pollster", "dep:rfd", "dep:wgpu", "dep:muda", "dep:
 
 [dependencies]
 airc-proto.workspace = true
-airc-daemon.workspace = true
-airc-net = { workspace = true, features = ["iroh"] }
+airc-api.workspace = true
+airc-state.workspace = true
+airc-net.workspace = true
 egui = { version = "=0.38.0", features = ["default_fonts"] }
 eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
 emojis = "0.9"
@@ -71,6 +72,7 @@ futures-timer = { version = "3", optional = true }
 tempfile = "3"
 
 [dev-dependencies]
+airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }

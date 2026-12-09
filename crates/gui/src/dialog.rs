@@ -1,4 +1,4 @@
-use airc_daemon::api::{Invite, Message, Request, Subchannel};
+use airc_api::api::{Invite, Message, Request, Subchannel};
 use egui::{Context, Frame, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
 
 use crate::daemon::Stream;
@@ -454,7 +454,7 @@ impl<T: PartialEq> Retry<T> {
         }
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| "Could not generate a retry key.".to_owned())?;
-        let key = airc_daemon::text::hex(&bytes);
+        let key = airc_api::text::hex(&bytes);
         self.last = Some((value, key.clone()));
         Ok(key)
     }

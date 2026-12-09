@@ -1,6 +1,6 @@
 //! Dispatches menu and keyboard commands through the normal workspace actions.
 
-use airc_daemon::api::Role;
+use airc_api::api::Role;
 use egui::Ui;
 
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     commands::{self, Command},
     composer,
     dialog::{Content, InviteForm},
-    discovery::FinderAction,
+    finder::FinderAction,
     message,
     panels::{NavAction, RailAction, Scope},
     profile::{ProfilePane, Tab},

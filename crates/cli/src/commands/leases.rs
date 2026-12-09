@@ -1,6 +1,6 @@
 //! Arbiter contract and lease commands.
 
-use airc_daemon::api::{self, Request};
+use airc_api::api::{self, Request};
 
 use super::Session;
 use crate::args::{ContractCommand, LeaseAction, LeaseCommand};

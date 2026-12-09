@@ -1,10 +1,19 @@
 //! Attachment resolution within one replica.
 
 use airc_crypto::{Digest, Registry};
-use airc_proto::{Body, MsgId, limits};
+use airc_proto::{BlobRef, Body, MsgId, attachment_digest, limits};
 
 use super::{Channel, Reader};
-use crate::node::{Attachment, Error, attachment_digest};
+use crate::Error;
+
+/// The decrypted contents of a referenced attachment.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Attachment {
+    /// Metadata signed in the message.
+    pub reference: BlobRef,
+    /// Bytes verified against the signed length and digest.
+    pub bytes: Vec<u8>,
+}
 
 impl Channel {
     pub(crate) fn attachment(

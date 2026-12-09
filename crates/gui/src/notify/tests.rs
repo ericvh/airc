@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use airc_daemon::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, SearchHit};
+use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, SearchHit};
 
 use super::backend::escape_markup;
 use super::{Alerts, Notice, Notifier, Quiet, Scene, cut, decide};

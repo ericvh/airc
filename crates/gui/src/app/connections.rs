@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use airc_daemon::state::Paths;
+use airc_state::Paths;
 
 use crate::attachment::Destination;
 use crate::settings::Settings;
@@ -75,7 +75,7 @@ impl Connections {
         &mut self,
         path: &Paths,
         remote: Option<&Profile>,
-    ) -> Result<(), airc_daemon::state::Error> {
+    ) -> Result<(), airc_state::Error> {
         if let Some(profile) = remote {
             self.ssh.retain(|entry| entry.name != profile.name);
             self.ssh.insert(0, profile.clone());

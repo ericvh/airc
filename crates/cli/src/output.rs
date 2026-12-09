@@ -3,8 +3,9 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
-use airc_daemon::api;
-use airc_daemon::client;
+use airc_api::api;
+use airc_api::client;
+use airc_api::text::acts;
 use airc_daemon::state;
 use serde_json::{Value, json};
 
@@ -30,25 +31,22 @@ impl From<client::Error> for Failure {
                 exit: 1,
                 error: api::Error::new("connection_failed", message),
             },
+            client::Error::Version { .. } => Self {
+                exit: 1,
+                error: api::Error::new(
+                    "api_version",
+                    format!("{message}; restart the daemon with this build"),
+                ),
+            },
         }
     }
 }
 
 impl From<state::Error> for Failure {
     fn from(error: state::Error) -> Self {
-        let code = match error {
-            state::Error::Delegation(_) => "delegation",
-            state::Error::Locked(_) => "keys_locked",
-            state::Error::Passphrase => "wrong_passphrase",
-            state::Error::CredentialStore(_) => "keyring",
-            state::Error::Initialized(_) => "already_initialized",
-            state::Error::Uninitialized(_) => "not_initialized",
-            state::Error::Settings { .. } => "invalid_settings",
-            _ => "state_directory",
-        };
         Self {
             exit: 1,
-            error: api::Error::new(code, error.to_string()),
+            error: api::Error::new(error.code(), error.to_string()),
         }
     }
 }
@@ -58,19 +56,6 @@ pub(crate) fn failure(code: &str, message: impl Into<String>) -> Failure {
         exit: 1,
         error: api::Error::new(code, message),
     }
-}
-
-/// Whether a terminal or a line-based reader would act on the character
-/// instead of showing it: controls, line and paragraph separators, and the
-/// characters that change the direction of text.
-fn acts(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
-        )
-        || ('\u{202a}'..='\u{202e}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
 /// Text written by another party, for text output: characters a terminal

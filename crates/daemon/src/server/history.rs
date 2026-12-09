@@ -22,17 +22,24 @@ impl Shared {
         }
         let mut core = self.core();
         let node = &mut core.node;
-        let Some((sub, position)) = node.message_position(&self.me, channel, target)? else {
+        let Some((sub, position)) = node
+            .message_position(&self.me, channel, target)
+            .map_err(super::node_error)?
+        else {
             return Err(api::Error::new(
                 "not_found",
                 "message is unavailable in local history",
             ));
         };
         let stream = sub.as_ref();
-        let mut before = node.read_before(&self.me, channel, stream, Some(position), radius + 1)?;
+        let mut before = node
+            .read_before(&self.me, channel, stream, Some(position), radius + 1)
+            .map_err(super::node_error)?;
         let older = before.len() > radius;
         before.truncate(radius);
-        let mut after = node.read_in(&self.me, channel, stream, position - 1, radius + 2)?;
+        let mut after = node
+            .read_in(&self.me, channel, stream, position - 1, radius + 2)
+            .map_err(super::node_error)?;
         let newer = after.len() > radius + 1;
         after.truncate(radius + 1);
         let activity = self.activity(node, channel, stream, before.iter().chain(&after))?;
@@ -59,7 +66,11 @@ impl Shared {
             {
                 let mut core = self.core();
                 let now = now();
-                if let Some(item) = core.node.history_entry(&self.me, channel, message, now)? {
+                if let Some(item) = core
+                    .node
+                    .history_entry(&self.me, channel, message, now)
+                    .map_err(super::node_error)?
+                {
                     return result(message_out(&item));
                 }
                 if Instant::now() >= deadline {
@@ -72,9 +83,11 @@ impl Shared {
                 for peer in self.peers(&core) {
                     // An explicit helper fetch only requests its own channel.
                     if self.me == self.main {
-                        core.node.sync(&peer, now)?;
+                        core.node.sync(&peer, now).map_err(super::node_error)?;
                     }
-                    core.node.fetch_history(&peer, channel, message, now)?;
+                    core.node
+                        .fetch_history(&peer, channel, message, now)
+                        .map_err(super::node_error)?;
                 }
             }
             if !self.flush() {

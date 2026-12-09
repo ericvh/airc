@@ -1,6 +1,6 @@
 //! Sub-channel metadata and subscriptions.
 
-use airc_daemon::api::{self, Request};
+use airc_api::api::{self, Request};
 
 use super::Session;
 use crate::args::SubchannelCommand;

@@ -115,3 +115,9 @@ pub const MAX_STATUS_BYTES: usize = 128;
 pub const MAX_LABEL_BYTES: usize = 255;
 /// Maximum transport node ID, in bytes.
 pub const MAX_NODE_ID_BYTES: usize = 64;
+/// Most path components of a sub-channel. Resolution places no child
+/// below a sub-channel at this depth, and a subscription pattern names at
+/// most this many components.
+pub const MAX_SUBCHANNEL_DEPTH: usize = 8;
+/// Most subscription patterns one identity holds in one channel.
+pub const MAX_SUBCHANNEL_PATTERNS: usize = 64;

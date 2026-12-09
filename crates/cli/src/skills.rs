@@ -58,7 +58,7 @@ pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, 
     let (directory, destination) =
         project_directory(&root, project, &[skill_base, "skills", "airc-cooperate"])?;
     // Keep the skill and Codex registration together across installer runs.
-    let _lock = airc_daemon::state::upgrade::lock(&directory.join(".airc-install.lock"))?;
+    let _lock = airc_state::upgrade::lock(&directory.join(".airc-install.lock"))?;
     let destination = destination.join("SKILL.md");
     let skill_file = directory.join("SKILL.md");
     let original = read_skill(&skill_file, &destination)?;

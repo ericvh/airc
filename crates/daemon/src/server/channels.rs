@@ -1,7 +1,8 @@
-//! Channel membership, invitations, and retention requests.
+//! Channel membership, invitations, and retention requests, one function
+//! per operation.
 
 use airc_crypto::{Entropy, OsEntropy};
-use airc_proto::{AclOp, Body, ChannelId, HistoryAccess, Observer};
+use airc_proto::{AclOp, Body, ChannelId, Observer};
 use serde_json::{Value, json};
 
 use super::{
@@ -11,7 +12,6 @@ use crate::state::IssuedInvite;
 
 impl Shared {
     pub(super) fn handle_channel(&self, request: Request) -> Result<Value, api::Error> {
-        let me = &self.me;
         match request {
             Request::ChannelCreate {
                 name,
@@ -19,128 +19,25 @@ impl Shared {
                 max_hops,
                 sub_ttl_ms,
                 max_subs,
-                idem: key,
+                idem,
             } => {
-                let observers = observers
-                    .iter()
-                    .map(|token| {
-                        contact(token).map(|c| Observer {
-                            identity: c.identity,
-                            kem_key: c.kem,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
                 let defaults = airc_node::ChannelTerms::default();
                 let terms = airc_node::ChannelTerms {
                     max_hops: max_hops.unwrap_or(defaults.max_hops),
                     sub_lifetime_ms: sub_ttl_ms.unwrap_or(defaults.sub_lifetime_ms),
                     max_subs: max_subs.unwrap_or(defaults.max_subs),
                 };
-                let mut core = self.core();
-                let id = core.node.create_channel_with(
-                    me,
-                    &name,
-                    &observers,
-                    terms,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                result(self.channel_info(&mut core, &id))
+                self.channel_create(&name, &observers, terms, idem.as_deref())
             }
             Request::ChannelInvite {
-                channel: token,
+                channel,
                 role,
                 history,
                 ttl_ms,
                 uses,
-            } => {
-                let id = channel(&token)?;
-                if !role.is_ordinary() || uses == 0 || ttl_ms == 0 {
-                    return Err(api::Error::invalid(
-                        "an invitation gives the reader or writer role, at least once",
-                    ));
-                }
-                let addr = self.transport.addr();
-                let mut core = self.core();
-                let actor = core
-                    .node
-                    .members(&id)?
-                    .get(me)
-                    .map(|m| api::Role::from(m.role));
-                if !actor.is_some_and(api::Role::manages_channel) {
-                    return Err(api::Error::new(
-                        "rejected",
-                        "only an operator or admin of the channel can invite",
-                    ));
-                }
-                if actor == Some(api::Role::Operator) && matches!(history, api::History::Full) {
-                    return Err(api::Error::new(
-                        "rejected",
-                        "only an admin can invite with full history",
-                    ));
-                }
-                let mut secret = [0u8; 16];
-                OsEntropy.fill(&mut secret).map_err(api::Error::internal)?;
-                let expires_ms = now().saturating_add(ttl_ms);
-                let at = now();
-                core.update_saved(&self.paths, |saved| {
-                    saved.invites.retain(|i| i.expires_ms > at && i.uses > 0);
-                    saved.invites.push(IssuedInvite {
-                        secret: text::hex(&secret),
-                        channel: text::channel(&id),
-                        writer: matches!(role, api::Role::Writer),
-                        full_history: matches!(history, api::History::Full),
-                        expires_ms,
-                        uses,
-                    });
-                })?;
-                result(api::Invite {
-                    invite: text::invite(&text::Invite {
-                        channel: id.clone(),
-                        inviter: me.clone(),
-                        addr,
-                        secret,
-                        expires_ms,
-                    }),
-                    channel: text::channel(&id),
-                    expires_ms,
-                    uses,
-                })
-            }
-            Request::ChannelJoin { channel: token } if text::is_invite(&token) => {
-                let invite =
-                    text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
-                if invite.expires_ms <= now() {
-                    return Err(api::Error::new(
-                        "invitation_expired",
-                        "the invitation has expired",
-                    ));
-                }
-                let mut core = self.core();
-                let at = now();
-                core.node.check_join_authority(me, &invite.channel, at)?;
-                self.transport
-                    .add_peer(&invite.addr)
-                    .map_err(|_| api::Error::argument("invitation"))?;
-                core.update_saved(&self.paths, |saved| {
-                    saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
-                    let channel = text::channel(&invite.channel);
-                    if !saved.channels.contains(&channel) {
-                        saved.channels.push(channel);
-                    }
-                    if !saved.joins.contains(&token) {
-                        saved.joins.push(token);
-                    }
-                })?;
-                core.node.request_join(
-                    me,
-                    &invite.addr.peer,
-                    &invite.channel,
-                    invite.secret,
-                    at,
-                )?;
-                core.node.sync(&invite.addr.peer, now())?;
-                result(self.channel_info(&mut core, &invite.channel))
+            } => self.channel_invite(&channel, role, history, ttl_ms, uses),
+            Request::ChannelJoin { channel } if text::is_invite(&channel) => {
+                self.channel_join_invited(channel)
             }
             Request::ChannelMigrate {
                 certificate,
@@ -148,120 +45,39 @@ impl Shared {
                 roster,
                 bootstrap,
             } => result(self.migrate(&certificate, &history, &roster, bootstrap.as_deref())?),
-            Request::ChannelJoin { channel: token } => {
-                if text::parse_channel(&token).is_none()
-                    && text::parse_invite(&format!("invite:{token}")).is_some()
-                {
-                    return Err(api::Error::argument(
-                        "channel: this is an invitation token without its 'invite:' prefix",
-                    ));
-                }
-                let id = channel(&token)?;
-                if id.is_direct() {
-                    return Err(api::Error::argument("channel: not a group channel"));
-                }
-                let mut core = self.core();
-                core.node.join(&id);
-                if !core.saved.channels.contains(&token) {
-                    core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
-                }
-                for peer in self.peers(&core) {
-                    core.node.sync(&peer, now())?;
-                }
-                result(self.channel_info(&mut core, &id))
-            }
-            Request::ChannelList => {
-                let mut core = self.core();
-                let ids = self.scoped_channels(&core)?;
-                let channels: Vec<api::Channel> = ids
-                    .iter()
-                    .map(|id| self.channel_info(&mut core, id))
-                    .collect();
-                Ok(json!({ "channels": channels }))
-            }
-            Request::ChannelDirect { identity: token } => {
-                let to = text::parse_identity(&token)
-                    .filter(|to| to != me)
-                    .ok_or_else(|| api::Error::argument("identity"))?;
-                let mut core = self.core();
-                let id = core.node.direct(me, &to)?;
-                result(self.channel_info(&mut core, &id))
-            }
-            Request::ChannelMembers { channel: token } => {
-                let id = channel(&token)?;
-                let members: Vec<api::Member> = self
-                    .core()
-                    .node
-                    .members(&id)?
-                    .iter()
-                    .map(|(identity, member)| api::Member {
-                        identity: text::identity(identity),
-                        owner: text::identity(&member.owner),
-                        kind: kind_out(member.kind),
-                        role: member.role.into(),
-                        history: member.history.into(),
-                        permanent: member.permanent,
-                        me: identity == me,
-                        issuer: member.issuer.as_ref().map(text::identity),
-                        expires_ms: member.expires_ms,
-                    })
-                    .collect();
-                Ok(json!({ "members": members }))
-            }
+            Request::ChannelJoin { channel } => self.channel_join(channel),
+            Request::ChannelList => self.channel_list(),
+            Request::ChannelDirect { identity } => self.channel_direct(&identity),
+            Request::ChannelMembers { channel } => self.channel_members(&channel),
             Request::ChannelGrant {
                 channel,
-                contact: subject,
+                contact,
                 role,
                 history,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let subject = contact(&subject)?;
-                let admission = airc_node::MemberAdmission {
-                    subject: &subject.identity,
-                    kem_key: &subject.kem,
-                    chain: &subject.chain,
-                    role: role.into(),
-                    history: history.into(),
-                };
-                Ok(node.grant(me, id, admission, key, at)?)
-            }),
+            } => self.channel_grant(&channel, &contact, role, history, idem.as_deref()),
             Request::ChannelChangeMemberRole {
                 channel,
                 identity,
                 role,
                 previous,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                use airc_node::MemberRoleChange;
-                let subject = identity_arg(&identity, "identity")?;
-                let change = previous.map_or(MemberRoleChange::Promote, |previous| {
-                    MemberRoleChange::Demote {
-                        previous: previous.into(),
-                    }
-                });
-                let update = airc_node::MemberRoleUpdate {
-                    subject: &subject,
-                    role: role.into(),
-                    change,
-                };
-                Ok(node.change_member_role(me, id, update, key, at)?)
-            }),
+            } => self.channel_change_member_role(
+                &channel,
+                &identity,
+                role,
+                previous,
+                idem.as_deref(),
+            ),
             Request::ChannelRevoke {
                 channel,
                 identity,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let subject = identity_arg(&identity, "identity")?;
-                Ok(node.revoke(me, id, &subject, key, at)?)
-            }),
-            Request::ChannelRequestKeys { channel: token } => {
-                let id = channel(&token)?;
-                let written = self.core().node.request_keys(me, &id, None, now())?;
-                Self::written(&written, &id)
-            }
+            } => self.channel_revoke(&channel, &identity, idem.as_deref()),
+            Request::ChannelRequestKeys { channel } => self.channel_request_keys(&channel),
             Request::ChannelLeave { channel, idem } => {
                 self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    Ok(node.leave(me, id, key, at)?)
+                    node.leave(me, id, key, at).map_err(super::node_error)
                 })
             }
             Request::MailboxSet {
@@ -269,14 +85,13 @@ impl Shared {
                 addr,
                 enabled,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let peer = text::parse_peer_addr(&addr)
-                    .ok_or_else(|| api::Error::argument("mailbox address"))?
-                    .peer;
-                Ok(node.set_mailbox(me, id, &peer, enabled, key, at)?)
-            }),
+            } => self.mailbox_set(&channel, &addr, enabled, idem.as_deref()),
             Request::ChannelRetention { channel: token } => {
-                let retention = self.core().node.retention(&channel(&token)?)?;
+                let retention = self
+                    .core()
+                    .node
+                    .retention(&channel(&token)?)
+                    .map_err(super::node_error)?;
                 retention_out(retention)
             }
             Request::ChannelRetain {
@@ -284,15 +99,296 @@ impl Shared {
                 since_ms,
                 idem: key,
             } => {
-                let retention = self.core().node.set_retention(
-                    &channel(&token)?,
-                    since_ms,
-                    idem(key.as_deref())?,
-                )?;
+                let retention = self
+                    .core()
+                    .node
+                    .set_retention(&channel(&token)?, since_ms, idem(key.as_deref())?)
+                    .map_err(super::node_error)?;
                 retention_out(retention)
             }
             _ => unreachable!("request belongs to the channel dispatcher"),
         }
+    }
+
+    fn channel_create(
+        &self,
+        name: &str,
+        observers: &[String],
+        terms: airc_node::ChannelTerms,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        let observers = observers
+            .iter()
+            .map(|token| {
+                contact(token).map(|c| Observer {
+                    identity: c.identity,
+                    kem_key: c.kem,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut core = self.core();
+        let id = core
+            .node
+            .create_channel_with(&self.me, name, &observers, terms, idem(key)?, now())
+            .map_err(super::node_error)?;
+        result(self.channel_info(&mut core, &id))
+    }
+
+    fn channel_invite(
+        &self,
+        token: &str,
+        role: api::Role,
+        history: api::History,
+        ttl_ms: u64,
+        uses: u32,
+    ) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let id = channel(token)?;
+        if !role.is_ordinary() || uses == 0 || ttl_ms == 0 {
+            return Err(api::Error::invalid(
+                "an invitation gives the reader or writer role, at least once",
+            ));
+        }
+        let addr = self.transport.addr();
+        let mut core = self.core();
+        let actor = core
+            .node
+            .members(&id)
+            .map_err(super::node_error)?
+            .get(me)
+            .map(|m| api::Role::from(m.role));
+        if !actor.is_some_and(api::Role::manages_channel) {
+            return Err(api::Error::new(
+                "rejected",
+                "only an operator or admin of the channel can invite",
+            ));
+        }
+        if actor == Some(api::Role::Operator) && matches!(history, api::History::Full) {
+            return Err(api::Error::new(
+                "rejected",
+                "only an admin can invite with full history",
+            ));
+        }
+        let mut secret = [0u8; 16];
+        OsEntropy.fill(&mut secret).map_err(api::Error::internal)?;
+        let expires_ms = now().saturating_add(ttl_ms);
+        let at = now();
+        core.update_saved(&self.paths, |saved| {
+            saved.invites.retain(|i| i.expires_ms > at && i.uses > 0);
+            saved.invites.push(IssuedInvite {
+                secret: text::hex(&secret),
+                channel: text::channel(&id),
+                writer: matches!(role, api::Role::Writer),
+                full_history: matches!(history, api::History::Full),
+                expires_ms,
+                uses,
+            });
+        })?;
+        result(api::Invite {
+            invite: text::invite(&text::Invite {
+                channel: id.clone(),
+                inviter: me.clone(),
+                addr,
+                secret,
+                expires_ms,
+            }),
+            channel: text::channel(&id),
+            expires_ms,
+            uses,
+        })
+    }
+
+    /// Joins with an invitation token: asks the inviter to be admitted.
+    fn channel_join_invited(&self, token: String) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let invite =
+            text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
+        if invite.expires_ms <= now() {
+            return Err(api::Error::new(
+                "invitation_expired",
+                "the invitation has expired",
+            ));
+        }
+        let mut core = self.core();
+        let at = now();
+        core.node
+            .check_join_authority(me, &invite.channel, at)
+            .map_err(super::node_error)?;
+        self.transport
+            .add_peer(&invite.addr)
+            .map_err(|_| api::Error::argument("invitation"))?;
+        core.update_saved(&self.paths, |saved| {
+            saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
+            let channel = text::channel(&invite.channel);
+            if !saved.channels.contains(&channel) {
+                saved.channels.push(channel);
+            }
+            if !saved.joins.contains(&token) {
+                saved.joins.push(token);
+            }
+        })?;
+        core.node
+            .request_join(me, &invite.addr.peer, &invite.channel, invite.secret, at)
+            .map_err(super::node_error)?;
+        core.node
+            .sync(&invite.addr.peer, now())
+            .map_err(super::node_error)?;
+        result(self.channel_info(&mut core, &invite.channel))
+    }
+
+    /// Tracks a group channel by its token.
+    fn channel_join(&self, token: String) -> Result<Value, api::Error> {
+        if text::parse_channel(&token).is_none()
+            && text::parse_invite(&format!("invite:{token}")).is_some()
+        {
+            return Err(api::Error::argument(
+                "channel: this is an invitation token without its 'invite:' prefix",
+            ));
+        }
+        let id = channel(&token)?;
+        if id.is_direct() {
+            return Err(api::Error::argument("channel: not a group channel"));
+        }
+        let mut core = self.core();
+        core.node.join(&id);
+        if !core.saved.channels.contains(&token) {
+            core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
+        }
+        for peer in self.peers(&core) {
+            core.node.sync(&peer, now()).map_err(super::node_error)?;
+        }
+        result(self.channel_info(&mut core, &id))
+    }
+
+    fn channel_list(&self) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let ids = self.scoped_channels(&core)?;
+        let channels: Vec<api::Channel> = ids
+            .iter()
+            .map(|id| self.channel_info(&mut core, id))
+            .collect();
+        Ok(json!({ "channels": channels }))
+    }
+
+    fn channel_direct(&self, token: &str) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let to = text::parse_identity(token)
+            .filter(|to| to != me)
+            .ok_or_else(|| api::Error::argument("identity"))?;
+        let mut core = self.core();
+        let id = core.node.direct(me, &to).map_err(super::node_error)?;
+        result(self.channel_info(&mut core, &id))
+    }
+
+    fn channel_members(&self, token: &str) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let id = channel(token)?;
+        let members: Vec<api::Member> = self
+            .core()
+            .node
+            .members(&id)
+            .map_err(super::node_error)?
+            .iter()
+            .map(|(identity, member)| api::Member {
+                identity: text::identity(identity),
+                owner: text::identity(&member.owner),
+                kind: kind_out(member.kind),
+                role: member.role.into(),
+                history: member.history.into(),
+                permanent: member.permanent,
+                me: identity == me,
+                issuer: member.issuer.as_ref().map(text::identity),
+                expires_ms: member.expires_ms,
+            })
+            .collect();
+        Ok(json!({ "members": members }))
+    }
+
+    fn channel_grant(
+        &self,
+        channel: &str,
+        subject: &str,
+        role: api::Role,
+        history: api::History,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let subject = contact(subject)?;
+            let admission = airc_node::MemberAdmission {
+                subject: &subject.identity,
+                kem_key: &subject.kem,
+                chain: &subject.chain,
+                role: role.into(),
+                history: history.into(),
+            };
+            node.grant(me, id, admission, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn channel_change_member_role(
+        &self,
+        channel: &str,
+        identity: &str,
+        role: api::Role,
+        previous: Option<api::Role>,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            use airc_node::MemberRoleChange;
+            let subject = identity_arg(identity, "identity")?;
+            let change = previous.map_or(MemberRoleChange::Promote, |previous| {
+                MemberRoleChange::Demote {
+                    previous: previous.into(),
+                }
+            });
+            let update = airc_node::MemberRoleUpdate {
+                subject: &subject,
+                role: role.into(),
+                change,
+            };
+            node.change_member_role(me, id, update, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn channel_revoke(
+        &self,
+        channel: &str,
+        identity: &str,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let subject = identity_arg(identity, "identity")?;
+            node.revoke(me, id, &subject, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn channel_request_keys(&self, token: &str) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let written = self
+            .core()
+            .node
+            .request_keys(&self.me, &id, None, now())
+            .map_err(super::node_error)?;
+        Self::written(&written, &id)
+    }
+
+    fn mailbox_set(
+        &self,
+        channel: &str,
+        addr: &str,
+        enabled: bool,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let peer = text::parse_peer_addr(addr)
+                .ok_or_else(|| api::Error::argument("mailbox address"))?
+                .peer;
+            node.set_mailbox(me, id, &peer, enabled, key, at)
+                .map_err(super::node_error)
+        })
     }
 
     /// The name in the channel's first entry, when this identity can read it.
@@ -365,157 +461,16 @@ impl Shared {
             })
             .transpose()?;
         let source = certificate.proposal().source.clone();
-        let records =
-            core.node
-                .apply_migration(&certificate, &history, &roster, bootstrap.as_ref())?;
+        let records = core
+            .node
+            .apply_migration(&certificate, &history, &roster, bootstrap.as_ref())
+            .map_err(super::node_error)?;
         core.journal.append(&records)?;
         for record in records {
-            core.node.restore(record)?;
+            core.node.restore(record).map_err(super::node_error)?;
         }
         self.tend_successions(&mut core);
         Ok(self.channel_info(&mut core, &source))
-    }
-
-    /// Keeps the successions this replica applied going: tracks each
-    /// undisputed successor, starts it when this identity holds its
-    /// creator seat, and delivers the source's history keys this identity
-    /// holds to the successor's other seats. Each step is idempotent.
-    pub(super) fn tend_successions(&self, core: &mut Core) {
-        let at = now();
-        for (source, succession) in core.node.successions() {
-            if succession.disputed {
-                continue;
-            }
-            core.node.join(&succession.successor);
-            let token = text::channel(&succession.successor);
-            if !core.saved.channels.contains(&token) {
-                core.saved.channels.push(token);
-                core.store_saved_or_warn(&self.paths, "successor channel");
-            }
-            if let Err(error) = core.node.activate_successor(&self.me, &source, at) {
-                tracing::debug!(%error, "successor not started");
-            }
-            for seat in core.node.successor_seats(&source) {
-                if seat != self.me {
-                    // A holder that is no member of the successor yet, or
-                    // holds no source key, delivers nothing.
-                    let _ = core.node.deliver_history(&self.me, &source, &seat, at);
-                }
-            }
-        }
-    }
-
-    /// Admits the identities whose join requests name an invitation this
-    /// daemon still honours.
-    pub(super) fn admit(&self) {
-        let mut core = self.core();
-        let requests = core.node.take_join_requests();
-        if requests.is_empty() {
-            return;
-        }
-        let at = now();
-        let mut changed = false;
-        for request in requests {
-            let channel = text::channel(&request.channel);
-            let secret = text::hex(&request.secret);
-            let Some(index) = core.saved.invites.iter().position(|i| {
-                // The comparison takes the same time wherever the secrets differ.
-                let differing = i
-                    .secret
-                    .bytes()
-                    .zip(secret.bytes())
-                    .fold(i.secret.len() ^ secret.len(), |d, (a, b)| {
-                        d | usize::from(a ^ b)
-                    });
-                differing == 0 && i.channel == channel && i.expires_ms > at && i.uses > 0
-            }) else {
-                continue;
-            };
-            let Ok(members) = core.node.members(&request.channel) else {
-                continue;
-            };
-            // An invitation does not bring back an identity the channel
-            // removed; that takes a grant.
-            if members.contains_key(&request.identity)
-                || core
-                    .node
-                    .removed(&request.channel, &request.identity)
-                    .unwrap_or(true)
-            {
-                continue;
-            }
-            let invite = core.saved.invites[index].clone();
-            let Ok(key) = idem(None) else {
-                continue;
-            };
-            let granted = core.node.grant(
-                &self.me,
-                &request.channel,
-                airc_node::MemberAdmission {
-                    subject: &request.identity,
-                    kem_key: &request.kem_key,
-                    chain: &request.chain,
-                    role: if invite.writer {
-                        airc_proto::Role::Writer
-                    } else {
-                        airc_proto::Role::Reader
-                    },
-                    history: if invite.full_history {
-                        HistoryAccess::Full
-                    } else {
-                        HistoryAccess::FromGrant
-                    },
-                },
-                key,
-                at,
-            );
-            if granted.is_ok() {
-                core.saved.invites[index].uses -= 1;
-                changed = true;
-            }
-        }
-        if changed {
-            core.saved
-                .invites
-                .retain(|i| i.uses > 0 && i.expires_ms > at);
-            core.store_saved_or_warn(&self.paths, "issued invitations");
-        }
-    }
-
-    /// Repeats the join requests not yet answered and forgets the answered
-    /// ones.
-    pub(super) fn rejoin(&self, core: &mut Core) {
-        if core.saved.joins.is_empty() {
-            return;
-        }
-        let me = self.me.clone();
-        let before = core.saved.joins.len();
-        let mut pending = Vec::new();
-        for token in std::mem::take(&mut core.saved.joins) {
-            let Some(invite) = text::parse_invite(&token) else {
-                continue;
-            };
-            let member = core
-                .node
-                .members(&invite.channel)
-                .is_ok_and(|members| members.contains_key(&me));
-            if member || invite.expires_ms <= now() {
-                continue;
-            }
-            let _ = core.node.request_join(
-                &me,
-                &invite.addr.peer,
-                &invite.channel,
-                invite.secret,
-                now(),
-            );
-            pending.push(token);
-        }
-        let changed = pending.len() != before;
-        core.saved.joins = pending;
-        if changed {
-            core.store_saved_or_warn(&self.paths, "pending joins");
-        }
     }
 }
 

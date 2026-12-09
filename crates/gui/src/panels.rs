@@ -1,16 +1,13 @@
-use std::collections::HashMap;
-
-use airc_daemon::api::{self, Subchannel};
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
     TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use crate::daemon::{Group, Stream};
+use crate::daemon::Stream;
 use crate::daemon_label::Presence;
 use crate::icons::Icon;
 use crate::identifiers;
-use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, caption, literal, short};
+use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, caption};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
@@ -22,35 +19,12 @@ const RAIL_AVATAR_SIZE: f32 = 36.0;
 const SIDEBAR_ROW_HEIGHT: f32 = 27.0;
 mod channel_header;
 mod inspector;
+mod sidebar;
 #[cfg(test)]
 pub(crate) use channel_header::CHANNEL_SECTION;
 pub(crate) use inspector::{InfoAction, Inspector};
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Scope {
-    #[default]
-    Home,
-    Direct,
-    Unread,
-}
-
-impl Scope {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Home => "Workspace",
-            Self::Direct => "Direct messages",
-            Self::Unread => "Unread",
-        }
-    }
-
-    fn includes(self, channel: &api::Channel) -> bool {
-        match self {
-            Self::Home => true,
-            Self::Direct => channel.kind == "direct",
-            Self::Unread => channel.unread > 0,
-        }
-    }
-}
+use sidebar::NavRow;
+pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 
 pub(crate) enum RailAction {
     Scope(Scope),
@@ -205,13 +179,7 @@ fn brand(ui: &Ui, badge: Rect) {
         .data(|data| data.get_temp::<egui::TextureHandle>(id))
         .or_else(|| {
             let bytes = include_bytes!("../assets/icon/airc-bubble.png");
-            let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-                .ok()?
-                .into_rgba8();
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [image.width() as usize, image.height() as usize],
-                image.as_raw(),
-            );
+            let image = crate::imaging::bundled_png(bytes)?;
             let texture =
                 ui.ctx()
                     .load_texture("application icon", image, egui::TextureOptions::LINEAR);
@@ -319,32 +287,6 @@ pub(crate) fn sidebar_title(ui: &mut Ui, scope: Scope) {
     ui.add_space(4.0);
 }
 
-#[derive(Default)]
-pub(crate) struct Sidebar {
-    rows: Vec<NavRow>,
-    channels_end: usize,
-    channels_collapsed: bool,
-    filtering: bool,
-    unread: usize,
-}
-
-enum NavRow {
-    Channels,
-    Label(&'static str),
-    Stream {
-        target: Stream,
-        title: String,
-        unread: usize,
-        depth: usize,
-        direct: bool,
-        archived: bool,
-        /// Raises no notification, itself or through its channel.
-        muted: bool,
-        /// Muted itself, not only through its channel.
-        listed: bool,
-    },
-}
-
 pub(crate) enum NavAction {
     Create,
     Join,
@@ -355,210 +297,7 @@ pub(crate) enum NavAction {
     Mute(Stream, bool),
 }
 
-pub(crate) fn title(channel: &api::Channel) -> String {
-    channel.name.as_ref().map_or_else(
-        || {
-            if let Some(peer) = &channel.peer {
-                literal(short(peer), false)
-            } else if channel.kind == "direct" {
-                format!("DM {}", short(&channel.channel).trim_start_matches("ch:"))
-            } else {
-                format!(
-                    "Channel {}",
-                    short(&channel.channel).trim_start_matches("ch:")
-                )
-            }
-        },
-        |name| literal(name, false),
-    )
-}
-
 impl Sidebar {
-    pub fn rebuild(
-        &mut self,
-        channels: &[api::Channel],
-        selected: Option<&Stream>,
-        group: Option<&Group>,
-        filter: &str,
-        dm_labels: &HashMap<String, String>,
-        scope: Scope,
-    ) {
-        self.rows.clear();
-        self.unread = channels.iter().filter(|channel| channel.unread > 0).count();
-        let query = filter.trim().to_lowercase();
-        self.filtering = !query.is_empty();
-        let mut channels: Vec<_> = channels
-            .iter()
-            .map(|channel| {
-                let name = dm_labels
-                    .get(&channel.channel)
-                    .cloned()
-                    .unwrap_or_else(|| title(channel));
-                (channel, name)
-            })
-            .collect();
-        channels.sort_unstable_by(|(a, at), (b, bt)| at.cmp(bt).then(a.channel.cmp(&b.channel)));
-        for (direct, heading) in [
-            (false, NavRow::Channels),
-            (true, NavRow::Label("DIRECT MESSAGES")),
-        ] {
-            let start = self.rows.len();
-            self.rows.push(heading);
-            for (channel, name) in &channels {
-                if !scope.includes(channel) {
-                    continue;
-                }
-                if (channel.kind == "direct") != direct {
-                    continue;
-                }
-                let subs = selected
-                    .filter(|s| s.channel == channel.channel)
-                    .and(group)
-                    .map_or(&[][..], |group| group.subchannels.as_slice());
-                if !name.to_lowercase().contains(&query)
-                    && !subs
-                        .iter()
-                        .any(|sub| sub_title(sub).to_lowercase().contains(&query))
-                {
-                    continue;
-                }
-                self.rows.push(NavRow::Stream {
-                    target: Stream::main(channel.channel.clone()),
-                    title: name.clone(),
-                    unread: channel.unread,
-                    depth: 0,
-                    direct,
-                    archived: false,
-                    muted: false,
-                    listed: false,
-                });
-                let mut children: HashMap<Option<&str>, Vec<&Subchannel>> = HashMap::new();
-                for sub in subs {
-                    children.entry(sub.parent.as_deref()).or_default().push(sub);
-                }
-                for children in children.values_mut() {
-                    children.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-                }
-                self.add_children(&channel.channel, &children, None, 1, &query);
-            }
-            if self.rows.len() == start + 1 && (direct || scope != Scope::Home) {
-                self.rows.pop();
-            }
-            if !direct {
-                self.channels_end = self.rows.len();
-            }
-        }
-        if matches!(self.rows.as_slice(), [] | [NavRow::Channels]) {
-            let hint = if self.filtering {
-                "No matching conversations"
-            } else {
-                match scope {
-                    Scope::Home => "No conversations yet",
-                    Scope::Direct => "No direct messages yet",
-                    Scope::Unread => "You're all caught up",
-                }
-            };
-            self.rows.push(NavRow::Label(hint));
-        }
-    }
-
-    /// Marks the rows of muted conversations.
-    pub fn mark_muted(&mut self, muted: &crate::settings::Muted) {
-        for row in &mut self.rows {
-            if let NavRow::Stream {
-                target,
-                muted: mutes,
-                listed,
-                ..
-            } = row
-            {
-                *mutes = muted.mutes(target);
-                *listed = muted.lists(target);
-            }
-        }
-    }
-
-    pub fn unread(&self) -> usize {
-        self.unread
-    }
-
-    fn hidden_channels(&self) -> usize {
-        if self.channels_collapsed && !self.filtering {
-            self.channels_end.saturating_sub(1)
-        } else {
-            0
-        }
-    }
-
-    pub(crate) fn nearby(
-        &self,
-        current: Option<&Stream>,
-        earlier: bool,
-        unread: bool,
-    ) -> Option<Stream> {
-        let hidden = self.hidden_channels();
-        let entries: Vec<_> = self
-            .rows
-            .iter()
-            .skip(hidden + usize::from(hidden != 0))
-            .filter_map(|row| match row {
-                NavRow::Stream { target, unread, .. } => Some((target, *unread)),
-                _ => None,
-            })
-            .collect();
-        if entries.is_empty() {
-            return None;
-        }
-        let current_index = entries
-            .iter()
-            .position(|(target, _)| Some(*target) == current);
-        (0..entries.len()).find_map(|offset| {
-            let index = match (current_index, earlier) {
-                (Some(index), true) => (index + entries.len() - 1 - offset) % entries.len(),
-                (Some(index), false) => (index + 1 + offset) % entries.len(),
-                (None, true) => entries.len() - 1 - offset,
-                (None, false) => offset,
-            };
-            let (target, count) = entries[index];
-            (Some(target) != current && (!unread || count != 0)).then(|| target.clone())
-        })
-    }
-
-    fn add_children(
-        &mut self,
-        channel: &str,
-        children: &HashMap<Option<&str>, Vec<&Subchannel>>,
-        parent: Option<&str>,
-        depth: usize,
-        query: &str,
-    ) {
-        if depth > 8 {
-            return;
-        }
-        for sub in children.get(&parent).into_iter().flatten() {
-            if query.is_empty() || sub_title(sub).to_lowercase().contains(query) {
-                self.rows.push(NavRow::Stream {
-                    target: Stream {
-                        channel: channel.to_owned(),
-                        sub: Some(sub.id.clone()),
-                    },
-                    title: if query.is_empty() {
-                        literal(&sub.name, false)
-                    } else {
-                        sub_title(sub)
-                    },
-                    unread: 0,
-                    depth: if query.is_empty() { depth } else { 1 },
-                    direct: false,
-                    archived: sub.archived,
-                    muted: false,
-                    listed: false,
-                });
-            }
-            self.add_children(channel, children, Some(&sub.id), depth + 1, query);
-        }
-    }
-
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -717,13 +456,6 @@ impl Sidebar {
             });
         action
     }
-}
-
-pub(crate) fn sub_title(sub: &Subchannel) -> String {
-    sub.path.as_deref().map_or_else(
-        || format!("{} · {}", literal(&sub.name, false), short(&sub.id)),
-        |path| literal(path, false),
-    )
 }
 
 /// A line under a name that a click acts on, drawn while it is hovered.

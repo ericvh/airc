@@ -1,9 +1,7 @@
 //! Desktop command dispatch through the workspace and a live daemon.
 
-use airc_daemon::{
-    api::{self, Invite, Request, Written},
-    state::Keys,
-};
+use airc_api::api::{self, Invite, Request, Written};
+use airc_daemon::state::Keys;
 
 use egui::{Event, Id, Key, Modifiers};
 

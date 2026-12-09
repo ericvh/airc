@@ -2,9 +2,10 @@
 
 use std::process::ExitCode;
 
-use airc_daemon::api::Request;
-use airc_daemon::{state::Paths, text};
-use airc_net::iroh::Relays;
+use airc_api::api::Request;
+use airc_api::text;
+use airc_net::Relays;
+use airc_state::Paths;
 use serde_json::json;
 
 use super::Session;
@@ -43,15 +44,12 @@ pub(super) fn execute(
     .map(CommandOutput::Buffered)
 }
 
+/// The relays and direct paths of the options over the defaults of
+/// `daemon.yaml`. The mailbox reads no settings file.
 fn transport_options(args: RunArgs) -> (Relays, bool) {
-    let relays = if args.no_relay {
-        Relays::Disabled
-    } else if args.relay.is_empty() {
-        Relays::Public
-    } else {
-        Relays::Custom(args.relay)
-    };
-    (relays, !args.relay_only)
+    let mut settings = airc_state::settings::Daemon::default();
+    settings.apply_relay_flags(args.relay_flags());
+    (settings.relays, settings.direct)
 }
 
 fn run_mailbox(

@@ -5,12 +5,13 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use airc_daemon::api::Request;
+use airc_api::api::Request;
 use airc_proto::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::daemon::Stream;
 use crate::dialog::Retry;
+use crate::imaging;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Destination {
@@ -85,12 +86,10 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
             MAX_BLOB_BYTES / 1_048_576
         ));
     }
-    let format = image::guess_format(&bytes)
-        .ok()
-        .filter(image::ImageFormat::reading_enabled)
+    let format = imaging::readable_format(&bytes)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
-    let Some(decoded) = crate::previews::decode_full(&bytes) else {
-        return Err(crate::previews::refusal(&bytes));
+    let Some(decoded) = imaging::decode_full(&bytes) else {
+        return Err(imaging::refusal(&bytes));
     };
     let name = path.file_name().map_or_else(
         || "Image".to_owned(),
@@ -106,7 +105,7 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
             media_type: format.to_mime_type(),
         }),
         retry: Retry::default(),
-        pixels: Some(crate::previews::preview_pixels(
+        pixels: Some(imaging::preview_pixels(
             decoded,
             (PREVIEW_SIDE, PREVIEW_SIDE),
         )),

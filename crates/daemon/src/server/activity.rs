@@ -1,8 +1,10 @@
 //! Activity listing and per-identity seen state at the local API boundary.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use airc_node::{ActivityEntry, ActivityOrder};
+use airc_node::{ActivityEntry, ActivityOrder, ActivityPreview};
+use airc_proto::EndReason;
 use serde_json::Value;
 
 use super::{Core, Request, Shared, api, kind_out, message, now, page_limit, result, search, text};
@@ -28,12 +30,15 @@ impl Shared {
                     let unseen = self.unread_activity(&core, &entry);
                     unread += usize::from(unseen);
                     if items.len() > limit
-                        || kind.is_some_and(|filter| filter != api::ActivityKind::from(entry.kind))
+                        || kind.is_some_and(|filter| filter != activity_kind(entry.kind))
                         || unread_only && !unseen
                         || before
                             .as_ref()
                             .is_some_and(|position| entry.order >= *position)
-                        || !needle.is_empty() && !entry.preview.to_lowercase().contains(&needle)
+                        || !needle.is_empty()
+                            && !preview_text(&entry.preview)
+                                .to_lowercase()
+                                .contains(&needle)
                     {
                         continue;
                     }
@@ -122,9 +127,9 @@ impl Shared {
 
     fn scoped_activity(&self, core: &mut Core) -> Result<Vec<ActivityEntry>, api::Error> {
         let channel = self.channel_scope(core)?.cloned();
-        Ok(core
-            .node
-            .activity_entries_in(&self.me, channel.as_ref(), now())?)
+        core.node
+            .activity_entries_in(&self.me, channel.as_ref(), now())
+            .map_err(super::node_error)
     }
 
     fn unread_activity(&self, core: &Core, entry: &ActivityEntry) -> bool {
@@ -183,7 +188,7 @@ impl Shared {
                 timestamp_ms: order.timestamp_ms,
                 event: text::message(&order.event),
             },
-            kind: entry.kind.into(),
+            kind: activity_kind(entry.kind),
             target: api::SearchHit {
                 channel: text::channel(&entry.channel),
                 sub: entry.sub.as_ref().map(text::message),
@@ -191,7 +196,7 @@ impl Shared {
                 message: text::message(&entry.target),
                 author: text::identity(&entry.author),
                 timestamp_ms: order.timestamp_ms,
-                preview: search::excerpt(&entry.preview, 0),
+                preview: search::excerpt(&preview_text(&entry.preview), 0),
             },
             owner: text::identity(&entry.owner),
             author_name: entry
@@ -222,5 +227,35 @@ fn parse_cursor(cursor: api::ActivityCursor) -> Result<ActivityOrder, api::Error
         local: cursor.local,
         timestamp_ms: cursor.timestamp_ms,
         event: message(&cursor.event)?,
+    })
+}
+
+/// The API name of a node activity kind.
+fn activity_kind(kind: airc_node::ActivityKind) -> api::ActivityKind {
+    use airc_node::ActivityKind as Node;
+    match kind {
+        Node::Direct => api::ActivityKind::Direct,
+        Node::Mention => api::ActivityKind::Mention,
+        Node::Thread => api::ActivityKind::Thread,
+        Node::Task => api::ActivityKind::Task,
+        Node::Reaction => api::ActivityKind::Reaction,
+    }
+}
+
+/// The text of an activity row: the entry's own text, or a description of
+/// the event it reports.
+fn preview_text(preview: &ActivityPreview) -> Cow<'_, str> {
+    Cow::Borrowed(match preview {
+        ActivityPreview::Text(text) => return Cow::Borrowed(text),
+        ActivityPreview::TaskCanceled => "Task canceled",
+        ActivityPreview::SubchannelMention => "Mention in a sub-channel",
+        ActivityPreview::LeaseEnded(EndReason::Released) => "Lease released",
+        ActivityPreview::LeaseEnded(EndReason::Expired) => "Lease expired",
+        ActivityPreview::LeaseEnded(EndReason::Removed) => "Lease lost after membership removal",
+        ActivityPreview::LeaseEnded(EndReason::Forced) => "Lease ended by an operator",
+        ActivityPreview::LeaseArbiterRemoved => "Lease lost after arbiter removal",
+        ActivityPreview::LeaseExpiredLocally => "Lease expired by the local clock",
+        ActivityPreview::QuorumLeaseEnded => "Quorum lease ended",
+        ActivityPreview::QuorumLeaseFenced => "Quorum lease fenced by an electorate change",
     })
 }

@@ -1,12 +1,13 @@
-//! UI actions, queued writes, and composer submissions.
+//! The action switch: what each UI action does. Writes complete in
+//! `writes.rs`; composer submissions are built in `compose.rs`.
 
-use airc_daemon::api::Request;
+use airc_api::api::Request;
 
-use crate::attachment::{self, Destination};
+use crate::attachment::Destination;
 use crate::composer;
-use crate::daemon::{Anchor, Query, Stream, Target, WriteResult};
+use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
-use crate::discovery::FinderAction;
+use crate::finder::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
 use crate::panels::{self, InfoAction, NavAction, RailAction};
@@ -17,7 +18,8 @@ use crate::service::DaemonPane;
 use crate::theme::short;
 use crate::thread;
 
-use super::{Chat, Picked, error_text};
+use super::writes::PendingWrite;
+use super::{Chat, Picked};
 
 pub(super) enum Action {
     Rail(RailAction),
@@ -48,24 +50,6 @@ pub(super) enum Action {
     /// A peer address to add; true when it retries a saved peer.
     AddDirectPeer(String, bool),
     CloseDaemon,
-}
-
-pub(super) enum PendingWrite {
-    Send(Destination),
-    Reaction,
-    /// A choice to watch a thread or to stop.
-    Watch,
-    /// A message marked unread.
-    Unread,
-    /// A message saved for later, or taken off the list.
-    Later,
-    Dialog,
-    RequestKeys,
-    Subchannel(String),
-    Direct(String),
-    /// A peer address added; true when it retries a saved peer.
-    DirectPeer(bool),
-    Profile,
 }
 
 impl Chat {
@@ -174,7 +158,7 @@ impl Chat {
                         PendingWrite::Subchannel(channel.clone())
                     }
                     Request::MessageDm { contact, .. } => PendingWrite::Direct(
-                        airc_daemon::text::parse_contact(contact)
+                        airc_api::text::parse_contact(contact)
                             .map_or("Direct message".to_owned(), |c| {
                                 short(&c.identity.to_string()).to_owned()
                             }),
@@ -526,268 +510,6 @@ impl Chat {
             && self.enqueue(Query::Ack(stream.clone(), position))
         {
             self.app.pending_ack = Some((stream, position));
-        }
-    }
-
-    pub(super) fn begin_write(&mut self, request: Request, target: PendingWrite) {
-        self.begin_operation(Query::Write(request), target);
-    }
-
-    fn begin_operation(&mut self, query: Query, target: PendingWrite) {
-        if self.app.pending_write.is_none() && self.enqueue(query) {
-            self.app.pending_write = Some(target);
-        }
-    }
-
-    pub(super) fn finish_write(&mut self, result: Result<WriteResult, airc_daemon::client::Error>) {
-        let Some(target) = self.app.pending_write.take() else {
-            return;
-        };
-        if let PendingWrite::Send(destination) = target {
-            match result {
-                Ok(_) => self.finish_send(destination),
-                Err(error) => {
-                    self.app.drafts.entry(destination).or_default().error =
-                        Some(error_text(&error));
-                }
-            }
-            return;
-        }
-        if let PendingWrite::DirectPeer(retry) = target {
-            self.workspace_poll.invalidate();
-            if let Some(pane) = &mut self.app.daemon {
-                let result = result.map(|_| ()).map_err(|error| error_text(&error));
-                if retry {
-                    pane.peer_retried(result);
-                } else {
-                    pane.peer_added(result);
-                }
-            } else if let Err(error) = result {
-                self.app.note = Some((error_text(&error), true));
-            }
-            return;
-        }
-        if matches!(target, PendingWrite::Profile) {
-            match result {
-                Ok(WriteResult::Profile(state)) => {
-                    if let Some(pane) = &mut self.app.profile {
-                        pane.saved(&state);
-                    }
-                    if let Some(workspace) = &mut self.app.workspace {
-                        workspace.profile = state;
-                    }
-                    self.refresh_own_face();
-                    self.group_poll.invalidate();
-                    self.workspace_poll.invalidate();
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    if let Some(pane) = &mut self.app.profile {
-                        pane.error = Some(error_text(&error));
-                    }
-                }
-            }
-            return;
-        }
-        if matches!(
-            target,
-            PendingWrite::Reaction
-                | PendingWrite::Watch
-                | PendingWrite::Unread
-                | PendingWrite::Later
-        ) {
-            match result {
-                Ok(_) => {
-                    self.page_poll.invalidate();
-                    self.thread_poll.invalidate();
-                    if matches!(target, PendingWrite::Unread) {
-                        self.workspace_poll.invalidate();
-                    }
-                    if matches!(target, PendingWrite::Later) {
-                        self.later_poll.invalidate();
-                    }
-                }
-                Err(error) => self.app.note = Some((error_text(&error), true)),
-            }
-            return;
-        }
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let error = error_text(&error);
-                if let Some(dialog) = &mut self.app.modal {
-                    dialog.error = Some(error);
-                } else if matches!(target, PendingWrite::Direct(_)) {
-                    self.app.note = Some((error, true));
-                }
-                return;
-            }
-        };
-        self.app.modal = None;
-        if matches!(target, PendingWrite::RequestKeys) {
-            self.app.note = Some(("Channel key request sent.".to_owned(), false));
-        }
-        match result {
-            WriteResult::Channel(channel) => {
-                if let PendingWrite::Direct(label) = target {
-                    self.app.dm_labels.insert(channel.channel.clone(), label);
-                }
-                let stream = Stream::main(channel.channel.clone());
-                if let Some(workspace) = &mut self.app.workspace {
-                    if let Some(old) = workspace
-                        .channels
-                        .iter_mut()
-                        .find(|old| old.channel == channel.channel)
-                    {
-                        *old = channel;
-                    } else {
-                        workspace.channels.push(channel);
-                    }
-                }
-                self.select(stream);
-            }
-            WriteResult::Invite(invite) => self.app.open(Content::Invitation(invite)),
-            WriteResult::Written(written) => match target {
-                PendingWrite::Subchannel(channel) => {
-                    self.select(Stream {
-                        channel,
-                        sub: Some(written.id),
-                    });
-                }
-                PendingWrite::Direct(label) => {
-                    let channel = written.channel;
-                    self.app.dm_labels.insert(channel.clone(), label);
-                    self.select(Stream::main(channel));
-                }
-                _ => {}
-            },
-            WriteResult::Profile(_) | WriteResult::Updated => {}
-        }
-        self.workspace_poll.invalidate();
-        self.page_poll.invalidate();
-        self.group_poll.invalidate();
-        self.detail_poll.invalidate();
-    }
-
-    fn compose(&mut self, destination: Destination, action: composer::Action) {
-        if !self.app.can_write() || self.app.pending_write.is_some() {
-            return;
-        }
-        let people = self.app.people();
-        let Some(draft) = self.app.drafts.get_mut(&destination) else {
-            return;
-        };
-        if draft.loading_image {
-            return;
-        }
-        match action {
-            composer::Action::PickImage => {
-                draft.focus = true;
-                if self.picking.is_none()
-                    && let Some(pending) = Pending::image(&self.ctx)
-                {
-                    draft.loading_image = true;
-                    self.picking = Some((Picked::Attachment(destination), pending));
-                }
-            }
-            composer::Action::Send => {
-                draft.error = None;
-                let query = if let Some(staged) = &mut draft.image {
-                    staged.retry.key(draft.text.clone()).map(|idem| {
-                        Query::Upload(attachment::Upload {
-                            destination: destination.clone(),
-                            image: staged.image.clone(),
-                            text: draft.text.clone(),
-                            idem,
-                        })
-                    })
-                } else if !draft.text.trim().is_empty() {
-                    draft
-                        .retry
-                        .prepare(Request::MessageSend {
-                            channel: destination.stream.channel.clone(),
-                            sub: destination.stream.sub.clone(),
-                            text: draft.text.clone(),
-                            mentions: composer::mentioned(&draft.text, &people),
-                            reply_to: destination.reply_to.clone(),
-                            idem: None,
-                        })
-                        .map(Query::Write)
-                } else {
-                    return;
-                };
-                match query {
-                    Ok(query) => self.begin_operation(query, PendingWrite::Send(destination)),
-                    Err(error) => draft.error = Some(error),
-                }
-            }
-        }
-    }
-
-    /// Acts on the open file chooser's choice once it closes.
-    pub(super) fn poll_picker(&mut self) {
-        let Some(choice) = self
-            .picking
-            .as_ref()
-            .and_then(|(_, pending)| pending.poll())
-        else {
-            return;
-        };
-        let Some((picked, _)) = self.picking.take() else {
-            return;
-        };
-        match (picked, choice) {
-            (Picked::Attachment(destination), Some(path)) => self.stage_image(destination, path),
-            (Picked::Attachment(destination), None) => {
-                if let Some(draft) = self.app.drafts.get_mut(&destination) {
-                    draft.loading_image = false;
-                    draft.focus = true;
-                }
-            }
-            (Picked::Picture, path) => {
-                let queued = path.is_some_and(|path| self.lookup(Query::PrepareAvatar(path)));
-                if let Some(pane) = &mut self.app.profile {
-                    pane.preparing = queued;
-                }
-            }
-        }
-    }
-
-    pub(super) fn stage_image(&mut self, destination: Destination, path: std::path::PathBuf) {
-        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path));
-        if let Some(draft) = self.app.drafts.get_mut(&destination) {
-            draft.loading_image = queued;
-            draft.error = (!queued).then(|| "Could not load the image.".to_owned());
-            draft.focus = true;
-        }
-    }
-
-    fn finish_send(&mut self, destination: Destination) {
-        self.app.drafts.remove(&destination);
-        self.page_poll.invalidate();
-        if let Some(root) = destination.reply_to {
-            if let Some(thread) = &mut self.app.thread
-                && thread.key.stream == destination.stream
-                && thread.root.as_ref() == Some(&root)
-            {
-                thread.key.message = root;
-                thread.key.before = None;
-                thread.key.after = None;
-                thread.focus = true;
-                thread.timeline.jump_latest();
-            }
-            self.thread_poll.invalidate();
-        } else {
-            if self.app.stream.as_ref() == Some(&destination.stream) {
-                if self.app.anchor != Anchor::Latest {
-                    self.history(Anchor::Latest);
-                }
-                self.app.timeline.jump_latest();
-                self.app.focus_composer = true;
-            }
-            self.workspace_poll.invalidate();
-            self.group_poll.invalidate();
-            self.detail_poll.invalidate();
         }
     }
 }

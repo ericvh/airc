@@ -4,12 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{
-    Body, Card, ContractOp, Decision, EndReason, MsgId, QuorumClaim, QuorumKind, QuorumOp,
-};
+use airc_proto::{Body, Card, ContractOp, Decision, MsgId, QuorumClaim, QuorumKind, QuorumOp};
 
+use super::social::ReactionFold;
 use super::{Channel, Reader};
-use crate::{ActivityEntry, ActivityKind, ActivityOrder, ActivityReaction};
+use crate::{ActivityEntry, ActivityKind, ActivityOrder, ActivityPreview, ActivityReaction};
 
 struct TaskUpdate {
     authored: u64,
@@ -17,12 +16,10 @@ struct TaskUpdate {
     row: ActivityEntry,
 }
 
-type ReactionKey = (MsgId, String, PublicKey);
-
 #[derive(Default)]
 struct QuorumEvents {
     ballots: BTreeSet<MsgId>,
-    lease_ends: BTreeMap<MsgId, &'static str>,
+    lease_ends: BTreeMap<MsgId, ActivityPreview>,
 }
 
 pub(super) fn feed_candidate(body: &Body, tagged: bool) -> bool {
@@ -97,7 +94,7 @@ impl Channel {
         let mut events = Vec::new();
         let mut cards = BTreeMap::<PublicKey, (u64, Arc<Card>)>::new();
         let mut decided = BTreeMap::<MsgId, ActivityEntry>::new();
-        let mut reactions = BTreeMap::<ReactionKey, (u64, bool, ActivityEntry)>::new();
+        let mut reactions = ReactionFold::<MsgId, (bool, ActivityEntry)>::new();
         let mut task_updates = BTreeMap::<MsgId, Vec<TaskUpdate>>::new();
         for (id, position) in candidates {
             let Some(body) = self.feed_body(reader, &id, registry) else {
@@ -107,9 +104,10 @@ impl Channel {
             let explicit = envelope.addresses(&body, reader.identity, reader.owner);
             let mut target = id.clone();
             let mut sub = envelope.sub.clone();
-            let mut preview = body
-                .content()
-                .map_or_else(String::new, |content| content.text.clone());
+            let mut preview = ActivityPreview::Text(
+                body.content()
+                    .map_or_else(String::new, |content| content.text.clone()),
+            );
             if let Body::Card(card) = body {
                 if cards
                     .get(&envelope.author)
@@ -137,25 +135,27 @@ impl Channel {
                     let Some(content) = target_body.content() else {
                         continue;
                     };
-                    let emoji = emoji.replace('\u{fe0f}', "");
-                    let key = (target.clone(), emoji.clone(), envelope.author.clone());
-                    if reactions
-                        .get(&key)
-                        .is_none_or(|(sequence, _, _)| envelope.seq >= *sequence)
-                    {
-                        let mut row = self.feed_row(
-                            &id,
-                            target.clone(),
-                            sub,
-                            ActivityKind::Reaction,
-                            content.text.clone(),
-                        );
-                        row.reaction = Some(ActivityReaction {
-                            emoji,
-                            events: Vec::new(),
-                        });
-                        reactions.insert(key, (envelope.seq, *active, row));
-                    }
+                    let text = ActivityPreview::Text(content.text.clone());
+                    reactions.offer(
+                        target.clone(),
+                        emoji,
+                        &envelope.author,
+                        envelope.seq,
+                        |emoji| {
+                            let mut row = self.feed_row(
+                                &id,
+                                target.clone(),
+                                sub,
+                                ActivityKind::Reaction,
+                                text,
+                            );
+                            row.reaction = Some(ActivityReaction {
+                                emoji: emoji.to_owned(),
+                                events: Vec::new(),
+                            });
+                            (*active, row)
+                        },
+                    );
                     continue;
                 }
                 Body::Request { .. } if explicit && sub.is_none() => ActivityKind::Task,
@@ -171,7 +171,7 @@ impl Channel {
                         if envelope.author != *reader.identity {
                             continue;
                         }
-                        preview = "Task canceled".to_owned();
+                        preview = ActivityPreview::TaskCanceled;
                     }
                     let mut row = self.feed_row(&id, target, sub, ActivityKind::Task, preview);
                     row.read_position = Some((row.sub.clone(), position));
@@ -206,8 +206,9 @@ impl Channel {
                     preview = source_body
                         .as_ref()
                         .and_then(Body::content)
-                        .map(|content| content.text.clone())
-                        .unwrap_or_else(|| "Mention in a sub-channel".to_owned());
+                        .map_or(ActivityPreview::SubchannelMention, |content| {
+                            ActivityPreview::Text(content.text.clone())
+                        });
                     if matches!(source_body, Some(Body::Request { .. })) {
                         ActivityKind::Task
                     } else {
@@ -215,10 +216,9 @@ impl Channel {
                     }
                 }
                 Body::Contract(_) if lease_events.contains_key(&id) => {
-                    let (grant, label) = &lease_events[&id];
-                    let mut row =
-                        self.feed_row(&id, target, sub, ActivityKind::Task, (*label).into());
-                    row.order.event = grant.clone();
+                    let (grant, label) = lease_events[&id].clone();
+                    let mut row = self.feed_row(&id, target, sub, ActivityKind::Task, label);
+                    row.order.event = grant;
                     row.individually_unread = true;
                     events.push(row);
                     continue;
@@ -226,7 +226,7 @@ impl Channel {
                 Body::Quorum(QuorumOp::Declare { declaration, .. })
                     if votes_and_leases.ballots.contains(&id) =>
                 {
-                    preview = declaration.name.clone();
+                    preview = ActivityPreview::Text(declaration.name.clone());
                     ActivityKind::Task
                 }
                 Body::Quorum(
@@ -236,7 +236,7 @@ impl Channel {
                         && let Some(label) = votes_and_leases.lease_ends.get(&decision)
                     {
                         let mut row =
-                            self.feed_row(&id, target, sub, ActivityKind::Task, (*label).into());
+                            self.feed_row(&id, target, sub, ActivityKind::Task, label.clone());
                         row.order.event = decision.clone();
                         row.individually_unread = true;
                         if decided.get(&decision).is_none_or(|held| {
@@ -272,7 +272,7 @@ impl Channel {
             events.push(row);
         }
         let mut grouped = BTreeMap::<_, (Vec<ActivityOrder>, ActivityEntry)>::new();
-        for ((target, emoji, _), (_, active, row)) in reactions {
+        for ((target, emoji, _), (active, row)) in reactions.into_latest() {
             if !active {
                 continue;
             }
@@ -336,7 +336,7 @@ impl Channel {
         target: MsgId,
         sub: Option<MsgId>,
         kind: ActivityKind,
-        preview: String,
+        preview: ActivityPreview,
     ) -> ActivityEntry {
         let entry = &self.entries[event];
         let envelope = entry.envelope.clone();
@@ -369,17 +369,12 @@ impl Channel {
         reader: Reader<'_>,
         now_ms: u64,
         registry: &Registry,
-    ) -> BTreeMap<MsgId, (MsgId, &'static str)> {
+    ) -> BTreeMap<MsgId, (MsgId, ActivityPreview)> {
         let mut events = BTreeMap::new();
         let contracts =
             self.resolve_contracts(reader.identity, registry, &mut |end, lease, reason| {
                 if lease.holder == *reader.identity {
-                    let label = match reason {
-                        EndReason::Released => "Lease released",
-                        EndReason::Expired => "Lease expired",
-                        EndReason::Removed => "Lease lost after membership removal",
-                        EndReason::Forced => "Lease ended by an operator",
-                    };
+                    let label = ActivityPreview::LeaseEnded(reason);
                     events.insert(end.clone(), (lease.grant.clone(), label));
                 }
             });
@@ -389,9 +384,9 @@ impl Channel {
                     continue;
                 }
                 let label = if !contract.arbiter_present {
-                    "Lease lost after arbiter removal"
+                    ActivityPreview::LeaseArbiterRemoved
                 } else if lease.deadline_ms <= now_ms {
-                    "Lease expired by the local clock"
+                    ActivityPreview::LeaseExpiredLocally
                 } else {
                     continue;
                 };
@@ -435,13 +430,13 @@ impl Channel {
                     Decision::End { grant, .. } if granted.remove(grant) => {
                         activities
                             .lease_ends
-                            .insert(decision.id, "Quorum lease ended");
+                            .insert(decision.id, ActivityPreview::QuorumLeaseEnded);
                     }
                     Decision::Reconfigure { .. } if !granted.is_empty() => {
                         granted.clear();
                         activities
                             .lease_ends
-                            .insert(decision.id, "Quorum lease fenced by an electorate change");
+                            .insert(decision.id, ActivityPreview::QuorumLeaseFenced);
                     }
                     _ => {}
                 }

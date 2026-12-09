@@ -72,7 +72,12 @@ fn candidate(
     }
 }
 
+fn is_vote(state: &airc_node::QuorumState) -> bool {
+    matches!(state.declaration.kind, QuorumKind::Vote { .. })
+}
+
 fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
+    let kind = if is_vote(&state) { "vote" } else { "leases" }.into();
     let cert =
         |item: &airc_node::CertifiedDecision| candidate(&item.id, &item.proposal, &item.statements);
     api::Quorum {
@@ -81,11 +86,7 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
         author_owner: text::identity(&state.author_owner),
         author_kind: kind_out(state.author_kind),
         name: state.declaration.name,
-        kind: match state.declaration.kind {
-            QuorumKind::Vote { .. } => "vote",
-            _ => "leases",
-        }
-        .into(),
+        kind,
         epoch: text::message(&state.position.epoch),
         parent: text::message(&state.position.parent),
         owners: state.owners.iter().map(text::identity).collect(),
@@ -153,7 +154,8 @@ impl Shared {
                         request,
                         auto_renew,
                     };
-                    Ok(node.request_quorum_lease(me, id, lease, key, at)?)
+                    node.request_quorum_lease(me, id, lease, key, at)
+                        .map_err(super::node_error)
                 })
             };
         match request {
@@ -166,7 +168,8 @@ impl Shared {
             } => {
                 let spec = declaration(name, options, QuorumKind::Vote { deadline_ms })?;
                 self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    Ok(node.declare_quorum(me, id, spec, key, at)?)
+                    node.declare_quorum(me, id, spec, key, at)
+                        .map_err(super::node_error)
                 })
             }
             Request::QuorumDeclare {
@@ -188,7 +191,8 @@ impl Shared {
                     },
                 )?;
                 self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    Ok(node.declare_quorum(me, id, spec, key, at)?)
+                    node.declare_quorum(me, id, spec, key, at)
+                        .map_err(super::node_error)
                 })
             }
             Request::VoteCast {
@@ -198,15 +202,23 @@ impl Shared {
                 idem,
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let contract = message(&contract)?;
-                Ok(node.cast_ballot(me, id, &contract, approve, key, at)?)
+                node.cast_ballot(me, id, &contract, approve, key, at)
+                    .map_err(super::node_error)
             }),
-            Request::QuorumList { channel: token } => {
+            request @ (Request::QuorumList { .. } | Request::VoteList { .. }) => {
+                let (token, votes) = match request {
+                    Request::VoteList { channel } => (channel, true),
+                    Request::QuorumList { channel } => (channel, false),
+                    _ => unreachable!("a quorum or vote list"),
+                };
                 let id = channel(&token)?;
                 let quorums: Vec<_> = self
                     .core()
                     .node
-                    .quorums(&self.me, &id)?
+                    .quorums(&self.me, &id)
+                    .map_err(super::node_error)?
                     .into_iter()
+                    .filter(|state| !votes || is_vote(state))
                     .map(quorum_out)
                     .collect();
                 Ok(json!({ "quorums": quorums }))
@@ -253,7 +265,8 @@ impl Shared {
                 contract,
                 idem,
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                Ok(node.propose_quorum(me, id, &message(&contract)?, key, at)?)
+                node.propose_quorum(me, id, &message(&contract)?, key, at)
+                    .map_err(super::node_error)
             }),
             Request::QuorumAck {
                 channel,
@@ -262,7 +275,8 @@ impl Shared {
                 idem,
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let (contract, candidate) = (message(&contract)?, message(&candidate)?);
-                Ok(node.acknowledge_quorum(me, id, &contract, &candidate, key, at)?)
+                node.acknowledge_quorum(me, id, &contract, &candidate, key, at)
+                    .map_err(super::node_error)
             }),
             _ => unreachable!("only quorum operations are dispatched here"),
         }

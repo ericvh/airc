@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use airc_daemon::api::Message;
+use airc_api::api::Message;
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
@@ -574,7 +574,7 @@ fn image_page(image_index: usize) -> (HistoryPage, Message) {
     }
     page.items[image_index]
         .attachments
-        .push(airc_daemon::api::AttachmentRef {
+        .push(airc_api::api::AttachmentRef {
             blob: "test blob".into(),
             size: 1,
             media_type: "image/png".into(),
@@ -729,7 +729,7 @@ fn a_late_preview_keeps_the_timeline_pinned_to_the_end() {
 fn saved_and_activity_changes_keep_the_body_and_scroll_anchor() {
     use std::sync::Arc;
 
-    use airc_daemon::api::{LaterItem, LaterList};
+    use airc_api::api::{LaterItem, LaterList};
 
     let ctx = Context::default();
     theme::install(&ctx);

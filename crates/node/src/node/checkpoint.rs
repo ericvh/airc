@@ -176,7 +176,7 @@ impl Node {
 
     /// The one value checkpoint version 3 wrote for this node. For tests of
     /// [`Checkpoint::upgrade`]: nothing else writes that version.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
         self.ensure_migration_restore_at_startup()?;
         Ok(inline_ancestry(|| {
@@ -195,20 +195,20 @@ impl Node {
     }
 
     /// Encodes the previous checkpoint format for upgrade fixtures.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_5(&self) -> crate::Result<Checkpoint> {
         self.ensure_migration_restore_at_startup()?;
         self.encode_checkpoint(true, VERSION_WITH_OWNERS)
     }
 
     /// Encodes the version 8 layout for a journal upgrade fixture.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_8(&self) -> crate::Result<Checkpoint> {
         self.encode_checkpoint(true, VERSION_WITH_CUTOVERS)
     }
 
     /// Encodes the version 7 layout for a journal upgrade fixture.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_7(&self) -> crate::Result<Checkpoint> {
         if !self.cutovers.is_empty() {
             return Err(airc_proto::Error::Invalid("version 7 cannot store cutovers").into());
@@ -217,7 +217,7 @@ impl Node {
     }
 
     /// Encodes the version 6 layout for a journal upgrade fixture.
-    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_6(&self) -> crate::Result<Checkpoint> {
         if !self.migrations.bootstrap_snapshot().is_empty() {
             return Err(

@@ -18,7 +18,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `image` 0.25 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
-| `url` 2.5 | `airc-gui` | Validate and construct desktop forge links | String-built destinations |
+| `url` 2.5 | `airc-gui`, `airc-state` | Validate and construct desktop forge links; check relay URLs in `daemon.yaml` and `--relay` | String-built destinations |
 | `linkify` 0.12 | `airc-gui` | Find bare `http` and `https` addresses in message text | Hand-written address scanner |
 | `emojis` 0.9 ((MIT or Apache-2.0) and Unicode-3.0; Unicode 18.0 data) | `airc-gui` | Emoji picker catalog, groups, order, and name lookup. The picker offers emoji up to Unicode 17.0 | Bundled Unicode 17.0 `catalog.txt` and its licence |
 | `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
@@ -39,21 +39,21 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
 | `rustix` 1.1 (`process`) | `airc-cli` on macOS | Real user ID for the launchd `gui/UID` domain | Running `/usr/bin/id -u` |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
-| `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
+| `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
-| `tempfile` 3 | `airc-daemon`, `airc-cli`, `airc-store`, `airc-gui` on Unix | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
+| `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store`, `airc-gui` on Unix | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
-| `serde_yaml_ng` 0.10 | `airc-daemon` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
-| `etcetera` 0.11 | `airc-daemon` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
-| `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
-| `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
-| `hex` 0.4 | `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
+| `serde_yaml_ng` 0.10 | `airc-state` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
+| `etcetera` 0.11 | `airc-state`, `airc-api` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
+| `secrecy` 0.10 | `airc-keys`, `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
+| `keyring` 4 | `airc-keys` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
+| `hex` 0.4 | `airc-api`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
-| `tokio` 1 | `airc-net`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
-| `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
-| `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
+| `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
+| `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-api`, `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
+| `interprocess` 2.4, `widestring` 1 | `airc-api` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
@@ -67,8 +67,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Library | Used in | For |
 |---|---|---|
 | `getrandom` 0.4 | `airc-crypto`, `airc-gui` | Operating-system randomness for `OsEntropy`; retry keys for desktop writes |
-| `zeroize` 1 | `airc-crypto`, `airc-daemon` | Clearing secret keys and the decrypted key file, saved state, and sub-identity keys in memory |
-| `argon2` 0.6 | `airc-daemon` | Key-file passphrase derivation |
+| `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon` | Clearing secret keys and the decrypted key file, saved state, and sub-identity keys in memory |
+| `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` with `hybrid-preview` | CFRG candidate KEM, using caller-supplied entropy and zeroized key storage |
 | `p384` 0.14 and `sha2` 0.11 | `airc-crypto` with `hybrid-preview` | RFC 10073 ECDSA P-384 component and SHA-512 pre-hash |
 
@@ -112,9 +112,9 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 |---|---|---|
 | Simulated network | `airc_net::sim` | Deterministic delivery, loss, partitions, and clocks under a seed, against the same `Transport` trait as iroh. General simulators (`turmoil`, `madsim`) simulate sockets and a runtime; the node is synchronous and needs neither |
 | Per-peer quota | `airc-node` `node/quota.rs` | A token bucket of about forty lines over the node's own clock, which the simulation drives. `governor` reads its own clock |
-| Local API | `airc-daemon` | JSON lines on a Unix socket or Windows named pipe, with the schema as the contract. It is the interface every frontend and script uses; a framework (JSON-RPC, gRPC) would add a dependency to each client for no property the API needs |
+| Local API | `airc-api` | JSON lines on a Unix socket or Windows named pipe, with the schema as the contract. It is the interface every frontend and script uses; a framework (JSON-RPC, gRPC) would add a dependency to each client for no property the API needs |
 | Terminal and plain-field escaping | `airc-cli` `output.rs` | The rules are this command's output contract: which characters of peer text may reach a terminal, and how a `--plain` field is reversed. No library states them; the property tests check them |
-| Key-file encryption | `airc-daemon` `state/keys.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
+| Key-file encryption | `airc-keys` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
 | Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
 | Membership, key epochs, contracts, sync | `airc-node` | The protocol |
 | launchd installation | `airc-cli` `service/launchd.rs` | `service-manager` cannot express the readiness wait on the daemon socket, `KeepAlive.SuccessfulExit`, or labels derived from the state path. `launchctl print` output is not a plist |
@@ -127,7 +127,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Timeline, tables, Markdown rendering | `airc-gui` | Rows are measured before layout; `egui_commonmark`, `egui_extras` tables, and virtual-list crates lay out first |
 | Icons | `airc-gui` `icons.rs` | Painter calls without a font; icon-font crates lag the pinned egui and add 0.3–1 MB |
 | SSH | `airc-gui` `ssh.rs` | Running `ssh` keeps `~/.ssh/config`, the agent, and `ProxyJump` |
-| Path-aware I/O errors | `airc-daemon`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
+| Path-aware I/O errors | `airc-state`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
 
 ## Not verified
 

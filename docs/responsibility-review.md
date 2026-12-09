@@ -2,8 +2,9 @@
 
 Review of 2026-12-08. The module bodies of every crate were read for code
 whose responsibility does not match its crate or module, and for code
-written more than once. The proposals below are not decided or
-implemented.
+written more than once. The findings below are as the review recorded
+them; what was implemented on 2026-12-09, what was decided instead, and
+what remains is in [Implementation](#implementation).
 
 **Verified** marks a finding checked against the source a second time;
 **Reported** marks one from the review alone. Line numbers refer to commit
@@ -17,6 +18,61 @@ confirms, changes, or withdraws a finding below, is in
 [Overlap with the library review](#overlap-with-the-library-review); the
 rows below already reflect it. Defects here are numbered R1 to R5, apart
 from the library review's D1 to D4.
+
+## Implementation
+
+Implemented on 2026-12-09, after the library review was committed. The
+workspace build, `cargo test --workspace`, and `cargo clippy --workspace
+--all-targets --all-features` pass on the result.
+
+### Defects
+
+| # | Outcome |
+|---|---|
+| R1 | Fixed. `airc_runtime::driver::Outbox` holds datagrams beyond the limit in order; the mailbox keeps 64 sends in flight, the daemon starts every send. Test `datagrams_over_the_limit_wait_and_are_sent_in_order` |
+| R2 | Fixed. `driver::record` is the one recording step of the daemon and the mailbox: a retention change or compaction request writes a full checkpoint. The mailbox closes its endpoint at shutdown. Kept as they were: the mailbox stops on a journal error (as the daemon does, through `?`), and calls `expire_version_observations` instead of `node.tick()`, having no identities |
+| R3 | Fixed. `airc_api::text::acts` is the one character set; the CLI's text and plain output and the desktop use it. The CLI now also replaces U+00AD, U+200B, U+2060–U+206F, and U+FEFF |
+| R4 | Fixed. `airc_api::client::check_version`; the CLI checks once per invocation (not for `daemon status` and `daemon stop`), the MCP server once before its first forwarded call, the desktop through the same function. New error code `api_version` |
+| R5 | Withdrawn. The daemon accepts `ack` with `wait_ms` by design: `docs/daemon.md` shows `message read --wait 30 --ack`, and the test `a_disconnected_helper_cannot_acknowledge_messages_that_arrive_later` shows that a closed connection cancels the wait without acknowledging. The MCP refusal guards hosts that abandon a tool call without closing the server's connection |
+
+### Crates
+
+| Crate | Outcome |
+|---|---|
+| `airc-state` (new) | Takes the place of prerequisite 7 of `airc-api` and more: paths, `replace`, locks, upgrade backups, settings files (engine in `settings.rs`, the daemon schema in `settings/daemon.rs`), and the file helpers formerly in `airc_store::files`. `Error` boxes the store's and the credential store's errors, so the crate links neither. The relocation check probes the socket on Unix and the daemon lock elsewhere instead of calling `local`. `airc-store` depends on it, and through it on `airc-crypto` and `airc-net` (without iroh) |
+| `airc-api` (new) | `api`, `client`, `local`, `discovery`, `text`, plus `presentation` (`describe`, from the daemon), `attachment` (one bounded reader and request builder), `limits` (re-exports), the `Response` encoding (`From<Result>`, `into_result`), and `ActivityCursor::token`/`parse`. The `ActivityKind` mirror is replaced by a function in the daemon. The daemon maps node errors with `node_error` (the orphan rule forbids the former `From`) |
+| `airc-keys` (new) | The key file; owns `argon2` and `keyring` |
+| `airc-runtime` (new) | Journal, driver, shutdown signal, and the test fixtures (feature `test-utils`). The mailbox depends on it and not on the daemon. `server/waiting.rs` stays in the daemon: it is capped by the daemon's `MAX_WAIT` and serves only local API waits |
+
+The MCP server and the desktop link no iroh, SQLite, credential store,
+node, store, or daemon (`cargo tree -e normal`); the desktop uses the daemon
+only in tests.
+
+### Moves into existing crates
+
+| Area | Outcome |
+|---|---|
+| `airc-net` | Done. `Config`, `Contact`, `Limits`, `PeerAddr`, `Relays` at the crate root without a feature; `sim` behind feature `sim`; `iroh.rs` split into `pacing`, `admission`, `addresses`, `lookup`; `discovery.rs` is peer sharing only. Not done, decided: `PeerAddr::validate` stays with iroh (relay URLs parse through iroh's `RelayUrl`), so address and transport errors stay one enum |
+| `airc-proto` | Done: `MAX_SUBCHANNEL_DEPTH`, `MAX_SUBCHANNEL_PATTERNS`; `roster_id` and `attachment_digest` with byte-identical output pinned by `tests/commitments.rs`; `normalize_reaction_emoji`; `Card::check` and `Status::check`, used by the daemon. Not done, decided: `PeerId`, `Datagram`, `MAX_DATAGRAM_BYTES` stay in `airc-net`, which the node links without iroh. The datagram bound is tied to `MAX_ENVELOPE_BYTES` by a compile-time assertion in `node/sync.rs` |
+| `airc-node` | Done: `ActivityPreview` (the daemon writes the English text, unchanged), one `ReactionFold`, `Attachment` below both layers and `error.rs`, `checkpoint_version_*` behind `test-utils`, `node/stored.rs` and `node/identities.rs` (`node.rs` from 1,119 to 726 lines), `acl/ancestry.rs` and `resolve_pass` per operation kind, key requests and KEM confirmation in `channel/epochs.rs`, `Node::search_before`. Partial: quorum participation planning is one `Participation` struct inside `Evaluation`; moving it to `node/quorum.rs` would expose the evaluation's rules and transcript |
+| `airc-daemon` | Done: card and status checks through proto (codes unchanged; several messages now name the field and the size found); `owner_contacts.rs` outside `server` with one `offline_authority` constructor; `state::finish_upgrades`; one request classification (`classify`); `server/background.rs` (`tend_successions`, `admit`, `rejoin`; `migrate` stays, being the `channel_migrate` handler); one function per operation in the three longest handlers; `Error::code`, `check()` and `airc_state::Error::code` used by the CLI; `settings::RelayFlags` and `Daemon::apply_relay_flags` for `daemon run` and `mailbox run`. New: `Daemon::check` refuses relay URLs that are not http or https with a host |
+| API additions | `card_get` (MCP `card`) and `vote_list` (MCP `votes`); `card show` and `vote list` use them. `service info` reports `run_options` and `network`. A malformed identity in `card show` is now `invalid_argument`. Not done: the person request; proposed shape `person_get {identity}` returning card, status, owner, kind, issuer, expiry, channels with membership, sub-identities, and the direct channel |
+| `airc-crypto` | Done: `SeededEntropy` behind `test-utils`; `types/prepared.rs`, `types/digest_bytes.rs`. Withdrawn: the hex finding. `airc_api::text::hex` already wraps the `hex` crate, and the crypto and net `Debug` writers stay per the library review |
+| `airc-store` | Done: `verifiable_copy` uses `quick_check`; `read_only` inlined |
+| `airc-cli` | Done: limits from `airc_api::limits`, the shared attachment reader. Not done, decided: `SuiteArg` and `KindArg` stay; API enums would not remove the CLI's dependence on `airc-crypto` (skill digest) or `airc-proto` (`BUILD_VERSION`, `AvatarFormat`). `skills/` stays the CLI's: it is already its own module, and the CLI performs the installation |
+| `airc-gui` | Done: `finder.rs` (was `discovery.rs`), `mention.rs`, `imaging.rs`, `panels/sidebar.rs`, `person/model.rs`, `profile/form.rs`, `timeline/chronology.rs`, `app/writes.rs`, `app/compose.rs`, `message/layout.rs`; one language name; tables read `egui::Align` from `markdown.rs`; `LineNumbers::for_file` |
+
+### Remaining
+
+The desktop was being edited by another session at the end of this work,
+so these desktop changes are left for later:
+
+- Adopt `card_get` (instead of searching channels for a card), `vote_list`, `airc_api::attachment` and `limits`, `airc_api::presentation`, `settings::is_relay_url` and `Daemon::apply_relay_flags` (instead of `service/network.rs` `problem` and `Overrides::of`), and the `network` field of `service info` (instead of reading the launchd definition).
+- Move the desktop's blocking client layer and SSH endpoint (`daemon.rs` `Endpoint`, `ssh.rs`, `daemon/lists.rs`) into `airc-api`, and generate the SSH discovery script from `Paths`.
+- One identity shortening (`theme::short`, `output::short`) and one relative-time formatter in `airc-api`; `identifiers.rs` to recognize tokens through `airc_api::text`.
+- `Message.kind` and `Channel.kind` as enums in the API, serialized as the same strings, with the desktop's and the CLI's comparisons.
+- The person request (above).
+- Run every emoji the picker offers through `proto::is_reaction_emoji` in a test (G4 overlap row).
 
 ## Summary
 

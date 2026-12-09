@@ -82,13 +82,15 @@ impl Shared {
                     lease_ms,
                     margin_ms,
                 };
-                Ok(node.declare(me, id, declaration, key, at)?)
+                node.declare(me, id, declaration, key, at)
+                    .map_err(super::node_error)
             }),
             Request::ContractList { channel: token } => {
                 let contracts = self
                     .core()
                     .node
-                    .contracts(&self.me, &channel(&token)?)?
+                    .contracts(&self.me, &channel(&token)?)
+                    .map_err(super::node_error)?
                     .into_iter()
                     .map(contract_out)
                     .collect::<Vec<_>>();
@@ -106,7 +108,8 @@ impl Shared {
                     token: &token,
                     renew: auto_renew,
                 };
-                Ok(node.lease_request(me, id, request, key, at)?)
+                node.lease_request(me, id, request, key, at)
+                    .map_err(super::node_error)
             }),
             Request::LeaseRenew {
                 channel,
@@ -115,7 +118,8 @@ impl Shared {
                 idem,
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let (contract, request) = (message(&contract)?, message(&request)?);
-                Ok(node.lease_renew(me, id, &contract, &request, key, at)?)
+                node.lease_renew(me, id, &contract, &request, key, at)
+                    .map_err(super::node_error)
             }),
             Request::LeaseRelease {
                 channel,
@@ -124,7 +128,8 @@ impl Shared {
                 idem,
             } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let (contract, request) = (message(&contract)?, message(&request)?);
-                Ok(node.lease_release(me, id, &contract, &request, key, at)?)
+                node.lease_release(me, id, &contract, &request, key, at)
+                    .map_err(super::node_error)
             }),
             _ => unreachable!("request belongs to the lease dispatcher"),
         }

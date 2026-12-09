@@ -1,0 +1,1073 @@
+//! Request grammar and identity selection.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::*;
+
+/// One request line: a [`Request`] and the identity it acts as.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Call {
+    /// Identity token of the daemon's own identity or of a sub-identity it
+    /// holds. The daemon's own identity when absent on a trusted connection.
+    /// A connection bound with `sub_bind` refuses identity overrides.
+    #[serde(rename = "as", default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<String>,
+    /// The request.
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+/// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
+/// request with the same key takes effect once. The daemon picks a random
+/// key when it is absent.
+///
+/// `channel` takes a channel token or, except in `channel_join`, the name of
+/// a tracked channel. A name that no tracked channel has is refused with
+/// `unknown_channel`, and one that several have with `ambiguous_channel`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    /// Reports [`Status`].
+    Status,
+    /// Waits until what clients read changes: entries stored, or local
+    /// state such as read cursors. Answers at once when the daemon's change
+    /// counter differs from `after`, else when it changes or `wait_ms`
+    /// passes. Result: [`Changes`].
+    Changes {
+        /// The counter from an earlier answer; 0 for none.
+        #[serde(default)]
+        after: u64,
+        /// Longest wait in milliseconds, at most 300 000.
+        #[serde(default)]
+        wait_ms: u64,
+    },
+    /// Stops the daemon. Result: `{}`.
+    Stop,
+    /// Reads the identity's delegation chain from the state directory
+    /// again. Result: [`Status`].
+    IdentityReload,
+    /// Verifies and stores the daemon identity's delegation. Result: [`Status`].
+    IdentityAdopt {
+        /// Signed delegation-chain token for this daemon's identity.
+        delegation: String,
+    },
+    /// Consents to replacing a member of a group. Result: [`RotationOffer`].
+    IdentityRotationProof {
+        /// Group channel token.
+        channel: String,
+        /// Former member's public identity.
+        former: String,
+    },
+    /// Records how to reach a peer and starts syncing with it. Result:
+    /// [`Peer`].
+    PeerAdd {
+        /// Address token of the peer.
+        addr: String,
+    },
+    /// Lists known peers. Result: `{"peers":[Peer]}`.
+    PeerList,
+    /// Requests direct peer addresses from a bootstrap endpoint.
+    /// Result: `{"peers":[PeerHint]}`.
+    PeerDiscover {
+        /// Address token of the bootstrap endpoint.
+        addr: String,
+    },
+    /// Looks up an endpoint through the configured address services.
+    /// Result: [`PeerHint`].
+    PeerLookup {
+        /// Endpoint ID in hexadecimal.
+        peer: String,
+    },
+    /// Creates a group channel. Result: [`Channel`].
+    ChannelCreate {
+        /// Display name.
+        name: String,
+        /// Contact tokens of permanent readers.
+        #[serde(default)]
+        observers: Vec<String>,
+        /// Longest chain of agent-authored replies delivered to agents. 8
+        /// when absent.
+        #[serde(default)]
+        max_hops: Option<u8>,
+        /// Longest life of a sub-identity before it needs a renewal, in
+        /// milliseconds. One hour when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_ttl_ms: Option<u64>,
+        /// Sub-identities one member may have at a time. 8 when absent; 0
+        /// admits none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_subs: Option<u8>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Starts tracking a group channel. Given an invitation token, also
+    /// reaches the inviter and asks to be admitted. Result: [`Channel`].
+    ChannelJoin {
+        /// Channel token or invitation token.
+        channel: String,
+    },
+    /// Applies a certified cutover of a channel this daemon holds: closes
+    /// the source at the certified boundary and names its successor. The
+    /// evidence is verified against the source's pinned migration policy,
+    /// or the first policy in `bootstrap`, and against this replica. Each
+    /// part is the hexadecimal encoding of its detached format. Result:
+    /// [`Channel`], the source.
+    ChannelMigrate {
+        /// Cutover certificate.
+        certificate: String,
+        /// History evidence of the certified boundary.
+        history: String,
+        /// Successor roster.
+        roster: String,
+        /// Bootstrap evidence of the source's first migration policy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bootstrap: Option<String>,
+    },
+    /// Issues an invitation: a token whose holder this daemon admits to
+    /// the channel while it runs. Needs the admin role. Result:
+    /// [`Invite`].
+    ChannelInvite {
+        /// The channel.
+        channel: String,
+        /// Role to give: reader or writer.
+        role: Role,
+        /// History access to give.
+        history: History,
+        /// Lifetime in milliseconds.
+        ttl_ms: u64,
+        /// Number of identities admitted.
+        uses: u32,
+    },
+    /// Lists tracked channels. Result: `{"channels":[Channel]}`.
+    ChannelList,
+    /// Lists current members. Result: `{"members":[Member]}`.
+    ChannelMembers {
+        /// The channel.
+        channel: String,
+    },
+    /// Opens the direct channel with an identity and tracks it. Writes
+    /// nothing: the first message sent in the channel creates its key. The
+    /// identity is the other member of a direct channel this daemon tracks,
+    /// or a member of a group channel it tracks that has confirmed its KEM
+    /// key there by writing an entry since its admission; any other is
+    /// refused with `no_key`. Result: [`Channel`].
+    ChannelDirect {
+        /// Identity key of the other member.
+        identity: String,
+    },
+    /// Admits an identity, or raises its role or history access. Result:
+    /// [`Written`].
+    ChannelGrant {
+        /// The channel.
+        channel: String,
+        /// Contact token of the identity.
+        contact: String,
+        /// Role to give.
+        role: Role,
+        /// History access to give.
+        history: History,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Changes a current member's role in place. Result: [`Written`].
+    ChannelChangeMemberRole {
+        /// The channel.
+        channel: String,
+        /// Identity of the selected member.
+        identity: String,
+        /// New role to grant.
+        role: Role,
+        /// For demotion, the member's expected current role. Omit for promotion.
+        #[serde(default)]
+        previous: Option<Role>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Transfers this identity's membership to a consenting replacement.
+    /// Result: [`Written`].
+    ChannelRotate {
+        /// Group channel token.
+        channel: String,
+        /// Consent signed by the replacement identity.
+        rotation: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Asks the channel's admins to deliver again the keys this identity
+    /// is entitled to. Result: [`Written`].
+    ChannelRequestKeys {
+        /// The channel.
+        channel: String,
+    },
+    /// Removes a member. Result: [`Written`].
+    ChannelRevoke {
+        /// The channel.
+        channel: String,
+        /// Identity to remove.
+        identity: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Leaves a channel. Result: [`Written`].
+    ChannelLeave {
+        /// The channel.
+        channel: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Grants or removes ciphertext storage authorization. Result: [`Written`].
+    MailboxSet {
+        /// Group channel token.
+        channel: String,
+        /// Mailbox address token. Only its endpoint identity is used.
+        addr: String,
+        /// Whether the endpoint may receive the channel.
+        enabled: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reads this peer's storage policy. Result: [`Retention`].
+    ChannelRetention {
+        /// Channel token.
+        channel: String,
+    },
+    /// Sets this peer's storage policy. Result: [`Retention`].
+    ChannelRetain {
+        /// Channel token.
+        channel: String,
+        /// Unix milliseconds, or absent to keep every epoch.
+        #[serde(default)]
+        since_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Announces a sub-channel. Result: [`Written`].
+    SubchannelCreate {
+        /// Group channel token.
+        channel: String,
+        /// Parent announcement token, if nested.
+        #[serde(default)]
+        parent: Option<String>,
+        /// One component of its name.
+        name: String,
+        /// Description shown in the listing.
+        #[serde(default)]
+        description: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists sub-channels. Result: `{"subchannels":[Subchannel]}`.
+    SubchannelList {
+        /// Group channel token.
+        channel: String,
+    },
+    /// Renames a sub-channel. Result: [`Written`].
+    SubchannelRename {
+        /// Group channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        sub: String,
+        /// New name component.
+        name: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Updates the description of a sub-channel. Result: [`Written`].
+    SubchannelDescribe {
+        /// Group channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        sub: String,
+        /// New description.
+        description: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Archives or reopens a sub-channel. Result: [`Written`].
+    SubchannelArchive {
+        /// Group channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        sub: String,
+        /// Whether to archive the sub-channel.
+        archived: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Replaces subscriptions. Result: [`Subscriptions`].
+    SubchannelSubscribe {
+        /// Group channel token.
+        channel: String,
+        /// Paths, wildcard patterns, or announcement tokens. An empty list removes all.
+        #[serde(default)]
+        patterns: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists subscriptions. Result: [`Subscriptions`].
+    SubchannelSubscriptions {
+        /// Group channel token.
+        channel: String,
+    },
+    /// Posts a message. Result: [`Written`].
+    MessageSend {
+        /// The channel.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Message text.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Message this one replies to.
+        #[serde(default)]
+        reply_to: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Forwards a readable message with content, of this channel or of
+    /// another, with an optional comment. The forward names the original
+    /// and does not copy it: a reader that cannot read the original's
+    /// channel sees only that a message was forwarded. It is carried in an
+    /// envelope of version 16, which builds that read only version 15
+    /// refuse. Result: [`Written`].
+    MessageForward {
+        /// The channel to forward to.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Channel of the message forwarded.
+        from: String,
+        /// Token of the message forwarded.
+        message: String,
+        /// The comment.
+        #[serde(default)]
+        text: String,
+        /// Identities the comment addresses.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Publishes a message with a content-addressed attachment. Result: [`Written`].
+    MessageAttach {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Message text.
+        #[serde(default)]
+        text: String,
+        /// Message this one replies to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+        /// File content in hexadecimal.
+        data: String,
+        /// File media type. Defaults to `application/octet-stream`.
+        #[serde(default)]
+        media_type: Option<String>,
+        /// Suggested display name.
+        #[serde(default)]
+        name: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reads a verified attachment of a readable message. Result: [`AttachmentData`].
+    AttachmentGet {
+        /// Channel token.
+        channel: String,
+        /// Referring message token.
+        message: String,
+        /// Attachment token printed with the message.
+        blob: String,
+        /// Wait for missing pieces to sync. Defaults to five seconds.
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    /// Sends a direct message. Result: [`Written`].
+    MessageDm {
+        /// Contact token of the recipient.
+        contact: String,
+        /// Message text.
+        text: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reads an entry by ID, fetching it if needed. Result: [`Message`].
+    MessageFetch {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// Wait for a reachable peer to answer. Defaults to 5 seconds.
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    /// Reads entries of a channel in read-position order. Result:
+    /// [`Messages`].
+    MessageRead {
+        /// The channel.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Return entries after this position. The read cursor when absent.
+        #[serde(default)]
+        after: Option<u64>,
+        /// Largest number of entries to return. 100 when absent.
+        #[serde(default)]
+        limit: Option<usize>,
+        /// When no entry is available, wait up to this long for one.
+        #[serde(default)]
+        wait_ms: u64,
+        /// Move the read cursor to the last entry returned.
+        #[serde(default)]
+        ack: bool,
+        /// Stop before the texts returned exceed this many bytes. At least
+        /// one entry is returned.
+        #[serde(default)]
+        max_bytes: Option<u64>,
+    },
+    /// Reads the newest entries before a position without moving the read cursor.
+    /// Result: [`HistoryPage`].
+    MessageHistory {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Exclusive upper position. Absent to read from the end.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Number of entries to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Reads top-level messages and their summaries. Result: [`TimelinePage`].
+    MessageTimeline {
+        /// Channel token.
+        channel: String,
+        /// Optional sub-channel token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Exclusive upper read position.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Exclusive lower read position.
+        #[serde(default)]
+        after: Option<u64>,
+        /// Maximum messages, 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Reads the thread containing a message. Result: [`ThreadPage`].
+    MessageThread {
+        /// Channel token.
+        channel: String,
+        /// Root or reply token.
+        message: String,
+        /// Exclusive upper reply position.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Exclusive lower reply position.
+        #[serde(default)]
+        after: Option<u64>,
+        /// Maximum replies, 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Sets whether the replies of a thread address this identity, as a
+    /// mention does. Result: [`ThreadWatch`].
+    ///
+    /// Without a choice, a thread is watched by the author of its first
+    /// message, by an identity that message mentions, and by an identity
+    /// that replied in it. The choice is local: no entry is written.
+    MessageWatch {
+        /// Channel token.
+        channel: String,
+        /// Token of the thread's first message or of a reply in it.
+        message: String,
+        /// `true` to watch, `false` to stop, absent for the default.
+        #[serde(default)]
+        watch: Option<bool>,
+    },
+    /// Adds or removes one emoji on a readable message. Result: [`Written`].
+    MessageReact {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// One Unicode emoji grapheme.
+        emoji: String,
+        /// True to add it and false to remove it.
+        active: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Searches locally readable message text in all streams. Result: [`SearchResults`].
+    MessageSearch {
+        /// Trimmed, case-insensitive literal text to find.
+        query: String,
+        /// Number of matches to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Finds the top-level entry closest to a requested timeline date.
+    /// Result: [`MessageAt`]. The read cursor stays in place.
+    MessageAt {
+        /// Channel token.
+        channel: String,
+        /// Optional sub-channel announcement token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Unix milliseconds. Absent selects the first readable position.
+        #[serde(default)]
+        at_ms: Option<u64>,
+    },
+    /// Reads an exact entry and its neighbors without moving a cursor. Result: [`MessageContext`].
+    MessageContext {
+        /// Channel token.
+        channel: String,
+        /// Message token. The original main or sub-channel stream is inferred.
+        message: String,
+        /// Number of neighbors on each side, from 0 through 49. Defaults to 20.
+        #[serde(default)]
+        radius: Option<usize>,
+    },
+    /// Returns the unread entries that address this identity, in every
+    /// channel: mentions of it, of its owner, or of everyone, and direct
+    /// messages. Reminders of messages saved for later that are due come
+    /// in `reminders`, until they are changed or taken off the list.
+    /// Result: `{"items":[Addressed], "reminders":[LaterItem]}`, without
+    /// `reminders` when none is due.
+    MessageWait {
+        /// When there is none, wait up to this long for one.
+        #[serde(default)]
+        wait_ms: u64,
+        /// Largest number of entries to return. 100 when absent.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Lists activity for the acting identity. Result: [`ActivityPage`].
+    ActivityList {
+        /// A single category, or every category when absent.
+        #[serde(default)]
+        kind: Option<ActivityKind>,
+        /// Return only unseen activity.
+        #[serde(default)]
+        unread_only: bool,
+        /// Find text in activity excerpts.
+        #[serde(default)]
+        query: Option<String>,
+        /// Position after which to continue paging towards older rows.
+        #[serde(default)]
+        before: Option<ActivityCursor>,
+        /// Number of rows to return, from 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Marks one event or every event through a position seen. Result: [`ActivityRead`].
+    ActivityRead {
+        /// Source entry token of one activity row.
+        #[serde(default)]
+        event: Option<String>,
+        /// Mark rows at or before this position instead of a single row.
+        #[serde(default)]
+        through: Option<ActivityCursor>,
+    },
+    /// Lists unread group mentions, including original sub-channel destinations. Result: [`MentionResults`].
+    MessageMentions {
+        /// Number of notices to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Marks one mention seen without advancing a conversation cursor. Result: `{}`.
+    MessageMentionRead {
+        /// Group channel token.
+        channel: String,
+        /// Token of the unread mention or the main-stream notice for a sub-channel mention.
+        notice: String,
+    },
+    /// Opens a task. The entry's message token is the task. Result:
+    /// [`Written`].
+    TaskRequest {
+        /// The channel.
+        channel: String,
+        /// What is asked for.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Time after which no result is wanted, Unix milliseconds.
+        #[serde(default)]
+        deadline_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reports on a task without ending it. Result: [`Written`].
+    TaskProgress {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// The report.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Ends a task with a result. Result: [`Written`].
+    TaskResult {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// Whether the task was fulfilled.
+        success: bool,
+        /// The report.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Withdraws a task this identity requested. Result: [`Written`].
+    TaskCancel {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the tasks of a channel this identity can read. Result:
+    /// `{"tasks":[Task]}`.
+    TaskList {
+        /// The channel.
+        channel: String,
+        /// Only tasks in this state.
+        #[serde(default)]
+        state: Option<TaskState>,
+    },
+    /// Declares an arbiter-mode lease contract. Result: [`Written`].
+    ContractDeclare {
+        /// The channel.
+        channel: String,
+        /// Display name.
+        name: String,
+        /// Identity key of the arbiter.
+        arbiter: String,
+        /// Number of concurrent holders per token.
+        slots: u16,
+        /// Lease duration from the arbiter's last grant or extension.
+        lease_ms: u64,
+        /// Time a holder allows for clock disagreement.
+        #[serde(default)]
+        margin_ms: u64,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the derived lease contracts. Result: `{"contracts":[Contract]}`.
+    ContractList {
+        /// The channel.
+        channel: String,
+    },
+    /// Asks for a slot of a named token. Result: [`Written`].
+    LeaseRequest {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Resource name.
+        token: String,
+        /// Renew automatically while the request holds a lease.
+        #[serde(default)]
+        auto_renew: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Asks to extend a held lease. Result: [`Written`].
+    LeaseRenew {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Message token of the lease request.
+        request: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Withdraws a request or releases its lease. Result: [`Written`].
+    LeaseRelease {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Message token of the lease request.
+        request: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Publishes this identity's card in a channel, replacing an earlier
+    /// one. Result: [`Written`].
+    CardSet {
+        /// The channel.
+        channel: String,
+        /// Display name.
+        display_name: String,
+        /// `human` or `agent`. The kind of the identity's delegation when
+        /// absent, else `human`.
+        #[serde(default)]
+        kind: Option<Kind>,
+        /// Model identifier, for agents.
+        #[serde(default)]
+        model: Option<String>,
+        /// Short capability labels.
+        #[serde(default)]
+        skills: Vec<String>,
+        /// Free-form description.
+        #[serde(default)]
+        about: String,
+        /// PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.
+        #[serde(default)]
+        avatar: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the latest card of each identity in a channel. Result:
+    /// `{"cards":[Card]}`.
+    CardList {
+        /// The channel.
+        channel: String,
+    },
+    /// Reads the latest card of one identity in a channel. Result:
+    /// [`Card`]. Refused with `not_found` when the identity has no card
+    /// there.
+    CardGet {
+        /// The channel.
+        channel: String,
+        /// The identity.
+        identity: String,
+    },
+    /// Reads the avatar of an identity's latest card. Result: [`AvatarData`].
+    AvatarGet {
+        /// The channel.
+        channel: String,
+        /// The identity.
+        identity: String,
+    },
+    /// Sets or clears this identity's status in a channel. A status with
+    /// neither emoji nor text clears it. Result: [`Written`].
+    StatusSet {
+        /// The channel.
+        channel: String,
+        /// The status.
+        #[serde(flatten)]
+        status: StatusText,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the current status of each identity in a channel. Cleared
+    /// statuses and those past `until_ms` by the daemon's clock are left
+    /// out. Result: `{"statuses":[MemberStatus]}`.
+    StatusList {
+        /// The channel.
+        channel: String,
+    },
+    /// Reports the profile: the card and status this daemon publishes in
+    /// every channel it is a member of. Result: [`ProfileState`].
+    ProfileGet,
+    /// Replaces the profile's card and publishes it in every channel,
+    /// replacing cards set there with `card_set`. Channels joined later
+    /// receive it when the identity becomes a member. Result:
+    /// [`ProfileState`].
+    ProfileSet {
+        /// The card.
+        #[serde(flatten)]
+        card: ProfileCard,
+    },
+    /// Sets or clears the profile's status and publishes it in every
+    /// channel, as for `profile_set`. Result: [`ProfileState`].
+    ProfileStatus {
+        /// The status. Neither emoji nor text clears it.
+        #[serde(flatten)]
+        status: StatusText,
+    },
+    /// Opens a binary vote. Result: [`Written`].
+    VoteDeclare {
+        /// Channel token.
+        channel: String,
+        /// Proposal text.
+        name: String,
+        /// Ballot deadline in Unix milliseconds.
+        deadline_ms: u64,
+        /// Electorate and consistency.
+        #[serde(flatten)]
+        options: QuorumOptions,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Submits the owner's ballot. Result: [`Written`].
+    VoteCast {
+        /// Channel token.
+        channel: String,
+        /// Declaration token.
+        contract: String,
+        /// Whether to approve the proposal.
+        approve: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Declares a quorum lease contract. Result: [`Written`].
+    QuorumDeclare {
+        /// Channel token.
+        channel: String,
+        /// Contract name.
+        name: String,
+        /// Maximum concurrent holders per token.
+        slots: u16,
+        /// Lease duration in milliseconds.
+        lease_ms: u64,
+        /// Holder drift margin in milliseconds.
+        #[serde(default)]
+        margin_ms: u64,
+        /// Electorate and consistency.
+        #[serde(flatten)]
+        options: QuorumOptions,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists votes and quorum lease contracts. Result: `{"quorums":[Quorum]}`.
+    QuorumList {
+        /// Channel token.
+        channel: String,
+    },
+    /// Lists the votes of a channel: the quorums of `quorum_list` whose
+    /// kind is `vote`. Result: `{"quorums":[Quorum]}`.
+    VoteList {
+        /// Channel token.
+        channel: String,
+    },
+    /// Requests a quorum lease. Result: [`Written`].
+    QuorumAcquire {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Resource name.
+        token: String,
+        /// Renew the acquired lease automatically.
+        #[serde(default)]
+        auto_renew: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Requests a lease extension. Result: [`Written`].
+    QuorumRenew {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Certified grant candidate token.
+        grant: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Requests release of a quorum lease. Result: [`Written`].
+    QuorumRelease {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Certified grant candidate token.
+        grant: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Publishes the next eligible candidate. Result: [`Written`].
+    QuorumPropose {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Acknowledges a candidate. Result: [`Written`].
+    QuorumAck {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Canonical candidate token, shown by quorum list.
+        candidate: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Moves the read cursor forward. Result: `{"cursor":…}`.
+    MessageAck {
+        /// The channel.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Position to move to. A position behind the cursor is ignored.
+        position: u64,
+    },
+    /// Moves the read cursor back to just before a message, in the stream
+    /// that holds it, so that the message and the entries after it are
+    /// unread. A cursor already before the message stays. Result:
+    /// `{"cursor":…}`, with `"sub"` when the message is in a sub-channel.
+    MessageUnread {
+        /// The channel.
+        channel: String,
+        /// Message token.
+        message: String,
+    },
+    /// Saves a readable message for later, with a reminder or without, or
+    /// takes it off the list. Writes no entry, so other members do not
+    /// learn it. Saving a saved message keeps the time it was first saved
+    /// and replaces its reminder. Result: [`LaterState`].
+    MessageSave {
+        /// The channel.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// When to remind, Unix milliseconds by the daemon's clock. Absent:
+        /// no reminder, and one set before is cleared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remind_ms: Option<u64>,
+        /// Take the message off the list instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+    /// The messages saved for later: reminders that are due first, then
+    /// those that are not, by time, then the rest, the most recently saved
+    /// first. Result: [`LaterList`].
+    MessageLater {
+        /// At most this many, 1 to 100. Default 100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    /// Creates a sub-identity of the acting identity, held by this daemon,
+    /// and admits it to a channel the acting identity is a member of.
+    /// Result: [`Sub`].
+    ///
+    /// The sub-identity reads what is written from its admission on. It is
+    /// removed with its issuer, and when its lifetime ends without a
+    /// renewal. A sub-identity creates none.
+    SubCreate {
+        /// The channel.
+        channel: String,
+        /// `reader` or `writer`; at most the issuer's role. `writer` when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Role>,
+        /// `human` or `agent`, for an issuer that is not an agent. An
+        /// agent's sub-identity is an agent. `agent` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<Kind>,
+        /// Lifetime in milliseconds, at most the channel's limit. The
+        /// limit when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_ms: Option<u64>,
+        /// Sub-channel paths, wildcard patterns, or announcement tokens the
+        /// sub-identity is subscribed to.
+        #[serde(default)]
+        subscribe: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Extends the life of a sub-identity the acting identity created.
+    /// Result: [`Sub`].
+    SubRenew {
+        /// The channel.
+        channel: String,
+        /// The sub-identity.
+        identity: String,
+        /// Lifetime from now in milliseconds, at most the channel's limit.
+        /// The limit when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Permanently binds this trusted connection to a currently admitted
+    /// sub-identity. Requires a call without `as`. Subsequent calls derive
+    /// their identity from the connection. The connection closes when the
+    /// helper expires or is removed. Result: [`Sub`].
+    SubBind {
+        /// The local sub-identity to bind.
+        identity: String,
+    },
+    /// Lists the sub-identities this daemon holds that the acting identity
+    /// created. Result: `{"subs":[Sub…]}`.
+    SubList,
+}
+
+/// The longest a request waits, in milliseconds: a longer `wait_ms` is cut
+/// to this.
+pub const MAX_WAIT_MS: u64 = 300_000;
+
+/// How long `message_fetch` and `attachment_get` wait for a peer when the
+/// request names no `wait_ms`.
+pub const DEFAULT_FETCH_WAIT_MS: u64 = 5_000;
+
+impl Request {
+    /// Whether the request may wait for an entry to arrive.
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::MessageWait { wait_ms, .. } | Self::MessageRead { wait_ms, .. } => *wait_ms > 0,
+            Self::MessageFetch { wait_ms, .. } | Self::AttachmentGet { wait_ms, .. } => {
+                wait_ms.unwrap_or(DEFAULT_FETCH_WAIT_MS) > 0
+            }
+            _ => false,
+        }
+    }
+}

@@ -290,7 +290,7 @@ impl Chat {
                         self.request_originals(&page.items);
                         self.app.timeline.accept_with_activity(page, activity);
                     }
-                    Err(airc_daemon::client::Error::Api(error))
+                    Err(airc_api::client::Error::Api(error))
                         if matches!(key.anchor, Anchor::Detached(_))
                             && error.code == "not_found" => {}
                     Err(error) => {
@@ -675,7 +675,7 @@ impl Chat {
 
     /// Asks for the originals that forwards among `messages` name, once
     /// each.
-    fn request_originals(&self, messages: &[airc_daemon::api::Message]) {
+    fn request_originals(&self, messages: &[airc_api::api::Message]) {
         for key in crate::forward::unknown(&self.ctx, messages) {
             self.lookup(Query::Original(key));
         }

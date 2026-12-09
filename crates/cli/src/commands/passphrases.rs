@@ -3,7 +3,8 @@
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
-use airc_daemon::state::{Keys, Paths};
+use airc_daemon::state::Keys;
+use airc_state::Paths;
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::output::{Failure, failure};

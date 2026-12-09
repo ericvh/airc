@@ -38,14 +38,16 @@ impl Shared {
                     name,
                     description,
                 };
-                Ok(node.create_subchannel(me, id, draft, key, at)?)
+                node.create_subchannel(me, id, draft, key, at)
+                    .map_err(super::node_error)
             }),
             Request::SubchannelList { channel: token } => {
                 let id = channel(&token)?;
                 let subchannels: Vec<_> = self
                     .core()
                     .node
-                    .subchannels(me, &id)?
+                    .subchannels(me, &id)
+                    .map_err(super::node_error)?
                     .into_iter()
                     .map(|sub| api::Subchannel {
                         id: text::message(&sub.id),
@@ -93,16 +95,17 @@ impl Shared {
             } => {
                 let id = channel(&token)?;
                 let patterns = subscriptions(patterns)?;
-                let accepted =
-                    self.core()
-                        .node
-                        .set_subscriptions(me, &id, idem(key.as_deref())?, patterns)?;
+                let accepted = self
+                    .core()
+                    .node
+                    .set_subscriptions(me, &id, idem(key.as_deref())?, patterns)
+                    .map_err(super::node_error)?;
                 result(subscription_out(accepted))
             }
             Request::SubchannelSubscriptions { channel: token } => {
                 let id = channel(&token)?;
                 let mut core = self.core();
-                core.node.members(&id)?;
+                core.node.members(&id).map_err(super::node_error)?;
                 result(subscription_out(core.node.subscriptions(me, &id)))
             }
             _ => unreachable!("request belongs to the subchannel dispatcher"),
@@ -118,7 +121,8 @@ impl Shared {
     ) -> Result<Value, api::Error> {
         self.write(channel_token, key, |node, me, id, key, at| {
             let sub = message(sub_token)?;
-            Ok(node.edit_subchannel(me, id, &sub, change, key, at)?)
+            node.edit_subchannel(me, id, &sub, change, key, at)
+                .map_err(super::node_error)
         })
     }
 }

@@ -14,6 +14,9 @@ insecure-test-suite = []
 # Candidate application suite for interoperability tests. The registry never
 # enables it implicitly.
 hybrid-preview = ["dep:p384", "dep:sha2", "dep:x-wing"]
+# Exposes `SeededEntropy`, a deterministic entropy source for tests and
+# simulation.
+test-utils = []
 
 [dependencies]
 serde.workspace = true

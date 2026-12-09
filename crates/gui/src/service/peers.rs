@@ -4,8 +4,8 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use airc_daemon::{api, text};
-use airc_net::iroh::PeerAddr;
+use airc_api::{api, text};
+use airc_net::PeerAddr;
 use egui::{Context, Id, RichText, TextEdit, Ui};
 use serde::Deserialize;
 

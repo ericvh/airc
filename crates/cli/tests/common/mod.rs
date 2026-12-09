@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use airc_crypto::{SuiteId, suites::Classic};
-use airc_daemon::{
+use airc_api::{
     api::{self, Request},
     client,
-    state::{Keys, Paths},
 };
+use airc_crypto::{SuiteId, suites::Classic};
+use airc_daemon::state::Keys;
+use airc_state::Paths;
 use assert_cmd::assert::OutputAssertExt;
 use serde::de::DeserializeOwned;
 use serde_json::Value;

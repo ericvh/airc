@@ -22,48 +22,7 @@ pub(crate) fn has_thread_focus(ctx: &egui::Context) -> bool {
         .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
 }
 
-/// The members a message can address: identity and display name.
-pub(crate) type People = [(String, String)];
-
-/// Identities whose display name the text addresses as `@Name`.
-pub(crate) fn mentioned(text: &str, people: &People) -> Vec<String> {
-    let mut found = Vec::new();
-    for (at, _) in text.match_indices('@') {
-        if let Some((identity, _)) = addressed(text, at, people)
-            && !found.contains(identity)
-        {
-            found.push(identity.clone());
-        }
-    }
-    found
-}
-
-/// The member whose name follows the `@` at byte `at` of `text`, when the
-/// `@` starts a word and the name ends one. Of several names that fit, the
-/// longest.
-pub(crate) fn addressed<'a>(
-    text: &str,
-    at: usize,
-    people: &'a People,
-) -> Option<&'a (String, String)> {
-    let starts = text[..at]
-        .chars()
-        .next_back()
-        .is_none_or(|before| !before.is_alphanumeric());
-    let rest = &text[at + 1..];
-    people
-        .iter()
-        .filter(|(_, name)| {
-            starts
-                && !name.is_empty()
-                && rest.starts_with(name.as_str())
-                && rest[name.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|after| !after.is_alphanumeric())
-        })
-        .max_by_key(|(_, name)| name.len())
-}
+use crate::mention::People;
 
 /// A name being typed: the `@` and what follows it up to the cursor.
 struct Completion<'a> {
@@ -687,19 +646,6 @@ mod tests {
         [("id:a", "Ann"), ("id:b", "Ann Lee"), ("id:c", "Bo")]
             .map(|(identity, name)| (identity.to_owned(), name.to_owned()))
             .into()
-    }
-
-    #[test]
-    fn a_message_addresses_the_members_named_after_an_at_sign() {
-        let people = people();
-        assert_eq!(
-            mentioned("Hey @Bo, ask @Ann Lee. @Bo again", &people),
-            ["id:c", "id:b"]
-        );
-        assert_eq!(mentioned("@Ann: yes", &people), ["id:a"]);
-        // An address inside a word, a longer word, and an unknown name
-        // address nobody.
-        assert!(mentioned("mail a@Bo, @Bob, @Cy, @ Bo", &people).is_empty());
     }
 
     #[test]

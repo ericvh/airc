@@ -23,7 +23,8 @@ impl Shared {
         if !remove
             && core
                 .node
-                .message_position(&self.me, channel, target)?
+                .message_position(&self.me, channel, target)
+                .map_err(super::node_error)?
                 .is_none()
         {
             return Err(api::Error::new(

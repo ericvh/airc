@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
 use super::Watches;
-use crate::fixtures::{retry_key, seeded_node};
+use airc_runtime::fixtures::{retry_key, seeded_node};
 
 const BACKLOG: u64 = 10_000;
 const PUBLICATIONS: u64 = 100;

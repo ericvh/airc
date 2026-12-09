@@ -20,18 +20,25 @@
 //! Local address advertisements and DNS lookups are configurable.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, presets};
-use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
+use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
 use tokio::sync::mpsc;
 
-use crate::{Datagram, PeerId};
+use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
+mod addresses;
+mod admission;
 mod discovery;
+mod lookup;
+mod pacing;
 mod tls;
+
+use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
+use admission::Live;
+use pacing::ReadPacer;
 
 /// Protocol identifier of the QUIC connections.
 pub const ALPN: &[u8] = b"airc/1";
@@ -47,42 +54,6 @@ const MAX_STREAMS: u32 = 16;
 
 /// Longest time one datagram may take to arrive once its stream is open.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Open connections.
-#[derive(Default)]
-struct Live {
-    per_peer: HashMap<EndpointId, usize>,
-    /// Those accepted from endpoints the application did not name.
-    unnamed: usize,
-}
-
-/// Bounds on what an endpoint accepts from others.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Limits {
-    /// Connections held at once with endpoints that connected by
-    /// themselves and were not given to [`Transport::add_peer`]. Further
-    /// ones are closed. Connections this endpoint opens and connections
-    /// with added peers do not count.
-    pub max_connections: usize,
-    /// Connections held at once with one endpoint.
-    pub max_connections_per_peer: usize,
-    /// Bytes read from one connection without delay.
-    pub burst_bytes: u64,
-    /// Sustained bytes per second read from one connection. Reading
-    /// pauses when the allowance is used up, which slows the sender down.
-    pub bytes_per_second: u64,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_connections: 256,
-            max_connections_per_peer: 2,
-            burst_bytes: 8 << 20,
-            bytes_per_second: 1 << 20,
-        }
-    }
-}
 
 /// Transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -119,146 +90,6 @@ pub enum Error {
     NoAddress,
 }
 
-/// Which relays an endpoint uses.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub enum Relays {
-    /// No relay. The endpoint is reachable at its socket addresses only.
-    Disabled,
-    /// The public relays operated by the iroh project.
-    #[default]
-    Public,
-    /// These relays, by URL.
-    Custom(Vec<String>),
-}
-
-/// Endpoint configuration.
-#[derive(Clone, Debug)]
-pub struct Config {
-    /// Endpoint secret key. A fresh one is generated when absent, which
-    /// gives the endpoint a new [`PeerId`].
-    pub secret: Option<[u8; 32]>,
-    /// Relays to be reachable through.
-    pub relays: Relays,
-    /// Whether to use IP paths. When false, all traffic goes through relays.
-    pub direct: bool,
-    /// Accept peer QUIC only when it negotiated X25519MLKEM768.
-    pub require_hybrid: bool,
-    /// Whether to share explicitly added direct peer addresses on request.
-    pub share_known_peers: bool,
-    /// Advertise and look up direct endpoints on the local network.
-    pub discover_lan: bool,
-    /// Use this DNS zone for iroh endpoint TXT lookups.
-    pub dns_discovery: Option<String>,
-    /// Bind IP sockets on `127.0.0.1` only. Endpoints on other machines
-    /// reach this one through relays alone, and no socket listens on
-    /// another interface.
-    pub loopback: bool,
-    /// Bounds on connections and inbound traffic.
-    pub limits: Limits,
-    /// Accept any TLS certificate from a relay. For tests against a relay
-    /// with a self-signed certificate.
-    #[cfg(feature = "test-utils")]
-    pub insecure_relay_certificates: bool,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            secret: None,
-            relays: Relays::default(),
-            direct: true,
-            require_hybrid: false,
-            share_known_peers: false,
-            discover_lan: false,
-            dns_discovery: None,
-            loopback: false,
-            limits: Limits::default(),
-            #[cfg(feature = "test-utils")]
-            insecure_relay_certificates: false,
-        }
-    }
-}
-
-/// How to reach an endpoint.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PeerAddr {
-    /// The endpoint.
-    pub peer: PeerId,
-    /// Relays the endpoint listens on, by URL.
-    pub relays: Vec<String>,
-    /// Socket addresses the endpoint may be reachable at.
-    pub direct: Vec<SocketAddr>,
-}
-
-impl PeerAddr {
-    /// Checks the endpoint key, relay URLs, and advertised socket addresses.
-    pub fn validate(&self) -> Result<(), Error> {
-        if let Some(unusable) = self.direct.iter().find(|addr| !usable(addr)) {
-            return Err(Error::Address(unusable.to_string()));
-        }
-        self.to_iroh().map(drop)
-    }
-
-    fn to_iroh(&self) -> Result<EndpointAddr, Error> {
-        let mut addr = EndpointAddr::new(endpoint_id(&self.peer)?);
-        for relay in &self.relays {
-            addr = addr.with_relay_url(relay_url(relay)?);
-        }
-        for socket in &self.direct {
-            addr = addr.with_ip_addr(*socket);
-        }
-        Ok(addr)
-    }
-
-    fn from_iroh(addr: &EndpointAddr) -> Self {
-        Self {
-            peer: peer_id(&addr.id),
-            relays: addr.relay_urls().map(ToString::to_string).collect(),
-            direct: addr.ip_addrs().copied().collect(),
-        }
-    }
-}
-
-fn usable(addr: &SocketAddr) -> bool {
-    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
-}
-
-fn relay_url(url: &str) -> Result<RelayUrl, Error> {
-    url.parse().map_err(|_| Error::Address(url.to_owned()))
-}
-
-fn peer_id(id: &EndpointId) -> PeerId {
-    PeerId(id.as_bytes().to_vec())
-}
-
-fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
-    let bytes: &[u8; 32] = peer.0.as_slice().try_into().map_err(|_| Error::PeerId)?;
-    EndpointId::from_bytes(bytes).map_err(|_| Error::PeerId)
-}
-
-#[derive(Default)]
-struct AddressBook {
-    advertised: HashMap<EndpointId, EndpointAddr>,
-    private: HashMap<EndpointId, EndpointAddr>,
-}
-
-impl AddressBook {
-    fn contains(&self, peer: &EndpointId) -> bool {
-        self.advertised.contains_key(peer) || self.private.contains_key(peer)
-    }
-
-    fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
-        match (self.advertised.get(peer), self.private.get(peer)) {
-            (Some(public), Some(private)) => Some(EndpointAddr::from_parts(
-                *peer,
-                public.addrs.union(&private.addrs).cloned(),
-            )),
-            (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
-            (None, None) => None,
-        }
-    }
-}
-
 struct Shared {
     endpoint: Endpoint,
     require_hybrid: bool,
@@ -273,81 +104,6 @@ struct Shared {
     live: Mutex<Live>,
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
-}
-
-/// What an endpoint saw of a peer since it was bound.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Contact {
-    /// When a connection with the peer was last open, Unix milliseconds:
-    /// when one opened or closed.
-    pub connected_ms: Option<u64>,
-    /// When the attempts to connect to the peer began failing, Unix
-    /// milliseconds; none once a connection opens.
-    pub failing_since_ms: Option<u64>,
-    /// Why the last attempt to connect failed.
-    pub failure: Option<String>,
-}
-
-impl Contact {
-    fn clear_failure(&mut self) {
-        self.failing_since_ms = None;
-        self.failure = None;
-    }
-}
-
-/// Paces reads from one connection with a byte allowance that refills
-/// over time. Not reading is what slows a sender: its streams stay open
-/// and it runs out of them.
-struct ReadPacer {
-    limits: Limits,
-    allowance: u64,
-    /// Refill earned since `refilled` and not yet a whole byte, in
-    /// byte-nanoseconds per second: always below one billion.
-    fraction: u128,
-    refilled: Instant,
-}
-
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
-
-impl ReadPacer {
-    fn new(limits: Limits, now: Instant) -> Self {
-        Self {
-            limits,
-            allowance: limits.burst_bytes,
-            fraction: 0,
-            refilled: now,
-        }
-    }
-
-    /// Counts `size` bytes read at `now`; the pause owed before the next
-    /// read, if the allowance does not cover them.
-    fn after(&mut self, size: u64, now: Instant) -> Option<Duration> {
-        let rate = u128::from(self.limits.bytes_per_second);
-        let elapsed = now.saturating_duration_since(self.refilled).as_nanos();
-        self.refilled = self.refilled.max(now);
-        let earned = elapsed.saturating_mul(rate).saturating_add(self.fraction);
-        let regained = u64::try_from(earned / NANOS_PER_SECOND).unwrap_or(u64::MAX);
-        self.fraction = earned % NANOS_PER_SECOND;
-        self.allowance = self.allowance.saturating_add(regained);
-        if self.allowance >= self.limits.burst_bytes {
-            self.allowance = self.limits.burst_bytes;
-            self.fraction = 0;
-        }
-        if self.allowance < size && rate > 0 {
-            // The pause earns the missing bytes; what it earns beyond them
-            // stays in `fraction`.
-            let owed = u128::from(size - self.allowance) * NANOS_PER_SECOND - self.fraction;
-            let wait = owed.div_ceil(rate);
-            self.fraction = wait * rate - owed;
-            self.allowance = 0;
-            let wait = Duration::from_nanos(u64::try_from(wait).unwrap_or(u64::MAX));
-            self.refilled = now + wait;
-            Some(wait)
-        } else {
-            self.allowance = self.allowance.saturating_sub(size);
-            None
-        }
-    }
 }
 
 fn now_ms() -> u64 {
@@ -376,42 +132,17 @@ impl Shared {
         contact.failure = Some(error.to_string());
     }
 
-    /// Counts a new connection with `remote`. `None` if a limit is
-    /// reached; else whether it counts against the bound on connections
-    /// with endpoints the application did not name.
-    ///
-    /// A connection this endpoint opened, and one with an endpoint given
-    /// an application address book, is bounded per endpoint only. Unknown
-    /// endpoints can therefore not take the places of chosen peers.
+    /// Counts a new connection with `remote`; see [`Live::admit`].
     fn admit(&self, remote: EndpointId, outbound: bool) -> Option<bool> {
         let named = outbound || self.addresses.lock().expect("lock").contains(&remote);
-        let mut live = self.live.lock().expect("lock");
-        let held = live.per_peer.get(&remote).copied().unwrap_or(0);
-        if held >= self.limits.max_connections_per_peer
-            || (!named && live.unnamed >= self.limits.max_connections)
-        {
-            return None;
-        }
-        live.per_peer.insert(remote, held + 1);
-        if !named {
-            live.unnamed += 1;
-        }
-        Some(!named)
+        self.live
+            .lock()
+            .expect("lock")
+            .admit(remote, named, &self.limits)
     }
 
     fn release(&self, remote: EndpointId, connection: &Connection, unnamed: bool) {
-        {
-            let mut live = self.live.lock().expect("lock");
-            match live.per_peer.get_mut(&remote) {
-                Some(held) if *held > 1 => *held -= 1,
-                _ => {
-                    live.per_peer.remove(&remote);
-                }
-            }
-            if unnamed {
-                live.unnamed = live.unnamed.saturating_sub(1);
-            }
-        }
+        self.live.lock().expect("lock").release(remote, unnamed);
         self.forget(remote, connection);
     }
 
@@ -758,69 +489,6 @@ pub mod testing {
                 url: url.to_string(),
                 _server: Box::new(server),
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod pacing {
-    use super::*;
-
-    #[test]
-    fn reads_beyond_the_burst_wait_for_the_refill() {
-        let limits = Limits {
-            burst_bytes: 1_000,
-            bytes_per_second: 1_000,
-            ..Limits::default()
-        };
-        let start = Instant::now();
-        let mut pacer = ReadPacer::new(limits, start);
-        assert_eq!(pacer.after(600, start), None);
-        // 400 bytes left: 200 more are owed, a fifth of a second.
-        assert_eq!(pacer.after(600, start), Some(Duration::from_millis(200)));
-        // Half a second after the pause, 500 bytes have come back.
-        let later = start + Duration::from_millis(700);
-        assert_eq!(pacer.after(500, later), None);
-        assert_eq!(pacer.after(1, later), Some(Duration::from_millis(1)));
-    }
-
-    #[test]
-    fn sub_millisecond_reads_sustain_the_configured_rate() {
-        let limits = Limits {
-            burst_bytes: 10_000,
-            bytes_per_second: 1_000_000,
-            ..Limits::default()
-        };
-        let start = Instant::now();
-        let mut pacer = ReadPacer::new(limits, start);
-        let mut now = start;
-        let mut read = 0u64;
-        // 100-byte reads every 30 microseconds ask for 3.3 MB/s.
-        while now < start + Duration::from_secs(10) {
-            read += 100;
-            now += pacer.after(100, now).unwrap_or_default() + Duration::from_micros(30);
-        }
-        let seconds = now.duration_since(start).as_secs_f64();
-        let rate = (read - limits.burst_bytes) as f64 / seconds;
-        assert!(
-            (rate - 1_000_000.0).abs() < 1_000.0,
-            "{rate} bytes per second"
-        );
-    }
-
-    #[test]
-    fn reads_slower_than_the_rate_never_wait() {
-        let limits = Limits {
-            burst_bytes: 1_000,
-            bytes_per_second: 1_000_000,
-            ..Limits::default()
-        };
-        let start = Instant::now();
-        let mut pacer = ReadPacer::new(limits, start);
-        // 400 bytes every 500 microseconds: 800 kB/s, below the rate.
-        for step in 1..10_000u32 {
-            let now = start + Duration::from_micros(500) * step;
-            assert_eq!(pacer.after(400, now), None, "read {step}");
         }
     }
 }

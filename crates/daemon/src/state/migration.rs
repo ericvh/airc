@@ -2,15 +2,13 @@
 
 use std::fs::File;
 
-use airc_crypto::{OsEntropy, Registry, SecretKey};
-use airc_net::PeerId;
+use airc_crypto::{Registry, SecretKey};
 use airc_node::{Node, Stored};
-use airc_proto::TransportKind;
 use airc_proto::migration::{MigrationPolicy, MigrationPolicyId, MigrationProposal, MigrationVote};
 
 use super::{Journal, Keys, Paths, io_at};
 use crate::Error;
-use crate::server::owner_contacts::Pairings;
+use crate::owner_contacts::offline_authority;
 
 /// An offline writer for one channel migration authority.
 ///
@@ -30,27 +28,23 @@ impl MigrationAuthority {
         let lock = crate::local::claim_stopped_daemon(paths)
             .map_err(io_at(&paths.dir.join("daemon.lock")))?;
         let (mut journal, contents) = Journal::open(paths)?;
-        let mut node = Node::new(
-            registry,
-            PeerId(Vec::new()),
-            TransportKind::InMemory,
-            Box::new(OsEntropy),
-        );
-        if let Some(checkpoint) = contents.checkpoint {
-            node.restore_migration_checkpoint(&checkpoint.state)?;
-        }
-        for record in contents.records {
-            if matches!(
-                record,
-                Stored::OwnerHistory { .. }
-                    | Stored::MigrationPolicy { .. }
-                    | Stored::MigrationVoteLock { .. }
-                    | Stored::MigrationBootstrapLock { .. }
-            ) {
-                node.restore(record)?;
+        let mut node = offline_authority(paths, registry, |node| {
+            if let Some(checkpoint) = contents.checkpoint {
+                node.restore_migration_checkpoint(&checkpoint.state)?;
             }
-        }
-        Pairings::load(paths)?.restore_pins(&mut node)?;
+            for record in contents.records {
+                if matches!(
+                    record,
+                    Stored::OwnerHistory { .. }
+                        | Stored::MigrationPolicy { .. }
+                        | Stored::MigrationVoteLock { .. }
+                        | Stored::MigrationBootstrapLock { .. }
+                ) {
+                    node.restore(record)?;
+                }
+            }
+            Ok::<_, Error>(())
+        })?;
         journal.append(&node.take_stored())?;
         Ok(Self {
             node,

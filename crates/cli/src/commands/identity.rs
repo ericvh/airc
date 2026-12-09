@@ -1,10 +1,12 @@
 //! Identity creation, delegation, and key management.
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::client::Client;
-use airc_daemon::state::{Keys, Paths};
-use airc_daemon::{identity, text};
+use airc_api::api::{self, Request};
+use airc_api::client::Client;
+use airc_api::text;
+use airc_daemon::identity;
+use airc_daemon::state::Keys;
 use airc_proto::ParticipantKind;
+use airc_state::Paths;
 use serde_json::{Value, json};
 
 use super::{Passphrases, Session};

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use airc_crypto::PublicKey;
-use airc_proto::{Card, ChannelId, MsgId, ParticipantKind};
+use airc_proto::{Card, ChannelId, EndReason, MsgId, ParticipantKind};
 
 use super::{Error, Node};
 
@@ -20,6 +20,28 @@ pub enum ActivityKind {
     Task,
     /// A group of active reactions to one of this identity's entries.
     Reaction,
+}
+
+/// What an activity row shows: text from an entry, or an event that has
+/// none. Clients write the text of an event.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ActivityPreview {
+    /// Untrusted readable text: the message or task text, or a vote's name.
+    Text(String),
+    /// The reader canceled one of its own tasks.
+    TaskCanceled,
+    /// A mention in a sub-channel whose source entry is not readable here.
+    SubchannelMention,
+    /// The arbiter ended a lease the reader held.
+    LeaseEnded(EndReason),
+    /// A lease the reader held lapsed because its arbiter is no member.
+    LeaseArbiterRemoved,
+    /// A lease the reader held passed its deadline by the local clock.
+    LeaseExpiredLocally,
+    /// A certified decision ended a quorum lease the reader held.
+    QuorumLeaseEnded,
+    /// A certified electorate change ended a quorum lease the reader held.
+    QuorumLeaseFenced,
 }
 
 /// A paging key. Entries from before local arrival recording come first.
@@ -67,8 +89,8 @@ pub struct ActivityEntry {
     pub participant_kind: Option<ParticipantKind>,
     /// Target position where available, for checking the read cursor.
     pub read_position: Option<(Option<MsgId>, u64)>,
-    /// Untrusted readable text for the row.
-    pub preview: String,
+    /// Text for the row, or the event it reports.
+    pub preview: ActivityPreview,
     /// Group details for reaction events.
     pub reaction: Option<ActivityReaction>,
     /// This event has seen state separate from the read cursor.

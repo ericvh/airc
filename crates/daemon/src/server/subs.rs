@@ -300,160 +300,190 @@ impl Shared {
     }
 
     pub(super) fn handle_sub(&self, request: Request) -> Result<Value, api::Error> {
-        let me = &self.me;
         match request {
             Request::SubCreate {
-                channel: token,
+                channel,
                 role,
                 kind,
                 ttl_ms,
                 subscribe,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let key = idem(key.as_deref())?;
-                let retry = text::hex(&key.0);
-                let patterns: std::collections::BTreeSet<_> = subscriptions(subscribe)?;
-                let role = match role {
-                    None | Some(api::Role::Writer) => airc_proto::Role::Writer,
-                    Some(api::Role::Reader) => airc_proto::Role::Reader,
-                    Some(api::Role::Operator | api::Role::Admin) => {
-                        return Err(api::Error::argument(
-                            "role: a sub-identity is a reader or a writer",
-                        ));
-                    }
-                };
-                let kind = kind.map_or(ParticipantKind::Agent, ParticipantKind::from);
-                let mut core = self.core();
-                // A retry returns the sub-identity the first call made.
-                let earlier = core
-                    .store
-                    .records
-                    .iter()
-                    .find(|record| record.idem == retry)
-                    .and_then(|record| text::parse_identity(&record.identity));
-                if let Some(earlier) = earlier
-                    && let Some(sub) = self.sub_out(&mut core, &earlier)
-                {
-                    return result(sub);
-                }
-                let lifetime = match ttl_ms {
-                    Some(ttl) => ttl,
-                    None => core.node.sub_limits(&id)?.0,
-                };
-                let registry = Registry::default();
-                let suite = registry.get(me.suite).map_err(api::Error::internal)?;
-                let internal = |e: airc_crypto::Error| api::Error::internal(e);
-                let (secret, public) = suite.sig_keygen(&mut OsEntropy).map_err(internal)?;
-                let (kem_secret, kem_public) =
-                    suite.kem_keygen(&mut OsEntropy).map_err(internal)?;
-                let stored = (
-                    SecretKey::new(secret.suite, secret.expose().to_vec()),
-                    KemSecretKey::new(kem_secret.suite, kem_secret.expose().to_vec()),
-                );
-                let granted = core.node.admit_sub(
-                    me,
-                    &id,
-                    airc_node::SubIdentityAdmission {
-                        secret,
-                        kem_secret,
-                        kind,
-                        role,
-                        lifetime_ms: lifetime,
-                    },
-                    key,
-                    now(),
-                )?;
-                if granted.subject != public {
-                    return Err(api::Error::new(
-                        "not_found",
-                        "the sub-identity this retry key created is no longer held",
-                    ));
-                }
-                // The keys are on disk before the grant leaves this daemon.
-                // If they cannot be written, the admission is withdrawn.
-                let written = core.store.put(
-                    &self.paths,
-                    text::identity(&public),
-                    text::channel(&id),
-                    text::delegation(&granted.chain),
-                    retry,
-                    granted.expires_ms,
-                    &stored.0,
-                    &stored.1,
-                );
-                if let Err(error) = written {
-                    let withdrawn = idem(None)
-                        .and_then(|key| Ok(core.node.revoke(me, &id, &public, key, now())?));
-                    if let Err(error) = withdrawn {
-                        tracing::warn!(%error.message, "a sub-identity without stored keys remains a member");
-                    }
-                    core.node.remove_identity(&public);
-                    return Err(error.into());
-                }
-                self.record(&mut core, &id, &granted, kem_public)?;
-                if !patterns.is_empty() {
-                    let key = idem(None)?;
-                    core.node.set_subscriptions(&public, &id, key, patterns)?;
-                }
-                result(self.sub_out(&mut core, &public))
-            }
+                idem,
+            } => self.sub_create(&channel, role, kind, ttl_ms, subscribe, idem.as_deref()),
             Request::SubRenew {
-                channel: token,
+                channel,
                 identity,
                 ttl_ms,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let subject = identity_arg(&identity, "identity")?;
-                let key = idem(key.as_deref())?;
-                let mut core = self.core();
-                let kem = core
-                    .subs
-                    .get(&subject)
-                    .filter(|held| held.issuer == *me && held.channel == id)
-                    .map(|held| held.identity.kem.clone())
-                    .ok_or_else(|| {
-                        api::Error::new(
-                            "not_found",
-                            "no such sub-identity of this identity in the channel",
-                        )
-                    })?;
-                let lifetime = match ttl_ms {
-                    Some(ttl) => ttl,
-                    None => core.node.sub_limits(&id)?.0,
-                };
-                let granted = core
-                    .node
-                    .renew_sub(me, &id, &subject, lifetime, key, now())?;
-                // A retry leaves what the first call recorded.
-                if core.subs[&subject].expires_ms() < granted.expires_ms {
-                    core.store.renew(
-                        &self.paths,
-                        &text::identity(&subject),
-                        text::delegation(&granted.chain),
-                        granted.expires_ms,
-                    )?;
-                    self.record(&mut core, &id, &granted, kem)?;
-                    self.publish_addresses([subject.clone()]);
-                }
-                result(self.sub_out(&mut core, &subject))
-            }
-            Request::SubList => {
-                let mut core = self.core();
-                let mine: Vec<PublicKey> = core
-                    .subs
-                    .iter()
-                    .filter(|(_, held)| held.issuer == *me)
-                    .map(|(identity, _)| identity.clone())
-                    .collect();
-                let subs: Vec<api::Sub> = mine
-                    .iter()
-                    .filter_map(|identity| self.sub_out(&mut core, identity))
-                    .collect();
-                Ok(json!({ "subs": subs }))
-            }
+                idem,
+            } => self.sub_renew(&channel, &identity, ttl_ms, idem.as_deref()),
+            Request::SubList => self.sub_list(),
             _ => unreachable!("only sub-identity requests are routed here"),
         }
+    }
+
+    fn sub_create(
+        &self,
+        token: &str,
+        role: Option<api::Role>,
+        kind: Option<api::Kind>,
+        ttl_ms: Option<u64>,
+        subscribe: Vec<String>,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let id = channel(token)?;
+        let key = idem(key)?;
+        let retry = text::hex(&key.0);
+        let patterns: std::collections::BTreeSet<_> = subscriptions(subscribe)?;
+        let role = match role {
+            None | Some(api::Role::Writer) => airc_proto::Role::Writer,
+            Some(api::Role::Reader) => airc_proto::Role::Reader,
+            Some(api::Role::Operator | api::Role::Admin) => {
+                return Err(api::Error::argument(
+                    "role: a sub-identity is a reader or a writer",
+                ));
+            }
+        };
+        let kind = kind.map_or(ParticipantKind::Agent, ParticipantKind::from);
+        let mut core = self.core();
+        // A retry returns the sub-identity the first call made.
+        let earlier = core
+            .store
+            .records
+            .iter()
+            .find(|record| record.idem == retry)
+            .and_then(|record| text::parse_identity(&record.identity));
+        if let Some(earlier) = earlier
+            && let Some(sub) = self.sub_out(&mut core, &earlier)
+        {
+            return result(sub);
+        }
+        let lifetime = match ttl_ms {
+            Some(ttl) => ttl,
+            None => core.node.sub_limits(&id).map_err(super::node_error)?.0,
+        };
+        let registry = Registry::default();
+        let suite = registry.get(me.suite).map_err(api::Error::internal)?;
+        let internal = |e: airc_crypto::Error| api::Error::internal(e);
+        let (secret, public) = suite.sig_keygen(&mut OsEntropy).map_err(internal)?;
+        let (kem_secret, kem_public) = suite.kem_keygen(&mut OsEntropy).map_err(internal)?;
+        let stored = (
+            SecretKey::new(secret.suite, secret.expose().to_vec()),
+            KemSecretKey::new(kem_secret.suite, kem_secret.expose().to_vec()),
+        );
+        let granted = core
+            .node
+            .admit_sub(
+                me,
+                &id,
+                airc_node::SubIdentityAdmission {
+                    secret,
+                    kem_secret,
+                    kind,
+                    role,
+                    lifetime_ms: lifetime,
+                },
+                key,
+                now(),
+            )
+            .map_err(super::node_error)?;
+        if granted.subject != public {
+            return Err(api::Error::new(
+                "not_found",
+                "the sub-identity this retry key created is no longer held",
+            ));
+        }
+        // The keys are on disk before the grant leaves this daemon.
+        // If they cannot be written, the admission is withdrawn.
+        let written = core.store.put(
+            &self.paths,
+            text::identity(&public),
+            text::channel(&id),
+            text::delegation(&granted.chain),
+            retry,
+            granted.expires_ms,
+            &stored.0,
+            &stored.1,
+        );
+        if let Err(error) = written {
+            let withdrawn = idem(None).and_then(|key| {
+                core.node
+                    .revoke(me, &id, &public, key, now())
+                    .map_err(super::node_error)
+            });
+            if let Err(error) = withdrawn {
+                tracing::warn!(%error.message, "a sub-identity without stored keys remains a member");
+            }
+            core.node.remove_identity(&public);
+            return Err(error.into());
+        }
+        self.record(&mut core, &id, &granted, kem_public)?;
+        if !patterns.is_empty() {
+            let key = idem(None)?;
+            core.node
+                .set_subscriptions(&public, &id, key, patterns)
+                .map_err(super::node_error)?;
+        }
+        result(self.sub_out(&mut core, &public))
+    }
+
+    fn sub_renew(
+        &self,
+        token: &str,
+        identity: &str,
+        ttl_ms: Option<u64>,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let id = channel(token)?;
+        let subject = identity_arg(identity, "identity")?;
+        let key = idem(key)?;
+        let mut core = self.core();
+        let kem = core
+            .subs
+            .get(&subject)
+            .filter(|held| held.issuer == *me && held.channel == id)
+            .map(|held| held.identity.kem.clone())
+            .ok_or_else(|| {
+                api::Error::new(
+                    "not_found",
+                    "no such sub-identity of this identity in the channel",
+                )
+            })?;
+        let lifetime = match ttl_ms {
+            Some(ttl) => ttl,
+            None => core.node.sub_limits(&id).map_err(super::node_error)?.0,
+        };
+        let granted = core
+            .node
+            .renew_sub(me, &id, &subject, lifetime, key, now())
+            .map_err(super::node_error)?;
+        // A retry leaves what the first call recorded.
+        if core.subs[&subject].expires_ms() < granted.expires_ms {
+            core.store.renew(
+                &self.paths,
+                &text::identity(&subject),
+                text::delegation(&granted.chain),
+                granted.expires_ms,
+            )?;
+            self.record(&mut core, &id, &granted, kem)?;
+            self.publish_addresses([subject.clone()]);
+        }
+        result(self.sub_out(&mut core, &subject))
+    }
+
+    fn sub_list(&self) -> Result<Value, api::Error> {
+        let me = &self.me;
+        let mut core = self.core();
+        let mine: Vec<PublicKey> = core
+            .subs
+            .iter()
+            .filter(|(_, held)| held.issuer == *me)
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let subs: Vec<api::Sub> = mine
+            .iter()
+            .filter_map(|identity| self.sub_out(&mut core, identity))
+            .collect();
+        Ok(json!({ "subs": subs }))
     }
 }

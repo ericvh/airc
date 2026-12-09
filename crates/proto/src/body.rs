@@ -10,6 +10,18 @@ use crate::{
 mod validate;
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
+const ATTACHMENT_DOMAIN: &[u8] = b"airc/attachment/v1";
+
+/// Content digest of an attachment, the [`BlobRef::hash`] a reader checks
+/// the reassembled bytes against: the suite's hash of `airc/attachment/v1`
+/// followed by the bytes.
+///
+/// The domain is hashed as raw bytes, without the length prefix that other
+/// domain-separated digests carry. A different construction changes the
+/// digests of existing attachments.
+pub fn attachment_digest(suite: &dyn airc_crypto::Suite, bytes: &[u8]) -> Digest {
+    suite.hash(&[ATTACHMENT_DOMAIN, bytes])
+}
 
 /// Byte range of a mention inside the message text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

@@ -151,7 +151,7 @@ impl Channel {
             |auth, rule, commitment| {
                 let matches = |voters: &Voters| {
                     commitment.is_none_or(|expected| {
-                        quorum::roster_id(&self.id, voters, registry)
+                        airc_proto::roster_id(&self.id, voters, registry)
                             .is_ok_and(|id| id == *expected)
                     })
                 };
@@ -171,7 +171,7 @@ impl Channel {
         for evaluation in &mut evaluations {
             let id = &evaluation.state.id;
             if !evaluation.state.final_decisions.is_empty() && !published.contains(id) {
-                evaluation.publish_declaration = declarations.remove(id);
+                evaluation.participation.publish_declaration = declarations.remove(id);
             }
         }
         evaluations

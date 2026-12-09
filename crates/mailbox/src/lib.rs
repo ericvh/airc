@@ -5,14 +5,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use airc_crypto::{Entropy, OsEntropy, Registry};
-use airc_daemon::state::{self, Journal, Paths};
-use airc_net::iroh::{Config, PeerAddr, Relays, Transport};
+use airc_net::iroh::Transport;
+use airc_net::{Config, PeerAddr, Relays};
 use airc_node::Node;
 use airc_proto::{ChannelId, TransportKind};
-use tokio::task::JoinSet;
+use airc_runtime::Journal;
+use airc_runtime::driver::{self, Outbox, now_ms as now};
+use airc_state::{self as state, Paths};
 
 const KEY_VERSION: u8 = 1;
 const MAX_SENDS: usize = 64;
@@ -97,12 +99,6 @@ fn endpoint_key(path: &Path) -> Result<[u8; 32], Error> {
     }
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 /// Runs until SIGINT or SIGTERM. Calls `ready` with the mailbox's address
 /// after loading its journal and binding the endpoint.
 pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), Error> {
@@ -140,15 +136,21 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
     }
     node.restored();
     node.set_mailbox_scope(options.channels.into_iter().collect())?;
-    let _ = tokio::time::timeout(Duration::from_secs(5), transport.online()).await;
+    let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     ready(transport.addr());
 
     let dial: BTreeSet<_> = options.peers.into_iter().map(|addr| addr.peer).collect();
     let mut ticks = tokio::time::interval(Duration::from_secs(2));
     let mut releases = tokio::time::interval(Duration::from_secs(6));
-    let shutdown = airc_daemon::shutdown_signal()?;
+    let shutdown = airc_runtime::shutdown_signal()?;
     tokio::pin!(shutdown);
-    let mut sends = JoinSet::new();
+    let mut outbox = Outbox::new(MAX_SENDS);
+    let send = |datagram: airc_net::Datagram| {
+        let transport = Arc::clone(&transport);
+        async move {
+            let _ = transport.send(&datagram.to, &datagram.bytes).await;
+        }
+    };
     loop {
         tokio::select! {
             _ = ticks.tick() => {
@@ -171,26 +173,18 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
                     transport.has_address(&datagram.from)
                 });
             }
+            () = outbox.finished(), if outbox.is_waiting() => {}
             _ = &mut shutdown => break,
         }
-        journal.append(&node.take_stored())?;
-        journal.checkpoint_if_due(&mut node)?;
-        journal.compact_if_due();
-
-        while sends.try_join_next().is_some() {}
-        for datagram in node.take_outbox() {
-            if sends.len() >= MAX_SENDS {
-                break;
-            }
-            let transport = Arc::clone(&transport);
-            sends.spawn(async move {
-                let send = transport.send(&datagram.to, &datagram.bytes);
-                let _ = tokio::time::timeout(Duration::from_secs(10), send).await;
-            });
-        }
+        let stored = node.take_stored();
+        driver::record(&mut journal, &mut node, &stored)?;
+        outbox.send(node.take_outbox(), send);
     }
-    journal.append(&node.take_stored())?;
+    outbox.clear();
+    let stored = node.take_stored();
+    journal.append(&stored)?;
     journal.checkpoint(&mut node)?;
     journal.compact_or_warn();
+    transport.close().await;
     Ok(())
 }

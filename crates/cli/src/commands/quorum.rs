@@ -1,7 +1,7 @@
 //! Vote and quorum command mapping and presentation.
 
-use airc_daemon::api::{self, Request};
-use serde_json::{Value, json};
+use airc_api::api::{self, Request};
+use serde_json::Value;
 
 use super::Session;
 use crate::args::{BallotArg, ElectorateArgs, QuorumCommand, ThresholdArg, VoteCommand};
@@ -54,16 +54,14 @@ pub(super) fn vote(command: VoteCommand, session: &Session) -> Result<Output, Fa
                 idem: idem.idem,
             })?,
         ),
-        VoteCommand::List { channel } => {
-            format_list(session.call(Request::QuorumList { channel })?, true)
-        }
+        VoteCommand::List { channel } => format_list(session.call(Request::VoteList { channel })?),
     }
 }
 
 pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output, Failure> {
     let (verb, request) = match command {
         QuorumCommand::List { channel } => {
-            return format_list(session.call(Request::QuorumList { channel })?, false);
+            return format_list(session.call(Request::QuorumList { channel })?);
         }
         QuorumCommand::Declare {
             channel,
@@ -144,12 +142,8 @@ fn outcome(state: &api::Quorum) -> Option<&'static str> {
         .map(|approved| if approved { "approved" } else { "rejected" })
 }
 
-fn format_list(value: Value, votes_only: bool) -> Result<Output, Failure> {
-    let mut states: Vec<api::Quorum> = list(&value, "quorums")?;
-    if votes_only {
-        states.retain(|state| state.kind == "vote");
-    }
-    let value = json!({ "quorums": states });
+fn format_list(value: Value) -> Result<Output, Failure> {
+    let states: Vec<api::Quorum> = list(&value, "quorums")?;
     Ok(Output::listing(
         value,
         &states,

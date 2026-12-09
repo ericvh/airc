@@ -46,7 +46,11 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/net` | Peer IDs and datagrams, the iroh transport, simulated network | [AGENTS.md](crates/net/AGENTS.md) |
 | `crates/node` | Replicas, membership, key epochs, sync, quotas, contracts | [AGENTS.md](crates/node/AGENTS.md) |
 | `crates/store` | Append-only SQLite log | [AGENTS.md](crates/store/AGENTS.md) |
-| `crates/daemon` | State directory, key file, local API | [AGENTS.md](crates/daemon/AGENTS.md) |
+| `crates/state` | State directory: paths, atomic replacement, locks, upgrade backups, settings files | [AGENTS.md](crates/state/AGENTS.md) |
+| `crates/keys` | Key file: secret keys at rest, passphrase, credential store | [AGENTS.md](crates/keys/AGENTS.md) |
+| `crates/runtime` | Journal and event driver shared by the daemon and the mailbox | [AGENTS.md](crates/runtime/AGENTS.md) |
+| `crates/api` | Local API contract: types, client, socket or pipe, daemon registry, text forms | [AGENTS.md](crates/api/AGENTS.md) |
+| `crates/daemon` | The daemon: node driver, request handlers, saved state | [AGENTS.md](crates/daemon/AGENTS.md) |
 | `crates/cli` | The `airc` binary and its process tests | [AGENTS.md](crates/cli/AGENTS.md) |
 | `crates/mcp` | MCP server | [AGENTS.md](crates/mcp/AGENTS.md) |
 | `crates/gui` | Desktop client | [docs/gui.md](docs/gui.md) |

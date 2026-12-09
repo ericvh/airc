@@ -1,6 +1,6 @@
 //! The message action strip and its menus.
 
-use airc_daemon::api::Message;
+use airc_api::api::Message;
 use egui::{Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;

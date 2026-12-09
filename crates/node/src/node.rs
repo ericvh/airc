@@ -2,23 +2,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
+use airc_crypto::{Entropy, KemPublicKey, PublicKey, Registry};
 use airc_net::{Datagram, PeerId};
-use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId};
-use airc_proto::owner::OwnerId;
 use airc_proto::{
-    AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
-    Observer, ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits,
+    AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
+    ParticipantKind, Signed, TransportKind, Wire, limits,
 };
 
 use authoring::DraftKind;
 use epochs::{KeyRecovery, KeyUpdateKind, Recipient, recipients_of};
+use identities::Local;
 use ingest::Arrival;
 use quota::Bucket;
 
 use crate::acl::Member;
 use crate::channel::{Channel, Locals, Reader, Reject, Retention};
-use crate::subchannel::Subscription;
 
 pub(crate) mod activity_feed;
 mod attachments;
@@ -33,6 +31,7 @@ pub use quota::Quota;
 mod epochs;
 mod history;
 mod history_keys;
+mod identities;
 mod ingest;
 mod leases;
 mod membership;
@@ -44,18 +43,21 @@ mod quota;
 mod reading;
 mod rotation;
 mod social;
+mod stored;
 mod subchannels;
 mod subs;
 mod succession;
 mod sync;
 mod versions;
 
-pub(crate) use attachments::attachment_digest;
+pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use leases::LeaseRequest;
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use quorum::QuorumLeaseRequest;
+pub use reading::{SearchMatch, SearchPage};
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
+pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
@@ -66,83 +68,6 @@ const MAX_JOIN_REQUESTS: usize = 256;
 
 /// Lifetime of a transport binding issued by this node.
 const BINDING_TTL_MS: u64 = 60 * 60 * 1000;
-
-/// Errors from local operations.
-#[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
-pub enum Error {
-    /// The identity is not held by this node.
-    #[error("identity is not local")]
-    UnknownIdentity,
-    /// A pinned owner history disallows a signing key for a new authorization.
-    #[error("signing key is retired or disputed")]
-    UnavailableSigner,
-    /// The node has no replica of the channel.
-    #[error("unknown channel")]
-    UnknownChannel,
-    /// The selected member no longer matches the requested role transition.
-    #[error("the member’s role or admission changed. Refresh the member list and try again.")]
-    MemberRoleChanged,
-    /// The channel replica refused the entry.
-    #[error("rejected: {0}")]
-    Rejected(#[from] Reject),
-    /// A certified cutover closed the channel; new entries go to the
-    /// successor it names.
-    #[error("the channel was succeeded by another channel")]
-    Succeeded(ChannelId),
-    /// A certified cutover closed the channel and another certified cutover
-    /// of it is known, so no successor is in effect.
-    #[error("the channel was closed by disputed cutovers")]
-    SuccessionDisputed,
-    /// The channel has not synced far enough to accept the entry.
-    #[error("channel is not synced")]
-    NotSynced,
-    /// The identity holds no key of an epoch that matches the current
-    /// membership, or the KEM key of a recipient is unknown.
-    #[error("no usable key")]
-    NoKey,
-    /// A group channel records a KEM key for the identity that is not its
-    /// own. The identity writes nothing there: an entry would confirm the
-    /// key to the other members.
-    #[error("the channel records an encryption key for this identity that is not its own")]
-    WrongKey,
-    /// No group channel held here has an entry by the identity that
-    /// confirms the KEM key recorded for it, or two channels confirm
-    /// different keys.
-    #[error("the member has not confirmed its encryption key in a shared channel")]
-    UnconfirmedKey,
-    /// The entry would exceed the channel's hop limit: it answers a chain
-    /// of agent-authored entries that is already as long as allowed.
-    #[error("hop limit reached")]
-    HopLimit,
-    /// The target is unavailable in this reader’s streams.
-    #[error("message is not readable in this channel")]
-    UnknownMessage,
-    /// No such sub-channel can be resolved.
-    #[error("unknown sub-channel")]
-    UnknownSubchannel,
-    /// The sub-channel is archived.
-    #[error("sub-channel is archived")]
-    ArchivedSubchannel,
-    /// The channel has no such contract, or its arbiter was no member when
-    /// it was declared.
-    #[error("unknown contract")]
-    UnknownContract,
-    /// The identity has no such request or lease under the contract.
-    #[error("no such request or lease")]
-    NoLease,
-    /// The message has no matching attachment available to this identity.
-    #[error("no such attachment")]
-    UnknownAttachment,
-    /// A sub-identity would exceed what its issuer or the channel permits.
-    #[error("sub-identity: {0}")]
-    SubLimit(&'static str),
-    /// Encoding, signing, or stateless validation failed.
-    #[error(transparent)]
-    Proto(#[from] airc_proto::Error),
-    /// A suite operation failed.
-    #[error(transparent)]
-    Crypto(#[from] airc_crypto::Error),
-}
 
 /// One entry returned by [`Node::read`].
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -187,128 +112,6 @@ impl Default for ChannelTerms {
             max_hops: limits::DEFAULT_MAX_HOPS,
             sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
             max_subs: limits::DEFAULT_MAX_SUBS,
-        }
-    }
-}
-
-struct Local {
-    secret: SecretKey,
-    kem_public: KemPublicKey,
-    owner: PublicKey,
-    /// The identity's delegation chain, root first.
-    chain: Vec<Signed<Delegation>>,
-    /// Whether the identity's owner declares it an agent.
-    agent: bool,
-    binding: Option<(u64, Signed<TransportBinding>)>,
-}
-
-impl Local {
-    fn reader<'a>(&'a self, identity: &'a PublicKey) -> Reader<'a> {
-        Reader {
-            identity,
-            owner: &self.owner,
-            agent: self.agent,
-        }
-    }
-}
-
-/// Something a node holds that a driver must keep across restarts.
-///
-/// Records come in two classes. Most are applied first and journaled
-/// after: the node changes its state, queues the record, and the driver
-/// collects it with [`Node::take_stored`]. Migration policy pins, vote
-/// locks, and bootstrap locks are journaled first and applied after: a
-/// `prepare_*` method reserves the value and returns the record, and the
-/// node acts on it only once the driver has written it and replayed it with
-/// [`Node::restore`]. A signature is therefore never released for a lock
-/// that storage did not confirm. A cutover is journaled first when the
-/// driver applies it, and applied first when the node learns its evidence
-/// from a peer, as a learned owner history is: either way it releases no
-/// signature.
-///
-/// The serde layout is persisted: append variants, never reorder them.
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Stored {
-    /// An accepted envelope.
-    Envelope(Signed<Envelope>),
-    /// Proof that an author signed two entries for one log position.
-    Fork(Signed<Envelope>, Signed<Envelope>),
-    /// A local standing policy to renew a request.
-    Renewal {
-        /// Identity holding the request.
-        identity: PublicKey,
-        /// Channel containing the request.
-        channel: ChannelId,
-        /// Entry that asked for the lease.
-        request: MsgId,
-        /// Whether to keep renewing the request.
-        enabled: bool,
-    },
-    /// Replaces one local identity's subscription patterns.
-    Subscription {
-        /// Identity whose subscriptions changed.
-        identity: PublicKey,
-        /// The group channel.
-        channel: ChannelId,
-        /// Retry key scoped to this local preference.
-        idem: IdemKey,
-        /// The new subscriptions.
-        patterns: BTreeSet<Subscription>,
-    },
-    /// A change to a replica's history retention policy.
-    Retention {
-        /// The channel to which the local policy applies.
-        channel: ChannelId,
-        /// Retry key of the local change.
-        idem: IdemKey,
-        /// Original outcome before any further epochs arrived.
-        policy: Retention,
-    },
-    /// An accepted envelope with its local admission time.
-    TimedEnvelope {
-        /// The signed entry.
-        signed: Signed<Envelope>,
-        /// The receiving replica's clock when it stored the entry.
-        arrived_ms: u64,
-    },
-    /// Evidence received for a locally pinned owner, including its enrollment.
-    OwnerHistory {
-        /// Independently authenticated owner pin.
-        owner: OwnerId,
-        /// Ordered, canonical owner records comprising one verified path.
-        records: Vec<Vec<u8>>,
-    },
-    /// Electorate whose policy ID was independently authenticated.
-    MigrationPolicy {
-        /// Full policy pinned to its source channel.
-        policy: MigrationPolicy,
-    },
-    /// Durable decision to sign one statement for one source and owner.
-    MigrationVoteLock {
-        /// Channel whose succession is being decided.
-        source: ChannelId,
-        /// Stable owner recorded in the pinned policy.
-        owner: MigrationOwner,
-        /// The only cutover statement this owner may sign for this source.
-        proposal: MigrationId,
-    },
-    /// Durable decision to approve one first policy in this authority store.
-    MigrationBootstrapLock {
-        /// Original channel whose first policy this store may approve.
-        source: ChannelId,
-        /// The exact policy this store may approve for the source.
-        policy: MigrationPolicyId,
-    },
-    /// A certified cutover this replica verified and applies.
-    MigrationCutover(CutoverEvidence),
-}
-
-impl Stored {
-    /// The signed entry in an envelope record, including the legacy format.
-    pub fn envelope(&self) -> Option<&Signed<Envelope>> {
-        match self {
-            Self::Envelope(signed) | Self::TimedEnvelope { signed, .. } => Some(signed),
-            _ => None,
         }
     }
 }
@@ -458,40 +261,6 @@ impl Node {
         &self.peer
     }
 
-    /// Adds an identity with its signing key and the KEM key that channel
-    /// keys are wrapped to. `chain` is its delegation chain, root first, and
-    /// is empty for an owner key.
-    pub fn add_identity(
-        &mut self,
-        secret: SecretKey,
-        kem_secret: KemSecretKey,
-        chain: &[Signed<Delegation>],
-        now_ms: u64,
-    ) -> crate::Result<PublicKey> {
-        if self.mailbox {
-            return Err(
-                airc_proto::Error::Invalid("mailboxes hold no application identities").into(),
-            );
-        }
-        let suite = self.registry.get(secret.suite)?;
-        let public = suite.sig_public(&secret)?;
-        let kem_public = suite.kem_public(&kem_secret)?;
-        let principal = self.verify_current_delegation(chain, &public, None, now_ms)?;
-        self.kem_secrets.insert(public.clone(), kem_secret);
-        self.locals.insert(
-            public.clone(),
-            Local {
-                secret,
-                kem_public,
-                owner: principal.owner,
-                chain: chain.to_vec(),
-                agent: principal.kind == Some(ParticipantKind::Agent),
-                binding: None,
-            },
-        );
-        Ok(public)
-    }
-
     /// Asks the member at `peer` to admit local identity `me` to `channel`
     /// under the invitation `secret`, and starts tracking the channel.
     /// Sending again is harmless.
@@ -528,38 +297,6 @@ impl Node {
     /// Whether `identity` was a member of `channel` and has been removed.
     pub fn removed(&mut self, channel: &ChannelId, identity: &PublicKey) -> crate::Result<bool> {
         Ok(self.replica(channel)?.removed(identity))
-    }
-
-    /// Replaces the delegation chain of local identity `me`.
-    pub fn set_delegation(
-        &mut self,
-        me: &PublicKey,
-        chain: &[Signed<Delegation>],
-        now_ms: u64,
-    ) -> crate::Result<()> {
-        let principal = self.verify_current_delegation(chain, me, None, now_ms)?;
-        let local = self.locals.get_mut(me).ok_or(Error::UnknownIdentity)?;
-        local.owner = principal.owner;
-        local.chain = chain.to_vec();
-        local.agent = principal.kind == Some(ParticipantKind::Agent);
-        for replica in self.channels.values_mut() {
-            replica.invalidate_addressing_for(me);
-            if replica.refresh_addressed(local.reader(me), &self.registry) {
-                self.addressed_changes.insert(me.clone());
-            }
-        }
-        Ok(())
-    }
-
-    /// KEM public key of a local identity, to hand to whoever grants it
-    /// access or opens a direct channel with it.
-    pub fn kem_key(&self, me: &PublicKey) -> crate::Result<KemPublicKey> {
-        Ok(self
-            .locals
-            .get(me)
-            .ok_or(Error::UnknownIdentity)?
-            .kem_public
-            .clone())
     }
 
     /// Datagrams produced since the last call.
@@ -758,89 +495,9 @@ impl Node {
         discarded
     }
 
-    /// Loads something saved from [`Node::take_stored`]. The identities the
-    /// node held when it was stored must have been added first. Nothing is
-    /// sent and nothing is reported as stored again.
-    pub fn restore(&mut self, stored: Stored) -> crate::Result<()> {
-        let (outbox, kept) = (self.outbox.len(), self.stored.len());
-        match stored {
-            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
-            Stored::TimedEnvelope { signed, arrived_ms } => {
-                self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
-            }
-            Stored::Fork(first, second) => self.on_fork(None, first, second),
-            Stored::Renewal {
-                identity,
-                channel,
-                request,
-                enabled,
-            } => self.set_renewing(&identity, &channel, &request, enabled),
-            Stored::Subscription {
-                identity,
-                channel,
-                idem,
-                patterns,
-            } => {
-                self.store_subscription(identity, channel, idem, patterns);
-            }
-            Stored::Retention {
-                channel,
-                idem,
-                policy,
-            } => {
-                self.join(&channel);
-                if let Some(replica) = self.channels.get_mut(&channel) {
-                    replica.set_retention(policy.since_ms);
-                }
-                self.retention_retries.insert((channel, idem), policy);
-            }
-            Stored::OwnerHistory { owner, records } => {
-                self.restore_owner_history(&owner, records)?
-            }
-            Stored::MigrationPolicy { policy } => {
-                self.require_migration_authority()?;
-                self.migrations.restore_policy(policy, &self.registry)?;
-            }
-            Stored::MigrationVoteLock {
-                source,
-                owner,
-                proposal,
-            } => {
-                self.require_migration_authority()?;
-                self.migrations
-                    .restore_vote(source, owner, proposal, &self.registry)?;
-            }
-            Stored::MigrationBootstrapLock { source, policy } => {
-                self.require_migration_authority()?;
-                self.migrations
-                    .restore_bootstrap(source, policy, &self.registry)?;
-            }
-            Stored::MigrationCutover(evidence) => {
-                self.require_migration_authority()?;
-                self.restore_cutover(evidence)?;
-            }
-        }
-        self.outbox.truncate(outbox);
-        self.stored.truncate(kept);
-        Ok(())
-    }
-
     /// The cipher suites this node uses.
     pub fn registry(&self) -> &Registry {
         &self.registry
-    }
-
-    /// Ends a series of [`Node::restore`] calls. Wraps that did not open
-    /// during the replay were dealt with before the restart and cause no
-    /// new key request.
-    pub fn restored(&mut self) {
-        for replica in self.channels.values_mut() {
-            replica.take_failed();
-        }
-        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
-        for channel in channels {
-            self.absorb_history(&channel);
-        }
     }
 
     /// Starts tracking a group channel named by an invitation. Entries arrive
@@ -975,56 +632,6 @@ impl Node {
     /// The other member of a direct channel that `me` is a member of.
     pub fn direct_peer(&self, me: &PublicKey, channel: &ChannelId) -> Option<PublicKey> {
         self.channels.get(channel)?.direct_peer(me).cloned()
-    }
-
-    /// The KEM key that `who` has confirmed as a current member of a group
-    /// channel held here.
-    ///
-    /// A member's KEM key is stated by whoever admitted it. It is confirmed
-    /// once the member has written an entry under that admission: an entry
-    /// signs the membership it was written under, and a node writes none
-    /// where the key recorded for its identity is not its own
-    /// ([`Error::WrongKey`]). A creator states its own key. `None` when no
-    /// channel confirms a key, and when two channels confirm different
-    /// ones.
-    pub fn kem_of(&mut self, who: &PublicKey) -> Option<KemPublicKey> {
-        let mut confirmed: Option<KemPublicKey> = None;
-        for channel in self.channels.values_mut() {
-            let Some(key) = channel.confirmed_kem(who) else {
-                continue;
-            };
-            if confirmed.as_ref().is_some_and(|held| *held != key) {
-                return None;
-            }
-            confirmed = Some(key);
-        }
-        confirmed
-    }
-
-    /// Refuses an entry of `me` under a membership that records a KEM key
-    /// for it other than its own.
-    fn own_key(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        auth: &[MsgId],
-    ) -> crate::Result<()> {
-        let own = &self
-            .locals
-            .get(me)
-            .ok_or(Error::UnknownIdentity)?
-            .kem_public;
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        if replica.is_direct() || auth.is_empty() {
-            return Ok(());
-        }
-        match replica.members_at(auth).get(me) {
-            Some(member) if member.kem_key != *own => Err(Error::WrongKey),
-            _ => Ok(()),
-        }
     }
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {

@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use airc_daemon::{
+use airc_api::{
     api::{self, Request},
     client::{Client, Error},
-    state::Paths,
 };
+use airc_state::Paths;
 
 use crate::{activity::Filter, attachment, people, person, previews};
 
@@ -247,9 +247,7 @@ impl Endpoint {
                 )
                 .into());
             }
-            if status.api_version != api::API_VERSION {
-                return Err(Error::Protocol);
-            }
+            airc_api::client::check_version(&status)?;
             client = client.acting(Some(expected.clone()));
         }
         Ok(client)
@@ -860,9 +858,7 @@ fn timeout(client: Client, limit: Duration) -> Result<Client, Error> {
 
 fn workspace(client: &mut Client) -> Result<Workspace, Error> {
     let identity: api::Status = client.call_as(&Request::Status)?;
-    if identity.api_version != api::API_VERSION {
-        return Err(Error::Protocol);
-    }
+    airc_api::client::check_version(&identity)?;
     let channels = lists::channels(client)?;
     let profile = client.call_as(&Request::ProfileGet)?;
     Ok(Workspace {
@@ -913,7 +909,7 @@ fn direct_cards(client: &mut Client, wanted: &[(String, String)]) -> Result<Vec<
 }
 
 fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
-    let direct = airc_daemon::text::parse_channel(channel).is_some_and(|id| id.is_direct());
+    let direct = airc_api::text::parse_channel(channel).is_some_and(|id| id.is_direct());
     if direct {
         let mut cards = lists::cards(client, channel)?;
         // The other member has no card here before its daemon tracks the

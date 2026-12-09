@@ -1,13 +1,17 @@
 //! Transport layer.
 //!
 //! The node is a state machine that consumes and produces datagrams, so a
-//! transport only has to move bytes between endpoints. [`sim`] is the
-//! in-memory transport used by tests. [`iroh`] is the transport for real
+//! transport only has to move bytes between endpoints. `sim` is the
+//! in-memory transport used by tests. `iroh` is the transport for real
 //! networks: QUIC between endpoint keys, directly or through a relay.
 
+mod config;
 #[cfg(feature = "iroh")]
 pub mod iroh;
+#[cfg(any(test, feature = "sim"))]
 pub mod sim;
+
+pub use config::{Config, Contact, Limits, PeerAddr, Relays};
 
 use core::fmt;
 

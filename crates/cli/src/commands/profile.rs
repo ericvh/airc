@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::text;
+use airc_api::api::{self, Request};
+use airc_api::limits::MAX_AVATAR_BYTES;
+use airc_api::text;
 use airc_proto::AvatarFormat;
-use airc_proto::limits::MAX_AVATAR_BYTES;
 use serde_json::{Value, json};
 
 use super::Session;
@@ -324,16 +324,12 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
             Ok(Output::listing(value, &cards, card_fields, card_text, None))
         }
         CardCommand::Show { channel, identity } => {
-            let value = session.call(Request::CardList { channel })?;
-            let cards: Vec<api::Card> = list(&value, "cards")?;
-            let position = cards
-                .iter()
-                .position(|card| card.identity == identity)
-                .ok_or_else(|| failure("not_found", "that identity has no card in the channel"))?;
+            let value = session.call(Request::CardGet { channel, identity })?;
+            let card: api::Card = typed(&value)?;
             Ok(Output {
-                plain: records([card_fields(&cards[position])]),
-                text: card_text(&cards[position]),
-                value: value["cards"][position].clone(),
+                plain: records([card_fields(&card)]),
+                text: card_text(&card),
+                value,
             })
         }
     }

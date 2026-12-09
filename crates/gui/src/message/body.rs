@@ -5,7 +5,7 @@ mod table;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use airc_daemon::api::Message;
+use airc_api::api::Message;
 use egui::{
     Galley, Id, Label, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };

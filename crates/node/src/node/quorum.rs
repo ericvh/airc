@@ -3,14 +3,14 @@
 use airc_crypto::PublicKey;
 use airc_proto::{
     Body, ChannelId, EVIDENCE_BATCH, IdemKey, MsgId, QuorumClaim, QuorumDeclaration, QuorumKind,
-    QuorumOp, QuorumPosition, QuorumRequest, QuorumStatement, Role, Signed,
+    QuorumOp, QuorumPosition, QuorumRequest, QuorumStatement, Role, Signed, roster_id,
 };
 
 use super::authoring::derived_idem;
 use super::{Error, Node};
 use crate::QuorumState;
 use crate::channel::Reject;
-use crate::quorum::{Evaluation, roster_id};
+use crate::quorum::Evaluation;
 
 const CLOCK_SAMPLE_MS: u64 = 1_000;
 
@@ -201,6 +201,7 @@ impl Node {
             return Err(Reject::Role.into());
         }
         let proposed = evaluation
+            .participation
             .suggested
             .ok_or(airc_proto::Error::Invalid("no quorum transition is ready"))?;
         self.write_quorum(me, channel, QuorumOp::Propose(proposed), Some(idem), now_ms)
@@ -298,7 +299,7 @@ impl Node {
         evaluation: &Evaluation,
         now_ms: u64,
     ) {
-        if let Some(declaration) = &evaluation.publish_declaration {
+        if let Some(declaration) = &evaluation.participation.publish_declaration {
             let _ = self.write_quorum(
                 me,
                 channel,
@@ -307,7 +308,7 @@ impl Node {
                 now_ms,
             );
         }
-        let mut published = evaluation.published.clone();
+        let mut published = evaluation.participation.published.clone();
         for decision in &evaluation.state.final_decisions {
             let mut outstanding: Vec<_> = decision
                 .statements
@@ -318,7 +319,10 @@ impl Node {
                 })
                 .collect();
             if outstanding.is_empty()
-                && !evaluation.published_candidates.contains(&decision.id)
+                && !evaluation
+                    .participation
+                    .published_candidates
+                    .contains(&decision.id)
                 && let Some(statement) = decision.statements.first()
             {
                 outstanding.push(statement.clone());
@@ -375,7 +379,7 @@ impl Node {
                     QuorumClaim::Acknowledge(candidate.clone()),
                     None,
                 );
-            } else if let Some(candidate) = &evaluation.suggested
+            } else if let Some(candidate) = &evaluation.participation.suggested
                 && automatic_proposer(state).is_some_and(|selected| selected == owner)
             {
                 let _ = self.write_quorum(

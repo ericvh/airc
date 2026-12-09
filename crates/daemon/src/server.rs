@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
-use airc_net::iroh::{Config, Relays, Transport};
+use airc_net::iroh::Transport;
+use airc_net::{Config, Relays};
 use airc_node::{Item, Node, ReadableStream};
 use airc_proto::{
     Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind, TransportKind,
@@ -14,6 +15,8 @@ use airc_proto::{
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
+
+use crate::driver::{self, Outbox};
 
 use crate::api::{self, Request};
 use crate::identity::Identity;
@@ -23,6 +26,7 @@ use crate::text;
 
 mod activity;
 mod attachments;
+mod background;
 mod channels;
 mod connection;
 mod cursors;
@@ -32,7 +36,6 @@ mod later;
 mod leases;
 mod mentions;
 mod messages;
-pub(crate) mod owner_contacts;
 mod peers;
 mod presentation;
 mod profile;
@@ -55,8 +58,6 @@ const TICK: Duration = Duration::from_millis(500);
 const SYNC_EVERY: u32 = 4;
 /// Ticks between writes of when peers were last connected: a minute.
 const RECORD_CONTACTS_EVERY: u32 = 120;
-/// Longest time one datagram may take to send.
-const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
@@ -72,8 +73,6 @@ fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
         Err(api::Error::argument("limit"))
     }
 }
-/// How long startup waits for a relay connection before serving anyway.
-const ONLINE_WAIT: Duration = Duration::from_secs(5);
 
 /// How to run a daemon.
 #[derive(Clone, Debug)]
@@ -119,6 +118,22 @@ pub enum Error {
     /// The stored keys or envelopes were refused by the node.
     #[error(transparent)]
     Node(#[from] airc_node::Error),
+}
+
+impl Error {
+    /// The stable error code of the failure, from the error code table of
+    /// `docs/daemon.md`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Running(_) => "daemon_already_running",
+            Self::OwnerContacts(_) => "invalid_settings",
+            Self::State(state::Error::Uninitialized(_)) => "not_initialized",
+            Self::State(state::Error::CredentialStore(_)) => "keyring",
+            Self::State(state::Error::Passphrase) => "wrong_passphrase",
+            Self::State(state::Error::Locked(_)) => "keys_locked",
+            _ => "daemon_failed",
+        }
+    }
 }
 
 /// A sub-identity whose keys this daemon holds.
@@ -210,6 +225,8 @@ struct Inner {
     changed: watch::Sender<u64>,
     stream_watches: Mutex<waiting::Watches<ReadableStream>>,
     address_watches: Mutex<waiting::Watches<PublicKey>>,
+    /// Datagrams on their way out. The daemon starts every send at once.
+    outbox: Mutex<Outbox>,
     stop: Notify,
 }
 
@@ -230,57 +247,44 @@ impl std::ops::Deref for Shared {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+    driver::now_ms()
 }
 
-impl From<airc_node::Error> for api::Error {
-    fn from(error: airc_node::Error) -> Self {
-        use airc_node::Error as E;
-        let (code, retryable) = match &error {
-            E::UnknownChannel => ("unknown_channel", false),
-            E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
-            E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
-            // Both clear once more of the channel has arrived.
-            E::NotSynced => ("not_synced", true),
-            // The member's first entry in a shared channel clears it.
-            E::NoKey | E::UnconfirmedKey => ("no_key", true),
-            E::WrongKey => ("wrong_key", false),
-            E::HopLimit => ("hop_limit", false),
-            E::SubLimit(_) => ("sub_limit", false),
-            E::UnknownContract
-            | E::NoLease
-            | E::UnknownSubchannel
-            | E::UnknownAttachment
-            | E::UnknownMessage => ("not_found", false),
-            E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
-            E::Proto(_) => ("invalid_argument", false),
-            E::UnknownIdentity | E::Crypto(_) => ("internal", false),
-            E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
-        };
-        let message = match &error {
-            E::Succeeded(successor) => format!(
-                "the channel was succeeded by {}; write there",
-                text::channel(successor)
-            ),
-            _ => error.to_string(),
-        };
-        Self {
-            code: code.to_owned(),
-            message,
-            retryable,
-        }
-    }
-}
-
-impl From<state::Error> for api::Error {
-    fn from(error: state::Error) -> Self {
-        let code = match error {
-            state::Error::Delegation(_) => "delegation",
-            _ => "internal",
-        };
-        Self::new(code, error.to_string())
+/// The API error a node failure is reported as.
+fn node_error(error: airc_node::Error) -> api::Error {
+    use airc_node::Error as E;
+    let (code, retryable) = match &error {
+        E::UnknownChannel => ("unknown_channel", false),
+        E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
+        E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
+        // Both clear once more of the channel has arrived.
+        E::NotSynced => ("not_synced", true),
+        // The member's first entry in a shared channel clears it.
+        E::NoKey | E::UnconfirmedKey => ("no_key", true),
+        E::WrongKey => ("wrong_key", false),
+        E::HopLimit => ("hop_limit", false),
+        E::SubLimit(_) => ("sub_limit", false),
+        E::UnknownContract
+        | E::NoLease
+        | E::UnknownSubchannel
+        | E::UnknownAttachment
+        | E::UnknownMessage => ("not_found", false),
+        E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
+        E::Proto(_) => ("invalid_argument", false),
+        E::UnknownIdentity | E::Crypto(_) => ("internal", false),
+        E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+    };
+    let message = match &error {
+        E::Succeeded(successor) => format!(
+            "the channel was succeeded by {}; write there",
+            text::channel(successor)
+        ),
+        _ => error.to_string(),
+    };
+    api::Error {
+        code: code.to_owned(),
+        message,
+        retryable,
     }
 }
 
@@ -442,18 +446,7 @@ impl Shared {
                 return false;
             }
             let Core { node, journal, .. } = &mut *core;
-            let retention_changed = stored
-                .iter()
-                .any(|entry| matches!(entry, airc_node::Stored::Retention { .. }));
-            let pruned = node.take_compaction_request() || retention_changed;
-            let written = if pruned {
-                journal.checkpoint(node)
-            } else {
-                journal
-                    .append(&stored)
-                    .and_then(|()| journal.checkpoint_if_due(node))
-            };
-            if let Err(error) = written {
+            if let Err(error) = driver::record(journal, node, &stored) {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
@@ -462,7 +455,6 @@ impl Shared {
                 self.stop.notify_one();
                 return false;
             }
-            journal.compact_if_due();
             if !stored.is_empty() {
                 self.touch();
             }
@@ -482,13 +474,15 @@ impl Shared {
             }
             core.node.take_outbox()
         };
-        for datagram in outbox {
-            let shared = Arc::clone(self);
-            tokio::spawn(async move {
-                let send = shared.transport.send(&datagram.to, &datagram.bytes);
-                let _ = tokio::time::timeout(SEND_TIMEOUT, send).await;
+        self.outbox
+            .lock()
+            .expect("outbox")
+            .send(outbox, |datagram| {
+                let shared = Arc::clone(self);
+                async move {
+                    let _ = shared.transport.send(&datagram.to, &datagram.bytes).await;
+                }
             });
-        }
         true
     }
 
@@ -533,14 +527,12 @@ impl Shared {
                 "no task with that token in the channel",
             ));
         }
-        let written = core.node.author(&self.me, id, body, Some(key), now())?;
+        let written = core
+            .node
+            .author(&self.me, id, body, Some(key), now())
+            .map_err(node_error)?;
         Self::written(&written, id)
     }
-}
-
-/// Checks the owner-contact file's structure and any supplied signed paths.
-pub fn check_owner_contacts(paths: &Paths) -> Result<(), state::Error> {
-    owner_contacts::Pairings::load(paths)?.verify_paths(&Registry::default())
 }
 
 /// What `run` reads from the state directory before the node exists.
@@ -550,7 +542,7 @@ struct Loaded {
     identity: Identity,
     saved: state::PreparedSaved,
     journal: (Journal, state::JournalContents),
-    pairings: owner_contacts::Pairings,
+    pairings: crate::owner_contacts::Pairings,
 }
 
 /// Builds the node from the keys and the journal, restores the
@@ -622,10 +614,8 @@ fn prepare_core(
     let owner_routes = pairings
         .install(&mut node, transport)
         .map_err(Error::OwnerContacts)?;
-    let saved = saved.finish()?;
-    Keys::upgrade(paths)?;
-    store.remove(paths, |token| {
-        !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
+    let saved = state::finish_upgrades(paths, saved, &mut store, |identity| {
+        held.contains_key(identity)
     })?;
     restore_thread_watches(&mut node, &saved.thread_watches);
     restore_reads(&mut node, &me, &saved.cursors, &saved.sub_cursors);
@@ -707,7 +697,7 @@ fn restore_reads(
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
-    let pairings = owner_contacts::Pairings::load(&paths).map_err(Error::OwnerContacts)?;
+    let pairings = crate::owner_contacts::Pairings::load(&paths).map_err(Error::OwnerContacts)?;
     let registry = Registry::default();
     pairings
         .verify_paths(&registry)
@@ -748,7 +738,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             return Err(error);
         }
     };
-    let _ = tokio::time::timeout(ONLINE_WAIT, transport.online()).await;
+    let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
@@ -759,6 +749,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
+            outbox: Mutex::new(Outbox::new(usize::MAX)),
             stop: Notify::new(),
         }),
     });

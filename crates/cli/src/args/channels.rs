@@ -1,6 +1,6 @@
 //! Channel roles, membership, and sub-channel grammar.
 
-use airc_daemon::api;
+use airc_api::api;
 use clap::{Args, Subcommand, ValueEnum};
 
 use super::Idem;

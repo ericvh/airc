@@ -3,13 +3,55 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, Card, MentionTarget, MsgId};
+use airc_proto::{Body, Card, MentionTarget, MsgId, normalize_reaction_emoji};
 
 use super::{Channel, Reader};
 use crate::{Activity, Reaction};
 
 /// A read position, entry ID, readable body, and hop count.
 type Positioned = (u64, MsgId, Body, u8);
+
+/// The latest toggle of each reaction: one per scope, emoji under
+/// [`normalize_reaction_emoji`], and author. Of two toggles by one author,
+/// the one with the higher log sequence holds; on an equal sequence the
+/// later offer holds.
+pub(super) struct ReactionFold<S, V> {
+    latest: BTreeMap<(S, String, PublicKey), (u64, V)>,
+}
+
+impl<S: Ord, V> ReactionFold<S, V> {
+    pub(super) fn new() -> Self {
+        Self {
+            latest: BTreeMap::new(),
+        }
+    }
+
+    /// Offers a toggle of `emoji` by `author` at log sequence `seq`.
+    /// `value` receives the normalized emoji and runs only when the toggle
+    /// replaces the held one.
+    pub(super) fn offer(
+        &mut self,
+        scope: S,
+        emoji: &str,
+        author: &PublicKey,
+        seq: u64,
+        value: impl FnOnce(&str) -> V,
+    ) {
+        let emoji = normalize_reaction_emoji(emoji);
+        let key = (scope, emoji, author.clone());
+        if self.latest.get(&key).is_none_or(|(held, _)| seq >= *held) {
+            let value = value(&key.1);
+            self.latest.insert(key, (seq, value));
+        }
+    }
+
+    /// The held toggles in order of scope, emoji, and author.
+    pub(super) fn into_latest(self) -> impl Iterator<Item = ((S, String, PublicKey), V)> {
+        self.latest
+            .into_iter()
+            .map(|(key, (_, value))| (key, value))
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Index {
@@ -193,7 +235,7 @@ impl Channel {
             .filter(|_| reacts_to_content)
             .cloned()
             .unwrap_or_default();
-        let mut latest = BTreeMap::new();
+        let mut latest = ReactionFold::new();
         for id in ids {
             let Some(Body::Reaction { emoji, active, .. }) =
                 self.social_body(reader, sub, &id, registry)
@@ -201,16 +243,10 @@ impl Channel {
                 continue;
             };
             let envelope = &self.entries[&id].envelope;
-            let emoji = emoji.replace('\u{fe0f}', "");
-            let value = latest
-                .entry((emoji, envelope.author.clone()))
-                .or_insert((0, false));
-            if envelope.seq >= value.0 {
-                *value = (envelope.seq, active);
-            }
+            latest.offer((), &emoji, &envelope.author, envelope.seq, |_| active);
         }
         let mut reactions = BTreeMap::new();
-        for ((emoji, author), (_, active)) in latest {
+        for (((), emoji, author), active) in latest.into_latest() {
             if active {
                 let item = reactions.entry(emoji.clone()).or_insert(Reaction {
                     emoji,

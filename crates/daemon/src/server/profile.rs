@@ -3,23 +3,21 @@
 use std::hash::{DefaultHasher, Hasher};
 
 use airc_crypto::PublicKey;
-use airc_proto::{Avatar, AvatarFormat, Body, ChannelId, IdemKey, ParticipantKind, limits};
+use airc_proto::{Avatar, AvatarFormat, Body, ChannelId, IdemKey, ParticipantKind};
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, channel, now, result, text};
+use super::{Core, Request, Shared, api, channel, identity_arg, now, result, text};
 use crate::identity::Identity;
 
 /// Ticks between attempts to publish the profile where it is missing.
 pub(super) const PUBLISH_EVERY: u32 = 4;
 
-fn check_label(what: &str, value: &str) -> Result<(), api::Error> {
-    if value.is_empty() || value.len() > limits::MAX_NAME_BYTES {
-        return Err(api::Error::invalid(format!(
-            "{what} must have 1 to {} bytes",
-            limits::MAX_NAME_BYTES
-        )));
+/// The API error for a card or status that fails the protocol's checks.
+fn refused(error: airc_proto::Error) -> api::Error {
+    match error {
+        airc_proto::Error::Invalid(message) => api::Error::invalid(message),
+        other => api::Error::invalid(other.to_string()),
     }
-    Ok(())
 }
 
 pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
@@ -34,13 +32,6 @@ pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
 
 fn avatar_in(hex: &str) -> Result<Avatar, api::Error> {
     let bytes = text::unhex(hex).ok_or_else(|| api::Error::invalid("avatar is not hexadecimal"))?;
-    if bytes.len() > limits::MAX_AVATAR_BYTES {
-        return Err(api::Error::invalid(format!(
-            "avatar too large: limit {} bytes, found {}",
-            limits::MAX_AVATAR_BYTES,
-            bytes.len()
-        )));
-    }
     let format = AvatarFormat::detect(&bytes)
         .ok_or_else(|| api::Error::invalid("avatar must be a PNG, JPEG, or WebP image"))?;
     Ok(Avatar { format, bytes })
@@ -49,25 +40,6 @@ fn avatar_in(hex: &str) -> Result<Avatar, api::Error> {
 /// The card for `card`, checked against the protocol's limits and the
 /// identity's delegation.
 fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto::Card, api::Error> {
-    check_label("display name", &card.display_name)?;
-    if let Some(model) = &card.model {
-        check_label("model", model)?;
-    }
-    if card.skills.len() > limits::MAX_SKILLS {
-        return Err(api::Error::invalid(format!(
-            "at most {} skills",
-            limits::MAX_SKILLS
-        )));
-    }
-    for skill in &card.skills {
-        check_label("skill", skill)?;
-    }
-    if card.about.len() > limits::MAX_ABOUT_BYTES {
-        return Err(api::Error::invalid(format!(
-            "description too large: limit {} bytes",
-            limits::MAX_ABOUT_BYTES
-        )));
-    }
     let delegated = identity.kind;
     let asked = card.kind.map(ParticipantKind::from);
     // A card that contradicts the delegation is shown by no node.
@@ -79,7 +51,7 @@ fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto:
             "the identity's delegation states the other kind",
         ));
     }
-    Ok(airc_proto::Card {
+    let body = airc_proto::Card {
         display_name: card.display_name.clone(),
         kind: asked.or(delegated).unwrap_or(ParticipantKind::Human),
         chain: identity.chain.clone(),
@@ -87,32 +59,20 @@ fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto:
         skills: card.skills.clone(),
         about: card.about.clone(),
         avatar: card.avatar.as_deref().map(avatar_in).transpose()?,
-    })
+    };
+    body.check().map_err(refused)?;
+    Ok(body)
 }
 
 /// The status entry for `status`, checked against the protocol's limits.
 fn status_body(status: &api::StatusText) -> Result<airc_proto::Status, api::Error> {
-    if status.text.len() > limits::MAX_STATUS_BYTES {
-        return Err(api::Error::invalid(format!(
-            "status too large: limit {} bytes",
-            limits::MAX_STATUS_BYTES
-        )));
-    }
-    if let Some(emoji) = &status.emoji
-        && !airc_proto::is_reaction_emoji(emoji)
-    {
-        return Err(api::Error::invalid(
-            "status emoji must be one Unicode emoji",
-        ));
-    }
-    if status.is_clear() && status.until_ms.is_some() {
-        return Err(api::Error::invalid("a cleared status has no expiry"));
-    }
-    Ok(airc_proto::Status {
+    let body = airc_proto::Status {
         emoji: status.emoji.clone(),
         text: status.text.clone(),
         until_ms: status.until_ms,
-    })
+    };
+    body.check().map_err(refused)?;
+    Ok(body)
 }
 
 fn current(status: &api::StatusText, at: u64) -> bool {
@@ -165,6 +125,10 @@ impl Shared {
                 let cards = self.cards(&mut core, &id)?;
                 Ok(json!({ "cards": cards }))
             }
+            Request::CardGet {
+                channel: token,
+                identity,
+            } => self.card_get(&token, &identity),
             Request::AvatarGet {
                 channel: token,
                 identity,
@@ -187,8 +151,26 @@ impl Shared {
     }
 
     /// The latest card of each identity in a channel, by identity.
+    /// The latest card of `identity` in the channel `token`.
+    fn card_get(&self, token: &str, identity: &str) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let identity = text::identity(&identity_arg(identity, "identity")?);
+        let mut core = self.core();
+        let card = self
+            .cards(&mut core, &id)?
+            .into_iter()
+            .find(|card| card.identity == identity)
+            .ok_or_else(|| {
+                api::Error::new("not_found", "that identity has no card in the channel")
+            })?;
+        result(card)
+    }
+
     fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {
-        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
+        let items = core
+            .node
+            .read(&self.me, id, 0, usize::MAX)
+            .map_err(super::node_error)?;
         let mut cards: std::collections::BTreeMap<PublicKey, (u64, api::Card)> = Default::default();
         for item in &items {
             let Body::Card(card) = &item.body else {
@@ -234,7 +216,8 @@ impl Shared {
         let mut core = self.core();
         let avatar = core
             .node
-            .latest_card(&self.me, &id, &identity)?
+            .latest_card(&self.me, &id, &identity)
+            .map_err(super::node_error)?
             .and_then(|card| card.avatar)
             .ok_or_else(|| api::Error::new("not_found", "that identity's card has no avatar"))?;
         result(api::AvatarData {
@@ -250,7 +233,8 @@ impl Shared {
         let statuses: Vec<api::MemberStatus> = self
             .core()
             .node
-            .statuses(&self.me, &id)?
+            .statuses(&self.me, &id)
+            .map_err(super::node_error)?
             .into_iter()
             .filter_map(|item| {
                 let Body::Status(status) = item.body else {
@@ -317,7 +301,7 @@ impl Shared {
         let written = body.and_then(|body| {
             core.node
                 .author(&self.main, id, body, Some(key), at)
-                .map_err(api::Error::from)
+                .map_err(super::node_error)
         });
         match written {
             Ok(_) => true,

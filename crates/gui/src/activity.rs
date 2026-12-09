@@ -2,17 +2,16 @@
 
 use std::collections::HashMap;
 
-use airc_daemon::api::{
-    ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request,
-};
-use airc_daemon::client::Error;
+use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request};
+use airc_api::client::Error;
 use egui::{Color32, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, pos2, vec2};
 use jiff::tz::TimeZone;
 
 use crate::{
     daemon::{AvatarRequest, Target},
-    discovery::location,
-    emoji, people,
+    emoji,
+    finder::location,
+    people,
     theme::{self, ACCENT, ERROR, HOVER, MUTED, SELECTED, TEXT, caption, literal, short},
     widgets,
 };

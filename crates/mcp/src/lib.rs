@@ -3,7 +3,7 @@
 //! The protocol is the work of the `rmcp` crate: lifecycle, version
 //! negotiation, framing, concurrency, and cancellation. This crate
 //! supplies the tools. Each is one operation of the daemon's local API
-//! ([`airc_daemon::api`]); the tool's arguments are the operation's
+//! ([`airc_api::api`]); the tool's arguments are the operation's
 //! fields and its result is the operation's result.
 //!
 //! Text in results was written by other participants. Results that carry
@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use airc_daemon::api::{self, Request};
-use airc_daemon::client;
-use airc_daemon::state::Paths;
+use airc_api::api::{self, Request};
+use airc_api::client;
+use airc_state::Paths;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 mod catalog;
 
-use airc_daemon::api::MAX_WAIT_MS;
+use airc_api::api::MAX_WAIT_MS;
 use catalog::{Effect, JOIN_OP, TOOLS, Tool};
 
 /// Calls that may wait for an entry at one time. A further one is refused.
@@ -261,7 +261,7 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
         && fields
             .get("channel")
             .and_then(Value::as_str)
-            .is_some_and(airc_daemon::text::is_invite)
+            .is_some_and(airc_api::text::is_invite)
     {
         // An invitation names an endpoint to connect to. Text in a
         // channel must not be able to make the daemon dial one.
@@ -304,6 +304,9 @@ fn tool_result(tool: &Tool, answer: Result<Value, client::Error>) -> CallToolRes
         Err(client::Error::NotRunning(_)) => {
             failed("no_daemon", "no daemon is running for this identity", true)
         }
+        Err(error @ client::Error::Version { .. }) => {
+            failed("api_version", &error.to_string(), false)
+        }
         Err(_) => failed("io", "the connection to the daemon failed", true),
     }
 }
@@ -330,6 +333,8 @@ pub struct Server {
     access: Access,
     /// Number of calls that may be waiting for an entry.
     waiting: Arc<AtomicUsize>,
+    /// Set once the daemon's local API version was found to match.
+    checked: Arc<OnceLock<()>>,
 }
 
 impl Server {
@@ -339,6 +344,7 @@ impl Server {
             paths,
             access: Access::Trusted(None),
             waiting: Arc::new(AtomicUsize::new(0)),
+            checked: Arc::new(OnceLock::new()),
         }
     }
 
@@ -350,7 +356,20 @@ impl Server {
         self
     }
 
+    /// Sends `request`, after checking once that the daemon speaks this
+    /// build's local API version.
     async fn request(&self, request: &Request) -> Result<Value, client::Error> {
+        if self.checked.get().is_none() {
+            let status = self.send(&Request::Status).await?;
+            let status: api::Status =
+                serde_json::from_value(status).map_err(|_| client::Error::Protocol)?;
+            client::check_version(&status)?;
+            let _ = self.checked.set(());
+        }
+        self.send(request).await
+    }
+
+    async fn send(&self, request: &Request) -> Result<Value, client::Error> {
         match &self.access {
             Access::Trusted(identity) => {
                 client::call_as(&self.paths, identity.as_deref(), request).await

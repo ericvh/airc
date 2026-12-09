@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use airc_daemon::api::{Channel, LaterItem, LaterList};
+use airc_api::api::{Channel, LaterItem, LaterList};
 use egui::{
     Color32, Context, FontId, Id, Rect, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, pos2,
     vec2,
@@ -184,7 +184,7 @@ fn row(ui: &mut Ui, item: &LaterItem, labels: &Labels<'_>) -> Option<LaterAction
         .layout_no_wrap(status, FontId::proportional(11.5), tone);
     let location = theme::single_line(
         ui,
-        &crate::discovery::location(labels.channels, labels.dms, &item.channel, None),
+        &crate::finder::location(labels.channels, labels.dms, &item.channel, None),
         FontId::proportional(12.0),
         MUTED,
         (inner - status.size().x - 8.0).max(30.0),

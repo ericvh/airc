@@ -1,14 +1,14 @@
 //! Consistent SQLite copies for migration and rehearsal.
 
-use crate::files::{parent, private_file, sync_parent};
 use crate::sqlite_at;
+use airc_state::files::{parent, private_file, sync_parent};
 use std::io;
 use std::path::Path;
 
 use rusqlite::Connection;
 use tempfile::NamedTempFile;
 
-use super::{Error, backup_suffix, connect, format_version, io_at};
+use super::{Error, backup_suffix, connect, format_version, io_at, quick_check};
 
 /// Writes a consistent copy of `path` to `to`, readable by the user only.
 /// The source may be open for writing. Replaces `to` in one rename.
@@ -35,7 +35,7 @@ fn stage_copy(path: &Path, backup: &Path) -> Result<NamedTempFile, Error> {
     })?;
     let sqlite = sqlite_at(path);
     // SQLite copies both the database and any committed write-ahead log.
-    read_only(path)
+    connect(path, false)
         .and_then(|source| source.execute("VACUUM INTO ?1", [destination]))
         .map_err(sqlite)?;
     file.as_file().sync_all().map_err(io_at(file.path()))?;
@@ -70,9 +70,8 @@ pub(super) fn before_upgrade(source: &Connection, path: &Path, version: u32) -> 
 }
 
 fn verifiable_copy(source: &Connection, path: &Path, version: u32) -> rusqlite::Result<bool> {
-    let backup = read_only(path)?;
-    let detail: String = backup.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-    if detail != "ok" || format_version(&backup)? != Some(version) {
+    let backup = connect(path, false)?;
+    if quick_check(&backup, path).is_err() || format_version(&backup)? != Some(version) {
         return Ok(false);
     }
     let queries = [
@@ -107,8 +106,4 @@ fn same_rows(left: &Connection, right: &Connection, sql: &str) -> rusqlite::Resu
             _ => return Ok(false),
         }
     }
-}
-
-fn read_only(path: &Path) -> rusqlite::Result<Connection> {
-    connect(path, false)
 }

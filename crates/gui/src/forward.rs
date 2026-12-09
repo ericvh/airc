@@ -66,7 +66,7 @@ pub(crate) fn store(ctx: &Context, key: Key, original: Original) {
 /// recorded as loading.
 pub(crate) fn unknown<'a>(
     ctx: &Context,
-    messages: impl IntoIterator<Item = &'a airc_daemon::api::Message>,
+    messages: impl IntoIterator<Item = &'a airc_api::api::Message>,
 ) -> Vec<Key> {
     let mut wanted = Vec::new();
     for message in messages {

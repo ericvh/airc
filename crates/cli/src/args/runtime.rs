@@ -70,7 +70,7 @@ pub(crate) enum ServiceCommand {
     Info,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub(crate) struct DaemonRunArgs {
     #[command(flatten)]
     pub(crate) transport: RunArgs,
@@ -125,7 +125,7 @@ pub(crate) struct MailboxAction {
     pub(crate) idem: Idem,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub(crate) struct RunArgs {
     /// Use this relay, not the public relays. You can repeat this option.
     #[arg(long, value_name = "URL", conflicts_with = "no_relay")]
@@ -141,6 +141,53 @@ pub(crate) struct RunArgs {
     /// classical peers.
     #[arg(long)]
     pub(crate) require_hybrid: bool,
+}
+
+impl DaemonRunArgs {
+    /// The options as structured fields: `relay`, `no_relay`, `relay_only`,
+    /// `require_hybrid`, `share_known_peers`, `discover_lan`,
+    /// `dns_discovery`, and `loopback`.
+    pub(crate) fn fields(&self) -> serde_json::Value {
+        serde_json::json!({
+            "relay": self.transport.relay,
+            "no_relay": self.transport.no_relay,
+            "relay_only": self.transport.relay_only,
+            "require_hybrid": self.transport.require_hybrid,
+            "share_known_peers": self.share_known_peers,
+            "discover_lan": self.discover_lan,
+            "dns_discovery": self.dns_discovery,
+            "loopback": self.loopback,
+        })
+    }
+
+    /// Applies the options over `settings`, each option given taking the
+    /// place of its setting.
+    pub(crate) fn apply(self, settings: &mut airc_state::settings::Daemon) {
+        let Self {
+            transport,
+            share_known_peers,
+            discover_lan,
+            dns_discovery,
+            loopback: _,
+        } = self;
+        settings.apply_relay_flags(transport.relay_flags());
+        settings.share_known_peers |= share_known_peers;
+        settings.discover_lan |= discover_lan;
+        if dns_discovery.is_some() {
+            settings.dns_discovery = dns_discovery;
+        }
+    }
+}
+
+impl RunArgs {
+    /// The relay options, as the settings apply them.
+    pub(crate) fn relay_flags(self) -> airc_state::settings::RelayFlags {
+        airc_state::settings::RelayFlags {
+            relay: self.relay,
+            no_relay: self.no_relay,
+            relay_only: self.relay_only,
+        }
+    }
 }
 
 #[derive(Subcommand)]

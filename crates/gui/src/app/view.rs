@@ -1,6 +1,6 @@
 //! Workspace layout and panel rendering.
 
-use airc_daemon::api::Role;
+use airc_api::api::Role;
 use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::Destination;
@@ -403,7 +403,7 @@ impl Chat {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
                 }
-                if crate::discovery::search_button(ui, rect) {
+                if crate::finder::search_button(ui, rect) {
                     actions.push(Action::OpenSearch);
                 }
                 // The status button ends short of the window's edge.

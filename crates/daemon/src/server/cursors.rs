@@ -55,7 +55,11 @@ impl Shared {
     /// that holds it, and saves it.
     pub(super) fn unread(&self, id: &ChannelId, target: &MsgId) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let Some((sub, cursor)) = core.node.mark_unread(&self.me, id, target)? else {
+        let Some((sub, cursor)) = core
+            .node
+            .mark_unread(&self.me, id, target)
+            .map_err(super::node_error)?
+        else {
             return Err(api::Error::new(
                 "not_found",
                 "message is unavailable in local history",

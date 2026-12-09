@@ -8,31 +8,30 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+airc-api.workspace = true
+airc-keys.workspace = true
 airc-crypto.workspace = true
-argon2 = "0.6"
 airc-net = { workspace = true, features = ["iroh"] }
 airc-node.workspace = true
 airc-proto.workspace = true
-schemars = "1"
+airc-runtime.workspace = true
+airc-state.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["codec"] }
-futures-core = { version = "0.3", default-features = false }
 hex = "0.4"
-etcetera = "0.11"
 tempfile = "3"
 tracing = "0.1"
 secrecy = "0.10"
-serde_yaml_ng = "0.10"
 airc-store.workspace = true
-keyring = "4"
 zeroize = { version = "1", features = ["derive"] }
 
-[target.'cfg(windows)'.dependencies]
-interprocess = { version = "2.4", features = ["tokio"] }
-widestring = "1"
+[dev-dependencies]
+airc-crypto = { workspace = true, features = ["test-utils"] }
+airc-node = { workspace = true, features = ["test-utils"] }
+airc-runtime = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

@@ -8,7 +8,7 @@ use airc_proto::{Body, ChannelId, IdemKey, MsgId, Role, SubChange, SubOp};
 
 use super::{Error, Stored};
 use crate::channel::{Channel, Reject};
-use crate::subchannel::{self, Subchannel, Subscription};
+use crate::subchannel::{Subchannel, Subscription};
 
 pub(super) type ChannelSubscriptions = BTreeMap<PublicKey, Preferences>;
 
@@ -101,7 +101,7 @@ impl Node {
             if parent.archived {
                 return Err(Error::ArchivedSubchannel);
             }
-            if parent.depth >= subchannel::MAX_DEPTH {
+            if parent.depth >= airc_proto::limits::MAX_SUBCHANNEL_DEPTH {
                 return Err(airc_proto::Error::Invalid("sub-channel is too deeply nested").into());
             }
         }
@@ -159,7 +159,7 @@ impl Node {
         {
             return Ok(result.clone());
         }
-        if patterns.len() > subchannel::MAX_PATTERNS {
+        if patterns.len() > airc_proto::limits::MAX_SUBCHANNEL_PATTERNS {
             return Err(airc_proto::Error::Invalid("too many subscription patterns").into());
         }
         for pattern in &patterns {

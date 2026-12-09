@@ -1,0 +1,31 @@
+[package]
+name = "airc-runtime"
+description = "The journal and the event driver shared by the daemon and the mailbox."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Nodes, envelopes, and retry keys for tests and benchmarks of other crates.
+test-utils = ["dep:airc-crypto", "airc-crypto/test-utils"]
+
+[dependencies]
+airc-crypto = { workspace = true, optional = true }
+airc-net.workspace = true
+airc-node.workspace = true
+airc-proto.workspace = true
+airc-state.workspace = true
+airc-store.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "signal", "macros"] }
+tempfile = "3"
+tracing = "0.1"
+
+[dev-dependencies]
+airc-crypto = { workspace = true, features = ["test-utils"] }
+airc-node = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+
+[lints]
+workspace = true

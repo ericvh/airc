@@ -1,7 +1,7 @@
 //! CommonMark presentation. HTML is inert, a link opens only when the reader
 //! clicks it, and images are handled only as signed attachments.
 
-use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
+use egui::{Align, Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::typography::Typography;
@@ -72,7 +72,9 @@ pub(crate) struct Text {
 }
 
 pub(crate) struct Table {
-    pub alignments: Vec<Alignment>,
+    /// Horizontal alignment of each column; left unless the source says
+    /// otherwise.
+    pub alignments: Vec<Align>,
     pub rows: Vec<Vec<Text>>,
 }
 
@@ -275,7 +277,14 @@ impl<'a> Renderer<'a> {
                 self.finish_text();
                 self.pending_break = 0;
                 self.table = Some(Table {
-                    alignments,
+                    alignments: alignments
+                        .into_iter()
+                        .map(|alignment| match alignment {
+                            Alignment::None | Alignment::Left => Align::LEFT,
+                            Alignment::Center => Align::Center,
+                            Alignment::Right => Align::RIGHT,
+                        })
+                        .collect(),
                     rows: Vec::new(),
                 });
             }
@@ -577,38 +586,19 @@ impl<'a> Renderer<'a> {
 
     /// Writes text that holds no link, with each mention in it marked.
     fn words(&mut self, mut text: &str, style: TextFormat) {
-        loop {
-            let next = self
-                .addressed
-                .iter()
-                .filter(|word| !word.is_empty())
-                .filter_map(|word| {
-                    text.match_indices(word.as_str())
-                        .map(|(at, _)| at)
-                        .find(|&at| {
-                            let bound = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-                            bound(text[..at].chars().next_back())
-                                && bound(text[at + word.len()..].chars().next())
-                        })
-                        .map(|at| (at, word.len()))
-                })
-                // The first in the text, and of those the longest.
-                .min_by_key(|&(at, len)| (at, std::cmp::Reverse(len)));
-            let Some((at, len)) = next else {
-                break;
-            };
-            if at > 0 {
-                self.write(&text[..at], style.clone());
+        while let Some(found) = crate::mention::first(text, self.addressed) {
+            if found.start > 0 {
+                self.write(&text[..found.start], style.clone());
             }
             self.write(
-                &text[at..at + len],
+                &text[found.clone()],
                 TextFormat {
                     color: ACCENT,
                     background: theme::SELECTED,
                     ..style.clone()
                 },
             );
-            text = &text[at + len..];
+            text = &text[found.end..];
         }
         if !text.is_empty() {
             self.write(text, style);
@@ -675,21 +665,7 @@ fn append_diff(job: &mut LayoutJob, diff: &crate::patch::Diff, style: &TextForma
 }
 
 fn language_label(language: &str) -> String {
-    let name = match language.to_ascii_lowercase().as_str() {
-        "" => "Code",
-        "rust" | "rs" => "Rust",
-        "python" | "py" => "Python",
-        "js" | "javascript" => "JavaScript",
-        "ts" | "typescript" => "TypeScript",
-        "sh" | "shell" | "bash" | "zsh" => "Shell",
-        "html" => "HTML",
-        "css" => "CSS",
-        "json" => "JSON",
-        "yaml" | "yml" => "YAML",
-        "toml" => "TOML",
-        "diff" | "patch" => "Diff",
-        _ => language,
-    };
+    let name = syntax::language_name(language);
     theme::literal(&name.chars().take(32).collect::<String>(), false)
 }
 

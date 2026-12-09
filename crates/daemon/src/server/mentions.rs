@@ -65,7 +65,8 @@ impl Shared {
                 let preview = if is_notice {
                     let source = super::message(target)?;
                     core.node
-                        .history_entry(&self.me, &channel, &source, now())?
+                        .history_entry(&self.me, &channel, &source, now())
+                        .map_err(super::node_error)?
                         .and_then(|item| {
                             item.body
                                 .content()
@@ -109,11 +110,15 @@ impl Shared {
         if channel.is_direct() {
             return Err(not_found());
         }
-        let Some((None, position)) = node.message_position(&self.me, &channel, &notice)? else {
+        let Some((None, position)) = node
+            .message_position(&self.me, &channel, &notice)
+            .map_err(super::node_error)?
+        else {
             return Err(not_found());
         };
         let mentioned = node
-            .read_in(&self.me, &channel, None, position - 1, 1)?
+            .read_in(&self.me, &channel, None, position - 1, 1)
+            .map_err(super::node_error)?
             .first()
             .is_some_and(|item| item.id == notice && item.addressed);
         if !mentioned {

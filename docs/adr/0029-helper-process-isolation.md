@@ -42,7 +42,7 @@ pending call or blocked output, and renewal followed by expiry. They replay
 an older journal alongside a newer helper key file to verify that the helper
 can use only the durable deadline. A simulated file replacement failure
 verifies that helper key removal is retried. Relay tests cover a rejected bind
-from an older daemon and a reply interrupted by connection close. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs) · [Key file retry test](../../crates/daemon/src/state/subs.rs) · [Relay tests](../../crates/daemon/src/client.rs)
+from an older daemon and a reply interrupted by connection close. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs) · [Key file retry test](../../crates/daemon/src/state/subs.rs) · [Relay tests](../../crates/api/src/client.rs)
 
 MCP process tests check two bound helpers on one daemon. They verify the
 tool scope, that a pending read allows parallel calls and ends on revocation,

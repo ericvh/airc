@@ -15,7 +15,6 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 mod backup;
-pub mod files;
 
 pub use backup::copy;
 
@@ -547,6 +546,12 @@ impl Log {
         }
         self.connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+    }
+}
+
+impl From<Error> for airc_state::Error {
+    fn from(error: Error) -> Self {
+        Self::Store(Box::new(error))
     }
 }
 

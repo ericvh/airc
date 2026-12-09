@@ -49,7 +49,7 @@ with `airc init --suite post-quantum` create channels using this suite.
 
 ## Entropy
 
-Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the production source. `SeededEntropy` is a deterministic stream for tests and simulation.
+Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the production source. `SeededEntropy` is a deterministic stream for tests and simulation, compiled only with the `test-utils` feature.
 
 ## Transport keys
 

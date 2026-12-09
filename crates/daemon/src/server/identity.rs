@@ -15,7 +15,9 @@ impl Shared {
             match request {
                 Request::IdentityReload => {
                     let identity = crate::identity::load(&self.paths, at)?;
-                    core.node.set_delegation(me, &identity.chain, at)?;
+                    core.node
+                        .set_delegation(me, &identity.chain, at)
+                        .map_err(super::node_error)?;
                     core.identity = identity;
                 }
                 Request::IdentityAdopt { delegation } => {
@@ -30,7 +32,9 @@ impl Shared {
                         text::delegation(&chain).as_bytes(),
                     )?;
                     // This identity and its current histories still apply under the lock.
-                    core.node.set_delegation(me, &chain, at)?;
+                    core.node
+                        .set_delegation(me, &chain, at)
+                        .map_err(super::node_error)?;
                     core.identity.chain = chain;
                     core.identity.owner = principal.owner;
                     core.identity.kind = principal.kind;

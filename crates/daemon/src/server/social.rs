@@ -16,7 +16,8 @@ impl Shared {
     ) -> Result<Vec<api::MessageActivity>, api::Error> {
         let ids = items.map(|item| item.id.clone()).collect::<Vec<_>>();
         Ok(node
-            .activity(&self.me, channel, sub, &ids)?
+            .activity(&self.me, channel, sub, &ids)
+            .map_err(super::node_error)?
             .into_iter()
             .filter_map(|item| {
                 (item.replies != 0
@@ -56,7 +57,9 @@ impl Shared {
         let limit = bounded_page(before, after, limit)?;
         let mut core = self.core();
         let node = &mut core.node;
-        let mut items = node.timeline(&self.me, channel, sub, before, after, limit + 1)?;
+        let mut items = node
+            .timeline(&self.me, channel, sub, before, after, limit + 1)
+            .map_err(super::node_error)?;
         let more = items.len() > limit;
         items.truncate(limit);
         let (older, newer) = if let Some(after) = after {
@@ -88,7 +91,10 @@ impl Shared {
         let limit = bounded_page(before, after, limit)?;
         let mut core = self.core();
         let node = &mut core.node;
-        let Some(thread) = node.thread(&self.me, channel, target, before, after, limit)? else {
+        let Some(thread) = node
+            .thread(&self.me, channel, target, before, after, limit)
+            .map_err(super::node_error)?
+        else {
             return Err(api::Error::new(
                 "not_found",
                 "thread is unavailable in local history",
@@ -108,7 +114,8 @@ impl Shared {
             newer: thread.newer,
             activity,
             watched: node
-                .thread_watch(&self.me, channel, target)?
+                .thread_watch(&self.me, channel, target)
+                .map_err(super::node_error)?
                 .is_some_and(|watch| watch.watched),
         })
     }
@@ -123,7 +130,11 @@ impl Shared {
     ) -> Result<Value, api::Error> {
         let mut core = self.core();
         let unavailable = || api::Error::new("not_found", "thread is unavailable in local history");
-        let Some(before) = core.node.thread_watch(&self.me, channel, target)? else {
+        let Some(before) = core
+            .node
+            .thread_watch(&self.me, channel, target)
+            .map_err(super::node_error)?
+        else {
             return Err(unavailable());
         };
         let identity = text::identity(&self.me);
@@ -153,7 +164,8 @@ impl Shared {
         })?;
         let watch = core
             .node
-            .watch_thread(&self.me, channel, target, choice)?
+            .watch_thread(&self.me, channel, target, choice)
+            .map_err(super::node_error)?
             .ok_or_else(unavailable)?;
         result(api::ThreadWatch {
             root: text::message(&watch.root),

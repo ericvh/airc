@@ -1,0 +1,82 @@
+//! Errors of local node operations.
+
+use airc_proto::ChannelId;
+
+use crate::channel::Reject;
+
+/// Errors from local operations.
+#[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
+pub enum Error {
+    /// The identity is not held by this node.
+    #[error("identity is not local")]
+    UnknownIdentity,
+    /// A pinned owner history disallows a signing key for a new authorization.
+    #[error("signing key is retired or disputed")]
+    UnavailableSigner,
+    /// The node has no replica of the channel.
+    #[error("unknown channel")]
+    UnknownChannel,
+    /// The selected member no longer matches the requested role transition.
+    #[error("the member’s role or admission changed. Refresh the member list and try again.")]
+    MemberRoleChanged,
+    /// The channel replica refused the entry.
+    #[error("rejected: {0}")]
+    Rejected(#[from] Reject),
+    /// A certified cutover closed the channel; new entries go to the
+    /// successor it names.
+    #[error("the channel was succeeded by another channel")]
+    Succeeded(ChannelId),
+    /// A certified cutover closed the channel and another certified cutover
+    /// of it is known, so no successor is in effect.
+    #[error("the channel was closed by disputed cutovers")]
+    SuccessionDisputed,
+    /// The channel has not synced far enough to accept the entry.
+    #[error("channel is not synced")]
+    NotSynced,
+    /// The identity holds no key of an epoch that matches the current
+    /// membership, or the KEM key of a recipient is unknown.
+    #[error("no usable key")]
+    NoKey,
+    /// A group channel records a KEM key for the identity that is not its
+    /// own. The identity writes nothing there: an entry would confirm the
+    /// key to the other members.
+    #[error("the channel records an encryption key for this identity that is not its own")]
+    WrongKey,
+    /// No group channel held here has an entry by the identity that
+    /// confirms the KEM key recorded for it, or two channels confirm
+    /// different keys.
+    #[error("the member has not confirmed its encryption key in a shared channel")]
+    UnconfirmedKey,
+    /// The entry would exceed the channel's hop limit: it answers a chain
+    /// of agent-authored entries that is already as long as allowed.
+    #[error("hop limit reached")]
+    HopLimit,
+    /// The target is unavailable in this reader’s streams.
+    #[error("message is not readable in this channel")]
+    UnknownMessage,
+    /// No such sub-channel can be resolved.
+    #[error("unknown sub-channel")]
+    UnknownSubchannel,
+    /// The sub-channel is archived.
+    #[error("sub-channel is archived")]
+    ArchivedSubchannel,
+    /// The channel has no such contract, or its arbiter was no member when
+    /// it was declared.
+    #[error("unknown contract")]
+    UnknownContract,
+    /// The identity has no such request or lease under the contract.
+    #[error("no such request or lease")]
+    NoLease,
+    /// The message has no matching attachment available to this identity.
+    #[error("no such attachment")]
+    UnknownAttachment,
+    /// A sub-identity would exceed what its issuer or the channel permits.
+    #[error("sub-identity: {0}")]
+    SubLimit(&'static str),
+    /// Encoding, signing, or stateless validation failed.
+    #[error(transparent)]
+    Proto(#[from] airc_proto::Error),
+    /// A suite operation failed.
+    #[error(transparent)]
+    Crypto(#[from] airc_crypto::Error),
+}

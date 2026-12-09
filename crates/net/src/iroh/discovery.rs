@@ -1,4 +1,5 @@
-//! Explicit discovery requests over authenticated QUIC connections.
+//! Peer sharing: explicit requests for direct addresses over authenticated
+//! QUIC connections, answered by endpoints that opted in.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -7,10 +8,8 @@ use std::time::Duration;
 
 use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
-use n0_future::StreamExt;
 
-use super::{Error, PeerAddr, Shared, Transport, endpoint_id, peer_id, usable};
-use crate::PeerId;
+use super::{Error, PeerAddr, Shared, Transport, peer_id, usable};
 
 const REQUEST: &[u8] = b"airc/share-known-peers/v1";
 const MAX_PEERS: usize = 32;
@@ -66,38 +65,6 @@ impl Shared {
 }
 
 impl Transport {
-    /// Looks up an endpoint key in the configured address lookup services.
-    /// This returns an address hint without connecting or adding the peer.
-    pub async fn lookup(&self, peer: &PeerId) -> Result<PeerAddr, Error> {
-        let id = endpoint_id(peer)?;
-        let lookup = self
-            .shared
-            .endpoint
-            .address_lookup()
-            .map_err(|_| Error::NoAddress)?;
-        tokio::time::timeout(TIMEOUT, async {
-            let mut answers = std::pin::pin!(lookup.resolve(id));
-            while let Some(reply) = answers.next().await {
-                let Ok(Ok(item)) = reply else {
-                    continue;
-                };
-                let mut addr = PeerAddr::from_iroh(&item.into_endpoint_addr());
-                if !self.relayed {
-                    addr.relays.clear();
-                }
-                if !self.direct {
-                    addr.direct.clear();
-                }
-                if addr.peer == *peer && (!addr.direct.is_empty() || !addr.relays.is_empty()) {
-                    return Ok(addr);
-                }
-            }
-            Err(Error::NoAddress)
-        })
-        .await
-        .map_err(|_| Error::NoAddress)?
-    }
-
     /// Requests direct addresses from a bootstrap endpoint that has opted
     /// into sharing. The result contains address hints. It does not contact
     /// the suggested endpoints or update the configured peer list.

@@ -1,0 +1,200 @@
+//! Queued writes and what their results do: drafts cleared, panes told,
+//! conversations selected, and the views that changed read again.
+
+use airc_api::api::Request;
+
+use crate::attachment::Destination;
+use crate::daemon::{Anchor, Query, Stream, WriteResult};
+use crate::dialog::Content;
+
+use super::{Chat, error_text};
+
+/// The write in flight, and what its result is for.
+pub(super) enum PendingWrite {
+    Send(Destination),
+    Reaction,
+    /// A choice to watch a thread or to stop.
+    Watch,
+    /// A message marked unread.
+    Unread,
+    /// A message saved for later, or taken off the list.
+    Later,
+    Dialog,
+    RequestKeys,
+    Subchannel(String),
+    Direct(String),
+    /// A peer address added; true when it retries a saved peer.
+    DirectPeer(bool),
+    Profile,
+}
+
+impl Chat {
+    pub(super) fn begin_write(&mut self, request: Request, target: PendingWrite) {
+        self.begin_operation(Query::Write(request), target);
+    }
+
+    pub(super) fn begin_operation(&mut self, query: Query, target: PendingWrite) {
+        if self.app.pending_write.is_none() && self.enqueue(query) {
+            self.app.pending_write = Some(target);
+        }
+    }
+
+    pub(super) fn finish_write(&mut self, result: Result<WriteResult, airc_api::client::Error>) {
+        let Some(target) = self.app.pending_write.take() else {
+            return;
+        };
+        if let PendingWrite::Send(destination) = target {
+            match result {
+                Ok(_) => self.finish_send(destination),
+                Err(error) => {
+                    self.app.drafts.entry(destination).or_default().error =
+                        Some(error_text(&error));
+                }
+            }
+            return;
+        }
+        if let PendingWrite::DirectPeer(retry) = target {
+            self.workspace_poll.invalidate();
+            if let Some(pane) = &mut self.app.daemon {
+                let result = result.map(|_| ()).map_err(|error| error_text(&error));
+                if retry {
+                    pane.peer_retried(result);
+                } else {
+                    pane.peer_added(result);
+                }
+            } else if let Err(error) = result {
+                self.app.note = Some((error_text(&error), true));
+            }
+            return;
+        }
+        if matches!(target, PendingWrite::Profile) {
+            match result {
+                Ok(WriteResult::Profile(state)) => {
+                    if let Some(pane) = &mut self.app.profile {
+                        pane.saved(&state);
+                    }
+                    if let Some(workspace) = &mut self.app.workspace {
+                        workspace.profile = state;
+                    }
+                    self.refresh_own_face();
+                    self.group_poll.invalidate();
+                    self.workspace_poll.invalidate();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    if let Some(pane) = &mut self.app.profile {
+                        pane.error = Some(error_text(&error));
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(
+            target,
+            PendingWrite::Reaction
+                | PendingWrite::Watch
+                | PendingWrite::Unread
+                | PendingWrite::Later
+        ) {
+            match result {
+                Ok(_) => {
+                    self.page_poll.invalidate();
+                    self.thread_poll.invalidate();
+                    if matches!(target, PendingWrite::Unread) {
+                        self.workspace_poll.invalidate();
+                    }
+                    if matches!(target, PendingWrite::Later) {
+                        self.later_poll.invalidate();
+                    }
+                }
+                Err(error) => self.app.note = Some((error_text(&error), true)),
+            }
+            return;
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let error = error_text(&error);
+                if let Some(dialog) = &mut self.app.modal {
+                    dialog.error = Some(error);
+                } else if matches!(target, PendingWrite::Direct(_)) {
+                    self.app.note = Some((error, true));
+                }
+                return;
+            }
+        };
+        self.app.modal = None;
+        if matches!(target, PendingWrite::RequestKeys) {
+            self.app.note = Some(("Channel key request sent.".to_owned(), false));
+        }
+        match result {
+            WriteResult::Channel(channel) => {
+                if let PendingWrite::Direct(label) = target {
+                    self.app.dm_labels.insert(channel.channel.clone(), label);
+                }
+                let stream = Stream::main(channel.channel.clone());
+                if let Some(workspace) = &mut self.app.workspace {
+                    if let Some(old) = workspace
+                        .channels
+                        .iter_mut()
+                        .find(|old| old.channel == channel.channel)
+                    {
+                        *old = channel;
+                    } else {
+                        workspace.channels.push(channel);
+                    }
+                }
+                self.select(stream);
+            }
+            WriteResult::Invite(invite) => self.app.open(Content::Invitation(invite)),
+            WriteResult::Written(written) => match target {
+                PendingWrite::Subchannel(channel) => {
+                    self.select(Stream {
+                        channel,
+                        sub: Some(written.id),
+                    });
+                }
+                PendingWrite::Direct(label) => {
+                    let channel = written.channel;
+                    self.app.dm_labels.insert(channel.clone(), label);
+                    self.select(Stream::main(channel));
+                }
+                _ => {}
+            },
+            WriteResult::Profile(_) | WriteResult::Updated => {}
+        }
+        self.workspace_poll.invalidate();
+        self.page_poll.invalidate();
+        self.group_poll.invalidate();
+        self.detail_poll.invalidate();
+    }
+
+    fn finish_send(&mut self, destination: Destination) {
+        self.app.drafts.remove(&destination);
+        self.page_poll.invalidate();
+        if let Some(root) = destination.reply_to {
+            if let Some(thread) = &mut self.app.thread
+                && thread.key.stream == destination.stream
+                && thread.root.as_ref() == Some(&root)
+            {
+                thread.key.message = root;
+                thread.key.before = None;
+                thread.key.after = None;
+                thread.focus = true;
+                thread.timeline.jump_latest();
+            }
+            self.thread_poll.invalidate();
+        } else {
+            if self.app.stream.as_ref() == Some(&destination.stream) {
+                if self.app.anchor != Anchor::Latest {
+                    self.history(Anchor::Latest);
+                }
+                self.app.timeline.jump_latest();
+                self.app.focus_composer = true;
+            }
+            self.workspace_poll.invalidate();
+            self.group_poll.invalidate();
+            self.detail_poll.invalidate();
+        }
+    }
+}

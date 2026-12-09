@@ -9,7 +9,7 @@ pub(crate) use launchd::execute;
 /// Fails: only launchd is supported.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn execute(
-    _paths: &airc_daemon::state::Paths,
+    _paths: &airc_state::Paths,
     _command: crate::args::ServiceCommand,
     _passphrase_file: impl FnOnce() -> Result<Option<std::path::PathBuf>, crate::output::Failure>,
 ) -> Result<crate::output::Output, crate::output::Failure> {

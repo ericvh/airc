@@ -178,7 +178,7 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
     parent.start();
     let group = create_channel(&parent, "blocked");
     let helper = text(&parent.json(&["sub", "create", &group]), "identity");
-    let paths = airc_daemon::state::Paths::at(&parent.dir);
+    let paths = airc_state::Paths::at(&parent.dir);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -189,7 +189,7 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
         let identity = helper.clone();
         let relay_paths = paths.clone();
         let relay = tokio::spawn(async move {
-            airc_daemon::client::relay_helper(
+            airc_api::client::relay_helper(
                 &relay_paths,
                 &identity,
                 BufReader::new(requests),
@@ -207,9 +207,9 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
         );
         tokio::time::timeout(
             WAIT,
-            airc_daemon::client::call(
+            airc_api::client::call(
                 &paths,
-                &airc_daemon::api::Request::ChannelRevoke {
+                &airc_api::api::Request::ChannelRevoke {
                     channel: group,
                     identity: helper,
                     idem: None,
@@ -304,7 +304,7 @@ fn an_owner_connection_accepts_a_line_of_the_limit_and_closes_on_a_longer_one() 
 
     let mut parent = Party::new("owner-line-limit");
     parent.start();
-    let socket = airc_daemon::state::Paths::at(&parent.dir).socket();
+    let socket = airc_state::Paths::at(&parent.dir).socket();
     let mut stream = UnixStream::connect(&socket).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
     stream.write_all(&padded_status(MAX_REQUEST_LINE)).unwrap();
@@ -336,7 +336,7 @@ fn a_newer_secret_file_cannot_extend_the_last_durable_admission() {
     let grant = parent.json(&["sub", "create", &group, "--ttl", "20"]);
     let helper = text(&grant, "identity");
     parent.stop();
-    let journal = airc_daemon::state::Paths::at(&parent.dir).journal();
+    let journal = airc_state::Paths::at(&parent.dir).journal();
     let older_journal = std::fs::read(&journal).unwrap();
 
     parent.start();

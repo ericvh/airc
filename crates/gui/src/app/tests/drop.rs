@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use airc_daemon::api::{self, Request, Written};
+use airc_api::api::{self, Request, Written};
 use egui::{Event, HoveredFile, Id, Pos2, RawInput, Rect};
 
 use super::{Fixture, Screen};

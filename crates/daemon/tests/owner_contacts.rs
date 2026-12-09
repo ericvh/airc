@@ -2,20 +2,23 @@
 
 use std::time::Duration;
 
+use airc_api::{
+    api::{Peer, Request, Status},
+    client, text,
+};
 use airc_crypto::{Registry, SeededEntropy};
 use airc_daemon::{
-    Options,
-    api::{Peer, Request, Status},
-    client, run,
-    state::{Journal, Keys, MigrationAuthority, Paths},
-    text,
+    Options, run,
+    state::{Journal, Keys, MigrationAuthority},
 };
-use airc_net::iroh::{Config, Relays, Transport};
+use airc_net::iroh::Transport;
+use airc_net::{Config, Relays};
 use airc_node::Stored;
 use airc_proto::owner::{
     OwnerChange, OwnerExchange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, RecoveryLink,
     RecoveryPolicy,
 };
+use airc_state::Paths;
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::{sync::oneshot, task::JoinHandle, time};
@@ -449,13 +452,13 @@ async fn offline_adoption_checks_owner_evidence_in_the_tail_and_checkpoint() {
             terms,
             1,
         ),
-        Err(airc_daemon::state::Error::Delegation(_))
+        Err(airc_state::Error::Delegation(_))
     ));
 
     let refused = || {
         assert!(matches!(
             airc_daemon::identity::adopt(&target, &chain, 1),
-            Err(airc_daemon::state::Error::Delegation(_))
+            Err(airc_state::Error::Delegation(_))
         ));
         assert!(!target.delegation().exists());
     };

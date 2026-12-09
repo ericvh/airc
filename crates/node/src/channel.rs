@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    Body, ChannelId, Envelope, EpochKeys, HistoryAccess, IdemKey, MsgId, ParticipantKind,
-    Principal, Role, Signed, SubOp, limits,
+    Body, ChannelId, Envelope, EpochKeys, IdemKey, MsgId, ParticipantKind, Principal, Role, Signed,
+    SubOp, limits,
 };
 
 mod activity_feed;
@@ -23,6 +23,7 @@ mod social;
 mod views;
 
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
+pub use attachments::Attachment;
 pub(crate) use checkpoint::{decode_row, row_key, version_3};
 pub(crate) use migration::SourceSeat;
 pub(crate) use replication::MailboxAccess;
@@ -220,14 +221,6 @@ impl Channel {
         }
     }
 
-    /// Key requests no later delivery has answered, with their authors.
-    pub fn open_requests(&self) -> Vec<(MsgId, PublicKey)> {
-        self.requests
-            .iter()
-            .map(|(id, author)| (id.clone(), author.clone()))
-            .collect()
-    }
-
     /// Owner and asserted kind of the author of held entry `id`, under the
     /// membership the entry cites. An author without a recorded
     /// delegation, and any author in a direct channel, is its own owner.
@@ -258,11 +251,6 @@ impl Channel {
         }
     }
 
-    /// Whether this identity has an open key request.
-    pub fn has_open_request(&self, identity: &PublicKey) -> bool {
-        self.requests.values().any(|author| author == identity)
-    }
-
     /// Whether a fork proof for `author` concerns this replica: the author
     /// is or was a member, or an entry of its log is held. Proofs for
     /// other keys cost nothing to make and are not kept.
@@ -284,39 +272,6 @@ impl Channel {
     pub fn removed(&mut self, identity: &PublicKey) -> bool {
         let current = self.acl.current();
         !current.members.contains_key(identity) && current.cutoffs.contains_key(identity)
-    }
-
-    /// Stops tracking a key request.
-    pub fn close_request(&mut self, id: &MsgId) {
-        self.requests.remove(id);
-    }
-
-    /// Operations whose wrap for a local identity did not open, found
-    /// since the last call.
-    pub fn take_failed(&mut self) -> Vec<(PublicKey, MsgId)> {
-        std::mem::take(&mut self.failed)
-    }
-
-    /// The keys local identity `holder` holds that `member` is entitled
-    /// to: every control key, and the content key of each epoch the member
-    /// was a recipient of, or of every epoch with full history.
-    pub fn entitled(&mut self, holder: &PublicKey, member: &PublicKey) -> Vec<(MsgId, EpochKeys)> {
-        let current = self.acl.current();
-        let member_state = current.members.get(member);
-        self.held_keys(holder)
-            .into_iter()
-            .map(|(epoch, keys)| {
-                let content = member_state.is_some_and(|record| {
-                    record.history == HistoryAccess::Full
-                        || self
-                            .epochs
-                            .get(&epoch)
-                            .is_some_and(|recipients| record.reads_epoch(member, recipients))
-                });
-                let keys = if content { keys } else { keys.control_only() };
-                (epoch, keys)
-            })
-            .collect()
     }
 
     /// The channel's hop limit.
@@ -361,51 +316,6 @@ impl Channel {
             .range((author.clone(), 0)..=(author.clone(), u64::MAX))
             .next_back()
             .map(|((_, seq), id)| (*seq, id))
-    }
-
-    /// The KEM key recorded for a current member of this group channel,
-    /// if the member has confirmed it: it wrote the entry that admitted it,
-    /// as a creator does, or a valid version 17 or later entry under that admission.
-    pub fn confirmed_kem(&mut self, who: &PublicKey) -> Option<airc_crypto::KemPublicKey> {
-        if self.direct.is_some() {
-            return None;
-        }
-        let member = self.acl.current().members.get(who)?.clone();
-        let confirms = |held: &Member| {
-            held.admitted_by == member.admitted_by && held.kem_key == member.kem_key
-        };
-        if self
-            .entries
-            .get(&member.admitted_by)
-            .is_some_and(|entry| entry.envelope.author == *who)
-        {
-            return Some(member.kem_key);
-        }
-        let own: Vec<MsgId> = self
-            .slots
-            .range((who.clone(), 0)..=(who.clone(), u64::MAX))
-            .rev()
-            .filter(|&(_, id)| {
-                self.entries[id].envelope.version >= airc_proto::KEM_CONFIRMATION_VERSION
-            })
-            .map(|(_, id)| id.clone())
-            .collect();
-        for id in own {
-            if !self.is_valid(&id) {
-                continue;
-            }
-            let auth = self.entries[&id].envelope.auth.clone();
-            if self
-                .acl
-                .state_at(&auth)
-                .members
-                .get(who)
-                .is_some_and(confirms)
-            {
-                return Some(member.kem_key);
-            }
-        }
-        None
     }
 
     pub fn acl_heads(&self) -> Vec<MsgId> {

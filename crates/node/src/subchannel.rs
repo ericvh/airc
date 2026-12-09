@@ -2,10 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use airc_proto::limits::MAX_SUBCHANNEL_DEPTH;
 use airc_proto::{MsgId, SubChange, SubOp};
-
-pub(crate) const MAX_DEPTH: usize = 8;
-pub(crate) const MAX_PATTERNS: usize = 64;
 
 /// Selects which sub-channel traffic a local identity receives.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
@@ -170,7 +168,7 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
                 });
             }
             resolved.insert(id.clone(), sub);
-            if depth < MAX_DEPTH {
+            if depth < MAX_SUBCHANNEL_DEPTH {
                 parents.push_back(Some(id.clone()));
             }
         }
@@ -183,7 +181,7 @@ fn validate_pattern(pattern: &str) -> airc_proto::Result<()> {
         return Ok(());
     }
     let path = pattern.strip_suffix(".*").unwrap_or(pattern);
-    if path.split('.').count() > MAX_DEPTH {
+    if path.split('.').count() > MAX_SUBCHANNEL_DEPTH {
         return Err(airc_proto::Error::Invalid("subscription path is too deep"));
     }
     path.split('.').try_for_each(airc_proto::validate_sub_name)

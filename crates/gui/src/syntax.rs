@@ -211,6 +211,26 @@ fn language_token(language: &str) -> String {
     .to_owned()
 }
 
+/// The name a code block's language is shown by: a known language or alias
+/// by its common name, an empty one as `Code`, any other as written.
+pub(crate) fn language_name(language: &str) -> &str {
+    match language_token(language).as_str() {
+        "" => "Code",
+        "rust" => "Rust",
+        "python" => "Python",
+        "javascript" => "JavaScript",
+        "typescript" => "TypeScript",
+        "bash" => "Shell",
+        "html" => "HTML",
+        "css" => "CSS",
+        "json" => "JSON",
+        "yaml" => "YAML",
+        "toml" => "TOML",
+        "diff" | "patch" => "Diff",
+        _ => language,
+    }
+}
+
 fn colorize(
     syntaxes: &SyntaxSet,
     theme: &Theme,
@@ -275,6 +295,16 @@ fn palette() -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn languages_and_their_aliases_share_a_name() {
+        assert_eq!(language_name("rs"), "Rust");
+        assert_eq!(language_name("ZSH"), "Shell");
+        assert_eq!(language_name("yml"), "YAML");
+        assert_eq!(language_name("patch"), "Diff");
+        assert_eq!(language_name(""), "Code");
+        assert_eq!(language_name("C++"), "C++");
+    }
 
     #[test]
     fn the_worker_colors_first_blocks_and_reuses_results_across_aliases() {

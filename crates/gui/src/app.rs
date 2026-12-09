@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use airc_daemon::state::Paths;
+use airc_state::Paths;
 use egui::{Context, Ui};
 
 use crate::attachment::{self, Destination};
 use crate::daemon::{Anchor, Details, Endpoint, Group, Query, Stream, Worker, Workspace};
 use crate::dialog::{Dialog, Retry};
-use crate::discovery::Finder;
+use crate::finder::Finder;
 use crate::panels::{Inspector, Scope, Sidebar};
 use crate::person::PersonView;
 use crate::preferences::Preferences;
@@ -21,6 +21,7 @@ use crate::thread::Thread;
 use crate::timeline::Timeline;
 
 mod actions;
+mod compose;
 mod connections;
 mod drop;
 mod events;
@@ -28,10 +29,11 @@ mod menu;
 mod notify;
 mod view;
 mod workspace;
+mod writes;
 
-use actions::PendingWrite;
 use connections::Connections;
 use events::Poll;
+use writes::PendingWrite;
 
 /// Composable chat workspace. All socket I/O runs outside the egui frame.
 pub struct Chat {
@@ -284,7 +286,7 @@ impl Chat {
     }
 }
 
-fn error_text(error: &airc_daemon::client::Error) -> String {
+fn error_text(error: &airc_api::client::Error) -> String {
     literal(&error.to_string(), true)
 }
 

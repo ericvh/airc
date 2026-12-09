@@ -279,7 +279,7 @@ mod tests {
         assert!(!Service::default().stale());
         assert_eq!(
             Overrides::of(&service.arguments()).relays,
-            Some(airc_net::iroh::Relays::Disabled)
+            Some(airc_net::Relays::Disabled)
         );
     }
 }

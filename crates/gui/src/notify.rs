@@ -8,10 +8,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use airc_daemon::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel};
+use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel};
 
 use crate::daemon::{Stream, Target};
-use crate::discovery::location;
+use crate::finder::location;
 use crate::settings::Muted;
 use crate::theme::{display_name, literal};
 
