@@ -184,7 +184,7 @@ struct Shared {
     /// The key this endpoint signs its proofs with. Shared, not cloned,
     /// with each connection: a clone of a `SecretKey` decodes the key again
     /// at its first signature.
-    peer_auth_key: Mutex<Arc<airc_crypto::SecretKey>>,
+    peer_auth_key: Mutex<Arc<PeerAuthKey>>,
     /// Peer authentication keys trusted for each endpoint.
     pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
     /// Admitted connections by stable ID.
@@ -205,13 +205,21 @@ struct Shared {
     contacts: Mutex<HashMap<EndpointId, Contact>>,
 }
 
-/// [`Error::PeerAuthKey`] unless `secret` is a signing key of suite
-/// `0x0003`.
-fn check_peer_auth_key(secret: &airc_crypto::SecretKey) -> Result<(), Error> {
-    if secret.suite == Hybrid::ID && Hybrid.sig_public(secret).is_ok() {
-        Ok(())
-    } else {
-        Err(Error::PeerAuthKey)
+/// A signing key of suite `0x0003` and its verification key.
+struct PeerAuthKey {
+    secret: airc_crypto::SecretKey,
+    public: PublicKey,
+}
+
+impl PeerAuthKey {
+    /// [`Error::PeerAuthKey`] unless `secret` is a signing key of suite
+    /// `0x0003`.
+    fn new(secret: airc_crypto::SecretKey) -> Result<Arc<Self>, Error> {
+        if secret.suite != Hybrid::ID {
+            return Err(Error::PeerAuthKey);
+        }
+        let public = Hybrid.sig_public(&secret).map_err(|_| Error::PeerAuthKey)?;
+        Ok(Arc::new(Self { secret, public }))
     }
 }
 
@@ -318,13 +326,14 @@ impl Shared {
         let shared = Arc::clone(self);
         async move {
             let connection = &admitted.connection;
-            let secret = Arc::clone(&shared.peer_auth_key.lock().expect("lock"));
+            let key = Arc::clone(&shared.peer_auth_key.lock().expect("lock"));
+            let secret = &key.secret;
             let local = shared.endpoint.id();
             let answered = AtomicBool::new(true);
             let exchange = async {
                 match opened {
                     Some(streams) => {
-                        peer_auth::dial(connection, streams, local, &secret, &shared.registry).await
+                        peer_auth::dial(connection, streams, local, secret, &shared.registry).await
                     }
                     None => {
                         // In required mode only a dialer whose verified key
@@ -336,7 +345,7 @@ impl Shared {
                             answered.store(answers, Ordering::Relaxed);
                             answers
                         };
-                        peer_auth::accept(connection, local, &secret, &shared.registry, answers)
+                        peer_auth::accept(connection, local, secret, &shared.registry, answers)
                             .await
                     }
                 }
@@ -529,7 +538,7 @@ impl Transport {
         let v1_only = config.v1_only;
         #[cfg(not(feature = "test-utils"))]
         let v1_only = false;
-        let peer_auth_key = match config.peer_auth {
+        let peer_auth_key = PeerAuthKey::new(match config.peer_auth {
             Some(secret) => secret,
             None => {
                 Hybrid
@@ -537,8 +546,7 @@ impl Transport {
                     .map_err(|e| Error::Bind(e.to_string()))?
                     .0
             }
-        };
-        check_peer_auth_key(&peer_auth_key)?;
+        })?;
         // An acceptor selects the first of its protocols that the dialer
         // offers.
         let alpns = if v1_only {
@@ -588,7 +596,7 @@ impl Transport {
             require_peer_auth: config.require_peer_auth && !v1_only,
             v1_only,
             registry: Registry::default(),
-            peer_auth_key: Mutex::new(Arc::new(peer_auth_key)),
+            peer_auth_key: Mutex::new(peer_auth_key),
             pins: Mutex::default(),
             admitted: Mutex::default(),
             connections: Mutex::default(),
@@ -742,17 +750,18 @@ impl Transport {
 
     /// The verification key of this endpoint's peer authentication key.
     pub fn peer_auth_key(&self) -> PublicKey {
-        let secret = self.shared.peer_auth_key.lock().expect("lock");
-        Hybrid
-            .sig_public(&secret)
-            .expect("the key was checked when it was set")
+        self.shared
+            .peer_auth_key
+            .lock()
+            .expect("lock")
+            .public
+            .clone()
     }
 
     /// Signs later proofs with `secret`, a signing key of suite `0x0003`.
     /// Connections already authenticated keep their result.
     pub fn set_peer_auth_key(&self, secret: airc_crypto::SecretKey) -> Result<(), Error> {
-        check_peer_auth_key(&secret)?;
-        *self.shared.peer_auth_key.lock().expect("lock") = Arc::new(secret);
+        *self.shared.peer_auth_key.lock().expect("lock") = PeerAuthKey::new(secret)?;
         Ok(())
     }
 

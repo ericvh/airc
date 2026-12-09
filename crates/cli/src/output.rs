@@ -20,7 +20,7 @@ impl From<client::Error> for Failure {
     fn from(error: client::Error) -> Self {
         let message = error.to_string();
         match error {
-            client::Error::Api(error) => Self { exit: 1, error },
+            client::Error::Api(error) => error.into(),
             client::Error::NotRunning(_) => Self {
                 exit: 3,
                 error: api::Error::new(
@@ -28,17 +28,11 @@ impl From<client::Error> for Failure {
                     format!("{message}; start one with 'airc daemon run'"),
                 ),
             },
-            client::Error::Io(_) | client::Error::Protocol => Self {
-                exit: 1,
-                error: api::Error::new("connection_failed", message),
-            },
-            client::Error::Version { .. } => Self {
-                exit: 1,
-                error: api::Error::new(
-                    "api_version",
-                    format!("{message}; restart the daemon with this build"),
-                ),
-            },
+            client::Error::Io(_) | client::Error::Protocol => failure("connection_failed", message),
+            client::Error::Version { .. } => failure(
+                "api_version",
+                format!("{message}; restart the daemon with this build"),
+            ),
         }
     }
 }
@@ -57,18 +51,13 @@ impl From<airc_daemon::Error> for Failure {
 
 impl From<state::Error> for Failure {
     fn from(error: state::Error) -> Self {
-        Self {
-            exit: 1,
-            error: api::Error::new(error.code(), error.to_string()),
-        }
+        failure(error.code(), error.to_string())
     }
 }
 
+/// A failure with exit status 1.
 pub(crate) fn failure(code: &str, message: impl Into<String>) -> Failure {
-    Failure {
-        exit: 1,
-        error: api::Error::new(code, message),
-    }
+    api::Error::new(code, message).into()
 }
 
 /// Text written by another party, for text output: characters a terminal

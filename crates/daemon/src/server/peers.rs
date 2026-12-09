@@ -253,9 +253,9 @@ impl Shared {
         }
     }
 
-    /// Writes when each peer added by address was last connected, and
-    /// forgets peers no longer added. True when the history changed.
-    pub(super) fn record_contacts(&self, core: &mut Core) -> bool {
+    /// Records when each peer added by address was last connected, forgets
+    /// peers no longer added, and saves the history when it changed.
+    pub(super) fn record_contacts(&self, core: &mut Core) {
         let now = now();
         let saved: BTreeSet<PeerId> = core
             .saved
@@ -285,7 +285,9 @@ impl Shared {
                 changed = true;
             }
         }
-        changed
+        if changed {
+            core.store_saved_or_warn(&self.paths, "peer history");
+        }
     }
 
     pub(super) fn owner_only(&self, core: &Core, peer: &PeerId) -> bool {

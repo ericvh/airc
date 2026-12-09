@@ -12,11 +12,16 @@ use airc_proto::owner::{
 };
 
 use crate::owner_contacts::{Checkpoint, offline_writer, owner_evidence};
-use crate::state::{Keys, Paths};
+use crate::state::{self, Keys, Paths};
 use crate::{Error, api, text};
 
 fn refused(error: impl std::fmt::Display) -> api::Error {
     api::Error::new("invalid_argument", error.to_string())
+}
+
+/// A state directory failure with the code it has as a daemon failure.
+fn state_failure(error: state::Error) -> api::Error {
+    Error::State(error).api()
 }
 
 /// The active path of `owner`, or of the owner whose active history holds
@@ -72,7 +77,7 @@ pub fn draft_enrollment(
     signers: Vec<PublicKey>,
     threshold: u8,
 ) -> Result<OwnerStatement, api::Error> {
-    let keys = Keys::public(paths).map_err(|error| Error::State(error).api())?;
+    let keys = Keys::public(paths).map_err(state_failure)?;
     let keys = OwnerKeys {
         signing: keys.identity,
         encapsulation: keys.kem,
@@ -98,10 +103,8 @@ pub fn draft_transition(
     replacement: OwnerKeys,
     transition: Transition,
 ) -> Result<OwnerStatement, api::Error> {
-    let me = Keys::public(paths)
-        .map_err(|error| Error::State(error).api())?
-        .identity;
-    let node = owner_evidence(paths).map_err(|error| Error::State(error).api())?;
+    let me = Keys::public(paths).map_err(state_failure)?.identity;
+    let node = owner_evidence(paths).map_err(state_failure)?;
     let path = active_path(&node, owner, &me)?;
     let registry = Registry::default();
     match transition {
@@ -122,7 +125,7 @@ pub fn endorse(
     passphrase: Option<&secrecy::SecretString>,
     statement: &OwnerStatement,
 ) -> Result<OwnerEndorsement, api::Error> {
-    let keys = Keys::load(paths, passphrase).map_err(|error| Error::State(error).api())?;
+    let keys = Keys::load(paths, passphrase).map_err(state_failure)?;
     statement
         .endorse(&keys.identity, &Registry::default())
         .map_err(|error| match error {
@@ -141,9 +144,7 @@ pub fn submit(
     statement: &OwnerStatement,
     endorsements: Vec<OwnerEndorsement>,
 ) -> Result<api::OwnerHistory, api::Error> {
-    let me = Keys::public(paths)
-        .map_err(|error| Error::State(error).api())?
-        .identity;
+    let me = Keys::public(paths).map_err(state_failure)?.identity;
     let registry = Registry::default();
     let (owner, records, _) = statement
         .assemble(endorsements, &registry)
@@ -153,13 +154,11 @@ pub fn submit(
         registry,
         Checkpoint::Owner,
         |record| matches!(record, airc_node::Stored::OwnerHistory { .. }),
-        |error| crate::state::Error::Delegation(error.to_string()),
+        |error| state::Error::Delegation(error.to_string()),
     )
-    .map_err(|error| Error::State(error).api())?;
+    .map_err(state_failure)?;
     node.pin_owner(owner.clone(), &records).map_err(refused)?;
-    journal
-        .append(&node.take_stored())
-        .map_err(|error| Error::State(error).api())?;
+    journal.append(&node.take_stored()).map_err(state_failure)?;
     view(&node, &owner, &me).ok_or_else(|| api::Error::internal("submitted owner not pinned"))
 }
 
