@@ -174,7 +174,7 @@ fn with_observer(s: &mut Scenario, creator: String, observer: String) {
     s.channel = Some(channel);
 }
 
-#[when(regex = r"^(\w+) (revokes|tries to revoke) the access of (\w+)$")]
+#[when(regex = r"^(\w+) (revokes|asks the node to revoke|tries to revoke) the access of (\w+)$")]
 fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
     let c = s.channel();
     let (peer, issuer) = &c.participants[&admin];
@@ -184,7 +184,7 @@ fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
         .world
         .node(peer)
         .revoke(issuer, &c.id, subject, retry, NOW);
-    if action == "revokes" {
+    if action != "tries to revoke" {
         result.unwrap();
     } else {
         s.role_request = Some(("revocation", result));

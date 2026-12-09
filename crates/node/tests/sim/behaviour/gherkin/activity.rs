@@ -37,8 +37,13 @@ fn record_unread(s: &mut Scenario, reader: String) {
     s.unread.insert(reader, count);
 }
 
-#[then(regex = r"^the unread count for (\w+) increases by (\d+)$")]
-fn unread_increase(s: &mut Scenario, reader: String, increase: usize) {
+#[then(regex = r"^the unread count for (\w+) (?:stays the same|increases by (\d+))$")]
+fn unread_change(s: &mut Scenario, reader: String, increase: String) {
+    let increase = if increase.is_empty() {
+        0
+    } else {
+        increase.parse::<usize>().unwrap()
+    };
     let expected = s.unread[&reader] + increase;
     let c = s.channel();
     let (peer, key) = &c.participants[&reader];

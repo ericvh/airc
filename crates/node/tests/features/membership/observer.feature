@@ -10,7 +10,7 @@ Feature: Access for permanent observers
     And Alice sends "one"
     When the replicas synchronize
     Then Helen reads these messages in order: "one"
-    When Alice revokes the access of Helen
+    When Alice asks the node to revoke the access of Helen
     And Alice sends "two"
     And the replicas synchronize
     Then Helen reads these messages in order:
@@ -18,6 +18,7 @@ Feature: Access for permanent observers
       | one     |
       | two     |
     And the replicas for Alice and Helen show Helen as a permanent reader
+
     When Helen tries to send "hello"
     Then the node rejects the send request because of the role
     When Alice gives Helen the writer role with access to the full history

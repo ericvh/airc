@@ -18,5 +18,6 @@ Feature: Quorum vote deadlines
     And Ben votes yes on "Publish?"
     And the replicas synchronize
     Then Alice sees that "Publish?" is open
+
     When the replicas process the vote deadline at 1000 milliseconds
-    Then Alice, Ben, Cara and Dan see that "Publish?" fails
+    Then Alice, Ben, Cara and Dan see that "Publish?" is rejected

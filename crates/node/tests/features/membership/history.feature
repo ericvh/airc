@@ -5,7 +5,8 @@ Feature: Access to channel history
   A helper can read messages from the time of admission.
   An operator cannot give its helper full history or the operator role.
 
-  @history_access
+  # Review whether the example should name the withheld messages and keep entry counts in Rust.
+  @history_access @manual_review
   Scenario: A member with access to new messages gains earlier history after a new grant
     Given Alice creates a channel
     And Alice sends "one"
@@ -44,9 +45,9 @@ Feature: Access to channel history
     Given Alice creates a channel
     And Ben joins as a writer
     And Alice sends "before"
-    When the replicas synchronize
-    Given Ben adds Kit as a helper
-    When the replicas synchronize
+    And the replicas synchronize
+    And Ben adds Kit as a helper
+    And the replicas synchronize
     Then the replicas for Alice and Ben show Kit as a helper of Ben
     When Kit sends "from the helper"
     And the replicas synchronize
@@ -67,8 +68,8 @@ Feature: Access to channel history
     Given Alice creates a channel
     And Ben joins as an operator
     And Alice sends "existing history"
-    When the replicas synchronize
-    Given Ben adds Kit as a helper
+    And the replicas synchronize
+    And Ben adds Kit as a helper
     When Ben tries to give helper Kit the operator role
     Then the node rejects the grant because of the role and stores no entry
     When Ben tries to give helper Kit full history

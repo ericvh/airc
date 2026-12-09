@@ -249,6 +249,10 @@ AIRC_NODE_SCENARIO=operators cargo test --locked -p airc-node --test sim behavio
 cargo test --locked -p airc-node --test sim
 ```
 
+To ask for feedback on a scenario, add `@manual_review` and put the point
+to review in a short comment above the tags. Set
+`AIRC_NODE_SCENARIO=manual_review` to run the marked scenarios together.
+
 Before removing a duplicate native example, have a reviewer read the feature
 without its step definitions. The reviewer should be able to explain the
 general rule from the description, the example's inputs, and the difference

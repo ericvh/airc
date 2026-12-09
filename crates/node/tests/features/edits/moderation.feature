@@ -19,9 +19,14 @@ Feature: Message edits before and after retraction
     Then the node accepts the edit
     When the replicas synchronize
     Then Rue reads "Corrected meeting time" in "Meeting time"
+
     When Mara asks the node to retract "Meeting time"
     Then the node reports moderation
     When the replicas synchronize
-    Then the replicas for Rue and Eli have no message body for "Meeting time"
+    Then the message bodies have these states:
+      | Replica | Message      | Body   |
+      | Rue     | Meeting time | Absent |
+      | Eli     | Meeting time | Absent |
+
     When Eli changes the text of "Meeting time" to "Restored meeting time"
     Then the node rejects the edit because of the retraction

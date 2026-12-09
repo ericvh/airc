@@ -11,8 +11,8 @@ Feature: Removal of helpers from a channel
       | Participant | Role   |
       | Ben         | writer |
       | Cara        | writer |
-    When the replicas synchronize
-    Given Ben adds Kit as a helper
+    And the replicas synchronize
+    And Ben adds Kit as a helper
     And Ben adds Lou as a helper
     When Lou sends "kept"
     And the replicas synchronize
@@ -22,6 +22,7 @@ Feature: Removal of helpers from a channel
     And the replicas synchronize
     Then the replica for Alice shows Kit as removed
     And the replica for Alice shows Lou as a member
+
     When Ben leaves the channel
     And the replicas synchronize
     Then the replica for Alice shows Ben and Lou as removed

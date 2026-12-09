@@ -44,7 +44,7 @@ fn deadline(s: &mut Scenario, elapsed: u64) {
     super::super::super::quorum::drive_quorum(&mut c.world, &parties, NOW + elapsed);
 }
 
-#[then(regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open|fails)$"#)]
+#[then(regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open|is rejected)$"#)]
 fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String) {
     let id = s.votes[&vote].clone();
     let c = s.channel();
@@ -55,7 +55,7 @@ fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String) {
         assert_eq!(votes[0].id, id, "vote for {reader}");
         assert_eq!(
             votes[0].outcome,
-            (state == "fails").then_some(false),
+            (state == "is rejected").then_some(false),
             "{reader}: {vote}"
         );
     }

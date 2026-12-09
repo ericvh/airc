@@ -13,20 +13,25 @@ Feature: Moderation between operators
       | Blair       | operator |
       | Ren         | writer   |
     And the replicas synchronize
-    And Pat sends "Morning report"
-    And Blair sends "Evening report"
-    And Ren sends "Work report"
+    And these participants send messages:
+      | Participant | Message        |
+      | Pat         | Morning report |
+      | Blair       | Evening report |
+      | Ren         | Work report    |
     And the replicas synchronize
     When Noor enables operator retraction
-    And Pat asks the node to hide "Evening report"
-    Then the node rejects the retraction request
-    When Blair asks the node to hide "Morning report"
-    Then the node rejects the retraction request
-    When Blair asks the node to hide "Work report"
-    Then the node reports moderation
+    Then the node gives these results for retraction requests:
+      | Participant | Message        | Request | Result     |
+      | Pat         | Evening report | hide    | Rejected   |
+      | Blair       | Morning report | hide    | Rejected   |
+      | Blair       | Work report    | hide    | Moderation |
+
     When the replicas synchronize
-    Then the replicas for Pat and Blair have the message bodies for these messages:
-      | Message        |
-      | Morning report |
-      | Evening report |
-    And the replicas for Pat and Blair have no message body for "Work report"
+    Then the message bodies have these states:
+      | Replica | Message        | Body    |
+      | Pat     | Morning report | Present |
+      | Blair   | Morning report | Present |
+      | Pat     | Evening report | Present |
+      | Blair   | Evening report | Present |
+      | Pat     | Work report    | Absent  |
+      | Blair   | Work report    | Absent  |

@@ -4,17 +4,19 @@ Feature: Expiry and renewal of helpers
   The issuer can remove a helper when its lifetime ends.
   An admin can remove an expired helper after the grace period if the issuer has not removed it.
 
-  @helper_expiry
+  # Review whether relative times would make expiry and the admin grace period easier to see.
+  @helper_expiry @manual_review
   Scenario: Renewal keeps one helper active while the other helper expires
     Given Alice creates a channel
     And Ben joins as a writer
-    When the replicas synchronize
-    Given Ben adds Kit as a helper
+    And the replicas synchronize
+    And Ben adds Kit as a helper
     And Ben adds Lou as a helper
     When the replicas synchronize
-    And Ben renews Kit at 1800000 milliseconds after admission
+    When Ben renews Kit at 1800000 milliseconds after admission
     And Alice tries to renew Lou at 1800000 milliseconds after admission
     Then the node rejects the renewal because the member did not issue the helper
+
     When Ben checks for expiry at 3599999 milliseconds after admission
     And the replicas synchronize
     Then the replica for Alice shows Lou as a member
@@ -26,6 +28,7 @@ Feature: Expiry and renewal of helpers
     When Kit sends "still here"
     And the replicas synchronize
     Then Alice reads these messages in order: "still here"
+
     When Alice checks for expiry at 5401000 milliseconds after admission
     And the replicas synchronize
     Then the replica for Ben shows Kit as a member

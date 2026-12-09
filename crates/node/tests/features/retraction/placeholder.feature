@@ -9,16 +9,19 @@ Feature: Hidden retractions and thread roots
     Given Alice creates a channel
     And Ben joins as a writer
     When the replicas synchronize
-    And Ben sends "lone"
-    And Ben sends "head"
+    And Ben sends these messages:
+      | Message         | Mention    |
+      | Standalone note | No mention |
+      | Thread topic    | No mention |
     And the replicas synchronize
-    And Alice sends "reply" as a reply to "head"
+    And Alice sends "Reply" as a reply to "Thread topic"
     And the replicas synchronize
-    And Alice asks the node to hide "lone"
-    Then the node reports moderation
-    When Alice asks the node to hide "head"
-    Then the node reports moderation
+    Then the node gives these results for retraction requests:
+      | Participant | Message         | Request | Result     |
+      | Alice       | Standalone note | hide    | Moderation |
+      | Alice       | Thread topic    | hide    | Moderation |
+
     When the replicas synchronize
-    Then Ben does not read "lone"
-    And Ben sees a placeholder for "head"
-    And the thread for Ben at "head" keeps its root and one reply
+    Then Ben does not read "Standalone note"
+    And Ben sees a placeholder for "Thread topic"
+    And the thread for Ben at "Thread topic" keeps its root and one reply

@@ -5,7 +5,8 @@ Feature: Thread watching and addressed reads
   A participant can start or stop watching the thread, or restore the default watch.
   An explicit mention in a reply can still address a participant who stopped watching.
 
-  @thread_watch
+  # Review whether default watches and explicit watch changes need separate examples.
+  @thread_watch @manual_review
   Scenario: A participant who stops watching still receives an explicit mention
     Given Alice creates a channel
     And these participants join the channel:
@@ -40,6 +41,7 @@ Feature: Thread watching and addressed reads
       | first   |
       | second  |
     And the watch for Ben at "root" has root "root" and uses the default watch
+
     When Ben stops watching the thread at "root"
     And Alice sends "third" as a reply to "root"
     And the replicas synchronize
@@ -63,6 +65,7 @@ Feature: Thread watching and addressed reads
       | Message |
       | root    |
       | third   |
+
     When Ben restores the default watch for the thread at "root"
     Then the watch for Ben at "root" has root "root" and uses the default watch
     And Ben has no explicit watch choices

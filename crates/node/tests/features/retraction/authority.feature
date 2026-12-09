@@ -99,7 +99,10 @@ Feature: Authority to retract a channel message
       When Kim asks the node to retract "Handover"
       Then the node reports a self retraction
       When the replicas synchronize
-      Then the replicas for Alice and Dana have no message body for "Handover"
+      Then the message bodies have these states:
+        | Replica | Message  | Body   |
+        | Alice   | Handover | Absent |
+        | Dana    | Handover | Absent |
 
   Rule: Admin moderation protects messages from other admins
 
