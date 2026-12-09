@@ -109,7 +109,11 @@ key. Neither verifies in place of the other.
 - A receiver checks a frame's signature at most once every 2.5 seconds per
   endpoint. A frame identical to the one it last accepted from that
   endpoint refreshes the entry without a check; another frame sooner than
-  2.5 seconds after the accepted one is dropped.
+  2.5 seconds after the accepted one is dropped. A frame that would be
+  ignored, with a lower revision than a name held for its identity or with
+  no place in a full cache, is dropped before its signature is checked.
+- A name that appears, changes, or expires advances the daemon's change
+  counter.
 - A mailbox advertises no name: its node refuses to sign one.
 
 ### Sub-identities
@@ -205,8 +209,10 @@ Recorded:
   is ignored and a higher one replaces it; a frame relayed by another
   endpoint is dropped; a repeated frame refreshes the entry without a
   check, a different frame within 2.5 seconds is dropped, and an invalid
-  one after it is checked and dropped; a full cache makes room for an
-  endpoint added by address or holding a binding and for no other; a
+  one after it is checked and dropped; a lower revision and a frame that
+  finds no place in a full cache are dropped without a signature check; a
+  full cache makes room for an endpoint added by address or holding a
+  binding and for no other; a
   mailbox refuses to sign a name; a frame of an unknown family or version
   changes nothing and gets no reply.
   [Name cache](../../crates/node/src/node/names.rs)

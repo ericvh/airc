@@ -67,18 +67,44 @@ fn same(a: &Path, b: &Path) -> bool {
     length(a).is_some() && length(a) == length(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
 }
 
-/// Copies `from` to `to` unless `to` already holds the same bytes. The copy
-/// replaces `to` in one rename and carries no extended attribute, so that a
-/// download's quarantine does not follow it.
+/// Copies `from` to `to` unless `to` already holds the same bytes.
+#[cfg(test)]
 fn install(from: &Path, to: &Path) -> std::io::Result<()> {
-    if same(from, to) {
-        return Ok(());
-    }
-    let bytes = std::fs::read(from)?;
+    install_if(from, to, |_, _| true).map(|_| ())
+}
+
+/// Name of the lock file beside the installed command.
+fn lock_name() -> String {
+    format!(".{NAME}.lock")
+}
+
+/// Copies `from` to `to` when their bytes differ and `wanted(from, to)`
+/// holds. True when it copied. The decision and the copy happen while this
+/// process holds the lock file `.airc.lock` beside `to`, so that another
+/// install, in this application or another copy of it, cannot replace `to`
+/// between them: an older application never puts back its build over a
+/// newer one installed meanwhile. Partial files that an interrupted install
+/// left are removed first. The copy replaces `to` in one rename and carries
+/// no extended attribute, so that a download's quarantine does not follow
+/// it.
+fn install_if(
+    from: &Path,
+    to: &Path,
+    wanted: impl FnOnce(&Path, &Path) -> bool,
+) -> std::io::Result<bool> {
     let dir = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(dir)?;
-    // Each call writes its own partial file: the launch install and a job
-    // of the daemon window may run at once, and the last rename wins whole.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(lock_name()))?;
+    lock.lock()?;
+    remove_partials(dir);
+    if same(from, to) || !wanted(from, to) {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(from)?;
     static PARTIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let serial = PARTIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let partial = dir.join(format!(".{NAME}.{}.{serial}", std::process::id()));
@@ -88,7 +114,26 @@ fn install(from: &Path, to: &Path) -> std::io::Result<()> {
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
-    written
+    written.map(|()| true)
+}
+
+/// Removes the partial files `.airc.PID.N` in `dir`. Every install writes
+/// its partial file while it holds the lock, so a partial file found by
+/// the holder of the lock was left by an install that ended before its
+/// rename.
+fn remove_partials(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{NAME}.");
+    let lock = lock_name();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name != lock {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -205,24 +250,22 @@ pub(crate) fn install_at_launch(paths: &Paths) -> Result<Option<PathBuf>, String
     let tool = tool().unwrap_or_else(|| from.clone());
     let info = invoke(&tool, explicit(paths).as_deref(), &["service", "info"])?;
     let program = info["program"].as_str();
-    let differ = !same(&from, &to);
     // The versions are asked for only when the service names the file and
-    // the bytes differ.
-    if !differ || program.is_none_or(|program| Path::new(program) != to) {
+    // the bytes differ, and while the install lock is held.
+    if program.is_none_or(|program| Path::new(program) != to) {
         return Ok(None);
     }
-    let (bundled_version, installed_version) = (version(&from), version(&to));
-    if !installs_at_launch(
-        program,
-        &to,
-        differ,
-        bundled_version.as_deref(),
-        installed_version.as_deref(),
-    ) {
-        return Ok(None);
-    }
-    install(&from, &to)
-        .map(|()| Some(to.clone()))
+    let wanted = |from: &Path, to: &Path| {
+        installs_at_launch(
+            program,
+            to,
+            true,
+            version(from).as_deref(),
+            version(to).as_deref(),
+        )
+    };
+    install_if(&from, &to, wanted)
+        .map(|installed| installed.then(|| to.clone()))
         .map_err(|error| format!("airc could not be installed at {}: {error}", to.display()))
 }
 
@@ -237,15 +280,13 @@ pub(super) fn prepare(tool: PathBuf, job: Job) -> Result<PathBuf, (PathBuf, Stri
     let (Some(from), Some(to)) = (bundled().filter(|_| starts), installed()) else {
         return Ok(tool);
     };
-    let differ = !same(&from, &to);
-    if differ && !replaces(true, version(&from).as_deref(), version(&to).as_deref()) {
-        // The installed build is newer, or the bundled one reports no
-        // version: the installed command starts the daemon, as the launch
-        // install would leave it.
-        return Ok(if to.is_file() { to } else { tool });
-    }
-    match install(&from, &to) {
-        Ok(()) => Ok(to),
+    let wanted =
+        |from: &Path, to: &Path| replaces(true, version(from).as_deref(), version(to).as_deref());
+    match install_if(&from, &to, wanted) {
+        // Installed, or already the same bytes, or the installed build is
+        // newer, or the bundled one reports no version: the installed
+        // command starts the daemon, as the launch install would leave it.
+        Ok(_) => Ok(if to.is_file() { to } else { tool }),
         Err(error) => Err((
             tool,
             format!("airc could not be installed at {}: {error}", to.display()),
@@ -375,7 +416,16 @@ fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, install, installs_at_launch, output_within, replaces};
+    use super::{answer, install, install_if, installs_at_launch, output_within, replaces};
+
+    /// The files in `dir` other than the install lock.
+    fn listed(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| *name != super::lock_name())
+            .collect()
+    }
     use crate::service::Service;
 
     #[test]
@@ -421,9 +471,60 @@ mod tests {
         std::fs::write(&from, b"second").unwrap();
         install(&from, &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"second");
-        // Nothing but the command is left in its directory.
-        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+        // Nothing but the command and the lock is left in its directory.
+        assert_eq!(listed(to.parent().unwrap()), ["airc"]);
         assert!(install(&dir.path().join("absent"), &to).is_err());
+    }
+
+    #[test]
+    fn partial_files_of_an_interrupted_install_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("bundle-airc");
+        let to = dir.path().join("bin/airc");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(&from, b"whole").unwrap();
+        std::fs::write(to.with_file_name(".airc.4242.0"), b"part").unwrap();
+        std::fs::write(to.with_file_name("other"), b"kept").unwrap();
+        install(&from, &to).unwrap();
+        let mut left = listed(to.parent().unwrap());
+        left.sort();
+        assert_eq!(left, ["airc", "other"]);
+    }
+
+    #[test]
+    fn an_older_install_decided_before_a_newer_one_does_not_win() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("bin/airc");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(&to, b"0.1.0").unwrap();
+        let older = dir.path().join("older");
+        let newer = dir.path().join("newer");
+        std::fs::write(&older, b"0.2.0").unwrap();
+        std::fs::write(&newer, b"0.3.0").unwrap();
+        // A stub's bytes are its version.
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).ok();
+        let wanted = |from: &std::path::Path, to: &std::path::Path| {
+            replaces(true, read(from).as_deref(), read(to).as_deref())
+        };
+        let decided = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                install_if(&older, &to, |from, to| {
+                    let wanted = wanted(from, to);
+                    // The newer install starts after this decision and
+                    // before the rename.
+                    decided.wait();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    wanted
+                })
+                .unwrap();
+            });
+            scope.spawn(|| {
+                decided.wait();
+                install_if(&newer, &to, wanted).unwrap();
+            });
+        });
+        assert_eq!(std::fs::read(&to).unwrap(), b"0.3.0");
     }
 
     #[test]
@@ -476,7 +577,7 @@ mod tests {
         let written = std::fs::read(&to).unwrap();
         assert_eq!(written.len(), 1 << 20);
         assert!(written.iter().all(|byte| *byte == written[0]));
-        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(listed(to.parent().unwrap()), ["airc"]);
     }
 
     #[cfg(unix)]

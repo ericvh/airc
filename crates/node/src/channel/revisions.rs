@@ -87,6 +87,15 @@ pub(super) struct Refs {
     forwards: BTreeMap<MsgId, BTreeSet<MsgId>>,
 }
 
+/// Why this replica holds a header without its body.
+pub(super) struct Withheld {
+    /// The retracted entry: the header itself, or the message it belongs to.
+    target: MsgId,
+    /// Whether it was judged without the key that opens it, by its header
+    /// alone. Once the key arrives, the body is judged again.
+    keyless: bool,
+}
+
 impl Channel {
     /// Records a stored entry in the indexes of retractions and edits.
     pub(super) fn index_revision(&mut self, id: &MsgId, envelope: &Envelope) {
@@ -95,6 +104,7 @@ impl Channel {
                 .entry(target.clone())
                 .or_default()
                 .insert(id.clone());
+            self.recheck_retractions = true;
         }
     }
 
@@ -212,15 +222,44 @@ impl Channel {
         }
     }
 
-    /// Checks every held retraction again, once keys arrived.
+    /// Checks every held retraction again, once keys, retractions, or ACL
+    /// operations arrived. A body withheld under a retraction that no
+    /// longer holds is wanted again, and the summary says so.
     pub(super) fn recheck_retractions(&mut self, registry: &Registry) {
         if !std::mem::take(&mut self.recheck_retractions) {
             return;
+        }
+        let withheld: Vec<(MsgId, MsgId, bool)> = self
+            .withheld
+            .iter()
+            .map(|(id, why)| (id.clone(), why.target.clone(), why.keyless))
+            .collect();
+        for (id, target, keyless) in withheld {
+            let keyed = keyless
+                && self
+                    .entries
+                    .get(&id)
+                    .is_some_and(|entry| self.holds_key_for(&entry.envelope));
+            if keyed || !self.is_retracted(&target, registry) {
+                self.withheld.remove(&id);
+            }
         }
         let targets: Vec<MsgId> = self.retractions.keys().cloned().collect();
         for target in targets {
             self.enforce_retraction(&target, registry);
         }
+        self.summary_changed();
+    }
+
+    /// Whether a local identity holds the key of the epoch and chain that
+    /// seal `envelope`.
+    fn holds_key_for(&self, envelope: &Envelope) -> bool {
+        envelope.body.sealed().is_some_and(|sealed| {
+            self.keyring.values().any(|ring| {
+                ring.get(&sealed.epoch)
+                    .is_some_and(|keys| keys.key(sealed.chain).is_some())
+            })
+        })
     }
 
     /// The body of `envelope`, a held or arriving entry with its
@@ -278,15 +317,39 @@ impl Channel {
     }
 
     /// Whether a copy of held entry `id` that carries its body must be
-    /// refused: a retraction of the entry holds for that body.
+    /// refused: a retraction of the entry holds for that body, or the body
+    /// is an edit, reaction, or attachment piece of a retracted message. A
+    /// refused body is withheld: the summary reports its header as held,
+    /// so that peers stop sending it.
     pub(super) fn refuses_body(
         &mut self,
         id: &MsgId,
         envelope: &Envelope,
         registry: &Registry,
     ) -> bool {
-        self.authorized_retraction(id, registry).is_some()
+        let target = if self.authorized_retraction(id, registry).is_some()
             && self.applies_to(envelope, true, registry)
+        {
+            Some(id.clone())
+        } else {
+            self.open_with_any_key(envelope, registry)
+                .and_then(|body| self.retracted_dependency(id, &body, registry))
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        let keyless = !self.holds_key_for(envelope);
+        self.withhold(id, target, keyless);
+        true
+    }
+
+    /// Records that this replica does not want the body of held entry
+    /// `id`, under the retraction of `target`.
+    fn withhold(&mut self, id: &MsgId, target: MsgId, keyless: bool) {
+        let why = Withheld { target, keyless };
+        if self.withheld.insert(id.clone(), why).is_none() {
+            self.summary_changed();
+        }
     }
 
     /// Readers' derived views no longer agree with the revisions held.
@@ -463,7 +526,8 @@ impl Channel {
     }
 
     /// The retraction that holds for `target`, with the reason `reader` can
-    /// read from it.
+    /// read from it. A moderation retraction `reader` cannot open counts as
+    /// hidden: its visibility is unknown, and hidden shows less.
     pub(crate) fn retraction(
         &mut self,
         reader: &PublicKey,
@@ -476,7 +540,7 @@ impl Channel {
             Some(Body::Retract {
                 visibility, reason, ..
             }) => (visibility, reason),
-            _ => (Visibility::Shown, None),
+            _ => (Visibility::Hidden, None),
         };
         let visibility = match kind {
             RetractionKind::SelfRetraction => Visibility::Shown,
@@ -522,6 +586,35 @@ impl Channel {
                 self.retraction_authority(&envelope.author, &envelope.auth, target, registry)?;
             Some((id, kind))
         })
+    }
+
+    /// Whether `retraction`, an entry of `author`, is a valid retraction
+    /// of `target` whose author has authority over it, while a retraction
+    /// holds for `target`: any such retraction, not only the one with the
+    /// lowest ID.
+    pub(crate) fn retraction_holds(
+        &mut self,
+        target: &MsgId,
+        retraction: &MsgId,
+        author: &PublicKey,
+        registry: &Registry,
+    ) -> bool {
+        if !self
+            .retractions
+            .get(target)
+            .is_some_and(|held| held.contains(retraction))
+            || !self.is_valid(retraction)
+            || !self.is_retracted(target, registry)
+        {
+            return false;
+        }
+        let Some(envelope) = self.entries.get(retraction).map(|e| e.envelope.clone()) else {
+            return false;
+        };
+        envelope.author == *author
+            && self
+                .retraction_authority(author, &envelope.auth, target, registry)
+                .is_some()
     }
 
     /// Whether `target` has a retraction that holds.
@@ -659,8 +752,20 @@ impl Channel {
         });
         for id in dependents {
             self.discard_body(&id);
+            self.withhold(&id, target.clone(), false);
         }
-        self.discard_body(target);
+        // A replica that cannot open the target withholds a body it never
+        // held; one that can accepts a body that turns out not to be a
+        // chat message, so it withholds only a body it discarded.
+        let held = self
+            .entries
+            .get(target)
+            .is_some_and(|entry| entry.holds_body());
+        let keyless = !self.holds_key_for(&original);
+        if held || keyless {
+            self.discard_body(target);
+            self.withhold(target, target.clone(), keyless);
+        }
     }
 
     /// Whether entry `id` with body `body` is an edit, a reaction, or an
@@ -678,13 +783,29 @@ impl Channel {
     }
 
     /// Whether `body`, just opened as entry `id`, refers to a retracted
-    /// message; if so, its body is discarded.
+    /// message; if so, its body is discarded and withheld.
     pub(super) fn discard_if_retracted(
         &mut self,
         id: &MsgId,
         body: &Body,
         registry: &Registry,
     ) -> bool {
+        let Some(target) = self.retracted_dependency(id, body, registry) else {
+            return false;
+        };
+        self.discard_body(id);
+        self.withhold(id, target, false);
+        true
+    }
+
+    /// The retracted message that `body`, opened as entry `id`, is an edit,
+    /// a reaction, or an attachment piece of, if any.
+    fn retracted_dependency(
+        &mut self,
+        id: &MsgId,
+        body: &Body,
+        registry: &Registry,
+    ) -> Option<MsgId> {
         let target = match body {
             Body::Edit { target, .. } | Body::Reaction { target, .. } => Some(target.clone()),
             Body::BlobChunk(chunk) => self
@@ -697,24 +818,13 @@ impl Channel {
                 .cloned(),
             _ => None,
         };
-        let Some(target) = target.filter(|target| target != id) else {
-            return false;
-        };
+        let target = target.filter(|target| target != id)?;
         if !self.is_retracted(&target, registry) {
-            return false;
+            return None;
         }
-        let Some(original) = self
-            .entries
-            .get(&target)
-            .map(|entry| entry.envelope.clone())
-        else {
-            return false;
-        };
-        if !self.depends_on(id, body, &target, &original) {
-            return false;
-        }
-        self.discard_body(id);
-        true
+        let original = self.entries.get(&target)?.envelope.clone();
+        self.depends_on(id, body, &target, &original)
+            .then_some(target)
     }
 
     /// Discards the body of a held entry and keeps its ID and position. An

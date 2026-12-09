@@ -109,9 +109,14 @@ body.
 - Sync transfers the header alone when the sender holds no body. The
   receiver stores it as a held position without content, and stores the
   body when a copy with it arrives, unless a retraction of the entry holds.
-  A summary reports a header without its body as held only once a
-  retraction removed the body, so that peers still send a body that is
-  wanted. (node)
+  A summary reports a header without its body as held only while this
+  replica does not want the body: a retraction that holds now made it
+  discard or refuse the body, or the body is an edit, a reaction, or an
+  attachment piece of a message such a retraction retracts. Peers keep
+  sending every other body, so a member that received a header alone from
+  a mailbox gets the body from members, and a body discarded under a
+  retraction that stops holding comes back. After a restart, the first
+  copy refused restores the report. (node)
 - A body this replica discards, under a retraction, keeps the envelope's ID
   and position. For an envelope of version 21 the header stays and is
   served. An envelope of an earlier version is kept as a pruned entry is
@@ -436,6 +441,11 @@ retraction of the entry. (node)
   21 and keeps the body of an earlier version. A target held as a header
   without its body counts as retracted, and its body is accepted later
   only when it decrypts to an entry other than a chat message.
+- Validity is judged again whenever an ACL operation, a retraction, or a
+  key arrives. A retraction that becomes valid then takes effect; one that
+  stops being valid, for example because a concurrent removal's cutoff
+  voids it, stops holding, and the bodies it removed are accepted again
+  from peers that kept them.
 - A replica that holds the retraction discards the target's body, its
   edits, its attachment pieces (those its author wrote under the message's
   retry key), and reactions to it, and does not store them if they arrive
@@ -447,7 +457,12 @@ retraction of the entry. (node)
   `Shown` or `Hidden`. Hidden displays nothing unless a readable reply in
   the stream or a forward in the channel refers to the target; then the
   placeholder is shown, so a thread does not lose its head without notice.
-  Hidden is a display rule: every honest replica receives the retraction.
+  Hidden is a display rule: every honest replica receives the retraction,
+  and a reader that held the target's key is told of the retraction (the
+  local API lists it among a read's changes) without a placeholder. A
+  moderation retraction that a reader cannot open, such as one sealed
+  under an epoch after the reader's removal, counts as hidden: its
+  visibility is unknown, and hidden shows less.
 - `reason` is present when the moderator makes it public: a reason code
   (`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,
   `off-topic`, `legal-request`, `other`) and optional text of at most
@@ -459,8 +474,9 @@ retraction of the entry. (node)
   that channel cannot be written yet, the notice waits in the moderator's
   journal, and is dropped when the moderator can no longer write it. The
   retraction does not wait. A reader relies on a notice only when it holds
-  the named retraction in `channel`, the retraction holds for `target`, is
-  by the notice's author, and `target` is an entry of the reader or of its
+  the named retraction in `channel`, valid and by the notice's author with
+  authority over `target`, a retraction holds for `target` (this one or
+  another moderator's), and `target` is an entry of the reader or of its
   sub-identity.
 - A peer on sync 8 keeps showing and serving the content until it upgrades
   and learns the retraction.

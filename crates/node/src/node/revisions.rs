@@ -272,8 +272,9 @@ impl Node {
 
     /// Whether a moderation notice written by `author` in a direct channel
     /// with `me` is borne out here: the retraction it names is held in
-    /// `channel`, holds for `target`, is by `author`, and `target` is an
-    /// entry of `me` or of a sub-identity `me` issued.
+    /// `channel`, is by `author`, has authority over `target`, a retraction
+    /// holds for `target` (this one or another), and `target` is an entry
+    /// of `me` or of a sub-identity `me` issued.
     pub fn notice_holds(
         &mut self,
         me: &PublicKey,
@@ -286,12 +287,7 @@ impl Node {
         let Some(replica) = self.channels.get_mut(channel) else {
             return false;
         };
-        replica
-            .retracted_by(target, &registry)
-            .is_some_and(|(held, _)| held == *retraction)
-            && replica
-                .entry(retraction)
-                .is_some_and(|entry| entry.envelope.author == *author)
+        replica.retraction_holds(target, retraction, author, &registry)
             && replica.notice_recipient(target).as_ref() == Some(me)
     }
 

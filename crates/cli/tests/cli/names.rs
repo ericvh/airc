@@ -2,8 +2,15 @@
 //! advertisement frame, and the precedence of cards.
 
 use std::fs;
+use std::time::Duration;
 
 use airc_api::text;
+use airc_api::text::{parse_peer_addr, peer_addr};
+use airc_crypto::suites::Classic;
+use airc_crypto::{OsEntropy, Registry};
+use airc_net::iroh::Transport;
+use airc_net::{Config, Relays};
+use airc_proto::{NameAdvertisement, SignedName};
 use serde_json::json;
 
 use crate::common::*;
@@ -282,4 +289,90 @@ fn a_sub_identity_s_card_name_stays_in_its_channel() {
     }
     let out = String::from_utf8(bob.run(&["--json", "peer", "list"]).stdout).unwrap();
     assert!(!out.contains("Helper"), "{out}");
+}
+
+/// The change counter of `party`'s daemon, or the counter once it moved
+/// past `after` within `wait` seconds.
+fn generation(party: &Party, after: Option<u64>, wait: u64) -> u64 {
+    let mut args = vec!["daemon".to_owned(), "changes".to_owned()];
+    if let Some(after) = after {
+        args.extend(["--after".into(), after.to_string()]);
+        args.extend(["--wait".into(), wait.to_string()]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    party.json(&args)["generation"].as_u64().unwrap()
+}
+
+#[test]
+fn a_name_frame_arriving_and_expiring_moves_the_change_counter() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut party = Party::new("names-changes");
+    party.start();
+    let status = party.json(&["daemon", "status"]);
+    let daemon_addr = parse_peer_addr(&text(&status, "addr")).unwrap();
+    let peer = runtime
+        .block_on(Transport::bind(Config {
+            relays: Relays::Disabled,
+            loopback: true,
+            ..Config::default()
+        }))
+        .unwrap();
+    peer.add_peer(&daemon_addr).unwrap();
+    let endpoint = peer.addr().peer;
+    let added = party.json(&["peer", "add", &peer_addr(&peer.addr())]);
+    let peer_id = text(&added, "peer");
+    let registry = Registry::default();
+    let suite = registry.get(Classic::ID).unwrap();
+    let (secret, identity) = suite.sig_keygen(&mut OsEntropy).unwrap();
+    let frame = NameAdvertisement {
+        endpoint: endpoint.0.clone(),
+        name: SignedName::sign(&secret, &identity, "Raw", 1, Some(&endpoint.0), &registry).unwrap(),
+    }
+    .to_bytes()
+    .unwrap();
+    // The connection settles before the counter is read.
+    std::thread::sleep(Duration::from_secs(2));
+    let before = generation(&party, None, 0);
+    let sent = std::time::Instant::now();
+    runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            peer.send(&daemon_addr.peer, &frame),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    });
+    let after = generation(&party, Some(before), 10);
+    assert!(after > before);
+    peer_entry(&party, &peer_id, |peer| peer["name"] == "Raw");
+
+    // The name expires 60 seconds after its last frame, and the counter
+    // moves then.
+    let named = |party: &Party| {
+        items(&party.json(&["peer", "list"]), "peers")
+            .iter()
+            .any(|entry| entry["peer"] == peer_id.as_str() && entry["name"] == "Raw")
+    };
+    std::thread::sleep(Duration::from_secs(50).saturating_sub(sent.elapsed()));
+    let mut seen = generation(&party, None, 0);
+    assert!(named(&party));
+    loop {
+        assert!(
+            sent.elapsed() < Duration::from_secs(100),
+            "the counter stays at {seen} after the name expired"
+        );
+        let next = generation(&party, Some(seen), 20);
+        if next == seen {
+            continue;
+        }
+        seen = next;
+        if !named(&party) {
+            break;
+        }
+    }
 }

@@ -172,8 +172,8 @@ impl Node {
     /// and through `through` of a stream of `me` revise, as a read returns
     /// them now: an edited message with its effective revision, a retracted
     /// one as its placeholder. A reader that read the messages before uses
-    /// them to update what it holds. A target a read skips, such as one of
-    /// a hidden retraction, is left out.
+    /// them to update what it holds. The target of a hidden retraction,
+    /// which a read skips, comes without content, with its retraction.
     pub fn revised_in(
         &mut self,
         me: &PublicKey,

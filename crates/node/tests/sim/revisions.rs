@@ -1416,3 +1416,263 @@ fn a_hidden_placeholder_kept_by_a_forward_survives_a_restart() {
     assert!(placeholder.body.content().is_none());
     assert!(placeholder.revision.retraction.is_some());
 }
+
+#[test]
+fn a_retraction_voided_by_a_concurrent_removal_gives_the_body_back() {
+    let mut world = World::new(3518);
+    let (channel, parties) =
+        shared_channel(&mut world, &["owner", "alice", "carol", "walt", "pat"]);
+    let [(o, owner), (a, alice), (c, carol), (w, walt), (p, pat)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for admin in [alice, carol] {
+        world.grant(o, owner, &channel, admin, Role::Admin, HistoryAccess::Full);
+    }
+    world.settle();
+    let message = world.say(w, walt, &channel, "keep me");
+    world.settle();
+
+    // Alice retracts on one side; Carol removes Alice on the other, so the
+    // retraction is written after the removal's cutoff.
+    world
+        .net
+        .partition(&[a.clone(), w.clone()], &[o.clone(), c.clone(), p.clone()]);
+    retract(&mut world, a, alice, &channel, &message, Visibility::Shown).unwrap();
+    let key = world.fresh();
+    world
+        .node(c)
+        .revoke(carol, &channel, alice, key, NOW)
+        .unwrap();
+    world.settle();
+    assert!(!holds_body(&mut world, w, &channel, &message));
+    assert!(holds_body(&mut world, p, &channel, &message));
+
+    world.net.heal();
+    world.settle();
+    for (peer, reader) in [(c, carol), (w, walt), (p, pat)] {
+        assert!(holds_body(&mut world, peer, &channel, &message));
+        let read = item(&mut world, peer, reader, &channel, &message).unwrap();
+        assert_eq!(read.body.content().unwrap().text, "keep me");
+        assert!(read.revision.retraction.is_none());
+    }
+}
+
+#[test]
+fn a_hidden_retraction_is_reported_to_a_reader_that_read_the_message() {
+    let mut world = World::new(3519);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob", "carol"]);
+    let [(a, admin), (b, bob), (c, carol)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let message = world.say(b, bob, &channel, "token=secret");
+    world.settle();
+    assert!(item(&mut world, c, carol, &channel, &message).is_some());
+    let after = world.node(c).stream_len(carol, &channel, None).unwrap();
+    retract(&mut world, a, admin, &channel, &message, Visibility::Hidden).unwrap();
+    world.settle();
+    // No placeholder in the timeline.
+    assert!(item(&mut world, c, carol, &channel, &message).is_none());
+    let through = world.node(c).stream_len(carol, &channel, None).unwrap();
+    let revised = world
+        .node(c)
+        .revised_in(carol, &channel, None, after, through)
+        .unwrap();
+    let change = revised.iter().find(|item| item.id == message).unwrap();
+    assert!(change.body.content().is_none());
+    let retraction = change.revision.retraction.as_ref().unwrap();
+    assert_eq!(retraction.visibility, Visibility::Hidden);
+}
+
+#[test]
+fn a_retraction_in_a_subchannel_is_reported_to_its_readers() {
+    let mut world = World::new(3520);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
+    let [(a, admin), _] = parties.as_slice() else {
+        unreachable!()
+    };
+    let key = world.fresh();
+    let sub = world
+        .node(a)
+        .create_subchannel(
+            admin,
+            &channel,
+            SubchannelDraft {
+                parent: None,
+                name: "side".into(),
+                description: String::new(),
+            },
+            key,
+            NOW,
+        )
+        .unwrap();
+    let key = world.fresh();
+    let message = world
+        .node(a)
+        .author_in(
+            admin,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("in the side room"),
+                reply_to: None,
+            },
+            Some(key),
+            NOW,
+        )
+        .unwrap();
+    let after = world
+        .node(a)
+        .stream_len(admin, &channel, Some(&sub))
+        .unwrap();
+    assert!(after > 0);
+    retract(&mut world, a, admin, &channel, &message, Visibility::Shown).unwrap();
+    let through = world
+        .node(a)
+        .stream_len(admin, &channel, Some(&sub))
+        .unwrap();
+    let revised = world
+        .node(a)
+        .revised_in(admin, &channel, Some(&sub), after, through)
+        .unwrap();
+    let change = revised.iter().find(|item| item.id == message).unwrap();
+    assert!(change.revision.retraction.is_some());
+}
+
+#[test]
+fn discarded_dependents_are_not_transferred_again() {
+    let mut world = World::new(3521);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
+    let [(a, admin), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let m = add_mailbox(&mut world, a, admin, &channel);
+    let message = world.say(b, bob, &channel, "draft");
+    world.settle();
+    let edit_id = edit(&mut world, b, bob, &channel, &message, "final", Vec::new()).unwrap();
+    world.settle();
+    retract(&mut world, a, admin, &channel, &message, Visibility::Shown).unwrap();
+    world.settle();
+    // The mailbox cannot tell that the edit belongs to the retracted
+    // message and keeps its body; members discard it.
+    assert!(holds_body(&mut world, &m, &channel, &edit_id));
+    assert!(!holds_body(&mut world, a, &channel, &edit_id));
+    world.node(a).take_stored();
+    world.round();
+    world.round();
+    let registry = world.registry.clone();
+    let stored = world.node(a).take_stored();
+    // Neither the body nor its header is stored again.
+    assert!(!stored.iter().any(|record| matches!(record,
+        Stored::Envelope(signed) | Stored::TimedEnvelope { signed, .. }
+            if Envelope::open(signed, &registry).is_ok_and(|opened| opened.id == edit_id))));
+    assert!(!holds_body(&mut world, a, &channel, &edit_id));
+}
+
+#[test]
+fn members_receive_bodies_a_mailbox_withholds() {
+    let mut world = World::new(3522);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob", "carol"]);
+    let [(a, admin), (b, _), (c, carol)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let m = add_mailbox(&mut world, a, admin, &channel);
+    let message = world.say(a, admin, &channel, "topic");
+    world.settle();
+    let key = world.fresh();
+    let reaction = world
+        .node(c)
+        .react(
+            carol,
+            &channel,
+            ReactionUpdate {
+                target: message,
+                emoji: "👍".into(),
+                active: true,
+            },
+            key,
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    crafted_retraction(&mut world, c, carol, &channel, &reaction);
+    world.settle();
+    assert!(!holds_body(&mut world, &m, &channel, &reaction));
+    // A member that first syncs with the mailbox alone receives the
+    // reaction's header there, and its body from members later.
+    let (d, dave) = world.add("dave");
+    world.grant(a, admin, &channel, &dave, Role::Reader, HistoryAccess::Full);
+    world.settle();
+    world
+        .net
+        .partition(std::slice::from_ref(&d), &[a.clone(), b.clone(), c.clone()]);
+    world.node(&d).join(&channel);
+    world.settle();
+    assert!(world.node(&d).export(&channel, &reaction).is_some());
+    assert!(!holds_body(&mut world, &d, &channel, &reaction));
+    world.net.heal();
+    world.settle();
+    for peer in [a, b, c, &d] {
+        assert!(
+            holds_body(&mut world, peer, &channel, &reaction),
+            "{peer:?}"
+        );
+    }
+}
+
+#[test]
+fn a_notice_of_any_holding_retraction_by_its_author_is_borne_out() {
+    let mut world = World::new(3523);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob", "other"]);
+    let [(a, admin), (b, bob), (o, other)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(a, admin, &channel, other, Role::Admin, HistoryAccess::Full);
+    let message = world.say(b, bob, &channel, "spam");
+    world.settle();
+    let first = crafted_retraction(&mut world, a, admin, &channel, &message);
+    let second = crafted_retraction(&mut world, o, other, &channel, &message);
+    world.settle();
+    assert!(
+        world
+            .node(b)
+            .notice_holds(bob, admin, &channel, &message, &first)
+    );
+    assert!(
+        world
+            .node(b)
+            .notice_holds(bob, other, &channel, &message, &second)
+    );
+    assert!(
+        !world
+            .node(b)
+            .notice_holds(bob, admin, &channel, &message, &second)
+    );
+}
+
+#[test]
+fn a_reader_that_cannot_open_a_moderation_retraction_sees_no_placeholder() {
+    let mut world = World::new(3524);
+    let (channel, parties) = shared_channel(&mut world, &["admin", "bob", "carol"]);
+    let [(a, admin), (b, bob), (c, carol)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let message = world.say(c, carol, &channel, "spam");
+    world.settle();
+    assert!(item(&mut world, b, bob, &channel, &message).is_some());
+    // Bob is removed: he keeps the key of the message, and receives no key
+    // of the epoch that seals the retraction.
+    let key = world.fresh();
+    world
+        .node(a)
+        .revoke(admin, &channel, bob, key, NOW)
+        .unwrap();
+    world.settle();
+    let retraction = retract(&mut world, a, admin, &channel, &message, Visibility::Hidden)
+        .unwrap()
+        .id;
+    let signed = world.node(a).export(&channel, &retraction).unwrap();
+    world.inject(a, b, &Wire::Envelopes(vec![signed]));
+    assert!(world.node(b).export(&channel, &retraction).is_some());
+    assert!(!holds_body(&mut world, b, &channel, &message));
+    assert!(item(&mut world, b, bob, &channel, &message).is_none());
+}

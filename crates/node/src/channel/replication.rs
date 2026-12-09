@@ -207,9 +207,9 @@ impl Channel {
         for ((author, seq), id) in &self.slots {
             let entry = &self.entries[id];
             // A header held without its body is reported once its body is
-            // not wanted: when a retraction removed it.
+            // not wanted: while a retraction that holds removed it.
             if entry.signed.is_none()
-                || (!entry.envelope.has_body() && !self.retractions.contains_key(id))
+                || (!entry.envelope.has_body() && !self.withheld.contains_key(id))
                 || self.forks.get(author).is_some_and(|f| *seq >= f.seq)
             {
                 continue;
