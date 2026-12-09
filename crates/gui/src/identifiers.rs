@@ -18,22 +18,31 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
         return;
     }
     // Token characters are ASCII, so words are found byte by byte. A word
-    // starts and ends next to an ASCII byte, on character boundaries.
-    let token_byte = |byte: u8| {
-        byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'+' | b'/' | b'=' | b'-' | b'_')
-    };
+    // starts and ends next to an ASCII byte, on character boundaries. The
+    // scan notes whether a word holds a colon or a digit and whether it is
+    // all hex: without a colon or a digit, only a hex word of 16 bytes or
+    // more can be an identifier, so other words skip the full test.
     let bytes = text.as_bytes();
     let mut at = 0;
     let mut plain = 0;
     while at < bytes.len() {
-        while at < bytes.len() && !token_byte(bytes[at]) {
+        while at < bytes.len() && CLASS[usize::from(bytes[at])] & TOKEN == 0 {
             at += 1;
         }
         let start = at;
-        while at < bytes.len() && token_byte(bytes[at]) {
+        let mut any = 0;
+        let mut all = HEX;
+        while let Some(&byte) = bytes.get(at) {
+            let class = CLASS[usize::from(byte)];
+            if class & TOKEN == 0 {
+                break;
+            }
+            any |= class;
+            all &= class;
             at += 1;
         }
-        if start < at && is_identifier(&text[start..at]) {
+        let candidate = any & MARK != 0 || (at - start >= 16 && all & HEX != 0);
+        if candidate && is_identifier(&text[start..at]) {
             if plain < start {
                 job.append(&text[plain..start], 0.0, format.clone());
             }
@@ -48,6 +57,33 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
         job.append(&text[plain..], 0.0, format.clone());
     }
 }
+
+/// A byte that can be part of a token.
+const TOKEN: u8 = 1;
+/// A colon or a digit.
+const MARK: u8 = 2;
+/// A hex digit.
+const HEX: u8 = 4;
+
+/// The classes of each byte.
+const CLASS: [u8; 256] = {
+    let mut class = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let b = byte as u8;
+        if b.is_ascii_alphanumeric() || matches!(b, b':' | b'+' | b'/' | b'=' | b'-' | b'_') {
+            class[byte] |= TOKEN;
+        }
+        if b == b':' || b.is_ascii_digit() {
+            class[byte] |= MARK;
+        }
+        if b.is_ascii_hexdigit() {
+            class[byte] |= HEX;
+        }
+        byte += 1;
+    }
+    class
+};
 
 /// Whether `word` is set in monospace: a token of `airc_api::text`, whole
 /// or shortened, or a digest, address, or hash of another notation.

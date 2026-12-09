@@ -69,17 +69,20 @@ pub(crate) struct MessageLayout {
     pub syntax: syntax::Plan,
 }
 
+#[derive(Clone)]
 pub(crate) enum Part {
     Text(Text),
     Code(LayoutJob, Code),
     Table(Table),
 }
 
+#[derive(Clone)]
 pub(crate) struct Text {
     pub job: LayoutJob,
     pub links: Vec<Link>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Table {
     /// Horizontal alignment of each column; left unless the source says
     /// otherwise.
@@ -87,6 +90,7 @@ pub(crate) struct Table {
     pub rows: Vec<Vec<Text>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Code {
     pub language: String,
     pub text: String,
@@ -429,7 +433,7 @@ impl<'a> Renderer<'a> {
 
     fn write(&mut self, text: &str, style: TextFormat) {
         self.flush_break();
-        identifiers::append(&mut self.job, &theme::literal(text, true), &style);
+        identifiers::append(&mut self.job, &theme::literal_text(text, true), &style);
     }
 
     fn write_code(&mut self, text: &str) {

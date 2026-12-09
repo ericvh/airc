@@ -368,6 +368,14 @@ airc peer auth rotate                # replace this daemon's key
   proof is in flight, would take one signature, about 1 ms, off the
   critical path; it would send its proof before it knows the dialer's
   key, which required mode now withholds from unpinned dialers.
+- After the `PeerAuthKey` type and the dial map keyed by address
+  (`97f6688`), three interleaved runs against the transport sources of
+  `6189e65` built with the rest of `97f6688` (load average 8–13):
+  `airc/1` 1.13–1.31 ms before and 1.16–1.21 ms after, compatibility mode
+  1.18–1.36 ms and 1.16–1.22 ms, required mode 5.53–5.87 ms and
+  5.62–5.73 ms. At `97f6688` a signature took 1.1 ms and a verification
+  0.84 ms. The machine was busier than for the figures above, which the
+  `airc/1` times show as well.
 
 `airc peer list` also gives each peer a `state`:
 
@@ -1121,6 +1129,15 @@ average 4–55):
 | `message_history` | 443–475 µs | 394–422 µs | 675–705 µs | 624–689 µs |
 | `message_timeline` | 608–657 µs | 554–590 µs | 881–993 µs | 848–974 µs |
 
+Tokens written in one pass and object orders found once per result, against
+`97f6688`; three interleaved runs per build (load average 7–12):
+
+| Request | `97f6688`, no edits | After, no edits | `97f6688`, edits | After, edits |
+|---|---:|---:|---:|---:|
+| `message_read` | 384–489 µs | 328–350 µs | 437–528 µs | 360–413 µs |
+| `message_history` | 372–471 µs | 300–324 µs | 462–576 µs | 394–422 µs |
+| `message_timeline` | 502–588 µs | 430–480 µs | 627–777 µs | 551–667 µs |
+
 `peer_list` on a daemon with 40 channels of 50 messages, 8 connected peers
 named by card with `advertise_name`, and 200 unconnected addresses:
 
@@ -1132,6 +1149,8 @@ named by card with `advertise_name`, and 200 unconnected addresses:
 | `62537a6`, three interleaved runs | 1.70–1.75 ms |
 | `03a098f`, three interleaved runs | 1.70–1.82 ms |
 | After page results as JSON text, three interleaved runs | 1.69–1.72 ms |
+| `97f6688`, five interleaved runs, one at 4.8 ms under load left out | 1.67–1.91 ms |
+| After tokens written in one pass, five interleaved runs | 1.60–1.72 ms |
 
 - Samples (`samply`) of `peer_list` at `b4dbe4c` put 75% of the request in
   parsing saved addresses: each listed peer parsed every saved address to
@@ -1156,7 +1175,23 @@ named by card with `advertise_name`, and 200 unconnected addresses:
   4.0–6.3% of one core with `advertise_name`, 4.8–5.2% without. The name
   frames cost less than the variation between runs. With `advertise_name`
   in three interleaved runs: 5.6–8.0% at `62537a6`, 2.6–4.0% at
-  `03a098f`, 2.4–4.4% after.
+  `03a098f`, 2.4–4.4% after. At `97f6688`, after the event loop moved
+  into `server/background.rs`: 2.7–3.2%, and 2.3–3.3% after the changes
+  below.
+- Samples of the read workload with edits at `97f6688`, by the innermost
+  frame of each category: of `message_history`, the node took 49%,
+  presentation (`message_out`) 36%, and writing the JSON text 14%; of
+  `message_timeline`, 54%, 21%, and 23%. Presentation was mostly token
+  text: `text::hex` collected one character at a time and `text::message`
+  and `text::identity` formatted through `format!`. They now write
+  hexadecimal by table into a string of the final size. Writing sorted the
+  fields of each of the 80 messages anew; the writer now keeps the order of
+  each set of field names for the rest of the result, and the outermost
+  object replaces the text instead of copying it back. After both:
+  `message_history` 68% node, 20% writing, 9% presentation;
+  `message_timeline` 70%, 20%, and 6%. Of the node's share, validity
+  lookups (`Channel::readable`, `valid_envelope`) and copies of bodies and
+  envelopes are the largest; of writing, string escaping in `serde_json`.
 
 ## Limits
 

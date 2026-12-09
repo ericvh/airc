@@ -18,9 +18,20 @@ use serde::de::DeserializeOwned;
 pub use airc_proto::text::acts;
 
 /// Lowercase hexadecimal.
-#[allow(clippy::disallowed_methods, reason = "the one hexadecimal encoder")]
 pub fn hex(bytes: &[u8]) -> String {
-    ::hex::encode(bytes)
+    let mut text = String::with_capacity(2 * bytes.len());
+    push_hex(&mut text, bytes);
+    text
+}
+
+/// Appends [`hex`] of `bytes` to `text`, in one pass over a table.
+#[allow(clippy::disallowed_methods, reason = "the one hexadecimal encoder")]
+fn push_hex(text: &mut String, bytes: &[u8]) {
+    let start = text.len();
+    let mut buffer = std::mem::take(text).into_bytes();
+    buffer.resize(start + 2 * bytes.len(), 0);
+    ::hex::encode_to_slice(bytes, &mut buffer[start..]).expect("the buffer fits");
+    *text = String::from_utf8(buffer).expect("hexadecimal is ASCII");
 }
 
 /// Parses hexadecimal of either case.
@@ -31,7 +42,11 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 
 fn token<T: Serialize>(prefix: &str, value: &T) -> String {
     let bytes = encode(value).expect("value encodes");
-    format!("{prefix}:{}", hex(&bytes))
+    let mut text = String::with_capacity(prefix.len() + 1 + 2 * bytes.len());
+    text.push_str(prefix);
+    text.push(':');
+    push_hex(&mut text, &bytes);
+    text
 }
 
 fn parse<T: Serialize + DeserializeOwned>(prefix: &str, text: &str) -> Option<T> {
@@ -42,7 +57,12 @@ fn parse<T: Serialize + DeserializeOwned>(prefix: &str, text: &str) -> Option<T>
 /// An identity as `<suite>:<hex>`: the `Display` form of [`PublicKey`],
 /// encoded in one pass. Every message the daemon returns carries two.
 pub fn identity(key: &PublicKey) -> String {
-    format!("{:04x}:{}", key.suite.0, hex(&key.bytes))
+    let mut text = String::with_capacity(5 + 2 * key.bytes.len());
+    // Four digits, as `{:04x}` writes a `u16`.
+    push_hex(&mut text, &key.suite.0.to_be_bytes());
+    text.push(':');
+    push_hex(&mut text, &key.bytes);
+    text
 }
 
 /// Parses [`identity`].
@@ -500,6 +520,8 @@ mod tests {
             assert_eq!(identity(&key), key.to_string());
             assert_eq!(parse_identity(&identity(&key)), Some(key));
         }
+        assert_eq!(hex(&[0x00, 0x0a, 0xf0, 0xff]), "000af0ff");
+        assert_eq!(hex(&[]), "");
     }
 
     #[test]

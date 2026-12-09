@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use airc_api::api::{Message, MessageKind, Reason, RetractionKind};
 use egui::Color32;
 
-use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal};
+use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal, literal_text};
 
 use super::details;
 
@@ -126,7 +126,7 @@ impl Kind {
                 Cow::Owned(literal(named.as_deref().unwrap_or(&message.text), true))
             }
             _ if self.uses_markdown() => Cow::Borrowed(message.text.as_str()),
-            _ => Cow::Owned(literal(&message.text, true)),
+            _ => literal_text(&message.text, true),
         };
         (presentation, body)
     }

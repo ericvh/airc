@@ -54,6 +54,9 @@ struct Writer {
     /// Where an object is reordered before it replaces its text in `out`.
     scratch: Vec<u8>,
     order: Vec<usize>,
+    /// The members to write of objects whose keys are these field names,
+    /// or `None` when they are in order already.
+    orders: Vec<(Vec<&'static str>, Option<Vec<usize>>)>,
 }
 
 impl Writer {
@@ -85,6 +88,36 @@ impl Writer {
         self.out.push(b':');
         Ok(())
     }
+}
+
+/// Orders of field sets kept per result; more are found anew each time.
+const MAX_ORDERS: usize = 64;
+
+/// Whether the keys of `own` are in byte order without repeats. When they
+/// are not, `kept` becomes the members to write, in order: sorted by key,
+/// and of a repeated key the last, the one a map keeps.
+fn keep(own: &[Member], keys: &str, kept: &mut Vec<usize>) -> bool {
+    let key = |at: usize| own[at].key.text(keys);
+    if (1..own.len()).all(|at| key(at - 1) < key(at)) {
+        return true;
+    }
+    // A stable sort keeps repeated keys in writing order.
+    kept.clear();
+    kept.extend(0..own.len());
+    kept.sort_by(|&a, &b| key(a).cmp(key(b)));
+    let mut write = 0;
+    for read in 0..kept.len() {
+        if kept
+            .get(read + 1)
+            .is_some_and(|&next| key(next) == key(kept[read]))
+        {
+            continue;
+        }
+        kept[write] = kept[read];
+        write += 1;
+    }
+    kept.truncate(write);
+    false
 }
 
 /// An object being written; its members are reordered when it ends.
@@ -132,34 +165,58 @@ impl Object<'_> {
             keys,
             scratch,
             order,
+            orders,
         } = self.writer;
         let own = &members[self.members..];
-        let key = |at: usize| own[at].key.text(keys);
-        if (1..own.len()).all(|at| key(at - 1) < key(at)) {
-            out.push(b'}');
-        } else {
-            // A stable sort keeps repeated keys in writing order; the last
-            // of each run is the one a map keeps.
-            order.clear();
-            order.extend(0..own.len());
-            order.sort_by(|&a, &b| key(a).cmp(key(b)));
-            scratch.clear();
-            scratch.push(b'{');
-            for (index, &at) in order.iter().enumerate() {
-                if order
-                    .get(index + 1)
-                    .is_some_and(|&next| key(next) == key(at))
-                {
-                    continue;
+        // Objects of one type with the same fields present are reordered
+        // alike, so their order is found once per result.
+        let fields = own.iter().all(|member| matches!(member.key, Key::Field(_)));
+        let same = |names: &[&'static str]| {
+            names.len() == own.len()
+                && names.iter().zip(own).all(|(name, member)| {
+                    matches!(member.key, Key::Field(field) if std::ptr::eq(field, *name))
+                })
+        };
+        let cached = fields
+            .then(|| orders.iter().find(|(names, _)| same(names)))
+            .flatten();
+        let kept = match cached {
+            Some((_, kept)) => kept.as_deref(),
+            None => {
+                let sorted = keep(own, keys, order);
+                if fields && orders.len() < MAX_ORDERS {
+                    let names = own
+                        .iter()
+                        .filter_map(|member| match member.key {
+                            Key::Field(name) => Some(name),
+                            Key::Kept(..) => None,
+                        })
+                        .collect();
+                    orders.push((names, (!sorted).then(|| order.clone())));
                 }
-                if scratch.len() > 1 {
-                    scratch.push(b',');
-                }
-                scratch.extend_from_slice(&out[own[at].start..own[at].end]);
+                (!sorted).then_some(order.as_slice())
             }
-            scratch.push(b'}');
-            out.truncate(self.start);
-            out.extend_from_slice(scratch);
+        };
+        match kept {
+            None => out.push(b'}'),
+            Some(kept) => {
+                scratch.clear();
+                scratch.push(b'{');
+                for (index, &at) in kept.iter().enumerate() {
+                    if index != 0 {
+                        scratch.push(b',');
+                    }
+                    scratch.extend_from_slice(&out[own[at].start..own[at].end]);
+                }
+                scratch.push(b'}');
+                if self.start == 0 {
+                    // The result itself: its text is all of `out`.
+                    std::mem::swap(out, scratch);
+                } else {
+                    out.truncate(self.start);
+                    out.extend_from_slice(scratch);
+                }
+            }
         }
         members.truncate(self.members);
         keys.truncate(self.keys);
@@ -624,6 +681,20 @@ mod tests {
         });
         same(&json!({}));
         same(&Vec::<u8>::new());
+        // Objects of one field set share a found order, which also keeps
+        // the last of a repeated field.
+        same(&vec![
+            Repeated { z: 1, x: 2, a: 3 },
+            Repeated { z: 4, x: 5, a: 6 },
+        ]);
+    }
+
+    #[derive(Serialize)]
+    struct Repeated {
+        z: u8,
+        #[serde(rename = "a")]
+        x: u8,
+        a: u8,
     }
 
     #[test]

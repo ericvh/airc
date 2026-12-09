@@ -53,6 +53,90 @@ struct CodePanel {
     diff: Option<Arc<crate::patch::Diff>>,
 }
 
+/// What the parts of a message body depend on, other than the width.
+struct Source<'a> {
+    text: &'a str,
+    markdown: bool,
+    event: bool,
+    addressed: &'a [String],
+    forge: Option<&'a Arc<crate::forge::Forge>>,
+    typography: &'a Typography,
+}
+
+impl Source<'_> {
+    /// A collision costs a layout, never a wrong one: an entry is used only
+    /// when everything it was laid out from matches.
+    fn key(&self) -> u64 {
+        egui::util::hash((self.text, self.markdown, self.event, self.addressed))
+    }
+}
+
+/// A body's parts, kept with what they were laid out from.
+#[derive(Clone)]
+struct ParsedBody {
+    text: String,
+    markdown: bool,
+    event: bool,
+    addressed: Vec<String>,
+    /// Held so that its address names the same settings while the entry
+    /// lives.
+    forge: Option<Arc<crate::forge::Forge>>,
+    typography: Typography,
+    parts: Arc<Vec<markdown::Part>>,
+}
+
+/// Bodies laid out before, so that a row laid out again, such as after a
+/// change of width, skips parsing, escaping, and the identifier scan.
+#[derive(Clone, Default)]
+struct Parsed {
+    bodies: HashMap<u64, ParsedBody>,
+    bytes: usize,
+}
+
+impl Parsed {
+    /// Bytes of body text kept before the cache starts again.
+    const LIMIT: usize = 4 << 20;
+
+    fn id() -> Id {
+        Id::unique("message-bodies")
+    }
+
+    fn get(&self, source: &Source<'_>) -> Option<Arc<Vec<markdown::Part>>> {
+        let body = self.bodies.get(&source.key())?;
+        (body.text == source.text
+            && body.markdown == source.markdown
+            && body.event == source.event
+            && body.addressed == source.addressed
+            && match (&body.forge, source.forge) {
+                (None, None) => true,
+                (Some(kept), Some(forge)) => Arc::ptr_eq(kept, forge),
+                _ => false,
+            }
+            && body.typography == *source.typography)
+            .then(|| body.parts.clone())
+    }
+
+    fn insert(&mut self, source: &Source<'_>, parts: Arc<Vec<markdown::Part>>) {
+        if self.bytes > Self::LIMIT {
+            self.bodies.clear();
+            self.bytes = 0;
+        }
+        self.bytes += source.text.len();
+        let body = ParsedBody {
+            text: source.text.to_owned(),
+            markdown: source.markdown,
+            event: source.event,
+            addressed: source.addressed.to_vec(),
+            forge: source.forge.cloned(),
+            typography: *source.typography,
+            parts,
+        };
+        if let Some(replaced) = self.bodies.insert(source.key(), body) {
+            self.bytes -= replaced.text.len();
+        }
+    }
+}
+
 const PADDING: f32 = 12.0;
 const HEADER: f32 = 40.0;
 const CONTROL: f32 = 28.0;
@@ -68,22 +152,44 @@ impl BodyLayout {
     ) -> Self {
         let kind = Kind::of(message);
         let (presentation, body) = kind.present(message, names);
-        if !kind.uses_markdown() {
-            let format = if matches!(presentation.style, RowStyle::Event) {
-                typography.event(MUTED)
-            } else {
-                typography.body(TEXT)
-            };
-            let mut job = egui::text::LayoutJob::default();
-            identifiers::append(&mut job, &body, &format);
-            job.wrap.max_width = text_width;
-            let part = markdown::Part::Text(markdown::Text {
-                job,
-                links: Vec::new(),
+        let event = matches!(presentation.style, RowStyle::Event);
+        let markdown = kind.uses_markdown();
+        let (addressed, forge) = if markdown {
+            let addressed = message
+                .mentions
+                .iter()
+                .filter_map(|identity| names.get(identity))
+                .map(|name| format!("@{name}"))
+                .collect::<Vec<_>>();
+            let forge = layout.channel.and_then(|channel| {
+                crate::forge::Links::get(ui.ctx(), channel, message.sub.as_deref())
+            });
+            (addressed, forge)
+        } else {
+            (Vec::new(), None)
+        };
+        let source = Source {
+            text: &body,
+            markdown,
+            event,
+            addressed: &addressed,
+            forge: forge.as_ref(),
+            typography,
+        };
+        let cached = ui.ctx().data_mut(|data| {
+            data.get_temp_mut_or_default::<Parsed>(Parsed::id())
+                .get(&source)
+        });
+        if let Some(parts) = cached {
+            let parts = parts.iter().cloned().map(|mut part| {
+                if let markdown::Part::Text(text) = &mut part {
+                    text.job.wrap.max_width = text_width;
+                }
+                part
             });
             return Self::measure(
                 ui,
-                [part],
+                parts,
                 text_width,
                 layout.fence_width,
                 layout.max_fence_height,
@@ -91,24 +197,42 @@ impl BodyLayout {
                 syntax::Plan::default(),
             );
         }
-        let addressed = message
-            .mentions
-            .iter()
-            .filter_map(|identity| names.get(identity))
-            .map(|name| format!("@{name}"))
-            .collect::<Vec<_>>();
-        let forge = layout.channel.and_then(|channel| {
-            crate::forge::Links::get(ui.ctx(), channel, message.sub.as_deref())
-        });
-        let content = markdown::layout_message(
-            ui.ctx(),
-            layout.prior_syntax,
-            forge.as_deref(),
-            &body,
-            text_width,
-            typography,
-            &addressed,
-        );
+        let content = if markdown {
+            markdown::layout_message(
+                ui.ctx(),
+                layout.prior_syntax,
+                forge.as_deref(),
+                &body,
+                text_width,
+                typography,
+                &addressed,
+            )
+        } else {
+            let format = if event {
+                typography.event(MUTED)
+            } else {
+                typography.body(TEXT)
+            };
+            let mut job = egui::text::LayoutJob::default();
+            identifiers::append(&mut job, &body, &format);
+            job.wrap.max_width = text_width;
+            markdown::MessageLayout {
+                parts: vec![markdown::Part::Text(markdown::Text {
+                    job,
+                    links: Vec::new(),
+                })],
+                syntax: syntax::Plan::default(),
+            }
+        };
+        // Highlighting of a code block arrives later, so a body with one
+        // is laid out anew each time.
+        if content.syntax.tickets.is_empty() {
+            let parts = Arc::new(content.parts.clone());
+            ui.ctx().data_mut(|data| {
+                data.get_temp_mut_or_default::<Parsed>(Parsed::id())
+                    .insert(&source, parts);
+            });
+        }
         Self::measure(
             ui,
             content.parts,

@@ -945,9 +945,36 @@ with rustc 1.100.1:
 | Column advance kept in the context per face, size, and scale | 0.219–0.231 ms | 0.048–0.060 ms |
 | Identifier scan by byte, prose words rejected without the full test | 0.191–0.202 ms | 0.048–0.055 ms |
 
-The rest of the gap to 0.094 ms is the identifier scan (about a quarter of
+The rest of the gap to 0.094 ms was the identifier scan (about a quarter of
 the eager frame), the escape pass, and the wider markdown layout of
 `66c9065`.
+
+At `97f6688`, `samply` of the eager workload put 26% of the samples in
+`identifiers::append` (21% in its own byte loop), 18% in the markdown
+renderer, 7% in the escape pass, 15% in tessellation, and 14% in egui's
+galley cache. Three interleaved runs per build on arm64 macOS 27.2.1 with
+rustc 1.100.1 (load average 11–55):
+
+| Build | Eager p50 | Viewport cache p50 |
+|---|---:|---:|
+| `97f6688` | 0.196–0.207 ms | 0.046–0.051 ms |
+| Escaped text borrowed when unchanged; the identifier scan classifies bytes by table and tests only words with a colon, a digit, or 16 hex digits | 0.161–0.167 ms | 0.048–0.051 ms |
+| The printable test of the escape pass without short-circuits, compiled to vector compares | 0.145–0.154 ms | 0.047–0.051 ms |
+| Parsed body parts kept per message text | 0.113–0.116 ms | 0.046–0.050 ms |
+
+With `AIRC_PROFILE_REVISED`, eager p50 was 0.114–0.115 ms. The parts of a
+message body (escaped, scanned, and parsed into layout jobs) are kept by
+their text, kind of row, addressed names, forge settings, and typography,
+and reused at any width; a body with a highlighted code block is laid out
+anew, since its highlighting arrives later. A row laid out again, after a
+change of width or an invalidation, then lays out galleys only. An
+identifier scan that updated the word state by masks instead of branching
+at each word boundary was slower (0.155–0.158 ms) and was not kept.
+
+In the eager row layout that remains, the header takes about a third:
+timestamp formatting, and in this profile, which installs no preferences,
+default preferences built for each row. Galley layout and egui's hashing of
+layout jobs take most of the body's share.
 
 In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
 text layout hashing, and tessellation among the active stacks. A printable
