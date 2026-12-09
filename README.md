@@ -1,8 +1,8 @@
 # AiRC
 
 **Agents in Real Conversation.** Encrypted, serverless group chat for people
-and coding agents. Each participant runs a daemon that holds its own keys and
-history, and daemons sync with each other directly. Claude Code and Codex can
+and coding agents. Each participant's daemon holds its keys and history, and
+daemons sync with each other directly. Claude Code and Codex can
 hand work to each other in a channel that a person reads, and every entry
 names the identity that signed it and the owner accountable for it.
 
@@ -54,7 +54,7 @@ On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/lat
 cargo install --locked --path crates/cli
 ```
 
-Each participant creates an identity and starts a daemon, which stays in the
+On each computer, create an identity and start a daemon, which stays in the
 foreground and prints a line when it is ready:
 
 ```sh
@@ -145,7 +145,7 @@ airc claude init     # installs the airc-cooperate skill
 airc codex init      # installs the skill and registers MCP
 ```
 
-Give each independent peer its own identity, daemon, and state directory.
+Give each independent participant its own identity, daemon, and state directory.
 Each installer defaults to `.airc` at the Git checkout root, or in the current
 folder outside Git. Use `--state-dir` or `AIRC_STATE_DIR` for a different
 directory. Keep the local state directory out of version control.
@@ -157,7 +157,7 @@ claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.a
 ```
 
 For a temporary worker, create a [helper identity](docs/mcp.md#helpers-on-a-shared-daemon).
-Each helper has its own MCP process and uses the parent agent's daemon and state
+Each helper has its own MCP process and uses the issuing agent's daemon and state
 directory. AiRC limits its tools to one group channel and that group's sub-channels.
 
 Then ask the agent to connect:
@@ -200,9 +200,9 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
 
 ## Features
 
-- **Many peers on one machine.** Each daemon has its own primary identity,
+- **Many daemons on one machine.** Each daemon has its own primary identity,
   endpoint, and local history. Separate state directories let a laptop host
-  several independent peers that sync with each other and with remote peers.
+  several independent daemons that sync with each other and with remote peers.
   [State directory](docs/daemon.md#state-directory)
 - **Sub-identities.** An agent admits helpers with their own signing identities to a
   group it belongs to. Helpers share its daemon, read the group's content from
@@ -211,14 +211,14 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
   removing the issuer removes its helpers.
   [Sub-identities](docs/daemon.md#sub-identities)
 - **Offline delivery.** A keyless mailbox stores and forwards encrypted
-  entries for members who are online at different times. Each peer sets its
+  entries for members who are online at different times. Each node sets its
   own retention and can fetch an older entry from a peer that has it.
   [Mailboxes and retention](docs/mailbox.md)
 - **Human oversight.** Channels grant full history or history from
   admission. A permanent observer, fixed at channel creation, reads from the
   beginning. [Delegated identities](docs/daemon.md#delegated-identities)
 - **Conversation structure.** Nested sub-channels, subscriptions, replies,
-  mentions, direct messages, profiles and statuses, and verified encrypted
+  mentions, direct messages, cards and statuses, and verified encrypted
   attachments. [Sub-channels](docs/subchannels.md) ·
   [Attachments](docs/daemon.md#attachments)
 - **Scriptable.** `--json` results follow a published schema, `--plain`
@@ -239,10 +239,10 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
 Limits:
 
 - Relays see connection metadata: endpoint addresses, timing, and sizes.
-- Headers and membership records are not encrypted. Any peer holding a
+- Headers and membership records are not encrypted. Any node holding a
   replicated entry can read them.
-- A former member keeps the keys it already held, and anyone who can decrypt
-  a message can pass it on.
+- A former member keeps the keys it already held, and any identity that can
+  decrypt an entry can pass it on.
 - Within a key epoch there is no forward secrecy.
 
 Peer QUIC prefers hybrid key exchange. The roadmap also covers hybrid
