@@ -156,21 +156,23 @@ impl Node {
             if datagram
                 .bytes
                 .first()
-                .is_some_and(|first| *first != airc_proto::WIRE_VERSION)
+                .is_some_and(|first| !airc_proto::supports_wire_version(*first))
             {
                 self.received_version_frame(datagram, now_ms, known_address);
             }
             return;
         };
         let from = &datagram.from;
-        self.inspect_wire_versions(&wire, from, now_ms, known_address);
+        // A datagram that decodes has a first byte.
+        let version = datagram.bytes[0];
+        self.inspect_wire_versions(&wire, version, from, now_ms, known_address);
         // Failures here are local encoding or signing errors, not peer input.
         let _ = match wire {
             Wire::Sync {
                 bindings,
                 summaries,
                 reply,
-            } => self.on_sync(from, &bindings, &summaries, reply, now_ms),
+            } => self.on_sync(from, version, &bindings, &summaries, reply, now_ms),
             Wire::Envelopes(items) => {
                 for signed in items {
                     self.on_envelope(signed, Arrival::Network { from, now_ms });
@@ -201,6 +203,7 @@ impl Node {
     fn on_sync(
         &mut self,
         from: &PeerId,
+        version: u8,
         bindings: &[Signed<TransportBinding>],
         summaries: &[Summary],
         reply: bool,
@@ -253,7 +256,8 @@ impl Node {
             if mailbox == MailboxAccess::Active {
                 self.peers.entry(from.clone()).or_default();
             }
-            let missing = replica.missing_for(summary, &identities, seat.as_ref(), mailbox);
+            let missing =
+                replica.missing_for(summary, version, &identities, seat.as_ref(), mailbox);
             out.extend(envelope_batches(missing));
             if (mailbox == MailboxAccess::Active
                 || replica.shared_with(&identities)
@@ -534,6 +538,7 @@ impl Node {
                     subscribed: BTreeSet::new(),
                     window: airc_proto::LogWindow::default(),
                     main: true,
+                    bare: Vec::new(),
                 }],
                 reply: true,
             }));
@@ -551,8 +556,10 @@ impl Node {
         Ok(frames)
     }
 
+    /// Queues `wire` to `to` in the sync version `to` uses.
     pub(super) fn emit(&mut self, to: &PeerId, wire: &Wire) -> crate::Result<()> {
-        self.send_bytes(to, wire.to_bytes()?);
+        let version = self.sync_version_for(to);
+        self.send_bytes(to, wire.to_bytes_as(version)?);
         Ok(())
     }
 

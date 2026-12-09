@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use airc_crypto::SuiteId;
 use airc_net::{Datagram, PeerId};
 use airc_proto::migration::MigrationId;
-use airc_proto::{ChannelId, Envelope, PeerRelease, Signed, VersionNotice, WIRE_VERSION, Wire};
+use airc_proto::{
+    ChannelId, Envelope, MIN_WIRE_VERSION, PeerRelease, Signed, VersionNotice, WIRE_VERSION, Wire,
+    supports_wire_version,
+};
 
 use super::Node;
 
@@ -69,7 +72,8 @@ struct PeerObservations {
 pub(super) struct Observations {
     peers: BTreeMap<PeerId, PeerObservations>,
     releases: BTreeMap<PeerId, (PeerRelease, u64)>,
-    current_sync: BTreeMap<PeerId, u64>,
+    /// The supported sync version each endpoint last sent, and when.
+    current_sync: BTreeMap<PeerId, (u8, u64)>,
     successors: BTreeMap<MigrationId, UnsupportedSuccessor>,
     revision: u64,
 }
@@ -113,9 +117,9 @@ impl Observations {
         true
     }
 
-    fn note_current_sync(&mut self, peer: &PeerId, now_ms: u64) {
+    fn note_current_sync(&mut self, peer: &PeerId, version: u8, now_ms: u64) {
         if self.current_sync.len() < MAX_PEERS || self.current_sync.contains_key(peer) {
-            self.current_sync.insert(peer.clone(), now_ms);
+            self.current_sync.insert(peer.clone(), (version, now_ms));
         }
         if let Some(entry) = self.peers.get_mut(peer)
             && entry.sync.take().is_some()
@@ -177,7 +181,7 @@ impl Observations {
         self.releases
             .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
         self.current_sync
-            .retain(|_, seen| now_ms.saturating_sub(*seen) < ACTIVE_MS);
+            .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
         self.peers.retain(|_, entry| {
             for observed in [&mut entry.sync, &mut entry.envelope] {
                 if observed.is_some_and(|value| now_ms.saturating_sub(value.seen_ms) >= ACTIVE_MS) {
@@ -215,9 +219,25 @@ impl Node {
             .or_else(|| {
                 self.versions
                     .current_sync
-                    .contains_key(peer)
-                    .then_some(WIRE_VERSION)
+                    .get(peer)
+                    .map(|(version, _)| *version)
             })
+    }
+
+    /// The sync version datagrams to `peer` are written in: the supported
+    /// version it last sent, else the one its release advertisement
+    /// reports, else this build's.
+    pub(super) fn sync_version_for(&self, peer: &PeerId) -> u8 {
+        self.versions
+            .current_sync
+            .get(peer)
+            .map(|(version, _)| *version)
+            .or_else(|| {
+                self.peer_release(peer)
+                    .map(|release| release.sync)
+                    .filter(|version| supports_wire_version(*version))
+            })
+            .unwrap_or(WIRE_VERSION)
     }
 
     /// Changes when a version warning or an unsupported successor appears,
@@ -287,11 +307,11 @@ impl Node {
             };
             (notice.0.get(), false)
         } else if !payload.is_empty() {
-            (first, first < WIRE_VERSION)
+            (first, first < MIN_WIRE_VERSION)
         } else {
             return;
         };
-        if version != WIRE_VERSION
+        if !supports_wire_version(version)
             && self.known_for_version(from, now_ms, known_address())
             && self.versions.note(from, VersionKind::Sync, version, now_ms)
             && answer
@@ -304,12 +324,13 @@ impl Node {
     pub(super) fn inspect_wire_versions(
         &mut self,
         wire: &Wire,
+        version: u8,
         from: &PeerId,
         now_ms: u64,
         known_address: impl FnOnce() -> bool,
     ) {
         match wire {
-            Wire::Sync { .. } => self.versions.note_current_sync(from, now_ms),
+            Wire::Sync { .. } => self.versions.note_current_sync(from, version, now_ms),
             Wire::Envelopes(batch) => {
                 self.inspect_envelope_versions(batch, from, now_ms, known_address);
             }
@@ -364,7 +385,7 @@ mod tests {
             Datagram {
                 from: peer,
                 to: us,
-                bytes: vec![WIRE_VERSION - 1, 0],
+                bytes: vec![MIN_WIRE_VERSION - 1, 0],
             },
         )
     }
@@ -406,7 +427,7 @@ mod tests {
         node.handle_with_address_check(&datagram, REPLY_INTERVAL_MS, || true);
         assert_eq!(node.take_outbox().len(), 1);
 
-        datagram.bytes = VersionNotice(NonZeroU8::new(WIRE_VERSION - 1).unwrap())
+        datagram.bytes = VersionNotice(NonZeroU8::new(MIN_WIRE_VERSION - 1).unwrap())
             .to_bytes()
             .into();
         node.handle_with_address_check(&datagram, REPLY_INTERVAL_MS * 2, || true);
@@ -491,6 +512,54 @@ mod tests {
         assert_eq!(node.version_observations().next().unwrap().2.count, 1);
         node.handle(&datagram, 10);
         assert_eq!(node.version_observations().next().unwrap().2.count, 1);
+    }
+
+    #[test]
+    fn a_sync_9_peer_is_answered_in_sync_9_without_a_warning() {
+        let (mut node, mut datagram) = fixture();
+        datagram.bytes = Wire::Sync {
+            bindings: Vec::new(),
+            summaries: Vec::new(),
+            reply: false,
+        }
+        .to_bytes_as(MIN_WIRE_VERSION)
+        .unwrap();
+        node.handle_with_address_check(&datagram, 0, || true);
+        assert_eq!(
+            node.peer_sync_version(&datagram.from),
+            Some(MIN_WIRE_VERSION)
+        );
+        assert_eq!(node.version_observations().count(), 0);
+        let replies = node.take_outbox();
+        assert!(!replies.is_empty());
+        assert!(
+            replies
+                .iter()
+                .all(|reply| reply.bytes[0] == MIN_WIRE_VERSION)
+        );
+
+        // Before any sync, a release advertisement selects the version.
+        let other = PeerId(vec![3]);
+        let mut release = b"\0AIRC\x03\x01".to_vec();
+        release.extend([MIN_WIRE_VERSION, MAX_ENVELOPE_VERSION]);
+        release.extend(b"0.1.0");
+        datagram.from = other.clone();
+        datagram.bytes = release;
+        node.handle(&datagram, 1);
+        node.sync(&other, 1).unwrap();
+        let frames = node.take_outbox();
+        assert!(!frames.is_empty());
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame.bytes[0] == MIN_WIRE_VERSION)
+        );
+        node.sync(&PeerId(vec![4]), 1).unwrap();
+        assert!(
+            node.take_outbox()
+                .iter()
+                .all(|frame| frame.bytes[0] == WIRE_VERSION)
+        );
     }
 
     #[test]

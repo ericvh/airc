@@ -8,7 +8,8 @@ use airc_api::text::{parse_peer_addr, peer_addr};
 use airc_net::iroh::Transport;
 use airc_net::{Config, Relays};
 use airc_proto::{
-    BUILD_VERSION, MAX_ENVELOPE_VERSION, PeerRelease, VersionNotice, WIRE_VERSION, Wire,
+    BUILD_VERSION, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, PeerRelease, VersionNotice,
+    WIRE_VERSION, Wire,
 };
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
@@ -74,7 +75,7 @@ fn known_loopback_peer_can_exchange_version_notices() {
         tokio::time::timeout(Duration::from_secs(10), async {
             // The older empty Sync contains its enum tag, two empty lists,
             // and the reply flag.
-            peer.send(&daemon_addr.peer, &[WIRE_VERSION - 1, 0, 0, 0, 1])
+            peer.send(&daemon_addr.peer, &[MIN_WIRE_VERSION - 1, 0, 0, 0, 1])
                 .await
                 .unwrap();
             loop {
@@ -95,7 +96,7 @@ fn known_loopback_peer_can_exchange_version_notices() {
             "layer": "sync",
             "peer": peer_id,
             "supported": WIRE_VERSION,
-            "version": WIRE_VERSION - 1,
+            "version": MIN_WIRE_VERSION - 1,
         })
     );
     let changed = party.json(&["daemon", "changes"])["generation"]

@@ -10,7 +10,15 @@ use crate::{
 
 /// Version of the peer-to-peer sync format. It is the first byte of a sync
 /// datagram.
-pub const WIRE_VERSION: u8 = 9;
+pub const WIRE_VERSION: u8 = 10;
+
+/// Oldest sync version this build reads, and writes to a peer that sends it.
+pub const MIN_WIRE_VERSION: u8 = 9;
+
+/// Whether this build reads sync datagrams of `version` and can write them.
+pub const fn supports_wire_version(version: u8) -> bool {
+    MIN_WIRE_VERSION <= version && version <= WIRE_VERSION
+}
 
 /// A control datagram a peer can read independently of the sync version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +104,16 @@ pub struct AuthorLog {
     pub head: MsgId,
 }
 
+/// Positions of one author's log that a peer holds as a header alone while
+/// it still wants the body: no retraction that holds removed it. Sync 10.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BareLog {
+    /// The author.
+    pub author: PublicKey,
+    /// The positions as inclusive ranges, ascending. Never empty.
+    pub ranges: Vec<(u64, u64)>,
+}
+
 /// Inclusive upper bound and exclusive lower bound for a sync page.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct LogWindow {
@@ -155,6 +173,10 @@ pub struct Summary {
     pub window: LogWindow,
     /// Whether this page requests the main stream in addition to tagged content.
     pub main: bool,
+    /// Positions held as a header alone whose body the sender still wants,
+    /// ascending by author. `have` does not report them. A sync 9 summary
+    /// has no such field and decodes with none.
+    pub bare: Vec<BareLog>,
 }
 
 /// Request to be admitted to a group channel, sent to the endpoint of a
@@ -243,15 +265,44 @@ impl Wire {
     /// Encodes the message as a datagram: the version byte, then the
     /// canonical encoding.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        crate::encoding::encode_after(vec![WIRE_VERSION], self)
+        self.to_bytes_as(WIRE_VERSION)
     }
 
-    /// Decodes a datagram. A datagram of another version is refused, so a
-    /// later format can be told apart from a malformed message. A batch of
-    /// more than [`crate::limits::MAX_BATCH`] envelopes is refused.
+    /// Encodes the message as a datagram of sync `version`, one that
+    /// [`supports_wire_version`] accepts. Sync 9 leaves out the summaries'
+    /// `bare` positions; every other message encodes as in sync 10.
+    pub fn to_bytes_as(&self, version: u8) -> Result<Vec<u8>> {
+        use crate::encoding::encode_after;
+        match (version, self) {
+            (WIRE_VERSION, _) => encode_after(vec![WIRE_VERSION], self),
+            (
+                9,
+                Self::Sync {
+                    bindings,
+                    summaries,
+                    reply,
+                },
+            ) => encode_after(
+                vec![9],
+                &v9::Wire::Sync {
+                    bindings: bindings.clone(),
+                    summaries: summaries.iter().map(v9::Summary::from).collect(),
+                    reply: *reply,
+                },
+            ),
+            (9, _) => encode_after(vec![9], self),
+            _ => Err(Error::Encode(format!("unsupported wire version {version}"))),
+        }
+    }
+
+    /// Decodes a datagram of a version [`supports_wire_version`] accepts.
+    /// A datagram of another version is refused, so a later format can be
+    /// told apart from a malformed message. A batch of more than
+    /// [`crate::limits::MAX_BATCH`] envelopes is refused.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let wire = match bytes.split_first() {
             Some((&WIRE_VERSION, rest)) => decode_strict(rest)?,
+            Some((&9, rest)) => decode_strict::<v9::Wire>(rest)?.into(),
             Some(_) => return Err(Error::Invalid("unsupported wire version")),
             None => return Err(Error::Invalid("empty datagram")),
         };
@@ -259,6 +310,99 @@ impl Wire {
             crate::encoding::check_max("envelope batch", crate::limits::MAX_BATCH, batch.len())?;
         }
         Ok(wire)
+    }
+}
+
+/// Sync 9 forms of the messages sync 10 changed: a summary without `bare`.
+/// Every other message encodes as in sync 10.
+mod v9 {
+    use serde::{Deserialize, Serialize};
+
+    use crate::{ChannelId, Envelope, MsgId, Signed, TransportBinding};
+
+    #[derive(Serialize, Deserialize)]
+    pub(super) struct Summary {
+        channel: ChannelId,
+        have: Vec<super::AuthorLog>,
+        forks: std::collections::BTreeMap<airc_crypto::PublicKey, u64>,
+        subscribed: std::collections::BTreeSet<MsgId>,
+        retain_since_ms: Option<u64>,
+        retain_from_ms: Option<u64>,
+        window: super::LogWindow,
+        main: bool,
+    }
+
+    impl From<&super::Summary> for Summary {
+        fn from(summary: &super::Summary) -> Self {
+            Self {
+                channel: summary.channel.clone(),
+                have: summary.have.clone(),
+                forks: summary.forks.clone(),
+                subscribed: summary.subscribed.clone(),
+                retain_since_ms: summary.retain_since_ms,
+                retain_from_ms: summary.retain_from_ms,
+                window: summary.window.clone(),
+                main: summary.main,
+            }
+        }
+    }
+
+    impl From<Summary> for super::Summary {
+        fn from(summary: Summary) -> Self {
+            Self {
+                channel: summary.channel,
+                have: summary.have,
+                forks: summary.forks,
+                subscribed: summary.subscribed,
+                retain_since_ms: summary.retain_since_ms,
+                retain_from_ms: summary.retain_from_ms,
+                window: summary.window,
+                main: summary.main,
+                bare: Vec::new(),
+            }
+        }
+    }
+
+    /// The variants of [`super::Wire`], in the same order.
+    #[derive(Serialize, Deserialize)]
+    pub(super) enum Wire {
+        Sync {
+            bindings: Vec<Signed<TransportBinding>>,
+            summaries: Vec<Summary>,
+            reply: bool,
+        },
+        Envelopes(Vec<Signed<Envelope>>),
+        Fork {
+            first: Signed<Envelope>,
+            second: Signed<Envelope>,
+        },
+        Join(Signed<super::JoinRequest>),
+        Fetch {
+            channel: ChannelId,
+            message: MsgId,
+        },
+        History(Signed<Envelope>),
+    }
+
+    impl From<Wire> for super::Wire {
+        fn from(wire: Wire) -> Self {
+            match wire {
+                Wire::Sync {
+                    bindings,
+                    summaries,
+                    reply,
+                } => Self::Sync {
+                    bindings,
+                    summaries: summaries.into_iter().map(Into::into).collect(),
+                    reply,
+                },
+                Wire::Envelopes(batch) => Self::Envelopes(batch),
+                Wire::Fork { first, second } => Self::Fork { first, second },
+                Wire::Join(request) => Self::Join(request),
+                Wire::Fetch { channel, message } => Self::Fetch { channel, message },
+                Wire::History(signed) => Self::History(signed),
+            }
+        }
     }
 }
 

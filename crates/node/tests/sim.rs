@@ -91,6 +91,9 @@ struct World {
     kems: BTreeMap<PublicKey, KemPublicKey>,
     /// Every datagram put on the network.
     sent: Vec<Vec<u8>>,
+    /// Nodes whose datagrams travel as sync 9 and that drop sync 10, as a
+    /// build of that version would.
+    sync9: BTreeSet<PeerId>,
     next_idem: u64,
 }
 
@@ -111,6 +114,7 @@ impl World {
             nodes: BTreeMap::new(),
             kems: BTreeMap::new(),
             sent: Vec::new(),
+            sync9: BTreeSet::new(),
             next_idem: 1 << 32,
         }
     }
@@ -142,7 +146,16 @@ impl World {
 
     fn flush(&mut self) {
         for node in self.nodes.values_mut() {
-            for datagram in node.take_outbox() {
+            for mut datagram in node.take_outbox() {
+                if datagram.bytes.first() == Some(&airc_proto::WIRE_VERSION) {
+                    if self.sync9.contains(&datagram.to) {
+                        continue;
+                    }
+                    if self.sync9.contains(&datagram.from) {
+                        let wire = Wire::from_bytes(&datagram.bytes).unwrap();
+                        datagram.bytes = wire.to_bytes_as(airc_proto::MIN_WIRE_VERSION).unwrap();
+                    }
+                }
                 self.sent.push(datagram.bytes.clone());
                 self.net.send(datagram);
             }

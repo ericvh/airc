@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_proto::{
-    AuthorLog, Chain, Envelope, HistoryAccess, LogWindow, MsgId, Signed, Summary, TransportKind,
+    AuthorLog, BareLog, Chain, Envelope, HistoryAccess, LogWindow, MsgId, Signed, Summary,
+    TransportKind,
 };
 
 use super::{Channel, is_acl};
@@ -103,27 +104,67 @@ impl Channel {
         self.summary.get_or_init(|| self.held_logs())
     }
 
+    /// The ranges this replica holds, by author: those its summary reports
+    /// as held, and with `own_bare` also its bare ones.
+    fn held_ranges(&self, own_bare: bool) -> impl Iterator<Item = (&PublicKey, &[(u64, u64)])> {
+        let held = self.held();
+        let have = held
+            .have
+            .iter()
+            .map(|log| (&log.author, log.ranges.as_slice()));
+        let bare = held
+            .bare
+            .iter()
+            .filter(move |_| own_bare)
+            .map(|log| (&log.author, log.ranges.as_slice()));
+        have.chain(bare)
+    }
+
     /// Whether this replica holds, inside the page `theirs` covers, a
-    /// position that `theirs` does not report: the only case in which
-    /// [`Channel::missing_for`] can find anything without a disputed head.
-    /// Exact for well-formed summaries; ranges out of order only make it
-    /// answer true.
-    fn holds_more_than(&self, theirs: &Summary) -> bool {
+    /// position that `theirs` does not report as held, and that is not a
+    /// position `bare` names unless this replica holds its body: the only
+    /// case in which [`Channel::missing_for`] can find anything without a
+    /// disputed head. With `own_bare`, this replica's own bare positions
+    /// count. Exact for well-formed summaries; ranges out of order only
+    /// make it answer true.
+    fn holds_more_than(
+        &self,
+        theirs: &Summary,
+        bare: &BTreeMap<&PublicKey, Cow<'_, [(u64, u64)]>>,
+        own_bare: bool,
+    ) -> bool {
         // The first log `theirs` reports for each author.
         let mut logs: BTreeMap<&PublicKey, &[(u64, u64)]> = BTreeMap::new();
         for log in &theirs.have {
             logs.entry(&log.author).or_insert(&log.ranges);
         }
-        self.held().have.iter().any(|log| {
-            let Some((first, last)) = theirs.window.positions(&log.author) else {
+        self.held_ranges(own_bare).any(|(author, ranges)| {
+            let Some((first, last)) = theirs.window.positions(author) else {
                 return false;
             };
-            let reported = logs.get(&log.author).copied().unwrap_or_default();
-            log.ranges.iter().any(|&(start, end)| {
+            let reported = logs.get(author).copied().unwrap_or_default();
+            let bare = bare.get(author).map_or(&[][..], |ranges| ranges.as_ref());
+            ranges.iter().any(|&(start, end)| {
                 let (start, end) = (start.max(first), end.min(last));
-                start <= end && !covers(reported, start, end)
+                if start > end || covers(reported, start, end) {
+                    return false;
+                }
+                if bare.is_empty() || !reported.is_sorted_by(|(_, end), (start, _)| end < start) {
+                    return true;
+                }
+                gaps(reported, start, end).into_iter().any(|(from, to)| {
+                    !covers(bare, from, to) || self.holds_body_in(author, from, to)
+                })
             })
         })
+    }
+
+    /// Whether this replica holds the body of an entry of `author` at a
+    /// position from `from` to `to`.
+    fn holds_body_in(&self, author: &PublicKey, from: u64, to: u64) -> bool {
+        self.slots
+            .range((author.clone(), from)..=(author.clone(), to))
+            .any(|(_, id)| self.entries[id].holds_body())
     }
 
     /// Forgets the cached summary after a change of what it describes.
@@ -165,32 +206,41 @@ impl Channel {
     }
 
     /// The IDs held at the positions inside `theirs`'s page that it does
-    /// not report, or at every position of a `disputed` author, or `None`
-    /// when there are more than `limit` or a reported log is not ascending.
+    /// not report as held, or at every position of a `disputed` author, or
+    /// `None` when there are more than `limit` or a reported log is not
+    /// ascending. A position `bare` names counts only where this replica
+    /// holds the body. With `own_bare`, this replica's own bare positions
+    /// count.
     fn lacking(
         &self,
         theirs: &Summary,
         have: &BTreeMap<&PublicKey, &AuthorLog>,
+        bare: &BTreeMap<&PublicKey, Cow<'_, [(u64, u64)]>>,
         disputed: &BTreeMap<&PublicKey, MsgId>,
+        own_bare: bool,
         limit: usize,
     ) -> Option<BTreeSet<MsgId>> {
         let mut ids = BTreeSet::new();
-        for log in &self.held().have {
-            let Some((first, last)) = theirs.window.positions(&log.author) else {
+        for (author, ranges) in self.held_ranges(own_bare) {
+            let Some((first, last)) = theirs.window.positions(author) else {
                 continue;
             };
-            let reported = match have.get(&log.author) {
-                Some(theirs) if !disputed.contains_key(&log.author) => theirs.ranges.as_slice(),
+            let reported = match have.get(author) {
+                Some(theirs) if !disputed.contains_key(author) => theirs.ranges.as_slice(),
                 _ => &[],
             };
             if !reported.is_sorted_by(|(_, end), (start, _)| end < start) {
                 return None;
             }
-            for &(start, end) in &log.ranges {
+            let bare = bare.get(author).map_or(&[][..], |ranges| ranges.as_ref());
+            for &(start, end) in ranges {
                 let (start, end) = (start.max(first), end.min(last));
                 for (from, to) in gaps(reported, start, end) {
-                    let positions = (log.author.clone(), from)..=(log.author.clone(), to);
-                    for id in self.slots.range(positions).map(|(_, id)| id) {
+                    let positions = (author.clone(), from)..=(author.clone(), to);
+                    for ((_, seq), id) in self.slots.range(positions) {
+                        if contains_position(bare, *seq) && !self.entries[id].holds_body() {
+                            continue;
+                        }
                         ids.insert(id.clone());
                         if ids.len() > limit {
                             return None;
@@ -204,29 +254,35 @@ impl Channel {
 
     fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
+        let mut bare: Vec<BareLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
             let entry = &self.entries[id];
-            // A header held without its body is reported once its body is
-            // not wanted: while a retraction that holds removed it.
-            if entry.signed.is_none()
-                || (!entry.envelope.has_body() && !self.revisions.is_withheld(id))
-                || self.forks.get(author).is_some_and(|f| *seq >= f.seq)
-            {
+            if entry.signed.is_none() || self.forks.get(author).is_some_and(|f| *seq >= f.seq) {
                 continue;
             }
-            match have.last_mut() {
-                Some(log) if log.author == *author => {
-                    match log.ranges.last_mut() {
-                        Some((_, end)) if *end + 1 == *seq => *end = *seq,
-                        _ => log.ranges.push((*seq, *seq)),
+            // A header held without its body is reported as held once its
+            // body is not wanted: while a retraction that holds removed it.
+            // Until then it is bare.
+            if entry.envelope.has_body() || self.revisions.is_withheld(id) {
+                match have.last_mut() {
+                    Some(log) if log.author == *author => {
+                        append_position(&mut log.ranges, *seq);
+                        log.head = id.clone();
                     }
-                    log.head = id.clone();
+                    _ => have.push(AuthorLog {
+                        author: author.clone(),
+                        ranges: vec![(*seq, *seq)],
+                        head: id.clone(),
+                    }),
                 }
-                _ => have.push(AuthorLog {
-                    author: author.clone(),
-                    ranges: vec![(*seq, *seq)],
-                    head: id.clone(),
-                }),
+            } else {
+                match bare.last_mut() {
+                    Some(log) if log.author == *author => append_position(&mut log.ranges, *seq),
+                    _ => bare.push(BareLog {
+                        author: author.clone(),
+                        ranges: vec![(*seq, *seq)],
+                    }),
+                }
             }
         }
         Summary {
@@ -243,58 +299,92 @@ impl Channel {
             subscribed: BTreeSet::new(),
             window: LogWindow::default(),
             main: true,
+            bare,
         }
     }
 
-    /// Partitions the known log into bounded sets of truthful held ranges.
+    /// Partitions the known log into pages of at most `page_ranges` held
+    /// and bare ranges together.
     pub fn summary_windows(&self, page_ranges: usize) -> Vec<Summary> {
         let mut whole = self.summary();
         let advertised_forks = std::mem::take(&mut whole.forks)
             .into_iter()
             .take(64)
             .collect();
-        let mut windows = Vec::new();
-        let mut have = Vec::new();
-        let mut start = None;
-        let mut last = None;
-        let mut room = page_ranges;
-        for author in whole.have {
-            let mut ranges = author.ranges.as_slice();
-            while !ranges.is_empty() {
-                if room == 0 {
-                    windows.push(Summary {
-                        window: LogWindow {
-                            after: start,
-                            through: last.clone(),
-                        },
-                        have: std::mem::take(&mut have),
-                        ..self.empty_summary()
-                    });
-                    start = last;
-                    room = page_ranges;
-                }
-                let split = room.min(ranges.len());
-                let (page, remaining) = ranges.split_at(split);
-                let end = page.last().expect("nonempty page").1;
-                let head = self.slots[&(author.author.clone(), end)].clone();
-                have.push(AuthorLog {
-                    author: author.author.clone(),
-                    ranges: page.to_vec(),
-                    head,
-                });
-                last = Some((author.author.clone(), end));
-                room -= split;
-                ranges = remaining;
-            }
+        // Every range in log order, and whether it is bare.
+        let mut ranges: Vec<(&PublicKey, (u64, u64), bool)> = whole
+            .have
+            .iter()
+            .flat_map(|log| {
+                log.ranges
+                    .iter()
+                    .map(move |range| (&log.author, *range, false))
+            })
+            .chain(whole.bare.iter().flat_map(|log| {
+                log.ranges
+                    .iter()
+                    .map(move |range| (&log.author, *range, true))
+            }))
+            .collect();
+        if !whole.bare.is_empty() {
+            ranges.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         }
-        windows.push(Summary {
-            window: LogWindow {
-                after: start,
-                through: None,
-            },
-            have,
-            ..self.empty_summary()
-        });
+        let head = |author: &PublicKey, end: u64| self.slots[&(author.clone(), end)].clone();
+        let mut windows = Vec::new();
+        let mut page = self.empty_summary();
+        let mut start: Option<(PublicKey, u64)> = None;
+        let mut last: Option<(&PublicKey, u64)> = None;
+        // The end of the newest held range in `page` whose head is not set.
+        let mut stale_head: Option<(&PublicKey, u64)> = None;
+        let mut room = page_ranges;
+        for (author, (first, end), bare) in ranges {
+            if (room == 0 || last.is_some_and(|(previous, _)| previous != author))
+                && let Some((author, end)) = stale_head.take()
+            {
+                page.have.last_mut().expect("a held range").head = head(author, end);
+            }
+            if room == 0 {
+                let through = last.map(|(author, end)| (author.clone(), end));
+                page.window = LogWindow {
+                    after: start,
+                    through: through.clone(),
+                };
+                windows.push(std::mem::replace(&mut page, self.empty_summary()));
+                start = through;
+                room = page_ranges;
+            }
+            if bare {
+                match page.bare.last_mut() {
+                    Some(log) if log.author == *author => log.ranges.push((first, end)),
+                    _ => page.bare.push(BareLog {
+                        author: author.clone(),
+                        ranges: vec![(first, end)],
+                    }),
+                }
+            } else {
+                match page.have.last_mut() {
+                    Some(log) if log.author == *author => {
+                        log.ranges.push((first, end));
+                        stale_head = Some((author, end));
+                    }
+                    _ => page.have.push(AuthorLog {
+                        author: author.clone(),
+                        ranges: vec![(first, end)],
+                        head: head(author, end),
+                    }),
+                }
+            }
+            last = Some((author, end));
+            room -= 1;
+        }
+        if let Some((author, end)) = stale_head {
+            page.have.last_mut().expect("a held range").head = head(author, end);
+        }
+        page.window = LogWindow {
+            after: start,
+            through: None,
+        };
+        windows.push(page);
         for page in &mut windows {
             page.retain_since_ms = self.retention.since_ms;
             page.retain_from_ms = self.retention.epoch_ms;
@@ -314,6 +404,7 @@ impl Channel {
             subscribed: BTreeSet::new(),
             window: LogWindow::default(),
             main: true,
+            bare: Vec::new(),
         }
     }
 
@@ -343,18 +434,26 @@ impl Channel {
 
     /// Held entries that `theirs` lacks and that one of `readers`, or a
     /// successor seat with access to the `seat` content epochs, may be
-    /// given, in arrival order.
+    /// given, in arrival order. `sync` is the version the peer sent
+    /// `theirs` in.
     ///
     /// Where the peer's head for an author differs from the entry held at
     /// that position, the author's whole held log is included, so that the
-    /// peer finds the lowest position at which the logs diverge.
+    /// peer finds the lowest position at which the logs diverge. At a
+    /// position `theirs` reports bare, only an entry with its body is sent.
     pub fn missing_for(
         &mut self,
         theirs: &Summary,
+        sync: u8,
         readers: &BTreeSet<PublicKey>,
         seat: Option<&BTreeSet<MsgId>>,
         mailbox: MailboxAccess,
     ) -> Vec<Signed<Envelope>> {
+        // A peer on sync 10 reports its bare positions, so this replica's
+        // own bare headers can go to a peer that holds nothing there. A
+        // peer on sync 9 reports none and would be sent them again in each
+        // round.
+        let own_bare = sync >= 10;
         let floor = self
             .retention_floor(theirs.retain_since_ms)
             .max(theirs.retain_from_ms);
@@ -369,7 +468,13 @@ impl Channel {
                 (*held != log.head).then(|| (author, held.clone()))
             })
             .collect();
-        if disputed.is_empty() && !self.holds_more_than(theirs) {
+        let bare: BTreeMap<&PublicKey, Cow<'_, [(u64, u64)]>> = theirs
+            .bare
+            .iter()
+            .filter(|log| !disputed.contains_key(&log.author))
+            .map(|log| (&log.author, normalized(&log.ranges)))
+            .collect();
+        if disputed.is_empty() && !self.holds_more_than(theirs, &bare, own_bare) {
             return Vec::new();
         }
         let heads: Vec<MsgId> = disputed
@@ -383,15 +488,19 @@ impl Channel {
             .filter(|(author, _)| !disputed.contains_key(*author))
             .map(|(&author, log)| (author, normalized(&log.ranges)))
             .collect();
-        let holds = |author: &PublicKey, seq: u64| {
-            reported
-                .get(author)
-                .is_some_and(|ranges| contains_position(ranges, seq))
-        };
+        let at =
+            |ranges: &BTreeMap<&PublicKey, Cow<'_, [(u64, u64)]>>, author: &PublicKey, seq: u64| {
+                ranges
+                    .get(author)
+                    .is_some_and(|ranges| contains_position(ranges, seq))
+            };
         let wanted = |this: &Self, id: &MsgId| {
-            let envelope = &this.entries[id].envelope;
+            let entry = &this.entries[id];
+            let envelope = &entry.envelope;
             theirs.window.contains(&envelope.author, envelope.seq)
-                && !holds(&envelope.author, envelope.seq)
+                && !at(&reported, &envelope.author, envelope.seq)
+                // A peer holding the header wants only the body.
+                && (entry.holds_body() || !at(&bare, &envelope.author, envelope.seq))
                 // Held past a cutover's boundary, and not passed on.
                 && !this.outside_boundary(&envelope.author, envelope.seq)
                 && this.retains_at(envelope, floor)
@@ -408,51 +517,57 @@ impl Channel {
                     .get(&envelope.author)
                     .is_some_and(|f| envelope.seq >= f.seq)
         };
-        // The heads, then the log in arrival order, until a batch is full.
-        // When the lacking positions fit in a batch, as they do between
-        // peers that keep up, they are found from the end of the log;
-        // otherwise the log is walked from its start, and a full batch ends
-        // the walk early.
-        let recent = self
-            .lacking(theirs, &have, &disputed, BATCH)
-            .map(|lacking| {
-                let mut found: Vec<MsgId> = Vec::with_capacity(lacking.len());
-                for id in self.order.iter().rev() {
-                    if found.len() == lacking.len() {
-                        break;
-                    }
-                    if lacking.contains(id) {
-                        found.push(id.clone());
-                    }
-                }
-                found.reverse();
-                found
-            });
-        let log_len = recent.as_ref().map_or(self.order.len(), Vec::len);
-        let mut missing = Vec::new();
-        for position in 0..heads.len() + log_len {
-            let id = match position.checked_sub(heads.len()) {
-                None => heads[position].clone(),
-                Some(index) => {
-                    let id = recent
-                        .as_ref()
-                        .map_or(&self.order[index], |ids| &ids[index]);
-                    if heads.contains(id) {
-                        continue;
-                    }
-                    id.clone()
-                }
-            };
-            if !wanted(self, &id) {
-                continue;
+        // Adds `id` when it is wanted and allowed; true once a batch is full.
+        let take = |this: &mut Self, id: &MsgId, missing: &mut Vec<Signed<Envelope>>| {
+            if !wanted(this, id) {
+                return false;
             }
             let allowed = mailbox != MailboxAccess::None
-                || readers.iter().any(|reader| self.sent_to(reader, &id))
-                || seat.is_some_and(|content| self.sent_to_seat(content, &id));
-            if allowed && let Some(signed) = &self.entries[&id].signed {
+                || readers.iter().any(|reader| this.sent_to(reader, id))
+                || seat.is_some_and(|content| this.sent_to_seat(content, id));
+            if allowed && let Some(signed) = &this.entries[id].signed {
                 missing.push(signed.clone());
-                if missing.len() >= BATCH {
+            }
+            missing.len() >= BATCH
+        };
+        let mut missing = Vec::new();
+        // The heads, then the log in arrival order, until a batch is full.
+        for id in &heads {
+            if take(self, id, &mut missing) {
+                return missing;
+            }
+        }
+        // When the lacking positions fit in a batch, as they do between
+        // peers that keep up, they are found from the end of the log.
+        if let Some(lacking) = self.lacking(theirs, &have, &bare, &disputed, own_bare, BATCH) {
+            let mut found: Vec<MsgId> = Vec::with_capacity(lacking.len());
+            for id in self.order.iter().rev() {
+                if found.len() == lacking.len() {
                     break;
+                }
+                if lacking.contains(id) {
+                    found.push(id.clone());
+                }
+            }
+            for id in found.iter().rev() {
+                if !heads.contains(id) && take(self, id, &mut missing) {
+                    break;
+                }
+            }
+            return missing;
+        }
+        // Otherwise the log is walked from its start twice: first for
+        // entries held with their body, then for headers held alone, which
+        // a peer may hold already. A full batch ends the walk early.
+        for bodies in [true, false] {
+            for index in 0..self.order.len() {
+                let id = &self.order[index];
+                if self.entries[id].holds_body() != bodies || heads.contains(id) {
+                    continue;
+                }
+                let id = id.clone();
+                if take(self, &id, &mut missing) {
+                    return missing;
                 }
             }
         }
@@ -491,6 +606,14 @@ fn contains_position(ranges: &[(u64, u64)], position: u64) -> bool {
     ranges
         .get(index)
         .is_some_and(|&(start, _)| start <= position)
+}
+
+/// Adds `position`, past every position of ascending `ranges`, to them.
+fn append_position(ranges: &mut Vec<(u64, u64)>, position: u64) {
+    match ranges.last_mut() {
+        Some((_, end)) if end.checked_add(1) == Some(position) => *end = position,
+        _ => ranges.push((position, position)),
+    }
 }
 
 /// Adds `position` to ascending, disjoint, non-adjacent `ranges`, merging
@@ -775,6 +898,97 @@ mod tests {
                 digest(page.have[0].ranges.last().unwrap().1)
             );
             assert!(airc_proto::encode(&page).unwrap().len() < 128 * 1024);
+        }
+    }
+
+    #[test]
+    fn sync_windows_page_bare_positions_with_the_held_ones() {
+        use airc_proto::{Body, Detachable, Sealed};
+
+        let registry = Registry::default();
+        let keys: Vec<_> = [b"first", b"other"]
+            .iter()
+            .map(|seed| {
+                registry
+                    .get(Classic::ID)
+                    .unwrap()
+                    .sig_keygen(&mut SeededEntropy::new(*seed))
+                    .unwrap()
+            })
+            .collect();
+        let digest = |n: u64| MsgId(Digest::new(Classic::ID, n.to_le_bytes().to_vec()));
+        let channel = ChannelId::Group(digest(u64::MAX).0);
+        let mut replica = Channel::group(channel.clone());
+        // Positions alternate between runs held with a body and runs of
+        // headers alone.
+        let bare = |seq: u64| seq % 5 >= 3;
+        for (who, (secret, author)) in keys.iter().enumerate() {
+            for seq in 0..600 {
+                let id = digest(who as u64 * 1_000 + seq);
+                let body = if bare(seq) {
+                    Body::Detachable(Detachable {
+                        sealed: Sealed {
+                            chain: Chain::Content,
+                            epoch: digest(u64::MAX),
+                            ciphertext: Vec::new(),
+                        },
+                        commitment: Digest::new(Classic::ID, vec![0; 32]),
+                        retracts: None,
+                    })
+                } else {
+                    Body::KeyRequest { delivery: None }
+                };
+                let prev = seq
+                    .checked_sub(1)
+                    .map(|seq| digest(who as u64 * 1_000 + seq));
+                let mut envelope = Envelope::new(channel.clone(), author.clone(), seq, prev, body);
+                envelope.auth.push(digest(u64::MAX));
+                if bare(seq) {
+                    envelope.version = airc_proto::DETACHABLE_ENVELOPE_VERSION;
+                }
+                let signed = envelope.seal(secret, &registry).unwrap();
+                replica.slots.insert((author.clone(), seq), id.clone());
+                replica.entries.insert(
+                    id,
+                    Entry {
+                        signed: Some(signed),
+                        envelope,
+                        arrived_ms: None,
+                    },
+                );
+            }
+        }
+        let pages = replica.summary_windows(100);
+        assert!(pages.len() > 4);
+        for page in &pages {
+            let ranges: usize = page.have.iter().map(|log| log.ranges.len()).sum::<usize>()
+                + page.bare.iter().map(|log| log.ranges.len()).sum::<usize>();
+            assert!(ranges <= 100);
+            for log in &page.have {
+                let end = log.ranges.last().unwrap().1;
+                assert_eq!(log.head, replica.slots[&(log.author.clone(), end)]);
+            }
+        }
+        for (_, author) in &keys {
+            for seq in 0..=600 {
+                let page: Vec<_> = pages
+                    .iter()
+                    .filter(|p| p.window.contains(author, seq))
+                    .collect();
+                assert_eq!(page.len(), 1);
+                let held = page[0]
+                    .have
+                    .iter()
+                    .any(|log| log.author == *author && contains_position(&log.ranges, seq));
+                let headers = page[0]
+                    .bare
+                    .iter()
+                    .any(|log| log.author == *author && contains_position(&log.ranges, seq));
+                assert_eq!(
+                    (held, headers),
+                    (seq < 600 && !bare(seq), seq < 600 && bare(seq))
+                );
+            }
         }
     }
 }

@@ -7,11 +7,24 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`.
-- Sync version 9 is the first byte of each sync datagram. Other sync
-  versions are refused. [Version notices](#version-notices) have separate
-  fixed framing. (stateless) Sync 9 carries envelopes of version 21, and a
-  header of version 21 without its body. A peer on sync 8 receives a
-  version notice and syncs nothing until it upgrades.
+- The sync version is the first byte of each sync datagram. This build
+  writes sync 10, reads sync 9 and 10, and refuses other versions.
+  [Version notices](#version-notices) have separate fixed framing.
+  (stateless) A peer on sync 8 or earlier receives a version notice and
+  syncs nothing until it upgrades.
+
+| Sync version | Change | This build |
+|---|---|---|
+| 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
+| 10 | A summary reports bare positions: headers held without the body the replica still wants. Not breaking: envelopes, entries, and channels are unchanged | Writes |
+
+A node writes to a peer the supported sync version that peer last sent,
+else the one its [release advertisement](#version-notices) reports, else
+sync 10. Sync 9 is sync 10 without the summaries' bare positions; every
+other message encodes the same. A peer on sync 9 is served as before: it
+reports no bare positions, and its own headers held without a body are
+not offered to it. [Wire definitions](../crates/proto/src/sync.rs)
+
 - Signatures and IDs cover the payload bytes as received, except for an
   envelope of version 21 that holds its body: they cover its header, the
   canonical encoding of the same envelope with the ciphertext left out. See
@@ -117,15 +130,14 @@ body.
   a mailbox gets the body from members, and a body discarded under a
   retraction that stops holding comes back. After a restart, the first
   copy refused restores the report. (node)
-- Known limit: a replica that holds the key keeps wanting the body of a
-  retracted header it received without one, so it does not report that
-  position, and a peer that holds no body sends the header again in each
-  round. When one page of a summary lacks more than a batch (256) of
-  positions, the sender walks its log from the start, and such headers can
-  fill every batch: catch-up of a member joining a channel of 4,000
-  messages with 1,000 retracted stalls at 4,313 of 5,503 valid entries
-  (`benchmark_retractions` with `AIRC_REVISION_MESSAGES=4000`). 2,000
-  messages with 500 retracted converge in 7 rounds.
+- Since sync 10, a summary reports every other header held without its
+  body as bare: the replica holds the position and still wants the body.
+  A peer sends an entry at a bare position only with its body, so a header
+  is not sent again to a peer that holds it. This covers a replica that
+  holds the key and received a retracted header without its body, a
+  replica whose restart forgot which bodies a retraction withheld, and
+  edits, reactions, and attachment pieces of a retracted message that
+  arrived as headers. See [Sync](#sync). (node)
 - A body this replica discards, under a retraction, keeps the envelope's ID
   and position. For an envelope of version 21 the header stays and is
   served. An envelope of an earlier version is kept as a pruned entry is
@@ -614,6 +626,16 @@ byte comes first, followed by the canonical encoding.
   retention cutoff and the effective floor known to its sender. Both ends
   use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
+- Since sync 10, a summary also lists, per author, its bare positions as
+  ranges: headers held without a body that the sender still wants (see
+  [Detachable bodies](#detachable-bodies)). Bare positions are not among
+  the held positions and do not set the head. A page holds at most 128
+  ranges, held and bare together.
+- At a position the summary reports as held, nothing is sent. At a bare
+  position, the entry is sent only by a replica that holds its body. A
+  replica's own bare positions count as held for headers: one is sent, as
+  a header, to a sync 10 peer that reports neither a held nor a bare
+  position there.
 - On `Sync`, a peer records the identities whose bindings name the sending
   endpoint and are unexpired and authorized. Each use of a cached binding
   for summaries, pushed entries, or history fetches checks its expiry.
@@ -636,8 +658,11 @@ byte comes first, followed by the canonical encoding.
   beyond what the summary reports, and no conflicting head, answers
   without walking its log. When the positions the summary lacks number at
   most 256, it looks them up by position and orders them from the end of
-  its log; otherwise it walks the log from the start until the response
-  is full.
+  its log. Otherwise it walks the log from the start twice until the
+  response is full: first for entries it holds with their body, then for
+  headers it holds alone. A sync 9 peer does not report bare positions,
+  and the first pass keeps headers it may already hold from filling every
+  response.
 
 ### Owner history control frames
 
@@ -716,12 +741,14 @@ binding for a current member of a shared channel, or one authorized as a
 mailbox. Bindings are learned through compatible sync and are rebuilt after
 restart. A first connection between incompatible builds can report a
 mismatch when the endpoints are added by address. A
-known endpoint sending an older sync datagram receives this build's notice
-at most once every five seconds. An incompatible notice or a sync
-datagram with another version is recorded against the sending endpoint.
-A supported `Sync` message clears that endpoint's sync warning. The node
+known endpoint sending a sync datagram older than any this build reads
+(sync 8 or earlier) receives this build's notice at most once every five
+seconds. A notice or a sync datagram of a version this build does not
+read is recorded against the sending endpoint. A supported `Sync`
+message, of sync 9 or 10, clears that endpoint's sync warning. The node
 keeps its version for 60 seconds in a cache of up to 256 endpoints, including
-when the endpoint sends no release advertisement. In a
+when the endpoint sends no release advertisement, and writes to the
+endpoint in that version. In a
 supported sync frame, the receiver also checks the first byte of signed
 envelope payloads for newer versions before verification. This records
 what the endpoint sent and confers no authority on the envelope.
@@ -735,7 +762,12 @@ The two-build process test starts two previous-version daemons and writes
 enough entries to produce a checkpoint and a journal tail. It upgrades
 one daemon, checks both warnings and history, and writes an entry during
 the version split. After upgrading the second daemon it checks catch-up
-and live delivery. Run it with an executable from the previous sync version:
+and live delivery. The test expects no sync during the version split,
+which holds only for a previous version this build does not read. A sync 9
+build keeps syncing with this one; the `airc-node` simulation test
+`sync_9_and_sync_10_peers_converge_past_retracted_headers` covers that
+pairing. Run the two-build test with an executable from the previous sync
+version:
 
 ```sh
 AIRC_TEST_PREVIOUS_WIRE=/path/to/previous/airc \

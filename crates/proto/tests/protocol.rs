@@ -9,11 +9,12 @@ use airc_crypto::{
     KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId,
 };
 use airc_proto::{
-    AclOp, AuthorLog, AvatarFormat, Body, Chain, ChannelId, ChannelScope, Content, Delegation,
-    Envelope, EpochKeys, Error, FORWARD_VERSION, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle,
-    KeyUpdate, Mention, MentionTarget, MsgId, Observer, PROTOCOL_VERSION, ParticipantKind, Role,
-    Sealed, Signable, Signed, Slot, Span, Summary, TransportBinding, TransportKind, WIRE_VERSION,
-    Wire, Wrap, decode_strict, encode, signing_input, verify_chain,
+    AclOp, AuthorLog, AvatarFormat, BareLog, Body, Chain, ChannelId, ChannelScope, Content,
+    Delegation, Envelope, EpochKeys, Error, FORWARD_VERSION, Genesis, Grant, HistoryAccess,
+    IdemKey, KeyBundle, KeyUpdate, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer,
+    PROTOCOL_VERSION, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span, Summary,
+    TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
+    signing_input, verify_chain,
 };
 
 fn registry() -> Registry {
@@ -912,12 +913,16 @@ fn wire_messages_round_trip() {
                     ranges: vec![(0, 3), (7, 7)],
                     head: MsgId(channel.digest().clone()),
                 }],
-                forks: [(alice, 9)].into(),
+                forks: [(alice.clone(), 9)].into(),
                 subscribed: Default::default(),
                 retain_since_ms: Some(1_000),
                 retain_from_ms: Some(950),
                 window: Default::default(),
                 main: true,
+                bare: vec![BareLog {
+                    author: alice,
+                    ranges: vec![(4, 6)],
+                }],
             }],
             reply: true,
         },
@@ -925,11 +930,28 @@ fn wire_messages_round_trip() {
         let mut bytes = wire.to_bytes().unwrap();
         assert_eq!(bytes[0], WIRE_VERSION);
         assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
-        bytes[0] = WIRE_VERSION + 1;
-        assert_eq!(
-            invalid(Wire::from_bytes(&bytes)),
-            "unsupported wire version"
-        );
+
+        // Sync 9 is the same message without the summaries' bare positions.
+        let old = wire.to_bytes_as(MIN_WIRE_VERSION).unwrap();
+        assert_eq!(old[0], MIN_WIRE_VERSION);
+        let mut expected = wire.clone();
+        if let Wire::Sync { summaries, .. } = &mut expected {
+            summaries
+                .iter_mut()
+                .for_each(|summary| summary.bare.clear());
+        } else {
+            assert_eq!(old[1..], bytes[1..]);
+        }
+        assert_eq!(Wire::from_bytes(&old).unwrap(), expected);
+        assert!(wire.to_bytes_as(MIN_WIRE_VERSION - 1).is_err());
+
+        for version in [MIN_WIRE_VERSION - 1, WIRE_VERSION + 1] {
+            bytes[0] = version;
+            assert_eq!(
+                invalid(Wire::from_bytes(&bytes)),
+                "unsupported wire version"
+            );
+        }
     }
     assert_eq!(invalid(Wire::from_bytes(&[])), "empty datagram");
 }

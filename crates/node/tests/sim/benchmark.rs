@@ -163,26 +163,47 @@ fn revision_messages() -> usize {
     })
 }
 
-/// One writer sends messages, retracts every fourth and edits every eighth
-/// of the rest; then an ACL operation, catch-up sync of a new member,
-/// journal replay of its records, and a checkpoint of its replica. Runs
-/// with the classic suite and with the hybrid suite; `AIRC_SUITE` selects
-/// one.
+/// How the benchmark's writer retracts.
+#[derive(Clone, Copy, Debug)]
+enum Retractions {
+    /// Every fourth message as it is sent; every eighth of the rest is
+    /// edited.
+    Spread,
+    /// The messages from a twentieth to a quarter of the count, together
+    /// after seven twentieths are sent: at the default count, a run of 400
+    /// positions, longer than a sync batch (256).
+    Block,
+}
+
+/// One writer sends messages and retracts some of them; then an ACL
+/// operation, catch-up sync of a new member with no ingest quota, journal
+/// replay of its records, and a checkpoint of its replica. Runs each
+/// [`Retractions`] pattern with the classic suite and with the hybrid
+/// suite; `AIRC_SUITE` selects a suite and `AIRC_RETRACTIONS` (`spread` or
+/// `block`) a pattern.
 #[test]
 #[ignore = "release benchmark of retractions, edits, recheck, replay, and checkpoints"]
 fn benchmark_retractions() {
     let count = revision_messages();
-    let only = std::env::var("AIRC_SUITE").ok();
-    let worlds = [("classic", World::new(11)), ("hybrid", World::hybrid(11))];
-    for (label, mut world) in worlds {
-        if only.as_deref().is_some_and(|only| only != label) {
+    let suite = std::env::var("AIRC_SUITE").ok();
+    let pattern = std::env::var("AIRC_RETRACTIONS").ok();
+    type NewWorld = fn(u64) -> World;
+    let worlds: [(&str, NewWorld); 2] = [("classic", World::new), ("hybrid", World::hybrid)];
+    for (label, world) in worlds {
+        if suite.as_deref().is_some_and(|only| only != label) {
             continue;
         }
-        retractions_in(label, &mut world, count);
+        for retractions in [Retractions::Spread, Retractions::Block] {
+            let name = format!("{retractions:?}").to_lowercase();
+            if pattern.as_deref().is_some_and(|only| only != name) {
+                continue;
+            }
+            retractions_in(label, retractions, &mut world(11), count);
+        }
     }
 }
 
-fn retractions_in(label: &str, world: &mut World, count: usize) {
+fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: usize) {
     use airc_node::{EditMessage, RetractMessage};
     use airc_proto::Visibility;
     use std::time::Duration;
@@ -192,50 +213,67 @@ fn retractions_in(label: &str, world: &mut World, count: usize) {
     let (mut retract_time, mut edit_time, mut say_time) =
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let (mut retractions, mut edits) = (0, 0);
+    let mut retract = |world: &mut World, target: MsgId| {
+        let key = world.fresh();
+        let begin = Instant::now();
+        world
+            .node(&a)
+            .retract(
+                &alice,
+                &channel,
+                RetractMessage {
+                    target,
+                    visibility: Visibility::Shown,
+                    reason: None,
+                    public: true,
+                },
+                key,
+                NOW,
+            )
+            .unwrap();
+        retract_time += begin.elapsed();
+        retractions += 1;
+    };
+    let block = count / 20..count / 4;
+    let mut pending = Vec::new();
     let start = Instant::now();
     for index in 0..count {
         let begin = Instant::now();
         let id = world.say(&a, &alice, &channel, &format!("message {index}"));
         say_time += begin.elapsed();
-        if index % 4 == 3 {
-            let key = world.fresh();
-            let begin = Instant::now();
-            world
-                .node(&a)
-                .retract(
-                    &alice,
-                    &channel,
-                    RetractMessage {
-                        target: id,
-                        visibility: Visibility::Shown,
-                        reason: None,
-                        public: true,
-                    },
-                    key,
-                    NOW,
-                )
-                .unwrap();
-            retract_time += begin.elapsed();
-            retractions += 1;
-        } else if index % 8 == 1 {
-            let key = world.fresh();
-            let begin = Instant::now();
-            world
-                .node(&a)
-                .edit(
-                    &alice,
-                    &channel,
-                    EditMessage {
-                        target: id,
-                        text: format!("edited {index}"),
-                        mentions: Vec::new(),
-                    },
-                    key,
-                    NOW,
-                )
-                .unwrap();
-            edit_time += begin.elapsed();
-            edits += 1;
+        match pattern {
+            Retractions::Spread if index % 4 == 3 => retract(world, id),
+            Retractions::Spread if index % 8 == 1 => {
+                let key = world.fresh();
+                let begin = Instant::now();
+                world
+                    .node(&a)
+                    .edit(
+                        &alice,
+                        &channel,
+                        EditMessage {
+                            target: id,
+                            text: format!("edited {index}"),
+                            mentions: Vec::new(),
+                        },
+                        key,
+                        NOW,
+                    )
+                    .unwrap();
+                edit_time += begin.elapsed();
+                edits += 1;
+            }
+            Retractions::Spread => {}
+            Retractions::Block => {
+                if block.contains(&index) {
+                    pending.push(id);
+                }
+                if index == count * 7 / 20 {
+                    for target in std::mem::take(&mut pending) {
+                        retract(world, target);
+                    }
+                }
+            }
         }
         world.run();
     }
@@ -257,6 +295,9 @@ fn retractions_in(label: &str, world: &mut World, count: usize) {
     let grant_total = begin.elapsed();
 
     world.node(&late_peer).join(&channel);
+    // The simulation's clock stands still, so the default quota, refilled
+    // over time, would admit only its burst.
+    world.node(&late_peer).set_quota(None);
     let target = world.valid(&a, &channel).len();
     let begin = Instant::now();
     let mut rounds = 0;
@@ -267,10 +308,6 @@ fn retractions_in(label: &str, world: &mut World, count: usize) {
         let now = world.valid(&late_peer, &channel).len();
         idle = if now == valid { idle + 1 } else { 0 };
         valid = now;
-        // A keyed replica does not report a retracted header it holds
-        // without a body, and a sender walking the log from its start
-        // fills each batch with such headers once a page lacks more than a
-        // batch of positions. See docs/protocol.md, "Detachable bodies".
         assert!(
             idle < 20,
             "catch-up stalls at {valid} of {target} valid entries"
@@ -323,7 +360,7 @@ fn retractions_in(label: &str, world: &mut World, count: usize) {
 
     let us = |d: Duration, n: usize| d.as_secs_f64() * 1e6 / n.max(1) as f64;
     println!(
-        "suite={label} messages={count} retractions={retractions} edits={edits} items={items} \
+        "suite={label} pattern={pattern:?} messages={count} retractions={retractions} edits={edits} items={items} \
          say_us={:.1} retract_us={:.1} edit_us={:.1} live_us_per_message={:.1} \
          grant_local_us={:.0} grant_total_us={:.0} catch_up_us_per_entry={:.1} rounds={rounds} \
          read_us={:.0} records={records} replay_us_per_record={:.1} replay_read_us={:.0} \
