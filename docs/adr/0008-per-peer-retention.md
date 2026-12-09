@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Implemented.
+Accepted. Implemented. Amended on 2026-12-09 with the mailbox storage
+ceiling.
 
 ## Context
 
@@ -20,7 +21,12 @@ subscriptions within the transport limit.
 
 The node selects what can be pruned. The store reclaims space. Explicit
 fetches can retrieve older entries from peers that keep them when the
-requesting identity has the keys. Mailboxes retain everything.
+requesting identity has the keys. Mailboxes retain everything, up to
+their storage ceiling: at it a mailbox stores no new entry for any group it
+serves other than ACL operations and retractions until it is below nine
+tenths of the ceiling or, in practice, restarted with a higher one, and
+keeps serving what it holds
+([ADR 0007](0007-keyless-mailbox.md#amendments), amended 2026-12-09).
 
 ## Consequences
 

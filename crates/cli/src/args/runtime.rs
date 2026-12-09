@@ -160,9 +160,27 @@ pub(crate) enum MailboxCommand {
         /// this option.
         #[arg(long, value_name = "ADDR")]
         peer: Vec<String>,
+        /// Stop storing new entries when the journal, with its write-ahead
+        /// log, holds this many bytes. Entries already held are still
+        /// served, and peers keep what the mailbox refuses. The mailbox
+        /// stores again below nine tenths of the limit, or after a restart
+        /// with a higher one. 'mailbox status' and a warning on stderr
+        /// report the stall.
+        #[arg(long, value_name = "BYTES", default_value_t = airc_mailbox::DEFAULT_MAX_STORAGE)]
+        max_storage: u64,
         #[command(flatten)]
         transport: RunArgs,
     },
+    /// Show the endpoint, the peer authentication key, and the storage of
+    /// the mailbox in the state directory.
+    ///
+    /// Members that run with --require-peer-auth pin the key with 'airc
+    /// peer pin ENDPOINT KEY'. The command writes when the directory lacks
+    /// them: it creates the state directory and the endpoint and peer
+    /// authentication keys, as the first 'mailbox run' would, so that the
+    /// key can be pinned before the mailbox first runs. It can run while
+    /// the mailbox runs, and then writes nothing.
+    Status,
     /// Let a mailbox store the encrypted entries of a group channel. You
     /// must be an admin.
     Allow(MailboxAction),

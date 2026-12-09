@@ -11,8 +11,7 @@ use airc_net::{Config, Relays};
 use airc_node::{Item, Node, ReadableStream};
 use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
-use tokio::sync::{Notify, watch};
-use tokio::task::JoinSet;
+use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::driver::{self, Outbox};
 
@@ -39,6 +38,7 @@ mod migration;
 mod names;
 mod owners;
 mod peers;
+mod precedence;
 mod presentation;
 mod profile;
 mod quorum;
@@ -60,6 +60,9 @@ const TICK: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
 const DEFAULT_LIMIT: usize = 100;
+/// Longest time the daemon's loop lets local requests being dispatched go
+/// first before it handles the next datagram.
+const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
 /// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
 /// names none, refused when it names zero or more than that.
@@ -249,6 +252,13 @@ impl Core {
 /// What every request and the daemon's own loop share.
 struct Inner {
     core: Mutex<Core>,
+    /// The requests the daemon's loop lets go before the next datagram.
+    precedence: precedence::Precedence,
+    /// Bound connections held by each helper.
+    bound: Mutex<BTreeMap<PublicKey, usize>>,
+    /// The budget of ordinary local connections: one permit per connection
+    /// served, out of [`connection::MAX_LOCAL_CONNECTIONS`].
+    local_connections: Arc<Semaphore>,
     transport: Transport,
     paths: Paths,
     /// Passphrase of the keys, kept to write the key file when the peer
@@ -470,11 +480,17 @@ impl Inner {
         self.changed
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
+
+    /// Locks the core, counted among the callers the daemon's loop lets go
+    /// first.
+    fn core(&self) -> MutexGuard<'_, Core> {
+        self.precedence.lock(&self.core)
+    }
 }
 
 impl Shared {
     fn core(&self) -> MutexGuard<'_, Core> {
-        self.core.lock().expect("lock")
+        self.inner.core()
     }
 
     fn stream_key(&self, channel: &ChannelId, sub: Option<&airc_proto::MsgId>) -> ReadableStream {
@@ -710,6 +726,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         me: me.clone(),
         inner: Arc::new(Inner {
             core: Mutex::new(core),
+            precedence: precedence::Precedence::default(),
+            bound: Mutex::default(),
+            local_connections: Arc::new(Semaphore::new(connection::MAX_LOCAL_CONNECTIONS)),
             transport,
             paths,
             passphrase,
@@ -744,8 +763,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let mut timer = tokio::time::interval(TICK);
     let mut ticks = 0u32;
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
-    let mut connections = JoinSet::new();
-    let mut listener = Some(listener);
+    // Local connections are accepted apart from the loop, so that a busy
+    // loop delays no connection, and within the budget of ADR 0003.
+    let (accepting, accepting_now) = watch::channel(connection::Accepting::Open);
+    let acceptor = tokio::spawn(connection::accept(
+        Arc::clone(&shared),
+        listener,
+        accepting_now,
+    ));
     // Set once a service daemon accepted a replaced program file: until
     // when requests in progress may finish, and the replacement.
     let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
@@ -755,20 +780,16 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         let mut sweep_helpers = false;
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => shared.receive(&datagram),
+                Some(datagram) => {
+                    shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
+                    shared.receive(&datagram);
+                }
                 None => break,
             },
             _ = timer.tick() => {
                 ticks += 1;
                 sweep_helpers = shared.tick(ticks);
             }
-            connection = async { listener.as_ref().expect("listening").accept().await },
-                if listener.is_some() => {
-                if let Ok(stream) = connection {
-                    connections.spawn(Arc::clone(&shared).serve(stream));
-                }
-            }
-            _ = connections.join_next(), if !connections.is_empty() => continue,
             changed = restart_needed.changed(), if following && draining.is_none() => {
                 if changed.is_err() {
                     // The program check ended.
@@ -786,7 +807,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                         );
                         // New connections fail; those open finish the
                         // requests they read, and read no other.
-                        listener = None;
+                        accepting.send_replace(connection::Accepting::Draining);
                         shared.requests.send_modify(|requests| requests.draining = true);
                         draining = Some((tokio::time::Instant::now() + drain, replacement));
                     }
@@ -815,13 +836,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     if let Some(follower) = follower {
         follower.abort();
     }
-    connections.shutdown().await;
+    accepting.send_replace(connection::Accepting::Closed);
+    let _ = acceptor.await;
     shared.record_contacts(&mut shared.core());
     shared.core().signing_due = true;
     shared.flush();
     shared.transport.close().await;
     drop(shared);
-    drop(listener);
     Ok(ended)
 }
 

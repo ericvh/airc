@@ -443,3 +443,174 @@ fn removing_an_issuer_removes_its_sub_identities_in_any_arrival_order() {
     assert!(!state.cutoffs.contains_key(&key(21)));
     assert!(!state.valid.contains(&id(14)) && !state.valid.contains(&id(15)));
 }
+
+mod extension {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    /// A sub-identity of B.
+    const SUB: u8 = 5;
+    /// A successor seat of C.
+    const SUCCESSOR: u8 = 6;
+
+    /// Operation `n` of a random history written by A, B, and C: grants,
+    /// grants of a sub-identity, removals with and without a cutoff and with
+    /// dependents, demotions, leaves, rekeys, rotations, and mailbox
+    /// authorizations, each chosen by `kind`. Operation 0 is the genesis.
+    fn operation(n: u8, kind: u8, author: u8, seq: u64) -> Op {
+        let subject = [B, C][usize::from(kind / 16 % 2)];
+        let role =
+            [Role::Reader, Role::Writer, Role::Operator, Role::Admin][usize::from(kind / 32 % 4)];
+        let dependents = if kind.is_multiple_of(5) {
+            vec![(key(SUB), Some(u64::from(kind % 3)))]
+        } else {
+            Vec::new()
+        };
+        if n == 0 {
+            return create();
+        }
+        match kind % 16 {
+            0 | 1 => grant(subject, role),
+            2 | 3 => Op::Revoke {
+                subject: key(subject),
+                through: (!kind.is_multiple_of(3)).then_some(u64::from(kind / 3 % 4)),
+                dependents,
+            },
+            4 => Op::Demote {
+                subject: key(subject),
+                admission: id(10 + kind / 2 % n),
+                role: role.min(Role::Writer),
+                through: Some(seq.saturating_sub(1)),
+                dependents,
+            },
+            5 if author != A => Op::Leave,
+            6 => Op::Rekey,
+            7 | 8 => Op::Grant {
+                subject: key(SUB),
+                owner: key(B),
+                kind: None,
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+                kem_key: kem(SUB),
+                sub: Some((key(B), u64::from(kind) * 1_000)),
+            },
+            9 => Op::Rotate {
+                successor: key(SUCCESSOR),
+                kem_key: kem(SUCCESSOR),
+                owner: key(C),
+                kind: None,
+                fresh: (kind / 16).is_multiple_of(2),
+            },
+            10 => Op::Mailbox {
+                transport: TransportKind::Iroh,
+                endpoint: vec![kind % 3],
+                enabled: (kind / 16).is_multiple_of(2),
+            },
+            _ => grant(subject, Role::Writer),
+        }
+    }
+
+    /// One step: operation kind, author, whether the operation cites every
+    /// head, which earlier operations it cites otherwise, and whether an
+    /// author's log is cut afterwards, as a fork proof or a cutover does.
+    type Step = (u8, u8, bool, u32, u8);
+
+    /// What happened to the graph, in order: an arrival, or a cut of an
+    /// author's log from a position, by `remove_from` or `remove_where`.
+    enum Event {
+        Insert(MsgId, AclEntry),
+        Cut(PublicKey, u64, bool),
+    }
+
+    fn apply(graph: &mut AclGraph, event: &Event) {
+        match event {
+            Event::Insert(op, entry) => graph.insert(op.clone(), entry.clone()),
+            Event::Cut(author, from, true) => graph.remove_from(author, *from),
+            Event::Cut(author, from, false) => {
+                graph.remove_where(|held, at| held == author && at >= *from);
+            }
+        }
+    }
+
+    /// Resolving after each event, which extends the kept pass when an
+    /// operation cites every head, gives the memberships of a graph that
+    /// receives the same events and resolves once, at the current heads and
+    /// at an operation held.
+    fn check(steps: Vec<Step>) -> Result<(), TestCaseError> {
+        let mut incremental = AclGraph::default();
+        let mut events: Vec<Event> = Vec::new();
+        let mut entries: Vec<(MsgId, AclEntry)> = Vec::new();
+        let mut seqs = [0u64; 3];
+        for (n, (kind, author, extends, mask, cut)) in steps.into_iter().enumerate() {
+            let n = n as u8;
+            let author = if n == 0 {
+                A
+            } else {
+                [A, B, C][usize::from(author)]
+            };
+            let seq = seqs[usize::from(author - 1)];
+            seqs[usize::from(author - 1)] += 1;
+            let auth: Vec<MsgId> = if extends {
+                incremental.heads()
+            } else {
+                (0..n)
+                    .filter(|parent| mask & (1 << (parent % 32)) != 0 || *parent + 1 == n)
+                    .map(|parent| id(10 + parent))
+                    .collect()
+            };
+            let entry = AclEntry {
+                author: key(author),
+                seq,
+                auth,
+                op: operation(n, kind, author, seq),
+            };
+            events.push(Event::Insert(id(10 + n), entry.clone()));
+            apply(&mut incremental, events.last().expect("pushed"));
+            entries.push((id(10 + n), entry));
+            // A cut mid-history: B's or C's log from a position on.
+            if n > 2 && cut % 11 == 0 {
+                let cut_author = key([B, C][usize::from(cut / 11 % 2)]);
+                let from = u64::from(cut / 22 % 3);
+                events.push(Event::Cut(cut_author.clone(), from, cut % 2 == 0));
+                apply(&mut incremental, events.last().expect("pushed"));
+                entries.retain(|(_, entry)| !(entry.author == cut_author && entry.seq >= from));
+            }
+            let resolved = incremental.current();
+            let mut full = AclGraph::default();
+            for event in &events {
+                apply(&mut full, event);
+            }
+            prop_assert_eq!(&resolved, &full.current());
+            if !entries.is_empty() {
+                let at = [entries[usize::from(kind) % entries.len()].0.clone()];
+                prop_assert_eq!(incremental.state_at(&at), full.state_at(&at));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn extending_the_kept_pass_matches_a_full_resolution() {
+        let steps = prop::collection::vec(
+            (
+                any::<u8>(),
+                0u8..3,
+                any::<bool>(),
+                any::<u32>(),
+                any::<u8>(),
+            ),
+            1..40,
+        );
+        EXTENSIONS.with(|count| count.set(0));
+        TestRunner::new(Config {
+            failure_persistence: None,
+            ..Config::default()
+        })
+        .run(&steps, check)
+        .unwrap();
+        // The cases exercise the extension, not only full resolutions.
+        let extended = EXTENSIONS.with(std::cell::Cell::get);
+        assert!(extended > 100, "{extended} extensions");
+    }
+}

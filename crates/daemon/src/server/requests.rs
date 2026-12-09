@@ -304,6 +304,13 @@ impl Shared {
                 .is_none()
                 .then(|| signing_hold_out(&core.node))
                 .flatten(),
+            local_connections: sub.is_none().then(|| {
+                let limit = super::connection::MAX_LOCAL_CONNECTIONS;
+                api::LocalConnections {
+                    open: limit - self.local_connections.available_permits(),
+                    limit,
+                }
+            }),
             sub,
         })
     }

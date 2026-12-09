@@ -2,6 +2,8 @@
 //! schedule sync rounds, successions, admission through issued
 //! invitations, and repeated join requests.
 
+use std::time::Instant;
+
 use airc_net::Datagram;
 use airc_node::Node;
 use airc_proto::HistoryAccess;
@@ -21,9 +23,12 @@ fn revisions(node: &Node) -> (u64, u64) {
 
 impl Shared {
     /// Hands `datagram` to the node: an endpoint reached only as an owner
-    /// contact is limited to owner contact traffic.
+    /// contact is limited to owner contact traffic. The time the node takes,
+    /// verification included and whether it accepts the input or not, is
+    /// charged to the sending endpoint's work allowance (ADR 0038).
     pub(super) fn receive(&self, datagram: &Datagram) {
         let mut core = self.core();
+        let started = Instant::now();
         let revision = revisions(&core.node);
         if self.owner_only(&core, &datagram.from) {
             core.node.handle_owner_contact(datagram, now());
@@ -35,6 +40,8 @@ impl Shared {
         if revisions(&core.node) != revision {
             self.touch();
         }
+        drop(core);
+        self.transport.charge(&datagram.from, started.elapsed());
     }
 
     /// Advances the node for tick number `ticks` and runs the work due at

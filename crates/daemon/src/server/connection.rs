@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, watch};
+use tokio::task::JoinSet;
 use tokio_util::codec::FramedRead;
 
 use super::{Answer, Request, Shared, api, local, now, result};
@@ -13,6 +14,88 @@ use api::{Call, Response};
 
 /// How long to try replying before shutting down for a local stop request.
 const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
+
+/// Local connections served at once, trusted and bound alike. A connection
+/// accepted beyond them takes a place in the reserve.
+pub const MAX_LOCAL_CONNECTIONS: usize = 64;
+/// Connections accepted beyond [`MAX_LOCAL_CONNECTIONS`] that answer
+/// `status` and `stop` only. Beyond them a connection is closed at once.
+pub(super) const RESERVED_CONNECTIONS: usize = 4;
+/// Requests a reserved connection reads before it closes.
+const RESERVED_REQUESTS: usize = 8;
+/// How long a reserved connection waits for each request line.
+const RESERVED_IDLE: Duration = Duration::from_secs(2);
+/// How long a connection of the budget waits for its first request line.
+/// A connection that sends none gives its place back.
+pub(super) const FIRST_REQUEST_WAIT: Duration = Duration::from_secs(5);
+/// Bound connections one helper holds at once, out of the budget.
+pub(super) const MAX_BOUND_PER_HELPER: usize = 4;
+
+/// Whether the daemon accepts local connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Accepting {
+    /// New connections are served.
+    Open,
+    /// A restart began: new connections fail, those open go on.
+    Draining,
+    /// The daemon stops: every connection ends.
+    Closed,
+}
+
+/// The failure of a request on a reserved connection other than `status`
+/// and `stop`.
+fn connection_limit() -> api::Error {
+    api::Error {
+        code: "connection_limit".to_owned(),
+        message: format!(
+            "the daemon serves its limit of {MAX_LOCAL_CONNECTIONS} local connections; \
+             this connection answers only status and stop"
+        ),
+        retryable: true,
+    }
+}
+
+/// Accepts local connections until `accepting` is closed, within the
+/// connection budget: [`MAX_LOCAL_CONNECTIONS`] served in full, then
+/// [`RESERVED_CONNECTIONS`] that answer `status` and `stop`, then none.
+/// Every connection ends when this returns.
+pub(super) async fn accept(
+    shared: Arc<Shared>,
+    listener: local::Listener,
+    mut accepting: watch::Receiver<Accepting>,
+) {
+    let reserve = Arc::new(tokio::sync::Semaphore::new(RESERVED_CONNECTIONS));
+    let mut connections = JoinSet::new();
+    let mut listener = Some(listener);
+    loop {
+        tokio::select! {
+            connection = async { listener.as_ref().expect("listening").accept().await },
+                if listener.is_some() => {
+                let Ok(stream) = connection else { continue };
+                let budget = Arc::clone(&shared.local_connections);
+                if let Ok(permit) = budget.try_acquire_owned() {
+                    connections.spawn(Arc::clone(&shared).serve_counted(stream, permit));
+                } else if let Ok(permit) = Arc::clone(&reserve).try_acquire_owned() {
+                    connections.spawn(Arc::clone(&shared).serve_reserved(stream, permit));
+                } else {
+                    tracing::debug!("local connection closed: budget and reserve used up");
+                }
+            }
+            _ = connections.join_next(), if !connections.is_empty() => {}
+            changed = accepting.changed() => {
+                let state = *accepting.borrow_and_update();
+                if changed.is_err() || state == Accepting::Closed {
+                    break;
+                }
+                if state == Accepting::Draining {
+                    listener = None;
+                }
+            }
+        }
+    }
+    drop(listener);
+    connections.shutdown().await;
+}
 
 struct Connection {
     /// The buffered reader lets a bound connection watch for input
@@ -25,6 +108,26 @@ struct Bound {
     actor: Arc<Shared>,
     expires: watch::Receiver<u64>,
     sub: Value,
+    _place: BoundPlace,
+}
+
+/// One of a helper's [`MAX_BOUND_PER_HELPER`] bound connections, held
+/// until dropped.
+struct BoundPlace {
+    inner: Arc<super::Inner>,
+    helper: airc_crypto::PublicKey,
+}
+
+impl Drop for BoundPlace {
+    fn drop(&mut self) {
+        let mut bound = self.inner.bound.lock().expect("bound connections");
+        if let Some(count) = bound.get_mut(&self.helper) {
+            *count -= 1;
+            if *count == 0 {
+                bound.remove(&self.helper);
+            }
+        }
+    }
 }
 
 impl Connection {
@@ -165,17 +268,41 @@ impl Shared {
         let expires = actor.active_helper(&mut core)?.admission.subscribe();
         let sub = result(actor.sub_out(&mut core, &actor.me).expect("active helper"))?;
         drop(core);
+        let mut bound = self.bound.lock().expect("bound connections");
+        let count = bound.entry(actor.me.clone()).or_default();
+        if *count >= MAX_BOUND_PER_HELPER {
+            return Err(api::Error {
+                code: "connection_limit".to_owned(),
+                message: format!(
+                    "the helper holds its limit of {MAX_BOUND_PER_HELPER} bound connections"
+                ),
+                retryable: true,
+            });
+        }
+        *count += 1;
+        drop(bound);
+        let place = BoundPlace {
+            inner: Arc::clone(&self.inner),
+            helper: actor.me.clone(),
+        };
         Ok(Bound {
             actor,
             expires,
             sub,
+            _place: place,
         })
     }
 
     async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Answer, api::Error> {
         let local = super::requests::classify(&mut request).changes_local_state;
         let reminder_changed = matches!(request, Request::MessageSave { .. });
+        // Until it returns, a request that does not wait for an entry goes
+        // before the next datagram; writing its answer does not.
+        let waits =
+            request.waits() || matches!(request, Request::Changes { wait_ms, .. } if wait_ms > 0);
+        let dispatching = (!waits).then(|| self.precedence.dispatching());
         let outcome = self.handle(request).await;
+        drop(dispatching);
         if local && outcome.is_ok() {
             self.touch();
             if reminder_changed {
@@ -274,9 +401,68 @@ impl Shared {
         }
     }
 
-    pub(super) async fn serve(self: Arc<Self>, stream: local::Stream) {
+    /// [`Self::serve`], holding a place of the connection budget until the
+    /// connection ends.
+    async fn serve_counted(self: Arc<Self>, stream: local::Stream, place: OwnedSemaphorePermit) {
+        self.serve(stream).await;
+        drop(place);
+    }
+
+    /// Serves a connection accepted while the budget is used up, holding a
+    /// place of the reserve: up to [`RESERVED_REQUESTS`] requests, each
+    /// read within [`RESERVED_IDLE`]. `status` and `stop` are answered,
+    /// every other request fails with `connection_limit`.
+    async fn serve_reserved(self: Arc<Self>, stream: local::Stream, place: OwnedSemaphorePermit) {
         let mut connection = Connection::new(stream);
-        while let Some(call) = connection.read().await {
+        for _ in 0..RESERVED_REQUESTS {
+            let Ok(Some(call)) = tokio::time::timeout(RESERVED_IDLE, connection.read()).await
+            else {
+                break;
+            };
+            let Some(admitted) = self.admitted() else {
+                break;
+            };
+            let mut stop = false;
+            let outcome = match call {
+                Ok(call) if matches!(call.request, Request::Status | Request::Stop) => {
+                    match self.as_identity(call.acting.as_deref()) {
+                        Ok(actor) => {
+                            let stopping = matches!(call.request, Request::Stop);
+                            let outcome = actor.dispatch(call.request).await;
+                            stop = stopping && outcome.is_ok();
+                            outcome
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                Ok(_) => Err(connection_limit()),
+                Err(error) => Err(error),
+            };
+            let replied = self.reply(&mut connection, outcome, stop).await;
+            drop(admitted);
+            if !replied {
+                break;
+            }
+        }
+        drop(place);
+    }
+
+    async fn serve(self: Arc<Self>, stream: local::Stream) {
+        let mut connection = Connection::new(stream);
+        let mut first = true;
+        loop {
+            // A connection that sends no request gives its place back.
+            let call = if std::mem::take(&mut first) {
+                match tokio::time::timeout(FIRST_REQUEST_WAIT, connection.read()).await {
+                    Ok(call) => call,
+                    Err(_) => return,
+                }
+            } else {
+                connection.read().await
+            };
+            let Some(call) = call else {
+                return;
+            };
             // Read after a restart began: the connection ends unanswered.
             let Some(admitted) = self.admitted() else {
                 return;
@@ -299,6 +485,7 @@ impl Shared {
                         actor,
                         expires,
                         sub,
+                        _place,
                     }) => {
                         // A bound connection is not a request in progress.
                         drop(admitted);

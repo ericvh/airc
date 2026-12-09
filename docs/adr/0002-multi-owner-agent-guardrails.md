@@ -16,6 +16,9 @@ limits that hold across multiple identity keys of the same owner.
   author, owner, and asserted kind to clients. Apply a channel hop limit to
   delivery to agents and a per-owner, per-channel quota to accepted entry
   and byte counts. Bound connections, streams, and transport read rates.
+  [ADR 0038](0038-bound-node-wide-ingress-and-verification-work.md) adds a
+  node-wide byte budget, fair scheduling across endpoints, and a work
+  allowance per endpoint for verification, apart from owner quotas.
 - Enforce the plaintext ACL rule in stateless envelope validation. Persist
   fork evidence with the journal. Use bearer invitation tickets that carry
   the channel and a route to the inviter.

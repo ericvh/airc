@@ -11445,6 +11445,28 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "LocalConnections": {
+          "description": "The daemon's budget of local API connections. A connection accepted\nwhile `open` equals `limit` answers only `status` and `stop`; others\nfail with `connection_limit`.",
+          "properties": {
+            "limit": {
+              "description": "Most connections served in full at once.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "open": {
+              "description": "Connections served in full now, bound helper connections included.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "open",
+            "limit"
+          ],
+          "type": "object"
+        },
         "NameSource": {
           "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
           "oneOf": [
@@ -11717,6 +11739,17 @@ source: crates/cli/tests/cli/output.rs
             "string",
             "null"
           ]
+        },
+        "local_connections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalConnections"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local API connections served and the budget, for the primary\nidentity. Absent for a sub-identity and from daemons that predate\nit."
         },
         "name": {
           "description": "The identity's advertised name: the display name of its profile\ncard. Absent without one, for a sub-identity, and from daemons that\npredate it.",

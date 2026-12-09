@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::common::{Party, WAIT, process::LineProcess, text};
+use crate::common::{Party, WAIT, eventually, process::LineProcess, text};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -353,6 +353,129 @@ fn a_newer_secret_file_cannot_extend_the_last_durable_admission() {
         relay.call(json!({"op": "status"}))["result"]["sub"]["expires_ms"],
         grant["expires_ms"]
     );
+    drop(relay);
+    parent.stop();
+}
+
+/// Open connections and the budget, as `daemon status` reports them.
+#[cfg(unix)]
+fn local_connections(parent: &Party) -> (u64, u64) {
+    let status = parent.json(&["daemon", "status"]);
+    let budget = &status["local_connections"];
+    (
+        budget["open"].as_u64().unwrap(),
+        budget["limit"].as_u64().unwrap(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn status_and_stop_answer_with_the_connection_budget_used_up() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    let mut parent = Party::new("budget");
+    parent.start();
+    let group = create_channel(&parent, "budget");
+    let helper = text(&parent.json(&["sub", "create", &group]), "identity");
+    let relay = HelperRelay::start(&parent, &helper);
+    // The relay's bound connection and the status request's own.
+    assert_eq!(local_connections(&parent), (2, 64));
+
+    let socket = parent.dir.join("daemon.sock");
+    // A connection that sends one request and reads no answer keeps its
+    // place; one that sends none gives it back after 5 s.
+    let connect = || {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.write_all(b"{\"op\":\"status\"}\n").unwrap();
+        stream
+    };
+    let mut idle: Vec<UnixStream> = (0..62).map(|_| connect()).collect();
+    eventually(
+        "idle connections were not counted",
+        || local_connections(&parent) == (64, 64),
+        || format!("{:?}", local_connections(&parent)),
+    );
+    // Every place is taken: status still answers, other requests fail.
+    idle.push(connect());
+    eventually(
+        "the last place was not taken",
+        || parent.error(&["channel", "list"]) == ("connection_limit".into(), 1),
+        || format!("{:?}", local_connections(&parent)),
+    );
+    assert_eq!(local_connections(&parent), (64, 64));
+    let (stdout, _, code) = parent.plain(&["--plain", "channel", "list"], None);
+    assert_eq!((stdout.as_str(), code), ("", 1));
+
+    // Revoking the helper closes its connection and frees its place.
+    idle.pop();
+    parent.json(&["sub", "remove", &group, &helper]);
+    relay.expect_closed(Instant::now() + Duration::from_secs(3));
+    eventually(
+        "the helper's place was not freed",
+        || local_connections(&parent) == (63, 64),
+        || format!("{:?}", local_connections(&parent)),
+    );
+    drop(idle);
+    eventually(
+        "closed connections were not freed",
+        || local_connections(&parent) == (1, 64),
+        || format!("{:?}", local_connections(&parent)),
+    );
+
+    // With every place taken again, stop still stops the daemon.
+    let _idle: Vec<UnixStream> = (0..64).map(|_| connect()).collect();
+    eventually(
+        "idle connections were not counted",
+        || parent.error(&["channel", "list"]) == ("connection_limit".into(), 1),
+        || format!("{:?}", local_connections(&parent)),
+    );
+    parent.json(&["daemon", "stop"]);
+    assert!(parent.daemon_exit().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_silent_connection_and_extra_bound_connections_take_no_place() {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    let mut parent = Party::new("budget-silent");
+    parent.start();
+    let group = create_channel(&parent, "silent");
+    let helper = text(&parent.json(&["sub", "create", &group]), "identity");
+
+    // A connection that sends no request is closed after 5 s.
+    let mut silent = UnixStream::connect(parent.dir.join("daemon.sock")).unwrap();
+    silent
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    let opened = Instant::now();
+    let mut byte = [0u8; 1];
+    assert_eq!(silent.read(&mut byte).unwrap(), 0);
+    let waited = opened.elapsed();
+    assert!(
+        waited >= Duration::from_secs(4) && waited < Duration::from_secs(10),
+        "{waited:?}"
+    );
+    assert_eq!(local_connections(&parent), (1, 64));
+
+    // A helper holds at most four bound connections.
+    let relays: Vec<_> = (0..4)
+        .map(|_| HelperRelay::start(&parent, &helper))
+        .collect();
+    assert_eq!(local_connections(&parent), (5, 64));
+    assert_eq!(
+        parent.error(&["sub", "connect", &helper]),
+        ("connection_limit".into(), 1)
+    );
+    drop(relays);
+    eventually(
+        "the bound connections were not freed",
+        || local_connections(&parent) == (1, 64),
+        || format!("{:?}", local_connections(&parent)),
+    );
+    let relay = HelperRelay::start(&parent, &helper);
     drop(relay);
     parent.stop();
 }

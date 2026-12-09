@@ -12,7 +12,10 @@
 //! repairs.
 //!
 //! What an endpoint accepts is bounded by [`Limits`]: the number of
-//! connections, and the rate at which each connection is read.
+//! connections, the rate at which each connection is read, the bytes
+//! taken from all connections, and the work reported for each endpoint.
+//! Received datagrams are handed over in fair order across endpoints (see
+//! `ingress`).
 //!
 //! A connection on [`ALPN`] begins with peer authentication: each end
 //! proves possession of a peer authentication key of suite `0x0003`, bound
@@ -34,7 +37,6 @@ use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use ::iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
-use tokio::sync::mpsc;
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
@@ -42,6 +44,7 @@ mod addresses;
 mod admission;
 mod dialing;
 mod discovery;
+mod ingress;
 mod lookup;
 mod pacing;
 mod peer_auth;
@@ -50,6 +53,7 @@ mod tls;
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
 use dialing::Dial;
+use ingress::Ingress;
 use pacing::ReadPacer;
 
 /// Protocol identifier of connections that begin with peer authentication.
@@ -61,10 +65,6 @@ pub const ALPN: &[u8] = b"airc/2";
 pub const ALPN_V1: &[u8] = b"airc/1";
 
 pub use crate::MAX_DATAGRAM_BYTES;
-
-/// Received datagrams buffered before the receiving side stops reading from
-/// its connections.
-const INBOX: usize = 256;
 
 /// Streams a peer may have open towards this endpoint on one connection.
 const MAX_STREAMS: u32 = 16;
@@ -82,6 +82,12 @@ pub const PEER_AUTH_TIMEOUT: Duration = peer_auth::TIMEOUT;
 /// [`CONNECT_TIMEOUT`] and [`PEER_AUTH_TIMEOUT`]. A caller that bounds
 /// [`Transport::send`] allows at least this much and the time to write.
 pub const ADMISSION_TIMEOUT: Duration = CONNECT_TIMEOUT.saturating_add(PEER_AUTH_TIMEOUT);
+
+/// The endpoint ID of the endpoint key `secret`, as [`Transport::peer_id`]
+/// reports it for an endpoint bound with that key.
+pub fn endpoint_of(secret: &[u8; 32]) -> PeerId {
+    peer_id(&SecretKey::from_bytes(secret).public())
+}
 
 /// Transport failure.
 #[derive(Clone, Debug, thiserror::Error)]
@@ -197,7 +203,8 @@ struct Shared {
     dialing: Mutex<HashMap<EndpointId, Dial>>,
     /// Addresses given by the application.
     addresses: Mutex<AddressBook>,
-    inbox: mpsc::Sender<Datagram>,
+    /// Datagrams read and not yet taken by [`Transport::recv`].
+    ingress: Arc<Ingress>,
     limits: Limits,
     share_known_peers: bool,
     live: Mutex<Live>,
@@ -470,6 +477,7 @@ impl Shared {
         tokio::spawn(async move {
             let from = peer_id(&remote);
             let to = peer_id(&shared.endpoint.id());
+            let _flow = shared.ingress.open(&from, admission.named());
             let mut pacer = ReadPacer::new(shared.limits, Instant::now());
             while let Ok(mut stream) = connection.accept_uni().await {
                 // An oversized, stalled, or interrupted stream is dropped.
@@ -483,7 +491,7 @@ impl Shared {
                     to: to.clone(),
                     bytes,
                 };
-                if shared.inbox.send(datagram).await.is_err() {
+                if shared.ingress.push(datagram).await.is_err() {
                     break;
                 }
                 if let Some(wait) = pacer.after(size, Instant::now()) {
@@ -516,7 +524,6 @@ pub struct PeerConnection {
 /// An iroh endpoint that sends and receives [`Datagram`]s.
 pub struct Transport {
     shared: Arc<Shared>,
-    inbox: tokio::sync::Mutex<mpsc::Receiver<Datagram>>,
     relayed: bool,
     direct: bool,
 }
@@ -589,7 +596,6 @@ impl Transport {
             .await
             .map_err(|e| Error::Bind(e.to_string()))?;
 
-        let (sender, receiver) = mpsc::channel(INBOX);
         let shared = Arc::new(Shared {
             endpoint: endpoint.clone(),
             require_hybrid: config.require_hybrid,
@@ -602,7 +608,7 @@ impl Transport {
             connections: Mutex::default(),
             dialing: Mutex::default(),
             addresses: Mutex::default(),
-            inbox: sender,
+            ingress: Ingress::new(config.limits),
             limits: config.limits,
             share_known_peers: config.share_known_peers,
             live: Mutex::default(),
@@ -623,7 +629,6 @@ impl Transport {
         });
         Ok(Self {
             shared,
-            inbox: tokio::sync::Mutex::new(receiver),
             relayed: config.relays != Relays::Disabled,
             direct: config.direct,
         })
@@ -815,15 +820,30 @@ impl Transport {
     }
 
     /// The next received datagram. `None` after [`Transport::close`].
+    ///
+    /// Endpoints are served in fair order, by the bytes of their datagrams
+    /// and the work reported with [`Transport::charge`]. Endpoints this one
+    /// added by address or dialed share the service equally with all
+    /// others while both have datagrams waiting. Datagrams wait for the
+    /// node-wide byte allowance and for their endpoint's work allowance of
+    /// [`Limits`].
     pub async fn recv(&self) -> Option<Datagram> {
-        self.inbox.lock().await.recv().await
+        self.shared.ingress.recv().await
+    }
+
+    /// Counts `work` done for a datagram received from `peer`, such as the
+    /// time spent verifying it, against the peer's work allowance and its
+    /// place in the order of [`Transport::recv`]. Owner quotas, which meter
+    /// stored entries, are apart from it.
+    pub fn charge(&self, peer: &PeerId, work: Duration) {
+        self.shared.ingress.charge(peer, work);
     }
 
     /// Closes every connection and the endpoint, after flushing what was
     /// sent.
     pub async fn close(&self) {
         self.shared.endpoint.close().await;
-        self.inbox.lock().await.close();
+        self.shared.ingress.close();
     }
 }
 

@@ -83,9 +83,9 @@ pub use profiles::{
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
-    API_VERSION, Changes, HeldStream, NameSource, Peer, PeerAuth, PeerAuthKey, PeerHint, PeerName,
-    PeerPin, PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer, SigningHold,
-    SigningRelease, Status, Sub, SuiteNotice, VersionLayer,
+    API_VERSION, Changes, HeldStream, LocalConnections, NameSource, Peer, PeerAuth, PeerAuthKey,
+    PeerHint, PeerName, PeerPin, PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer,
+    SigningHold, SigningRelease, Status, Sub, SuiteNotice, VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 

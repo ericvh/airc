@@ -460,8 +460,9 @@ airc peer auth rotate                # replace this daemon's key
   earlier build), a failed proof, or an unpinned key is closed before any
   datagram reaches the node. `--require-peer-auth` implies
   `--require-hybrid`. An inviter in this mode admits an invitee's
-  connection only when it has pinned the invitee's key. A mailbox signs with
-  a key generated at each start, so a daemon in this mode cannot pin it.
+  connection only when it has pinned the invitee's key. A mailbox keeps its
+  key across restarts; pin it from `airc mailbox status`
+  ([Members that require peer authentication](mailbox.md#members-that-require-peer-authentication)).
 - Connection setup on loopback, from the first send to a new endpoint until
   the datagram arrives (median of 40 fresh endpoint pairs, Apple M1 Pro,
   release profile, hybrid key exchange): 1.1–1.6 ms with `airc/1`,
@@ -720,7 +721,8 @@ shapes used by JSON clients.
 | `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. For a manifest, the parts the daemon lacks are read from `FILE.partN` beside it; parts already imported are skipped, and the parts still missing are reported, so running the command again continues an interrupted import. The daemon keeps the archive, manifest, and parts and imports them again on start |
 | `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery`, `owner endorse`, `owner submit`, `owner show` | Draft, endorse, submit, and show owner key histories. See [Owner key history and migration](#owner-key-history-and-migration) |
 | `migration policy`, `migration approve`, `migration bootstrap`, `migration pin`, `migration propose`, `migration check`, `migration vote`, `migration certify`, `migration abandon`, `migration unlock`, `migration prepare-activation`, `migration activate`, `migration status` | Bootstrap a migration policy, propose, vote on, and certify a successor, unlock split votes, start a group successor without its creator seat, and show a channel's migration state. See [Owner key history and migration](#owner-key-history-and-migration) |
-| `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
+| `mailbox run --channel CHANNEL [--peer ADDR] [--max-storage BYTES]` | Run a keyless mailbox in a dedicated state directory, with a [storage ceiling](mailbox.md#storage-ceiling) of 4 GiB by default |
+| `mailbox status` | Show the mailbox's endpoint and peer authentication key, which members pin, whether it runs, its journal size, ceiling, and since when it refuses new entries; needs no daemon |
 | `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
 | `channel retain CHANNEL (--since-ms TIME \| --all)` | Set the content retention boundary |
 | `channel retention CHANNEL` | Read the local cutoff and effective epoch |
@@ -1051,6 +1053,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer list` | peer, connected, address, state (`connected`, `waiting`, `unreachable`, `offline`, or empty from an earlier daemon), identity, name, name source (`card` or `advertised`); `-` without a name |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
+| `mailbox status` | endpoint, peer authentication key, running (`true` or `false`), storage bytes, maximum storage bytes, refused since (ms); `-` when absent |
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel direct` | channel |
 | `channel migrate` | successor, or `-` while cutovers dispute it |
@@ -1130,7 +1133,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `service_unsupported` | `airc service` on a system other than macOS | No |
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
-| `mailbox_failed` | `mailbox run` could not start or stopped with an error | No |
+| `mailbox_failed` | `mailbox run` could not start or stopped with an error, or `mailbox status` could not read the directory | No |
+| `connection_limit` | The daemon serves its limit of 64 local connections, and this connection answers only `status` and `stop`; or `sub_bind` for a helper that holds 4 bound connections | Yes |
 | `update_check` | `update check` could not make the request, found no curl, or got an answer without a `Location` that names a release tag | No |
 | `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
@@ -1163,6 +1167,21 @@ asynchronous functions for single requests.
 {"op":"changes"}
 {"ok":true,"result":{"generation":1}}
 ```
+
+The daemon serves at most 64 local connections at once, trusted and bound
+helper connections alike. A connection that sends no request within 5 s
+is closed, and one helper holds at most 4 bound connections. A connection accepted while all 64 are open takes
+one of 4 reserved places: it answers `status` and `stop` and refuses other
+requests with `connection_limit`, then closes after 8 requests or 2 s
+without one. Beyond the reserve a connection is closed unanswered.
+`status` reports `local_connections`: `open` and `limit`. Removing or
+expiring a helper closes its bound connection and frees its place.
+Connections are accepted apart from the loop that handles datagrams, and
+that loop lets requests being dispatched go first before each datagram, so
+a request waits for at most the datagram in progress; writing an answer
+does not count, so a client that reads no answer holds back no datagram
+([ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md)).
+[Connection budget](adr/0003-cli-first-daemon-contract.md#amendments)
 
 `airc schema` prints the operation names, request fields, and result shapes
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
@@ -1360,6 +1379,14 @@ named by card with `advertise_name`, and 200 unconnected addresses:
   `message_timeline` 70%, 20%, and 6%. Of the node's share, validity
   lookups (`Channel::readable`, `valid_envelope`) and copies of bodies and
   envelopes are the largest; of writing, string escaping in `serde_json`.
+
+Local requests while other endpoints send costly input
+(`benchmark_busy_ingress`): with 32 endpoints sending datagrams of eight
+hybrid-suite envelopes, a member's message reached the hub in 20 ms at the
+median and 29 ms at the 99th percentile, and `status` and a page of 20
+messages took 6.7 ms and 7.3 ms; before ADR 0038, 2.4 s and 4.2 s, and
+157 ms and 2.3 s. Figures and the stated bound are in
+[ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification).
 
 ## Limits
 

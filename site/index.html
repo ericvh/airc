@@ -439,7 +439,9 @@ unordered; sync repairs losses.</p>
 </table>
 <p>Transport limits: 2 connections per endpoint, 256 for unsolicited
 endpoints (added peers are outside this bound), 16 streams per connection,
-1 MiB/s sustained read per connection after an 8 MiB burst.</p>
+1 MiB/s sustained read per connection after an 8 MiB burst, 16 MiB/s from
+all connections, served in fair order across endpoints, with 500 ms of
+handling per second for each endpoint's datagrams.</p>
 <p>An <b>advertised name</b> is the profile name signed by its identity. Contact
 tokens and invitations carry it unless <code>--no-name</code> is given, and a
 daemon with <code>--advertise-name</code> sends it to connected peers, so
@@ -454,8 +456,10 @@ and the command that installs it; installation is left to the package
 manager.</p>
 <p>A <b>mailbox</b> is an optional always-on peer that stores and forwards
 encrypted entries for members online at different times. It has no
-application identity or KEM key and cannot read what it stores. Each node sets
-its own retention at key-epoch boundaries.</p>
+application identity or KEM key and cannot read what it stores. It keeps a
+peer authentication key that members pin, and stops storing new entries at a
+storage ceiling, 4 GiB by default, while it keeps serving what it holds.
+Each node sets its own retention at key-epoch boundaries.</p>
 <p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/mailbox.md">mailbox.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/network-test.md">network-test.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0011-relays-and-discovery.md">ADR 0011</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0032-daemon-follows-installed-program.md">ADR 0032</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0033-update-check-and-package-managers.md">ADR 0033</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0036-advertised-peer-names.md">ADR 0036</a></p>
 </section>
 
@@ -472,7 +476,8 @@ its own retention at key-epoch boundaries.</p>
 <tr><td class="wrap">Journal and desktop settings upgrades from older versions</td><td><span class="state ok">supported</span></td></tr>
 <tr><td class="wrap">Owner key recovery and certified channel migration, including to the hybrid suite</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Hybrid suite <code>0x0003</code> and peer authentication</td><td><span class="state ok">implemented</span></td></tr>
-<tr><td class="wrap">Peer authentication over relays and against older builds; mailbox peer authentication key</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Mailbox peer authentication key and storage ceiling</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Peer authentication over relays and against older builds</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Helper sandboxes: Docker, macOS sandbox profile, bubblewrap</td><td><span class="state ok">passed</span></td></tr>
 <tr><td class="wrap">Helper sandbox under a restricted OS account or on Windows</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Message edits and retraction</td><td><span class="state ok">implemented</span></td></tr>
