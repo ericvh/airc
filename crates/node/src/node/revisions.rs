@@ -106,7 +106,7 @@ impl Node {
         {
             return Err(Error::NotEditable("the edit window has passed"));
         }
-        let sub = envelope.sub;
+        let sub = envelope.sub.clone();
         self.author_in(
             me,
             channel,

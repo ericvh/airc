@@ -86,7 +86,7 @@ impl Node {
             .filter(|entry| entry.signed.is_some())
             .map(|entry| Verified {
                 id: message.clone(),
-                envelope: entry.envelope.clone(),
+                envelope: Envelope::clone(&entry.envelope),
             })
             .or_else(|| {
                 let fetch = self.history.get(&(channel.clone(), message.clone()))?;

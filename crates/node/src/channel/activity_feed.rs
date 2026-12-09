@@ -113,7 +113,7 @@ impl Channel {
                     .get(&envelope.author)
                     .is_none_or(|(seq, _)| *seq < envelope.seq)
                 {
-                    cards.insert(envelope.author, (envelope.seq, Arc::new(card)));
+                    cards.insert(envelope.author.clone(), (envelope.seq, Arc::new(card)));
                 }
                 continue;
             }
@@ -340,7 +340,7 @@ impl Channel {
         preview: ActivityPreview,
     ) -> ActivityEntry {
         let entry = &self.entries[event];
-        let envelope = entry.envelope.clone();
+        let envelope = Arc::clone(&entry.envelope);
         let order = ActivityOrder {
             local: entry.arrived_ms.is_some(),
             timestamp_ms: entry.arrived_ms.unwrap_or(envelope.timestamp_ms),
@@ -353,7 +353,7 @@ impl Channel {
             channel: self.id.clone(),
             target,
             sub,
-            author: envelope.author,
+            author: envelope.author.clone(),
             owner,
             author_card: None,
             owner_card: None,

@@ -35,7 +35,7 @@ impl Node {
                 continue;
             };
             let envelope = entry.envelope.clone();
-            items.push(replica.item(id, envelope, body, false));
+            items.push(replica.item(id, envelope, body, false, None));
         }
         Ok(items)
     }

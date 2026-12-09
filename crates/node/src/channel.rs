@@ -1,6 +1,7 @@
 //! Replica of one channel.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
@@ -81,7 +82,8 @@ pub enum Reject {
 
 pub(crate) struct Entry {
     pub signed: Option<Signed<Envelope>>,
-    pub envelope: Envelope,
+    /// Shared with the items reads return.
+    pub envelope: Arc<Envelope>,
     pub arrived_ms: Option<u64>,
 }
 
@@ -334,15 +336,17 @@ impl Channel {
     /// The item of entry `id` with `envelope` and its decrypted `body`, at
     /// position 0, with the envelope's hops and no revision: the caller
     /// replaces what its read knows better. `addressed` is whether the
-    /// entry addresses the reader. The envelope need not be held.
+    /// entry addresses the reader. `principal` is the author's owner and
+    /// kind if the caller looked them up. The envelope need not be held.
     pub(crate) fn item(
         &mut self,
         id: MsgId,
-        envelope: Envelope,
+        envelope: Arc<Envelope>,
         body: Body,
         addressed: bool,
+        principal: Option<(PublicKey, Option<ParticipantKind>)>,
     ) -> crate::Item {
-        let (owner, kind) = self.principal_for(&envelope, &id);
+        let (owner, kind) = principal.unwrap_or_else(|| self.principal_for(&envelope, &id));
         crate::Item {
             position: 0,
             arrived_ms: self.entries.get(&id).and_then(|entry| entry.arrived_ms),

@@ -524,8 +524,18 @@ references in hash maps by entry ID; a read finds an edited message's
 valid edits once, for its text and its revision, and takes a retracted
 message's retraction from its placeholder; validity, hop counts, and
 retraction authority borrow the envelope instead of cloning it. Cloning
-the envelope and body that each item returns is now the largest part, about
-30% of a page.
+the envelope and body that each item returns was then the largest part,
+about 30% of a page.
+
+An item now shares the envelope the replica holds (`Item::envelope` is an
+`Arc<Envelope>`), a read looks up the author's owner and kind once, and a
+digest hashes as one write of its bytes. A page takes 47–51 µs against
+65–69 µs at `97f6688` (four interleaved runs), and 590,000–593,000
+instructions against 803,000–808,000 (two interleaved runs; instructions from `/usr/bin/time -l`,
+the difference between runs of 220 and 20 rounds, divided by the 2,200
+pages between them). Cloning the body, which an item owns, and moving
+items of 584 bytes between the read's steps are the largest parts left,
+with validity and retraction checks.
 
 With 500 retractions held (`benchmark_retractions`, 2,000 messages, three
 interleaved runs), a grant takes 0.47–0.54 ms to write, against 1.5–2.0 ms

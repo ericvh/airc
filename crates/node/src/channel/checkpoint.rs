@@ -3,6 +3,8 @@
 //! An entry is written to the store once, and again only when retention
 //! prunes its content or a pruned entry is fetched again.
 
+use std::sync::Arc;
+
 use airc_proto::{Envelope, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +39,7 @@ impl EntryState<Signed<Envelope>, Envelope> {
         }
         Ok(Entry {
             signed,
-            envelope,
+            envelope: Arc::new(envelope),
             arrived_ms,
         })
     }

@@ -1,6 +1,7 @@
 //! Envelope admission, pending entries, and fork proofs.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
@@ -187,7 +188,7 @@ impl Channel {
             let entry = self.entries.get_mut(id).expect("held");
             entry.signed = Some(signed.clone());
             self.summary.take();
-            entry.envelope = envelope.clone();
+            entry.envelope = Arc::new(envelope.clone());
             self.unsaved.insert(id.clone());
             return Outcome::Accepted;
         }
@@ -321,7 +322,7 @@ impl Channel {
             id.clone(),
             Entry {
                 signed: Some(incoming.signed.clone()),
-                envelope: envelope.clone(),
+                envelope: Arc::new(envelope.clone()),
                 arrived_ms,
             },
         );
