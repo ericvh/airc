@@ -4,7 +4,7 @@ use airc_node::{Item, Node};
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Shared, api, page_limit, result, text};
+use super::{Answer, Shared, api, encoded, page_limit, result, text};
 
 impl Shared {
     pub(super) fn activity<'a>(
@@ -53,7 +53,7 @@ impl Shared {
         before: Option<u64>,
         after: Option<u64>,
         limit: Option<usize>,
-    ) -> Result<Value, api::Error> {
+    ) -> Result<Answer, api::Error> {
         let limit = bounded_page(before, after, limit)?;
         let mut core = self.core();
         let node = &mut core.node;
@@ -69,7 +69,7 @@ impl Shared {
             (more, before.is_some())
         };
         let activity = self.activity(node, channel, sub, items.iter())?;
-        result(api::TimelinePage {
+        encoded(&api::TimelinePage {
             page: api::HistoryPage {
                 items: items
                     .iter()

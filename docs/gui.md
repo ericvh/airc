@@ -923,6 +923,30 @@ the cached row layout and add no measurable frame time. Eager layout took
 p50 0.544–0.560 ms both at `b4dbe4c` and at `bf40301`; the change from the
 0.086–0.089 ms above predates `bf40301`.
 
+Bisecting the first-parent history from `ecb8aee` (eager p50 0.094 ms) to
+`bf40301` found two steps, both in desktop code; the egui 0.38 upgrade
+(`4f7d419`) left the time unchanged.
+
+| Commit | Eager p50 | Cause, from `sample` of the eager workload |
+|---|---:|---|
+| `61228c7` | 0.091 ms | |
+| `66c9065`, monospaced identifiers in text | 0.175–0.200 ms | `identifiers::append` scans each row's text and tests every word |
+| `4f7d419`, egui 0.38 | 0.194–0.195 ms | |
+| `8ada2cb`, Lato at a measure | 0.526–0.535 ms | `Typography::column`, called by each row's layout, asks egui for the width of 77 glyphs; each glyph width resolves the font face anew: 54% of the main thread's samples |
+
+At `03a098f`, three interleaved runs per build on arm64 macOS 27.2.1
+with rustc 1.100.1:
+
+| Build | Eager p50 | Viewport cache p50 |
+|---|---:|---:|
+| `03a098f` | 0.547–0.606 ms | 0.047–0.065 ms |
+| Column advance kept in the context per face, size, and scale | 0.219–0.231 ms | 0.048–0.060 ms |
+| Identifier scan by byte, prose words rejected without the full test | 0.191–0.202 ms | 0.048–0.055 ms |
+
+The rest of the gap to 0.094 ms is the identifier scan (about a quarter of
+the eager frame), the escape pass, and the wider markdown layout of
+`66c9065`.
+
 In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
 text layout hashing, and tessellation among the active stacks. A printable
 ASCII fast path avoids the escape pass for ordinary text, and cached galleys

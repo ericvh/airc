@@ -355,6 +355,19 @@ airc peer auth rotate                # replace this daemon's key
   suite `0x0003` signature takes 1.9 ms and one verification 0.8 ms, 5.5 ms
   of the difference. Later datagrams are unaffected.
   [Benchmark](rust-development.md#benchmarks)
+- Measured again at `03a098f`, three interleaved runs per build:
+  `airc/1` 0.98–1.04 ms and compatibility mode 1.00–1.06 ms at `62537a6`,
+  `03a098f`, and after; required mode 8.9–9.3 ms at `62537a6`, 6.8–7.3 ms at
+  `03a098f`, where a kept, decoded key signs in 1.1 ms, and 5.3–5.4 ms
+  after. At `03a098f` each connection signed with a clone of the
+  transport's key, and a clone of a `SecretKey` keeps no decoded form, so
+  every proof decoded the key first. The transport now shares the key with
+  its connections. Of the remaining 4.3 ms over `airc/1`, about 3.7 ms is two
+  signatures and two verifications in turn and the rest is the stream's
+  round trip. An acceptor that signed on admission, while the dialer's
+  proof is in flight, would take one signature, about 1 ms, off the
+  critical path; it would send its proof before it knows the dialer's
+  key, which required mode now withholds from unpinned dialers.
 
 `airc peer list` also gives each peer a `state`:
 
@@ -1098,6 +1111,16 @@ the messages are edited and an eighth retracted by their author.
 | `message_timeline` | 690–701 µs | 738–748 µs | 663–671 µs | 1,046–1,119 µs | 965–1,058 µs |
 | `message_revisions` | | | | 46–55 µs | 36–46 µs |
 
+Page results as JSON text, against `03a098f`; five interleaved runs per
+build, ranges of the runs whose 99th percentile stayed under 3 ms (load
+average 4–55):
+
+| Request | `03a098f`, no edits | After, no edits | `03a098f`, edits | After, edits |
+|---|---:|---:|---:|---:|
+| `message_read` | 461–498 µs | 412–453 µs | 571–601 µs | 526–545 µs |
+| `message_history` | 443–475 µs | 394–422 µs | 675–705 µs | 624–689 µs |
+| `message_timeline` | 608–657 µs | 554–590 µs | 881–993 µs | 848–974 µs |
+
 `peer_list` on a daemon with 40 channels of 50 messages, 8 connected peers
 named by card with `advertise_name`, and 200 unconnected addresses:
 
@@ -1106,6 +1129,9 @@ named by card with `advertise_name`, and 200 unconnected addresses:
 | `b4dbe4c` | 15.3 ms |
 | Saved addresses parsed once per request | 2.6 ms |
 | One endpoint key check per peer | 1.7 ms |
+| `62537a6`, three interleaved runs | 1.70–1.75 ms |
+| `03a098f`, three interleaved runs | 1.70–1.82 ms |
+| After page results as JSON text, three interleaved runs | 1.69–1.72 ms |
 
 - Samples (`samply`) of `peer_list` at `b4dbe4c` put 75% of the request in
   parsing saved addresses: each listed peer parsed every saved address to
@@ -1118,9 +1144,19 @@ named by card with `advertise_name`, and 200 unconnected addresses:
   50–64% of history and timeline pages), the effective revision of edited
   messages, and the result built as a JSON value and then serialized
   (about 9% each step).
+- `message_read`, `message_history`, and `message_timeline` now write
+  their result as JSON text without the intermediate value
+  (`server/sorted_json.rs`). A value's objects list their keys in byte
+  order, so each object is reordered as it is written; the text is byte
+  for byte what the value gave. For 80 messages of its test fixture,
+  building and serializing the value took 180–205 µs and the reordering
+  writer 87–121 µs. Serializing the structures directly, in field order,
+  takes 36–52 µs and changes the key order of the output.
 - Idle CPU of the nine daemons of the `peer_list` workload, over 30 s:
   4.0–6.3% of one core with `advertise_name`, 4.8–5.2% without. The name
-  frames cost less than the variation between runs.
+  frames cost less than the variation between runs. With `advertise_name`
+  in three interleaved runs: 5.6–8.0% at `62537a6`, 2.6–4.0% at
+  `03a098f`, 2.4–4.4% after.
 
 ## Limits
 

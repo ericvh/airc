@@ -7,10 +7,59 @@ use serde_json::{Value, json};
 
 use super::reading::ReadOptions;
 use super::{
-    Request, Shared, api, channel, contact, content, idem, message, now, optional_message, result,
+    Answer, Request, Shared, api, channel, contact, content, idem, message, now, optional_message,
+    result,
 };
 
 impl Shared {
+    /// Pages of entries: `message_read`, `message_history`, and
+    /// `message_timeline`, answered as JSON text.
+    pub(super) async fn handle_page(&self, request: Request) -> Result<Answer, api::Error> {
+        match request {
+            Request::MessageRead {
+                channel: token,
+                sub,
+                after,
+                limit,
+                wait_ms,
+                ack,
+                max_bytes,
+            } => {
+                let id = channel(&token)?;
+                let sub = optional_message(sub.as_deref())?;
+                let options = ReadOptions {
+                    after,
+                    limit,
+                    wait_ms,
+                    ack,
+                    max_bytes,
+                };
+                self.read_messages(&id, sub.as_ref(), options).await
+            }
+            Request::MessageHistory {
+                channel: token,
+                sub,
+                before,
+                limit,
+            } => {
+                let id = channel(&token)?;
+                let sub = optional_message(sub.as_deref())?;
+                self.message_history(&id, sub.as_ref(), before, limit)
+            }
+            Request::MessageTimeline {
+                channel: token,
+                sub,
+                before,
+                after,
+                limit,
+            } => {
+                let sub = optional_message(sub.as_deref())?;
+                self.timeline(&channel(&token)?, sub.as_ref(), before, after, limit)
+            }
+            _ => unreachable!("not a page request"),
+        }
+    }
+
     pub(super) async fn handle_message(
         self: &Arc<Self>,
         request: Request,
@@ -73,46 +122,6 @@ impl Shared {
                     wait_ms.unwrap_or(api::DEFAULT_FETCH_WAIT_MS),
                 )
                 .await
-            }
-            Request::MessageRead {
-                channel: token,
-                sub,
-                after,
-                limit,
-                wait_ms,
-                ack,
-                max_bytes,
-            } => {
-                let id = channel(&token)?;
-                let sub = optional_message(sub.as_deref())?;
-                let options = ReadOptions {
-                    after,
-                    limit,
-                    wait_ms,
-                    ack,
-                    max_bytes,
-                };
-                self.read_messages(&id, sub.as_ref(), options).await
-            }
-            Request::MessageHistory {
-                channel: token,
-                sub,
-                before,
-                limit,
-            } => {
-                let id = channel(&token)?;
-                let sub = optional_message(sub.as_deref())?;
-                self.message_history(&id, sub.as_ref(), before, limit)
-            }
-            Request::MessageTimeline {
-                channel: token,
-                sub,
-                before,
-                after,
-                limit,
-            } => {
-                let sub = optional_message(sub.as_deref())?;
-                self.timeline(&channel(&token)?, sub.as_ref(), before, after, limit)
             }
             Request::MessageThread {
                 channel: token,

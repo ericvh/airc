@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
-use super::{Core, DEFAULT_LIMIT, Shared, api, now, page_limit, result, text};
+use super::{Answer, Core, DEFAULT_LIMIT, Shared, api, encoded, now, page_limit, result, text};
 
 pub(super) struct ReadOptions {
     pub(super) after: Option<u64>,
@@ -24,7 +24,7 @@ impl Shared {
         id: &ChannelId,
         sub: Option<&MsgId>,
         options: ReadOptions,
-    ) -> Result<Value, api::Error> {
+    ) -> Result<Answer, api::Error> {
         let ReadOptions {
             after,
             limit,
@@ -110,7 +110,7 @@ impl Shared {
                 .read_in(me, id, sub, next, 1)
                 .map_err(super::node_error)?
                 .is_empty();
-            result(api::Messages {
+            encoded(&api::Messages {
                 items,
                 cursor,
                 next,
@@ -128,7 +128,7 @@ impl Shared {
         sub: Option<&MsgId>,
         before: Option<u64>,
         limit: Option<usize>,
-    ) -> Result<Value, api::Error> {
+    ) -> Result<Answer, api::Error> {
         let limit = page_limit(limit)?;
         let mut core = self.core();
         let mut items = core
@@ -137,7 +137,7 @@ impl Shared {
             .map_err(super::node_error)?;
         let older = items.len() > limit;
         items.truncate(limit);
-        result(api::HistoryPage {
+        encoded(&api::HistoryPage {
             items: items
                 .iter()
                 .rev()

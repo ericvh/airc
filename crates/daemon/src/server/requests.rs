@@ -5,7 +5,7 @@ use std::sync::Arc;
 use airc_proto::ChannelId;
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, kind_out, result, text};
+use super::{Answer, Core, Request, Shared, api, kind_out, result, text};
 
 /// The authority a request needs at the local API boundary.
 pub(super) enum RequestScope<'a> {
@@ -300,8 +300,17 @@ impl Shared {
     pub(super) async fn handle(
         self: &Arc<Self>,
         mut request: Request,
-    ) -> Result<Value, api::Error> {
+    ) -> Result<Answer, api::Error> {
         self.authorize_request(&mut request)?;
+        match request {
+            request @ (Request::MessageRead { .. }
+            | Request::MessageHistory { .. }
+            | Request::MessageTimeline { .. }) => self.handle_page(request).await,
+            request => self.handle_value(request).await.map(Answer::Value),
+        }
+    }
+
+    async fn handle_value(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         match request {
             request @ (Request::SubCreate { .. } | Request::SubRenew { .. } | Request::SubList) => {
                 self.handle_sub(request)
@@ -374,9 +383,6 @@ impl Shared {
             | Request::MessagePending { .. }
             | Request::MessageResend { .. }
             | Request::MessageFetch { .. }
-            | Request::MessageRead { .. }
-            | Request::MessageHistory { .. }
-            | Request::MessageTimeline { .. }
             | Request::MessageThread { .. }
             | Request::MessageWatch { .. }
             | Request::MessageSave { .. }
@@ -395,6 +401,9 @@ impl Shared {
             | Request::MessageWait { .. }
             | Request::MessageAck { .. }
             | Request::MessageUnread { .. }) => self.handle_message(request).await,
+            Request::MessageRead { .. }
+            | Request::MessageHistory { .. }
+            | Request::MessageTimeline { .. } => unreachable!("answered by handle_page"),
             request @ (Request::TaskRequest { .. }
             | Request::TaskProgress { .. }
             | Request::TaskResult { .. }

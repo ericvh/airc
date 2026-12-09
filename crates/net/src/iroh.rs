@@ -181,8 +181,10 @@ struct Shared {
     /// builds do. Tests only.
     v1_only: bool,
     registry: Registry,
-    /// The key this endpoint signs its proofs with.
-    peer_auth_key: Mutex<airc_crypto::SecretKey>,
+    /// The key this endpoint signs its proofs with. Shared, not cloned,
+    /// with each connection: a clone of a `SecretKey` decodes the key again
+    /// at its first signature.
+    peer_auth_key: Mutex<Arc<airc_crypto::SecretKey>>,
     /// Peer authentication keys trusted for each endpoint.
     pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
     /// Admitted connections by stable ID.
@@ -316,7 +318,7 @@ impl Shared {
         let shared = Arc::clone(self);
         async move {
             let connection = &admitted.connection;
-            let secret = shared.peer_auth_key.lock().expect("lock").clone();
+            let secret = Arc::clone(&shared.peer_auth_key.lock().expect("lock"));
             let local = shared.endpoint.id();
             let answered = AtomicBool::new(true);
             let exchange = async {
@@ -586,7 +588,7 @@ impl Transport {
             require_peer_auth: config.require_peer_auth && !v1_only,
             v1_only,
             registry: Registry::default(),
-            peer_auth_key: Mutex::new(peer_auth_key),
+            peer_auth_key: Mutex::new(Arc::new(peer_auth_key)),
             pins: Mutex::default(),
             admitted: Mutex::default(),
             connections: Mutex::default(),
@@ -744,7 +746,7 @@ impl Transport {
     /// Connections already authenticated keep their result.
     pub fn set_peer_auth_key(&self, secret: airc_crypto::SecretKey) -> Result<(), Error> {
         check_peer_auth_key(&secret)?;
-        *self.shared.peer_auth_key.lock().expect("lock") = secret;
+        *self.shared.peer_auth_key.lock().expect("lock") = Arc::new(secret);
         Ok(())
     }
 

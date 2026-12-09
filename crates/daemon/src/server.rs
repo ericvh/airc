@@ -47,6 +47,7 @@ mod requests;
 mod rotation;
 mod search;
 mod social;
+mod sorted_json;
 mod startup;
 mod subchannels;
 mod subs;
@@ -352,6 +353,29 @@ fn contact(text: &str) -> Result<text::Contact, api::Error> {
 
 fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
     serde_json::to_value(value).map_err(api::Error::internal)
+}
+
+/// The result of a request, as a value or as the JSON text of one.
+pub(super) enum Answer {
+    Value(Value),
+    /// JSON text with the bytes the value would serialize to.
+    Text(Vec<u8>),
+}
+
+impl From<Value> for Answer {
+    fn from(value: Value) -> Self {
+        Self::Value(value)
+    }
+}
+
+/// `value` as JSON text, with the bytes [`result`] and then serializing
+/// the value would give, without building the value. Page results take
+/// this path: building the value and serializing it took about 9% of a
+/// page request each.
+fn encoded<T: serde::Serialize>(value: &T) -> Result<Answer, api::Error> {
+    sorted_json::to_vec(value)
+        .map(Answer::Text)
+        .map_err(api::Error::internal)
 }
 
 /// Text and mentions as message content.
