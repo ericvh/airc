@@ -34,7 +34,7 @@ impl Node {
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        mut upload: AttachmentUpload<'_>,
+        upload: AttachmentUpload<'_>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
         if let Some(existing) = self.existing(me, channel, Some(upload.idem))? {
@@ -49,26 +49,62 @@ impl Node {
         {
             return Err(airc_proto::Error::Invalid("invalid attachment upload").into());
         }
+        upload.content.validate(channel.suite())?;
+        let reference = self.publish_pieces(
+            me,
+            channel,
+            upload.sub,
+            upload.idem,
+            (upload.bytes, upload.media_type, upload.name),
+            now_ms,
+        )?;
+        let mut content = upload.content;
+        content.attachments.push(reference);
+        self.author_in(
+            me,
+            channel,
+            upload.sub,
+            Body::Chat {
+                content,
+                reply_to: upload.reply_to,
+            },
+            Some(upload.idem),
+            now_ms,
+        )
+    }
+
+    /// Encrypts `bytes` as attachment pieces of `me` in `channel`, under
+    /// the retry key `upload` of the whole upload, and returns the
+    /// reference a chat message files them with, with the given media type
+    /// and display name.
+    pub(super) fn publish_pieces(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        upload: IdemKey,
+        (bytes, media_type, name): (&[u8], String, Option<String>),
+        now_ms: u64,
+    ) -> crate::Result<BlobRef> {
         let registry = self.registry.clone();
         let suite = registry.get(channel.suite())?;
-        let hash = attachment_digest(suite, upload.bytes);
+        let hash = attachment_digest(suite, bytes);
         let mut reference = BlobRef {
             hash: hash.clone(),
-            size: upload.bytes.len() as u64,
-            media_type: upload.media_type,
-            name: upload.name,
-            pieces: Vec::with_capacity(upload.bytes.len().div_ceil(limits::BLOB_CHUNK_BYTES)),
+            size: bytes.len() as u64,
+            media_type,
+            name,
+            pieces: Vec::with_capacity(bytes.len().div_ceil(limits::BLOB_CHUNK_BYTES)),
         };
-        upload.content.validate(channel.suite())?;
         reference.validate_metadata(channel.suite())?;
         let epoch = self
             .replica(channel)?
             .epoch_for(me, Chain::Content)
             .ok_or(Error::NoKey)?
             .0;
-        for (index, bytes) in upload.bytes.chunks(limits::BLOB_CHUNK_BYTES).enumerate() {
+        for (index, piece) in bytes.chunks(limits::BLOB_CHUNK_BYTES).enumerate() {
             let index = u16::try_from(index).expect("bounded attachment size");
-            let input = airc_proto::encode(&(&epoch, upload.sub, upload.idem, &hash, index))?;
+            let input = airc_proto::encode(&(&epoch, sub, upload, &hash, index))?;
             let retry = derived_idem(
                 &self.registry,
                 channel.suite(),
@@ -77,30 +113,19 @@ impl Node {
             let piece = self.author_in(
                 me,
                 channel,
-                upload.sub,
+                sub,
                 Body::BlobChunk(BlobChunk {
                     hash: hash.clone(),
-                    upload: upload.idem,
+                    upload,
                     index,
-                    bytes: bytes.to_vec(),
+                    bytes: piece.to_vec(),
                 }),
                 Some(retry),
                 now_ms,
             )?;
             reference.pieces.push(piece);
         }
-        upload.content.attachments.push(reference);
-        self.author_in(
-            me,
-            channel,
-            upload.sub,
-            Body::Chat {
-                content: upload.content,
-                reply_to: upload.reply_to,
-            },
-            Some(upload.idem),
-            now_ms,
-        )
+        Ok(reference)
     }
 
     /// Reads an attachment from a local replica using the content keys of

@@ -16,6 +16,7 @@ impl Chat {
         let channels = self.app.channels();
         let scene = Scene {
             do_not_disturb: self.preferences.do_not_disturb,
+            content: self.preferences.notification_content,
             muted: &self.app.muted,
             watching: self
                 .app

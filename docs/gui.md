@@ -26,7 +26,7 @@ with a message on stderr; a file of another version is handled as
 the file when **Preferences** change.
 
 ```yaml
-version: 8
+version: 9
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -36,6 +36,7 @@ preferences:
   pictures: true  # false shows initials and downloads no pictures
   quick_reactions: ["👀", "👍"]  # up to three distinct emoji, in toolbar order
   do_not_disturb: false          # true shows no desktop notifications
+  notification_content: full     # or generic: "New message", no author, conversation, or text
   update_check: true             # check for new releases daily; absent until asked
 typography:
   font: lato          # or ubuntu, egui's own face
@@ -87,6 +88,8 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 9 added `preferences.notification_content`, `full` by default.
+  Version 8 is upgraded without key changes and kept as `gui.yaml.v8`.
 - Version 8 added `preferences.update_check`, absent until the question
   is answered, and `update_checked_ms`. Version 7 is upgraded without key
   changes and kept as `gui.yaml.v7`.
@@ -273,7 +276,8 @@ identity from the credential store. This is not verified.
   - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
     Command/Ctrl+Enter sends, whether pictures other members publish are
     downloaded, up to three quick reactions (👀 and 👍 by default), and
-    **Do not disturb** (see [Notifications](#notifications)), and **Check
+    **Do not disturb** and what a notification shows (see
+    [Notifications](#notifications)), and **Check
     for new releases daily** (see [Update check](#update-check)). They are
     kept in `gui.yaml` and are not published.
   - **Identity** copies the contact token another participant needs to
@@ -544,11 +548,22 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   no choice of their own. A muted conversation is listed in grey and still
   counts as unread. Mutes are kept in `gui.yaml` and are not published or
   shared with other clients of the identity.
-- The title names the author and the conversation, the body holds the start
-  of the text. Both are plain text: peer text is escaped, white space is
-  flattened, and the title is cut at 80 characters and the body at 240.
-  Nothing in them is a link. On Linux `&`, `<`, and `>` are sent as
-  entities, since a notification server may read the body as markup.
+- **Show** in **Preferences** chooses what a notification passes to the
+  system. **Author, conversation, and text** (`notification_content: full`,
+  the default): the title names the author and the conversation, the body
+  holds the start of the text. Both are plain text: peer text is escaped,
+  white space is flattened, and the title is cut at 80 characters and the
+  body at 240. Nothing in them is a link. On Linux `&`, `<`, and `>` are
+  sent as entities, since a notification server may read the body as
+  markup. **"New message" only** (`generic`): the title is `AiRC` and the
+  body `New message`, with no author name or key, conversation, or text.
+  The system keeps what it was given in its list and, depending on its
+  settings, shows it on the lock screen; generic content keeps message
+  text, authors, and conversations out of both. A click opens the message
+  in either mode: the target stays in the client. The notification's
+  identifier is the Activity event token with full content, and an opaque
+  per-notification number (`airc-N`) with generic content, so that the
+  system's list holds no event or envelope ID.
 - A click on a notification brings the window forward and opens its message
   as a click on the Activity row does, in its thread for a reply, and marks
   the row seen. A click on a notification left from an earlier run, or more

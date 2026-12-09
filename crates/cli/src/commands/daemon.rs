@@ -121,10 +121,24 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                         label(&restart.program)
                     )
                 });
+            let signing = status
+                .signing_hold
+                .as_ref()
+                .map_or_else(String::new, |hold| {
+                    format!(
+                        "\nSigning:   held ({}) in {} channels until peers show the latest entries; see `airc daemon release-signing`",
+                        hold.reason,
+                        hold.held
+                            .iter()
+                            .map(|held| &held.channel)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
+                    )
+                });
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{}{notices}",
+                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{signing}{}{notices}",
                     status.identity,
                     status
                         .name
@@ -173,6 +187,48 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                     "reads_version": journal.reads,
                     "upgrade": journal.backup.is_some(),
                     "backup": journal.backup,
+                }),
+            })
+        }
+        DaemonCommand::ReleaseSigning { channel } => {
+            let value = session.call(Request::SigningRelease { channel })?;
+            let release: api::SigningRelease = typed(&value)?;
+            let mut text = if release.ended {
+                "Signing hold ended".to_owned()
+            } else {
+                "Signing hold continues for other channels and migration votes".to_owned()
+            };
+            for held in &release.released {
+                text.push_str(&format!(
+                    "\nReleased:  {} in {}",
+                    held.identity, held.channel
+                ));
+            }
+            Ok(Output {
+                plain: Some(if release.ended { "ended" } else { "held" }.to_owned()),
+                text,
+                value,
+            })
+        }
+        DaemonCommand::Backup { to } => {
+            let made = airc_daemon::backup(paths, &to)
+                .map_err(|error| failure(error.code(), error.to_string()))?;
+            let dir = made.dir.display().to_string();
+            let journal = made.journal_version.map_or_else(
+                || "none yet".to_owned(),
+                |found| format!("format version {found}"),
+            );
+            Ok(Output {
+                plain: Some(dir.clone()),
+                text: format!(
+                    "Backed up {} to {dir}\nFiles:   {}\nJournal: {journal}",
+                    paths.dir.display(),
+                    made.files.len()
+                ),
+                value: json!({
+                    "dir": dir,
+                    "files": made.files,
+                    "journal_version": made.journal_version,
                 }),
             })
         }

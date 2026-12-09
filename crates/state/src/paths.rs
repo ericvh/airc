@@ -126,6 +126,12 @@ impl Paths {
         self.dir.join("delegation")
     }
 
+    /// `signing.json`: where the journal last ran and the highest own
+    /// positions recorded outside it, for the signing hold (ADR 0037).
+    pub fn signing(&self) -> PathBuf {
+        self.dir.join("signing.json")
+    }
+
     /// `journal.db`.
     pub fn journal(&self) -> PathBuf {
         self.dir.join("journal.db")

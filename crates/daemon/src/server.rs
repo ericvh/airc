@@ -192,6 +192,14 @@ struct Core {
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
+    /// The own positions last written to `signing.json`.
+    signing_recorded: Option<Vec<u8>>,
+    /// Whether the next successful flush records the own positions in
+    /// `signing.json`.
+    signing_due: bool,
+    /// Identities and channels the owner released, whose recorded
+    /// positions the next successful flush lowers to the node's.
+    signing_released: Vec<(PublicKey, ChannelId)>,
 }
 
 impl Core {
@@ -308,6 +316,10 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::NotEditable(_) => ("not_editable", false),
         E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        // Clears once a peer shows the identity's latest entry, or after
+        // `daemon release-signing`.
+        E::SigningHeld => ("signing_held", true),
+        E::MissingAttachment(_) => ("missing_attachment", false),
     };
     let message = match &error {
         E::Succeeded(successor) => format!(
@@ -516,6 +528,8 @@ impl Shared {
             if !stored.is_empty() {
                 self.touch();
             }
+            // Only what the journal now holds is recorded outside it.
+            self.record_signing(&mut core);
             if !streams.is_empty() {
                 self.publish_streams(
                     streams
@@ -779,6 +793,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     }
     connections.shutdown().await;
     shared.record_contacts(&mut shared.core());
+    shared.core().signing_due = true;
     shared.flush();
     shared.transport.close().await;
     drop(shared);

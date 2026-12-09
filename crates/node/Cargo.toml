@@ -17,7 +17,8 @@ airc-proto.workspace = true
 airc-net.workspace = true
 hashlink = "0.12"
 roaring = "0.12"
-serde.workspace = true
+# `rc`: replicas serialize the shared envelopes of checkpoint rows.
+serde = { workspace = true, features = ["rc"] }
 thiserror.workspace = true
 
 [dev-dependencies]

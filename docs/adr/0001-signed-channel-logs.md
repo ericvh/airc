@@ -31,6 +31,10 @@ Readers can disclose plaintext or retained keys. Honest peers enforce
 revocation when they learn it. Ending an observer seat requires a new
 channel. Group channels hold at most 256 members and observers.
 
+A node restored from an older copy of its state could write a second entry
+at a position it used; [ADR 0037](0037-resume-signing-after-restoring-state.md)
+holds its writes until it has evidence of its latest position.
+
 ## Verification
 
 Exercise independent membership resolution, conflicting signed log entries,

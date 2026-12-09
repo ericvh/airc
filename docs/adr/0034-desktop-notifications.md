@@ -3,9 +3,11 @@
 ## Status
 
 Accepted 2026-12-08. Implemented in `airc-gui`: notifications on macOS,
-Linux, and Windows behind one interface, Do Not Disturb, and mute per
-channel and sub-channel. Delivery and clicks are verified by hand in
-`AiRC.app` on macOS; Linux and Windows builds are compile-checked.
+Linux, and Windows behind one interface, Do Not Disturb, mute per
+channel and sub-channel, and a generic content mode (amended 2026-12-09).
+Delivery and clicks are verified by hand in `AiRC.app` on macOS; Linux and
+Windows builds are compile-checked. The generic mode is not checked by
+hand.
 
 ## Context
 
@@ -90,6 +92,18 @@ Crates compared, as of December 2026:
   characters and the body at 240. A freedesktop server may read the body as
   markup, so `&`, `<`, and `>` are written as entities there. No text is
   made a link.
+- **Content.** A preference in `gui.yaml` (version 9,
+  `preferences.notification_content`) chooses what the system receives.
+  `full`, the default, sends the title and body described under **Text**.
+  `generic` sends the title `AiRC` and the body `New message`: no author
+  name or key, no channel, sub-channel, or direct-channel name, and no
+  text. The summary of a burst counts rows in either mode. The
+  notification identifier is the Activity event token with full content,
+  and an opaque per-notification number (`airc-N`) with generic content. A
+  click still opens the row, whose target the client keeps. Amended
+  2026-12-09 after the [architecture decision review](../adr-review.md#unintended-information-disclosure):
+  the OS notification service keeps what it receives, outside the
+  client's control, and may show it on the lock screen.
 - **Clicks.** A click brings the window forward and opens the row's message
   as a click on the Activity row does, marking that row seen. The client
   remembers the targets of its last 64 notifications.
@@ -115,6 +129,11 @@ Crates compared, as of December 2026:
 - Two desktop clients of one identity keep separate mutes. Review this when
   another client gains notifications.
 - `notify-rust` is pinned below 4.19 until the tree moves to `zbus` 6.
+- With `full` content, decrypted text, the author's display name, and the
+  conversation name reach the OS notification service and whatever it
+  shows, including a lock screen. `generic` content tells a viewer only
+  that something arrived. Neither mode hides how many notifications
+  arrived or when.
 
 ## Verification
 
@@ -126,7 +145,13 @@ Crates compared, as of December 2026:
   `crates/gui/src/app/tests/notify.rs` covers a mention, a muted channel,
   Do Not Disturb, the open conversation with and without focus, a hidden
   window that runs no frames, and a click.
-- `gui.yaml` version 7 and the upgrade from 6: `crates/gui/src/settings.rs`.
+- `gui.yaml` version 7 and the upgrade from 6, and version 9 and the
+  upgrade from 8: `crates/gui/src/settings.rs`.
+- Generic content: `crates/gui/src/notify/tests.rs` checks that the
+  notices handed to the notifier carry no author name or key, channel,
+  sub-channel, direct-channel name, or text, and that a click still opens
+  the row. The payload a packaged client submits to the OS and lock-screen
+  presentation are not verified by hand.
 - Withdrawal and the bounded wait: `crates/gui/src/notify/tests.rs` and
   `crates/gui/src/app/tests/notify.rs`.
 - The backend module compiles, without clippy warnings, for

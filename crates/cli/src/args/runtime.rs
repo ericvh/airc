@@ -29,6 +29,19 @@ pub(crate) enum DaemonCommand {
     },
     /// Stop the daemon.
     Stop,
+    /// Release the signing hold after a restore.
+    ///
+    /// When the journal may be an older copy, the daemon writes no entry in
+    /// a channel until a peer shows its latest entry there, and signs no
+    /// new migration vote. Release the hold only after making sure that
+    /// this state directory holds the latest entries and votes its
+    /// identities signed. Without --channel, the whole hold ends, migration
+    /// votes included.
+    ReleaseSigning {
+        /// Release this channel only.
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Option<String>,
+    },
     /// Check the local file formats and do a test of pending journal
     /// upgrades.
     ///
@@ -38,6 +51,23 @@ pub(crate) enum DaemonCommand {
     /// it, and then deletes it. The command does not need a passphrase. It
     /// can run while the daemon uses the directory.
     Check,
+    /// Write a consistent copy of the state directory to a new directory.
+    ///
+    /// The copy holds the keys file, the delegation, the saved state
+    /// (saved messages, reminders, watches, cursors, peers), the
+    /// sub-identities, the profile, the owner contacts, the settings, the
+    /// imported history archives, and the journal with every committed
+    /// write. The command can run while the daemon uses the directory. The
+    /// directory must not exist or be empty; it is created readable by you
+    /// only. The copy holds the secret keys as keys.json stores them: in
+    /// clear unless the keys are protected. To restore, stop the daemon and
+    /// start it with --state-dir set to the copy, or move the copy into
+    /// place.
+    Backup {
+        /// The new directory to write the copy to.
+        #[arg(long, value_name = "DIR")]
+        to: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]

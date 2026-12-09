@@ -106,7 +106,7 @@ The documents that state the rules are linked from each section.
 | Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract`; API kind `retracted` |
 | Self retraction, moderation retraction | A retraction by the author, an issuer of its delegation, or its seat's successor; and one by an admin, or by an operator where the channel policy permits | `RetractionKind::SelfRetraction`, `RetractionKind::Moderation`; API `self`, `moderation` |
 | Reason code | Why a moderator retracted: `spam`, `harassment`, `personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or `other`, with optional text | `ReasonCode`, `Reason` |
-| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why | `Body::ModerationNotice`, `PendingNotice`, API `notice` and kind `moderation_notice` |
+| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why. One that waits for its direct channel is kept sealed under the moderator's key | `Body::ModerationNotice`, `PendingNotice`, `SealedNotice`, API `notice` and kind `moderation_notice` |
 
 [Envelope](protocol.md#envelope) · [Bodies](protocol.md) · [Edits and retractions](protocol.md#edits-and-retractions)
 
@@ -136,6 +136,9 @@ The documents that state the rules are linked from each section.
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Peer | Another node, by its endpoint, that this one syncs with | `Peer` |
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
+| Signing hold | A node's refusal to write entries in a channel, and to sign new migration votes and approvals, while its state may be an older copy; it ends by a peer's evidence of the identity's latest entry or by the owner's release | `SigningHold`, `HoldReason`, `signing_hold`, `signing_held`, `signing_release`, `airc daemon release-signing` |
+| Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon backup` |
+| Signing marker | `signing.json`: which file the journal was and the highest own positions, recorded outside the journal to detect a restored copy | `state::signing`, `Paths::signing` |
 | Retention | The point before which a node no longer keeps a channel's content | `channel retain` |
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |
 | Settings file | A YAML file of a state directory that the user may edit, with the `version` of its format: `daemon.yaml` and the desktop client's `gui.yaml` | `airc_state::settings::SettingsFile` |
@@ -166,6 +169,8 @@ The documents that state the rules are linked from each section.
 | Program check | The daemon's check of its program file every 10 s, which accepts a replacement that reports a version not earlier than its own and that reads the state directory. A service daemon then exits with status 75 for launchd to start the new file | `airc_daemon::ProgramCheck` |
 | Restart needed | A foreground daemon whose program check accepted a replacement: `daemon status` reports its version until the program file is again the build the daemon started from. A service daemon in that state ends with status 75 | `restart_needed`, `RestartNeeded`, `Options::program_check`, `Ended::RestartNeeded` |
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
+| Release version | The manifest version of a build without its source commit: what the release advertisement tells peers. `--version` and `daemon status` also report the commit | `airc_proto::RELEASE_VERSION` |
+| Notification content | Whether a desktop notification shows the author, the conversation, and text (`full`) or only "New message" (`generic`), with an opaque notification identifier | `preferences.notification_content` in `gui.yaml`, `NotificationContent` |
 | Update check | One request for the latest release, reporting whether it is newer than the running build and how to install it. It installs nothing | `airc update check`, `update_check`; in `gui.yaml`, `preferences.update_check` and `update_checked_ms` |
 | Installation method | How a copy of `airc` was installed, which decides the command that installs a newer release: the Homebrew formula, the Homebrew cask (including a copy of the cask's command, such as `~/.local/bin/airc`), or another way | `installation` in `airc update check` |
 | Seat rotation | A member's move of its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor). Distinct from owner key rotation, which replaces an owner's root key in its key history. Not "group seat rotation" | `Rotate` |

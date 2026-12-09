@@ -627,6 +627,10 @@ impl Node {
         secret: &SecretKey,
     ) -> crate::Result<Option<Stored>> {
         let (_, slot, id) = self.migration_vote_context(proposal, secret)?;
+        // A restored lock store may lack a lock this authority wrote later.
+        if self.migrations.locks.durable(&slot).is_none() {
+            self.check_vote_hold()?;
+        }
         Ok(self
             .migrations
             .reserve_vote(&slot, &id)?

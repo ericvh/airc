@@ -412,6 +412,11 @@ The envelopes an import stores are journaled as envelope records. The keys
 are not journaled. The daemon keeps each imported archive, still sealed to
 its identity, in the state directory's `history/`, and imports it again on
 start after replaying the journal. Importing twice changes nothing more.
+A restore therefore needs `history/` and `keys.json` beside the journal:
+a journal alone keeps the archive's ciphertext without the keys that open
+it. `airc daemon backup` copies all three
+([Backup and restore](daemon.md#backup-and-restore)). Check a restore by
+reading a message of the archive with the original peers offline.
 
 ## Decisions
 

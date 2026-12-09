@@ -76,8 +76,34 @@ impl Shared {
         }
         if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) {
             self.record_contacts(&mut core);
+            core.signing_due = true;
         }
         sync
+    }
+
+    /// After a successful journal flush: lowers the recorded positions the
+    /// owner released, and records the node's own positions in
+    /// `signing.json` when due and changed, for the signing hold of a later
+    /// start (ADR 0037). Never after a failed journal write.
+    pub(super) fn record_signing(&self, core: &mut Core) {
+        if core.journal_failed {
+            return;
+        }
+        let released = std::mem::take(&mut core.signing_released);
+        if let Err(error) = crate::state::signing::lower(&self.paths, &core.node, &released) {
+            tracing::warn!(%error, "signing marker not lowered after a release");
+        }
+        if !std::mem::take(&mut core.signing_due) {
+            return;
+        }
+        let Core {
+            node,
+            signing_recorded,
+            ..
+        } = core;
+        if let Err(error) = crate::state::signing::record(&self.paths, node, signing_recorded) {
+            tracing::warn!(%error, "signing marker not written");
+        }
     }
 
     /// Keeps the successions this replica applied going: tracks each

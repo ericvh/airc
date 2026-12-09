@@ -25,10 +25,13 @@ pub struct MigrationAuthority {
 
 impl MigrationAuthority {
     /// Opens this authority's journal while its daemon is stopped. Restores
-    /// durable pins, votes and owner retirement before any vote can be signed.
+    /// durable pins, votes, owner retirement, and the signing hold before
+    /// any vote can be signed, and places the hold when the journal is
+    /// another file than the one the state directory last ran with
+    /// (ADR 0037).
     pub fn open(paths: &Paths, registry: Registry) -> Result<Self, Error> {
         Keys::public(paths)?;
-        let (node, journal, lock) = offline_writer(
+        let (mut node, mut journal, lock) = offline_writer(
             paths,
             registry,
             Checkpoint::Migration,
@@ -40,10 +43,19 @@ impl MigrationAuthority {
                         | Stored::MigrationBootstrapPin { .. }
                         | Stored::MigrationVoteLock { .. }
                         | Stored::MigrationBootstrapLock { .. }
+                        | Stored::SigningHold(_)
                 )
             },
             Error::Node,
         )?;
+        let marker = super::signing::check(
+            paths,
+            &mut node,
+            super::signing::Scope::Location,
+            airc_runtime::driver::now_ms(),
+        )?;
+        journal.append(&node.take_stored())?;
+        marker.write(paths)?;
         Ok(Self {
             node,
             journal,

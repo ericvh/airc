@@ -6,6 +6,7 @@ use airc_api::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Se
 use super::backend::escape_markup;
 use super::{Alerts, Notice, Notifier, Quiet, Scene, cut, decide};
 use crate::daemon::Stream;
+use crate::preferences::NotificationContent;
 use crate::settings::Muted;
 
 #[derive(Clone, Default)]
@@ -96,6 +97,7 @@ impl World {
     fn scene<'a>(&'a self, watching: Option<&'a Stream>, do_not_disturb: bool) -> Scene<'a> {
         Scene {
             do_not_disturb,
+            content: NotificationContent::Full,
             muted: &self.muted,
             watching,
             channels: &[],
@@ -354,5 +356,80 @@ fn a_summary_is_withdrawn_when_nothing_is_unread() {
     assert_eq!(
         shown.withdrawn(),
         [rows[0].cursor.event.clone(), summary.id]
+    );
+}
+
+#[test]
+fn generic_content_passes_no_author_location_or_text_to_the_system() {
+    let mut world = World::new();
+    world
+        .dms
+        .insert("ch:secret".to_owned(), "Direct with Ada".to_owned());
+    world
+        .names
+        .insert("0001:author".to_owned(), "Ada Lovelace".to_owned());
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = Scene {
+        content: NotificationContent::Generic,
+        ..world.scene(None, false)
+    };
+    alerts.receive(&page(Vec::new()), &scene);
+    let mut rows: Vec<ActivityItem> = [
+        (4, ActivityKind::Direct, None),
+        (3, ActivityKind::Mention, Some("sub:plans")),
+        (2, ActivityKind::Thread, Some("sub:plans")),
+    ]
+    .into_iter()
+    .map(|(at, kind, sub)| {
+        let mut row = item(at, kind, "ch:secret", sub);
+        row.target.sub_path = sub.map(|_| "plans".to_owned());
+        row.target.preview = format!("the launch code is {at}");
+        row
+    })
+    .collect();
+    alerts.receive(&page(rows.clone()), &scene);
+    let notices = shown.take();
+    assert_eq!(notices.len(), 3);
+    for notice in &notices {
+        assert_eq!(
+            (notice.title.as_str(), notice.body.as_str()),
+            ("AiRC", "New message")
+        );
+        let sent = format!("{}{}{}", notice.id, notice.title, notice.body);
+        for private in [
+            "msg:",
+            "Ada",
+            "0001:author",
+            "ch:secret",
+            "plans",
+            "launch",
+            "Direct",
+        ] {
+            assert!(!sent.contains(private), "{private} in {notice:?}");
+        }
+    }
+
+    // A click still opens the row: the target stays in the client. The
+    // newest row was shown last.
+    shown.0.lock().unwrap().clicks = vec![notices[2].id.clone()];
+    let (_, targets) = alerts.clicked();
+    assert_eq!(targets[0].channel, "ch:secret");
+
+    // The summary of a burst counts rows only.
+    rows = (5..=9)
+        .rev()
+        .map(|at| item(at, ActivityKind::Mention, "ch:secret", None))
+        .collect();
+    alerts.receive(&page(rows), &scene);
+    let bodies: Vec<String> = shown.take().into_iter().map(|notice| notice.body).collect();
+    assert_eq!(
+        bodies,
+        [
+            "New message",
+            "New message",
+            "New message",
+            "2 more items in Activity"
+        ]
     );
 }

@@ -40,6 +40,7 @@ operation_results! {
     "status" => Status,
     "changes" => Changes,
     "stop" => "{}",
+    "signing_release" => SigningRelease,
     "identity_reload" => Status,
     "identity_adopt" => Status,
     "identity_rotation_proof" => RotationOffer,

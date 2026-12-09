@@ -52,3 +52,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0034](0034-desktop-notifications.md) | Raise desktop notifications from Activity and keep mutes in the client | Accepted |
 | [0035](0035-edit-and-retract-messages.md) | Edit chat messages and retract their content | Accepted |
 | [0036](0036-advertised-peer-names.md) | Advertise a participant's name outside shared channels | Accepted |
+| [0037](0037-resume-signing-after-restoring-state.md) | Resume signing after restoring state | Accepted |

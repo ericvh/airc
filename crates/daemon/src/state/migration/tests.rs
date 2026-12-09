@@ -288,3 +288,66 @@ fn migration_bootstrap_lock_survives_journal_replay_and_compaction() {
         .pin_policy(&first.id(&f.registry).unwrap(), &first)
         .unwrap();
 }
+
+#[test]
+fn a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one() {
+    use airc_node::HoldReason;
+
+    let f = Fixture::new();
+    let mut node = f.node();
+    let pin = f.pin_record(&mut node);
+    node.restore(pin).unwrap();
+    node.hold_signing(HoldReason::Moved, [], 1);
+    assert_eq!(
+        node.prepare_migration_vote(&f.proposal, &f.authority),
+        Err(airc_node::Error::SigningHeld)
+    );
+    node.release_signing(None);
+    let record = node
+        .prepare_migration_vote(&f.proposal, &f.authority)
+        .unwrap()
+        .unwrap();
+    node.restore(record).unwrap();
+
+    // The lock the store holds decides: the same proposal can be signed
+    // again under a hold, another cannot be.
+    node.hold_signing(HoldReason::Moved, [], 2);
+    assert!(
+        node.prepare_migration_vote(&f.proposal, &f.authority)
+            .unwrap()
+            .is_none()
+    );
+    node.endorse_migration(&f.proposal, &f.authority).unwrap();
+    assert!(
+        node.prepare_migration_vote(&f.competing(), &f.authority)
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_offline_authority_whose_journal_is_another_file_holds_new_votes() {
+    let (_directory, paths) = initialized("migration-moved");
+    let f = Fixture::new();
+    {
+        let mut authority = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+        authority.pin_policy(&f.proposal.policy, &f.policy).unwrap();
+    }
+    // The state directory is restored from a copy: a new journal file.
+    let copy = paths.dir.join("journal.copy");
+    std::fs::copy(paths.journal(), &copy).unwrap();
+    std::fs::rename(&copy, paths.journal()).unwrap();
+    {
+        let mut authority = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+        assert!(matches!(
+            authority.endorse(&f.proposal, &f.authority),
+            Err(Error::Node(airc_node::Error::SigningHeld))
+        ));
+    }
+    // The hold is journaled: it stays after the next open.
+    let mut authority = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    assert!(matches!(
+        authority.endorse(&f.proposal, &f.authority),
+        Err(Error::Node(airc_node::Error::SigningHeld))
+    ));
+}

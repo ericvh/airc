@@ -3,9 +3,9 @@
 //! and their resend in the successor.
 
 use airc_crypto::PublicKey;
-use airc_proto::{Body, ChannelId, MsgId};
+use airc_proto::{Body, Chain, ChannelId, MsgId};
 
-use super::authoring::{RESEND_CONTEXT, derived_idem};
+use super::authoring::{DraftKind, RESEND_CONTEXT, derived_idem};
 use super::{Item, Node};
 
 impl Node {
@@ -40,10 +40,15 @@ impl Node {
         Ok(items)
     }
 
-    /// Writes the text and mentions of pending resend `message` of `me` in
-    /// the undisputed successor of `source`, with a retry key derived from
-    /// the original's ID: a repeated resend writes once. Returns the
-    /// successor and the new entry's ID.
+    /// Writes pending resend `message` of `me` in the undisputed successor
+    /// of `source`: its text and mentions, and each attachment, whose
+    /// pieces are read from `source`, verified against the signed length
+    /// and digest, and published again in the successor. The resent message
+    /// refers to the new pieces. The retry keys derive from the original's
+    /// ID: a repeated resend writes once. Fails with
+    /// [`crate::Error::MissingAttachment`], writing nothing, when an
+    /// attachment's pieces are not all held. Returns the successor and the
+    /// new entry's ID.
     pub fn resend(
         &mut self,
         me: &PublicKey,
@@ -56,19 +61,73 @@ impl Node {
             Some(_) => return Err(crate::Error::SuccessionDisputed),
             None => return Err(crate::Error::UnknownMessage),
         };
-        let item = self
-            .pending_resends(me, source)?
-            .into_iter()
-            .find(|item| item.id == *message)
-            .ok_or(crate::Error::UnknownMessage)?;
-        let Body::Chat { content, .. } = item.body else {
-            return Err(crate::Error::UnknownMessage);
-        };
         let key = derived_idem(
             &self.registry,
             successor.suite(),
             &[RESEND_CONTEXT, &message.0.bytes],
         )?;
+        if let Some(existing) = self.existing(me, &successor, Some(key))? {
+            return Ok((successor, existing));
+        }
+        let item = self
+            .pending_resends(me, source)?
+            .into_iter()
+            .find(|item| item.id == *message)
+            .ok_or(crate::Error::UnknownMessage)?;
+        let Body::Chat { mut content, .. } = item.body else {
+            return Err(crate::Error::UnknownMessage);
+        };
+        // Every file is read, and what can refuse a write is checked, before
+        // the first piece is written: the resend writes all of it or none.
+        let registry = self.registry.clone();
+        let replica = self
+            .channels
+            .get_mut(source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        let count = content.attachments.len();
+        let files = std::mem::take(&mut content.attachments)
+            .into_iter()
+            .enumerate()
+            .map(|(index, reference)| {
+                let bytes = replica
+                    .own_attachment(me, message, &reference, &registry)
+                    .map_err(|_| {
+                        crate::Error::MissingAttachment(format!(
+                            "attachment {} of {count}, {} bytes",
+                            index + 1,
+                            reference.size
+                        ))
+                    })?;
+                Ok((reference, bytes))
+            })
+            .collect::<crate::Result<Vec<_>>>()?;
+        self.draft(me, &successor, DraftKind::Next)?;
+        self.replica(&successor)?
+            .epoch_for(me, Chain::Content)
+            .ok_or(crate::Error::NoKey)?;
+        content.validate(successor.suite())?;
+        let suite = registry.get(successor.suite())?;
+        for (reference, bytes) in &files {
+            airc_proto::BlobRef {
+                hash: airc_proto::attachment_digest(suite, bytes),
+                pieces: Vec::new(),
+                ..reference.clone()
+            }
+            .validate_metadata(successor.suite())?;
+        }
+        // A reader checks that each piece names the chat's retry key as its
+        // upload; the digest tells the files of one message apart.
+        for (reference, bytes) in files {
+            let published = self.publish_pieces(
+                me,
+                &successor,
+                None,
+                key,
+                (&bytes, reference.media_type, reference.name),
+                now_ms,
+            )?;
+            content.attachments.push(published);
+        }
         let body = Body::Chat {
             content,
             reply_to: None,

@@ -256,6 +256,26 @@ impl Journal {
         Ok(())
     }
 
+    /// After a restore from a journal an earlier build wrote: when it held
+    /// moderation notices in clear ([`Node::holds_clear_notices`]), writes
+    /// a checkpoint, which holds them sealed and replaces the records and
+    /// the checkpoint that held them, and compacts the journal, which
+    /// overwrites the freed pages and truncates the write-ahead log.
+    /// Returns whether it did. A compaction that a reader blocks, such as
+    /// `daemon backup` or `daemon check`, is left to
+    /// [`Journal::compact_if_due`] to retry, with a warning; until then the
+    /// freed pages and the write-ahead log can still hold the clear
+    /// records. Upgrade copies from before version 29 still hold them as
+    /// the earlier build wrote them.
+    pub fn replace_clear_notices(&mut self, node: &mut Node) -> Result<bool, Error> {
+        if !node.holds_clear_notices() {
+            return Ok(false);
+        }
+        self.checkpoint(node)?;
+        self.compact_or_warn();
+        Ok(true)
+    }
+
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
         if self.checkpoint_due(node) {
@@ -404,8 +424,15 @@ mod tests {
 
     #[test]
     fn previous_migration_journals_keep_checkpoints_and_tail() {
-        for (version, checkpoint_version) in [(22, 5), (23, 6), (24, 7), (25, 8), (26, 9), (27, 10)]
-        {
+        for (version, checkpoint_version) in [
+            (22, 5),
+            (23, 6),
+            (24, 7),
+            (25, 8),
+            (26, 9),
+            (27, 10),
+            (28, 11),
+        ] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
     }
@@ -480,7 +507,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&11));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&12));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -783,6 +810,99 @@ mod tests {
         let _ = fs::remove_dir_all(&paths.dir);
     }
 
+    /// Whether any of `files` holds `needle`.
+    fn holds(files: &[std::path::PathBuf], needle: &[u8]) -> bool {
+        files.iter().any(|path| {
+            fs::read(path)
+                .unwrap_or_default()
+                .windows(needle.len())
+                .any(|window| window == needle)
+        })
+    }
+
+    #[test]
+    fn queued_moderation_reasons_are_sealed_in_the_journal_its_checkpoints_and_copies() {
+        use airc_node::PendingNotice;
+        use airc_proto::{ChannelId, MsgId, Reason, ReasonCode};
+
+        const REASON: &[u8] = b"synthetic withheld reason 7f3a9c";
+        let (_temp, paths) = scratch("sealed-notices");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let seed = b"moderator";
+        let (_, me) = seeded_node(seed);
+        let (_, author) = seeded_node(b"author");
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let notice = PendingNotice {
+            moderator: me,
+            recipient: author,
+            channel: ChannelId::Group(suite.hash(&[b"moderated"])),
+            target: MsgId(suite.hash(&[b"target"])),
+            retraction: MsgId(suite.hash(&[b"retraction"])),
+            reason: Reason {
+                code: ReasonCode::PersonalData,
+                text: Some(String::from_utf8(REASON.to_vec()).unwrap()),
+            },
+        };
+
+        // A journal of version 28 holds the notice in clear, as the build
+        // before sealed notices wrote it.
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        journal
+            .append(&[Stored::ModerationNotice(notice.clone())])
+            .unwrap();
+        journal.compact().unwrap();
+        drop(journal);
+        let path = paths.journal();
+        let mut database = fs::read(&path).unwrap();
+        database[60..64].copy_from_slice(&28u32.to_be_bytes());
+        fs::write(&path, database).unwrap();
+        let wal = paths.dir.join("journal.db-wal");
+        let live = [path.clone(), wal];
+        assert!(holds(&live, REASON));
+
+        // The upgrade restores and seals it; the driver's checkpoint and
+        // compaction replace the clear record.
+        let (mut journal, contents) = Journal::open(&paths).unwrap();
+        let (mut node, _) = seeded_node(seed);
+        for record in contents.records {
+            node.restore(record).unwrap();
+        }
+        node.restored();
+        assert!(node.holds_clear_notices());
+        assert!(journal.replace_clear_notices(&mut node).unwrap());
+        assert!(!node.holds_clear_notices());
+        assert!(!journal.replace_clear_notices(&mut node).unwrap());
+        assert!(!holds(&live, REASON));
+        drop(journal);
+        assert!(!holds(&live, REASON));
+
+        // The checkpoint keeps the notice sealed and restores it.
+        let (journal, contents) = Journal::open(&paths).unwrap();
+        assert!(contents.records.is_empty());
+        let checkpoint = contents.checkpoint.unwrap();
+        assert_eq!(checkpoint.state.first(), Some(&12));
+        assert!(
+            !checkpoint
+                .state
+                .windows(REASON.len())
+                .any(|window| window == REASON)
+        );
+        let (mut restored, _) = seeded_node(seed);
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(restored.pending_notices(), std::slice::from_ref(&notice));
+        assert!(!restored.holds_clear_notices());
+
+        // A consistent copy, as an upgrade or a rehearsal makes, holds no
+        // reason either. The copy kept before the upgrade to 29 holds the
+        // record as the earlier build wrote it.
+        let copy = paths.dir.join("copy.db");
+        airc_store::copy(&path, &copy).unwrap();
+        assert!(!holds(&[copy], REASON));
+        assert!(holds(&[paths.dir.join("journal.db.v28")], REASON));
+        drop(journal);
+    }
+
     #[test]
     fn a_retracted_body_leaves_the_journal_at_the_next_checkpoint() {
         let (_temp, paths) = scratch("journal-retraction");
@@ -1028,7 +1148,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&11)
+            Some(&12)
         );
         let restarted = load(contents);
         assert!(

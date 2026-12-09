@@ -79,6 +79,17 @@ pub enum Error {
     /// given.
     #[error("{0}")]
     NotRetractable(&'static str),
+    /// A signing hold covers the identity in the channel, or a migration
+    /// vote would need a new lock while a hold is in effect: the state may
+    /// have been restored from an older copy.
+    #[error(
+        "signing is held: this state may be an older copy; the hold ends once a peer shows this identity's latest entry in the channel, or when the owner releases it"
+    )]
+    SigningHeld,
+    /// An attachment of a pending message is not held here in full, so a
+    /// resend cannot carry it to the successor.
+    #[error("an attachment of the message is not held here in full: {0}")]
+    MissingAttachment(String),
     /// A sub-identity would exceed what its issuer or the channel permits.
     #[error("sub-identity: {0}")]
     SubLimit(&'static str),

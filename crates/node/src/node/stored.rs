@@ -102,7 +102,9 @@ pub enum Stored {
     /// A certified cutover this replica verified and applies.
     MigrationCutover(CutoverEvidence),
     /// A moderation notice that waits until the direct channel with its
-    /// recipient can be written.
+    /// recipient can be written, in clear. Journal versions 27 and 28
+    /// wrote it; this build reads it and writes
+    /// [`Stored::SealedModerationNotice`].
     ModerationNotice(super::PendingNotice),
     /// A first policy pinned from bootstrap evidence that verified against
     /// the source's original anchors, kept with the pin.
@@ -110,6 +112,13 @@ pub enum Stored {
         /// [`airc_proto::migration::MigrationBootstrap::to_bytes`].
         bootstrap: Vec<u8>,
     },
+    /// A moderation notice that waits until the direct channel with its
+    /// recipient can be written, sealed under a key of its moderator.
+    /// Journal version 29.
+    SealedModerationNotice(super::SealedNotice),
+    /// The signing hold as it now is; `None` once released. Journal
+    /// version 29.
+    SigningHold(Option<super::SigningHold>),
 }
 
 impl Stored {
@@ -184,7 +193,9 @@ impl Node {
                 self.require_migration_authority()?;
                 self.restore_cutover(evidence)?;
             }
-            Stored::ModerationNotice(notice) => self.restore_notice(notice),
+            Stored::ModerationNotice(notice) => self.restore_clear_notice(notice)?,
+            Stored::SealedModerationNotice(sealed) => self.restore_sealed_notice(sealed),
+            Stored::SigningHold(hold) => self.restore_signing_hold(hold),
             Stored::MigrationBootstrapPin { bootstrap } => {
                 self.require_migration_authority()?;
                 self.migrations

@@ -22,13 +22,14 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 28 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, applied cutovers, and moderation notices that wait for their direct channel. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 29 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
+| `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
-| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui.md#versions-of-guiyaml), format version 8. In the settings directory, which on Linux is apart from the state directory |
+| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui.md#versions-of-guiyaml), format version 9. In the settings directory, which on Linux is apart from the state directory |
 | `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported (format version 1), named by its hash. The daemon imports each again on start, after replaying the journal; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
@@ -60,7 +61,18 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   bootstrap evidence together with that evidence, which replica checkpoint
   version 11 keeps. Its upgrade changes no stored record; a version 10
   checkpoint restores with no kept bootstrap, and a cutover applied before
-  is served with the bootstrap its own evidence carries. Checks of owner evidence on a stopped daemon's state directory, such as
+  is served with the bootstrap its own evidence carries. Journal 29 seals
+  each waiting moderation notice, reason included, with the suite AEAD under
+  a key derived from the moderator's identity secret key, as `subs.json`
+  seals sub-identity keys, and records the signing hold; replica checkpoint
+  version 12 keeps both. Its upgrade changes no stored record. The node
+  seals a notice it restores from a record or a version 10 or 11 checkpoint
+  in clear, and the daemon then writes a checkpoint and compacts the
+  journal, so that neither `journal.db` nor its write-ahead log keeps the
+  reason in clear. `journal.db.v28`, the copy kept before that upgrade,
+  holds such a notice as the earlier build wrote it, as do the upgrade
+  copies from before version 29 (`journal.db.v27` and earlier): delete them
+  after verifying the upgraded journal. Checks of owner evidence on a stopped daemon's state directory, such as
   migration votes, can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
@@ -68,12 +80,117 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
 - Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–4 `state.json` to version 5. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v4`, respectively. Version 4 of `state.json` adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. Version 5 adds peer authentication pins, of which earlier versions have none.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json` and `profile.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory, `.journal-check-*`, whose lock file the check holds; `.journal-check.lock` orders making these directories with removing them. Both lock files have mode 0600. The copy is upgraded, read, and removed. A directory left by a check that was killed is removed by the next check and when the daemon starts. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - A second daemon cannot claim a state directory while the first holds `daemon.lock`. On Unix the socket also detects a running build from before that lock was introduced.
 - A daemon holds one identity of its own, and the sub-identities that identity created. Without a delegation the identity is its own owner.
+
+### Signing hold
+
+A daemon whose journal may be an older copy writes no entry in a channel
+until it has evidence that it holds its own latest entry there, and signs no
+new migration vote or bootstrap approval
+([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)). At startup,
+after the journal is restored, the daemon compares it with `signing.json`
+and places the hold when `journal.db` is another file than the one recorded,
+by its inode (`moved`: the state directory was copied, restored into new
+files, restored from `airc daemon backup`, or moved to another device), or
+holds an earlier own position in a tracked channel than recorded
+(`older_journal`). The device number is not compared: remounting a volume
+can change it. Without `signing.json`, as on the first start of a build
+that writes it, it places no hold. The daemon writes the file at startup,
+after the hold is journaled, and then after successful journal flushes:
+every minute while positions change, and at shutdown. A release rewrites
+the released positions to what the node holds.
+`airc migration vote` on a stopped daemon compares the journal's location
+only.
+
+- `daemon status` reports `signing_hold` with `reason`, `since_ms`, and
+  `held`, the identities and channels still held; text output adds a
+  `Signing:` line. Writes there fail with `signing_held`.
+- The hold on an identity in a channel ends once peers' sync summaries show
+  no entry of the identity beyond what the replica holds, and the replica
+  holds the position `signing.json` recorded. An `older_journal` hold needs
+  one peer that shares the channel or an active mailbox; a `moved` hold
+  needs two member endpoints in a group channel, or the other party of a
+  direct channel, mailboxes not counted.
+- A held node writes no genesis either: a successor's creator activates it
+  only after the hold on the successor ends, and `channel create` waits for
+  the release of the whole hold, since a channel ID derives from the retry
+  key.
+- `airc daemon release-signing --channel CHANNEL` releases every local
+  identity in one channel; `airc daemon release-signing` ends the whole
+  hold, migration votes included (`signing_release`, primary identity only,
+  not an MCP tool). Run it only after establishing that the directory holds
+  the latest entries and votes it signed: a release over an older copy can
+  still fork the author's log.
+- Not detected: `journal.db` and `signing.json` both copied back over the
+  existing files, which keeps their inodes. Windows records no file
+  identity, so only `older_journal` applies there.
+
+### Backup and restore
+
+A request that writes an entry succeeds when the entry is committed to the
+local journal. The daemon sends it to peers and mailboxes afterwards, and
+no result reports that another replica holds it. Until a peer, a mailbox,
+or a backup holds the entry, the loss of this device loses it. A crash
+that leaves the journal intact loses nothing: restart and sync repair it.
+
+What a restore needs, by file:
+
+| File | Without it |
+|---|---|
+| `keys.json` | No identity: nothing can be read or signed. A file that references the system credential store holds no secrets; the restore needs the same credential store entry, so a copy for another computer needs the keys protected by a passphrase or in clear (`identity unprotect`) |
+| `journal.db` with its write-ahead log | The entries, the read positions, fork proofs, pinned owner histories, migration pins and vote locks, and applied cutovers. Entries peers still hold come back by sync; entries no peer holds, and the locks, do not |
+| `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
+| `history/` | The keys of imported [history archives](succession.md#history-archive). The journal holds the archive's envelopes and not its keys, so a journal without `history/` keeps ciphertext it cannot open. Each archive is sealed to the identity's KEM key in `keys.json` |
+| `delegation`, `subs.json`, `profile.json`, `owner-contacts.yaml`, `daemon.yaml`, `gui.yaml` | The delegation chain, sub-identities and their keys, the local card and status, owner pins, and settings |
+
+A backup holds what this replica holds. Content before a
+[retention cutoff](mailbox.md#choose-how-much-a-replica-keeps), bodies that
+retractions discarded, and entries and attachment pieces not yet synced are
+absent. A history archive is no backup: it carries epoch keys and the
+entries that check them, not the channel's messages and pieces.
+
+A copy of `journal.db` alone, taken while the daemon runs, can omit
+committed transactions that are still in `journal.db-wal`, and can be
+inconsistent. A pre-upgrade copy, `journal.db.vN`, stops at the upgrade.
+Two procedures give a consistent copy:
+
+- `airc daemon backup --to DIR`, with or without a running daemon. It
+  writes DIR, which must not exist or be empty, with mode 0700, and each
+  file with mode 0600. The files of the table above are copied whole (their
+  writers replace them atomically), then the journal with SQLite's
+  `VACUUM INTO` in one read transaction: the copy holds every transaction
+  committed when it starts, including those in the write-ahead log. Saved
+  state is copied before the journal, so the journal copy is no older than
+  the saved state. `history/` holds the `*.archive` files. Upgrade copies (`*.vN`),
+  the socket, the lock, the log, and `service.plist` are left out. The
+  JSON result has `dir`, `files` (relative paths in the order written), and
+  `journal_version` (null without a journal); `--plain` prints the
+  directory. A destination that holds anything gives `invalid_argument`; a
+  state directory without keys gives `not_initialized`. A failure can leave
+  a partial copy in DIR.
+- With the daemon stopped (`airc daemon stop`, or `service stop`), copy the
+  whole state directory, including `journal.db-wal` if it is present, and
+  the settings directory if it is apart.
+
+To restore, stop any daemon of the identity and start one with
+`--state-dir DIR`, or move the copy into the platform's state directory.
+Two daemons with the same keys at once are one endpoint at two places and
+two signers of one log: run the restored one only after the original
+stopped for good. A restored copy starts with the
+[signing hold](#signing-hold): its journal is a new file, so the daemon
+writes nothing in a channel until peers show its latest entries there, or
+until `airc daemon release-signing`
+([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)).
+Check a restore by reading the latest known entry, `message later` for
+reminders, and a message of an imported history archive with the original
+peers offline. The copy holds the secret keys as `keys.json` stores them,
+and `state.json` can hold invitation secrets: store it as privately as the
+state directory.
 
 ## Settings
 
@@ -576,6 +693,8 @@ shapes used by JSON clients.
 | `identity rotation-proof CHANNEL FORMER`, `channel rotate CHANNEL ROTATION` | Prepare a successor's proof and rotate a group seat |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
 | `daemon check` | Check the local files for startup and rehearse a pending journal upgrade |
+| `daemon release-signing [--channel CHANNEL]` | End the [signing hold](#signing-hold) for one channel, or as a whole with migration votes |
+| `daemon backup --to DIR` | Write a consistent, private copy of the state directory; see [Backup and restore](#backup-and-restore) |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `update check` | Report the latest release, whether it is newer, and how to install it; see [Update check](#update-check) |
@@ -615,7 +734,7 @@ shapes used by JSON clients.
 | `subchannel subscribe CHANNEL [PATTERN_OR_TOKEN ...] [--idem KEY]` | Replace local subscription paths, wildcard patterns, and announcement tokens. An empty list clears them |
 | `subchannel subscriptions CHANNEL` | List subscription patterns |
 | `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE] [--sub SUBCHANNEL] [--follow-successor]` | Post. `-` reads the text from stdin. `--follow-successor` sends to the undisputed successor of a channel a certified cutover closed |
-| `message pending CHANNEL`, `message resend CHANNEL MESSAGE` | List this identity's messages a closed channel holds outside its boundary, and send one again in the successor |
+| `message pending CHANNEL`, `message resend CHANNEL MESSAGE` | List this identity's messages a closed channel holds outside its boundary, and send one again in the successor, with each attachment published again there. Every file is read and every check that can refuse a write is made before the first piece is written; it fails with `missing_attachment` when a piece is not held |
 | `message forward CHANNEL FROM MESSAGE [TEXT] [--mention IDENTITY]… [--sub SUBCHANNEL]` | Forward a message of channel `FROM` with an optional comment. `-` reads the comment from stdin |
 | `message dm CONTACT TEXT` | Direct message to an identity known by its contact token |
 | `message read CHANNEL [--after N] [--limit N] [--max-bytes N] [--wait SECONDS] [--ack] [--follow] [--sub SUBCHANNEL] [--predecessor]` | Read after the cursor. `--predecessor` first prints the latest entries of the channel it succeeds and the certified boundary |
@@ -877,6 +996,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.snap` is that output; a test fails when the two differ.
 - Every entry in every result names its author, the owner answerable for the author, and the kind the owner asserts (`author`, `owner`, `author_kind`).
 - `--quiet` prints nothing on success.
+- A command that writes an entry succeeds when the entry is committed to
+  the local journal, before any peer or mailbox holds a copy. The result
+  carries no remote receipt. See [Backup and restore](#backup-and-restore).
 - In text output, characters of other parties' text that a terminal acts on (controls, line separators, direction marks and overrides, and invisible characters that hide or join others) are replaced with U+FFFD. The set is `airc_api::text::acts`, shared with the desktop, and each further line of an entry starts with `|`, so text cannot pass for a line of the listing. JSON output carries the text as written; it is untrusted input.
 - A usage error under `--json` is also one object on stdout, with code `usage` and exit status 2.
 - Output to a reader that has closed the pipe ends the command without an error.
@@ -964,6 +1086,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the other identity's group KEM key needs confirmation | Yes |
+| `signing_held` | A [signing hold](#signing-hold) covers the identity in the channel, or a migration vote or approval would need a new lock while a hold is in effect. Clears once a peer shows the identity's latest entry, or after `daemon release-signing` | Yes |
+| `missing_attachment` | `message resend`: an attachment's pieces are not all held in the closed channel. Nothing was written: the files are read before the first piece is written | No |
 | `wrong_key` | The channel records a KEM key for this identity that is not its own, so the identity writes nothing there. An admin removes the member and admits it again with its contact token | No |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
 | `api_version` | The daemon speaks another local API version. Every command except `daemon status` and `daemon stop` checks it once per invocation | No |
@@ -1090,7 +1214,7 @@ A warning's appearance, version change, or clearing advances `changes`.
 
 `peer_list` lists connected endpoints, saved addresses, and endpoints with
 recent compatibility notices. Each row includes its current connection state
-and active notices. `release` carries the peer's advertised build and protocol
+and active notices. `release` carries the peer's advertised release and protocol
 versions. `observed_sync` carries the sync version learned from traffic or a
 notice, including when a peer sends no release advertisement. `airc peer list`
 shows these details in text and JSON.

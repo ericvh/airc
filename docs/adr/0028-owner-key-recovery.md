@@ -19,7 +19,12 @@ channel under its successor, shows the boundary, sends to the successor, and
 offers pending resends. Migration between suites is implemented: group and
 direct channels move from `0x0001` or `0x0002` to the hybrid suite `0x0003`,
 and a node whose build lacks a successor suite authenticates the cutover and
-reports it as a suite notice.
+reports it as a suite notice. Amended on 2026-12-09: a pending resend
+publishes its attachments again in the successor
+([ADR 0013](0013-encrypted-attachments.md)), and a node whose state may be
+an older copy holds new votes and entries until it has evidence of its
+latest position or the owner releases the hold
+([ADR 0037](0037-resume-signing-after-restoring-state.md)).
 
 ## Context
 

@@ -44,6 +44,15 @@ pub enum Request {
     },
     /// Stops the daemon. Result: `{}`.
     Stop,
+    /// Releases the signing hold (ADR 0037) after the owner established
+    /// that the state directory holds the latest entries and votes it
+    /// signed: for `channel` alone, or the whole hold, migration votes
+    /// included. Primary identity only. Result: [`SigningRelease`].
+    SigningRelease {
+        /// Channel token or name; absent releases the whole hold.
+        #[serde(default)]
+        channel: Option<String>,
+    },
     /// Reads the identity's delegation chain from the state directory
     /// again. Result: [`Status`].
     IdentityReload,

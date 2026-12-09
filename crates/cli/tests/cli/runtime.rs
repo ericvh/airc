@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::common::{Party, command_output, pair, text};
+use crate::common::{Party, command_output, daemon_tempdir, pair, text};
 use serde_json::json;
 
 #[test]
@@ -88,7 +88,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 28, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": 29, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -102,7 +102,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 28, "reads_version": 28, "upgrade": false, "backup": null
+        "journal_version": 29, "reads_version": 29, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -113,7 +113,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 28\n"
+        "Local file formats checked\nJournal: format version 29\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -317,4 +317,127 @@ fn a_newer_saved_state_is_refused_before_the_journal_is_created() {
     assert!(message.contains("state.json") && message.contains("version 100"));
     assert_eq!(fs::read(&path).unwrap(), newer);
     assert!(!party.dir.join("journal.db").exists());
+}
+
+#[test]
+fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
+    let (mut alice, mut bob, channel) = pair(("backup-admin", "backup-member"));
+    alice.json(&["message", "send", &channel, "Kept in the archive"]);
+    let mut carol = Party::new("backup-source");
+    carol.start();
+    let recipient = text(&carol.json(&["daemon", "status"]), "contact");
+    let scratch = tempfile::tempdir().unwrap();
+    let path = |name: &str| scratch.path().join(name).to_str().unwrap().to_owned();
+    let archive = path("archive");
+    alice.json(&[
+        "channel",
+        "history",
+        "export",
+        &channel,
+        "--to",
+        &archive,
+        "--recipient",
+        &recipient,
+    ]);
+    carol.json(&["channel", "history", "import", "--from", &archive]);
+    assert_eq!(carol.chats(&channel), ["Kept in the archive"]);
+    let own = text(&carol.json(&["channel", "create", "notes"]), "channel");
+    let last = text(
+        &carol.json(&["message", "send", &own, "Written just before the backup"]),
+        "id",
+    );
+    let saved = carol.json(&["message", "save", &own, &last, "--remind-in", "3600"]);
+    let remind_ms = saved["remind_ms"].as_u64().unwrap();
+
+    // The daemon keeps running: the journal copy holds every committed
+    // write, including those still in the write-ahead log.
+    let root = daemon_tempdir("airc-backup-restored-", "state");
+    let to = root.path().join("state");
+    let to_text = to.to_str().unwrap().to_owned();
+    let made = carol.json(&["daemon", "backup", "--to", &to_text]);
+    assert_eq!(made["dir"], to_text.as_str());
+    assert_eq!(made["journal_version"], 29);
+    let files: Vec<String> = made["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(files.first().map(String::as_str), Some("keys.json"));
+    assert_eq!(files.last().map(String::as_str), Some("journal.db"));
+    assert!(files.iter().any(|file| file == "state.json"), "{files:?}");
+    assert!(files.iter().any(|file| file == "signing.json"), "{files:?}");
+    assert_eq!(
+        files
+            .iter()
+            .filter(|file| file.starts_with("history/"))
+            .count(),
+        1,
+        "{files:?}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&to), 0o700);
+        for file in &files {
+            assert_eq!(mode(&to.join(file)), 0o600, "{file}");
+        }
+    }
+
+    // A directory that holds anything is not written to; each output form.
+    assert_eq!(
+        carol.error(&["daemon", "backup", "--to", &to_text]),
+        ("invalid_argument".to_owned(), 1)
+    );
+    let second = path("second");
+    assert_eq!(
+        carol.plain(&["daemon", "backup", "--to", &second], None),
+        (
+            format!(
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 29\n",
+                carol.dir.display(),
+                files.len()
+            ),
+            String::new(),
+            0
+        )
+    );
+    let third = path("third");
+    assert_eq!(
+        carol.plain(&["--plain", "daemon", "backup", "--to", &third], None),
+        (format!("{third}\n"), String::new(), 0)
+    );
+    let empty = Party::uninitialized("backup-empty");
+    assert_eq!(
+        empty.error(&["daemon", "backup", "--to", &path("none")]),
+        ("not_initialized".to_owned(), 1)
+    );
+
+    // Restored with every original peer offline: the last entry, the
+    // reminder, and the imported history keys.
+    carol.stop();
+    alice.stop();
+    bob.stop();
+    let mut restored = Party::at(root, to);
+    restored.start();
+    // The journal copy is a new file: the restored daemon starts held
+    // (ADR 0037) and reads as before.
+    let hold = restored.json(&["daemon", "status"])["signing_hold"].clone();
+    assert_eq!(hold["reason"], "moved");
+    assert_eq!(
+        restored.error(&["message", "send", &own, "After the restore"]),
+        ("signing_held".to_owned(), 1)
+    );
+    assert_eq!(restored.chats(&own), ["Written just before the backup"]);
+    let later = restored.json(&["message", "later"]);
+    assert_eq!(
+        (
+            &later["items"][0]["message"],
+            &later["items"][0]["remind_ms"]
+        ),
+        (&last.into(), &remind_ms.into())
+    );
+    assert_eq!(restored.chats(&channel), ["Kept in the archive"]);
 }

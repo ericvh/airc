@@ -70,5 +70,9 @@ pub use sync::{
 /// Workspace release version with commit metadata when built from a Git checkout.
 pub const BUILD_VERSION: &str = env!("AIRC_BUILD_VERSION");
 
+/// Workspace release version from the manifest, without the source commit:
+/// what the release advertisement tells peers.
+pub const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

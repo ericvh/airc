@@ -37,8 +37,9 @@ and any prerelease suffix. [Semantic Versioning](https://semver.org/)
 
 `airc --version` and `airc-gui --version` identify the executables.
 `airc daemon status` reports the running daemon, which may have been started
-from an earlier build. Peers advertise their running build and protocol
-versions. The macOS package uses the manifest release version for its bundle
+from an earlier build. Peers advertise their release version, without the
+commit, and protocol versions
+([disclosure](protocol.md#version-notices)). The macOS package uses the manifest release version for its bundle
 version and disk image name.
 
 ## Responsibilities, dependencies, and control flow

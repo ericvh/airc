@@ -111,7 +111,10 @@ pub(super) fn prepare_core(
         }
     }
 
+    let marker = state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
     journal.append(&node.take_stored())?;
+    marker.write(paths)?;
+    journal.replace_clear_notices(&mut node)?;
     node.prepare_addressing();
     Ok((
         me,
@@ -127,6 +130,9 @@ pub(super) fn prepare_core(
             token_name: None,
             journal,
             journal_failed: false,
+            signing_recorded: None,
+            signing_due: false,
+            signing_released: Vec::new(),
         },
     ))
 }

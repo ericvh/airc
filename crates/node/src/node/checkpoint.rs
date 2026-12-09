@@ -14,7 +14,8 @@ use super::{
     Node,
     contacts::{Contacts, SavedContacts},
     migration::{BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations},
-    revisions::PendingNotice,
+    revisions::{PendingNotice, SealedNotice},
+    signing_hold::SigningHold,
     subchannels::ChannelSubscriptions,
     succession::CutoverEvidence,
 };
@@ -34,7 +35,13 @@ const VERSION_WITHOUT_ANCESTRY: u8 = 9;
 const VERSION_WITH_NOTICES: u8 = 10;
 /// Version 11 adds the bootstrap each migration pin was verified from.
 /// Earlier versions read as if no pin kept one.
-const VERSION: u8 = 11;
+const VERSION_WITH_EVIDENCE: u8 = 11;
+/// Version 12 keeps the waiting moderation notices sealed (see
+/// [`SealedNotice`]) and adds the signing hold. Versions 10 and 11 hold
+/// the notices in clear: restoring them seals them and makes
+/// [`Node::holds_clear_notices`] true, so that the driver replaces that
+/// checkpoint. Earlier versions read as if no hold were in effect.
+const VERSION: u8 = 12;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -44,7 +51,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 6] = [
+const EARLIER_VERSIONS: [(u8, Guard); 7] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -63,6 +70,7 @@ const EARLIER_VERSIONS: [(u8, Guard); 6] = [
         refuse(!node.notices.is_empty(), "version 9 cannot store notices")
     }),
     (VERSION_WITH_NOTICES, |_| Ok(())),
+    (VERSION_WITH_EVIDENCE, |_| Ok(())),
 ];
 
 /// Fails with `reason` when the version `cannot` store the node's state.
@@ -133,13 +141,23 @@ struct Decoded {
     migrations: SavedMigrations,
     bootstraps: BootstrapLocks,
     cutovers: Vec<CutoverEvidence>,
-    notices: Vec<PendingNotice>,
+    notices: Notices,
     evidence: BootstrapEvidence,
+    hold: Option<SigningHold>,
+}
+
+/// The waiting moderation notices of a checkpoint: in clear before
+/// version 12, sealed from it on.
+enum Notices {
+    Clear(Vec<PendingNotice>),
+    Sealed(Vec<SealedNotice>),
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(VERSION_WITHOUT_ANCESTRY | VERSION_WITH_NOTICES | VERSION) => decode_state(state),
+        Some(VERSION_WITHOUT_ANCESTRY | VERSION_WITH_NOTICES | VERSION_WITH_EVIDENCE | VERSION) => {
+            decode_state(state)
+        }
         _ => inline_ancestry(|| decode_state(state)),
     }
 }
@@ -151,8 +169,9 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
         migrations,
         bootstraps,
         cutovers,
-        notices: Vec::new(),
+        notices: Notices::Clear(Vec::new()),
         evidence: BootstrapEvidence::new(),
+        hold: None,
     };
     match state.first().copied() {
         Some(VERSION_WITH_ROWS) => Ok(decoded(
@@ -200,16 +219,26 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
             let (snapshot, owners, migrations, bootstraps, cutovers, notices) =
                 decode_strict(state)?;
             Ok(Decoded {
-                notices,
+                notices: Notices::Clear(notices),
+                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
+            })
+        }
+        Some(VERSION_WITH_EVIDENCE) => {
+            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence) =
+                decode_strict(state)?;
+            Ok(Decoded {
+                notices: Notices::Clear(notices),
+                evidence,
                 ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
             })
         }
         Some(VERSION) => {
-            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence) =
+            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence, hold) =
                 decode_strict(state)?;
             Ok(Decoded {
-                notices,
+                notices: Notices::Sealed(notices),
                 evidence,
+                hold,
                 ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
             })
         }
@@ -238,6 +267,7 @@ impl Node {
             replica.saved();
         }
         self.removed_rows.clear();
+        self.clear_notices = false;
     }
 
     /// The one value checkpoint version 3 wrote for this node. For tests of
@@ -260,7 +290,7 @@ impl Node {
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 10, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 11, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -283,12 +313,20 @@ impl Node {
             )
             .into());
         }
-        if version < VERSION && !self.migrations.evidence_snapshot().is_empty() {
+        if version < VERSION_WITH_EVIDENCE && !self.migrations.evidence_snapshot().is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store bootstrap evidence",
             )
             .into());
         }
+        if version < VERSION && self.hold.is_some() {
+            return Err(airc_proto::Error::Invalid(
+                "earlier checkpoint versions cannot store a signing hold",
+            )
+            .into());
+        }
+        let clear: Vec<&PendingNotice> = self.notices.iter().map(|q| &q.notice).collect();
+        let sealed: Vec<&SealedNotice> = self.notices.iter().map(|q| &q.sealed).collect();
         let snapshot = State {
             version,
             mailbox: self.mailbox,
@@ -321,7 +359,16 @@ impl Node {
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
-                &self.notices,
+                &clear,
+            )),
+            VERSION_WITH_EVIDENCE => encode(&(
+                snapshot,
+                owners,
+                self.migrations.snapshot(),
+                self.migrations.bootstrap_snapshot(),
+                self.cutovers.snapshot(),
+                &clear,
+                self.migrations.evidence_snapshot(),
             )),
             _ => encode(&(
                 snapshot,
@@ -329,8 +376,9 @@ impl Node {
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
-                &self.notices,
+                &sealed,
                 self.migrations.evidence_snapshot(),
+                &self.hold,
             )),
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
@@ -380,6 +428,7 @@ impl Node {
             migrations,
             bootstraps,
             evidence,
+            hold,
             ..
         } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
@@ -393,6 +442,7 @@ impl Node {
         let migrations = Migrations::from_saved(migrations, bootstraps, evidence, &self.registry)?;
         self.contacts = contacts;
         self.migrations = migrations;
+        self.restore_signing_hold(hold);
         self.refresh_contact_bindings();
         Ok(())
     }
@@ -423,6 +473,7 @@ impl Node {
             cutovers,
             notices,
             evidence,
+            hold,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
@@ -455,7 +506,20 @@ impl Node {
         for evidence in cutovers {
             self.restore_cutover(evidence)?;
         }
-        self.notices = notices;
+        self.notices.clear();
+        match notices {
+            Notices::Clear(notices) => {
+                for notice in notices {
+                    self.restore_clear_notice(notice)?;
+                }
+            }
+            Notices::Sealed(notices) => {
+                for sealed in notices {
+                    self.restore_sealed_notice(sealed);
+                }
+            }
+        }
+        self.restore_signing_hold(hold);
         Ok(())
     }
 }

@@ -199,6 +199,7 @@ impl Node {
     /// the channel has been without a usable epoch for [`REKEY_DELAY_MS`], so
     /// that an absent first admin does not block the channel.
     pub(super) fn maintain(&mut self, now_ms: u64) {
+        self.settle_signing_hold();
         let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
         for channel in &channels {
             self.request_failed(channel, now_ms);

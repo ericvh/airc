@@ -8,11 +8,13 @@
 //! | `state.json` | Peers, peer authentication pins, tracked channels, read cursors |
 //! | `subs.json` | Sub-identities held, their secret keys encrypted. Mode 0600 |
 //! | `profile.json` | The local card and status and their publication revisions |
+//! | `signing.json` | Where the journal last ran and the own positions recorded outside it (ADR 0037) |
 //! | `daemon.sock` | The local API, while the daemon runs |
 
 mod migration;
 mod profile;
 mod saved;
+pub(crate) mod signing;
 mod subs;
 
 pub use airc_keys::{Keys, PublicKeys};

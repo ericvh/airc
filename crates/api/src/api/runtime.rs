@@ -64,9 +64,48 @@ pub struct Status {
     /// that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_needed: Option<RestartNeeded>,
+    /// Set while a signing hold is in effect: the state directory may have
+    /// been restored from an older copy (ADR 0037). Absent from daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_hold: Option<SigningHold>,
     /// Set when the request acts as a sub-identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Sub>,
+}
+
+/// A signing hold: the daemon writes no entry where it covers an identity
+/// and a channel, and signs no migration vote or bootstrap approval that
+/// needs a new lock, until a peer shows the identity's latest entry in the
+/// channel, or `signing_release` releases it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SigningHold {
+    /// Why the hold was placed: `moved`, the journal is another file than
+    /// the one the state directory last ran with; `older_journal`, it holds
+    /// an earlier own position than recorded outside it.
+    pub reason: String,
+    /// When the hold was placed, in Unix milliseconds.
+    pub since_ms: u64,
+    /// The identities and channels the hold still covers.
+    pub held: Vec<HeldStream>,
+}
+
+/// An identity and a channel a signing hold covers.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HeldStream {
+    /// The local identity.
+    pub identity: String,
+    /// The channel token.
+    pub channel: String,
+}
+
+/// What `signing_release` released.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SigningRelease {
+    /// The identities and channels released.
+    pub released: Vec<HeldStream>,
+    /// Whether the whole hold ended, migration votes included.
+    pub ended: bool,
 }
 
 /// A replaced program file that a restart of the daemon would run.
@@ -292,7 +331,9 @@ impl PeerState {
 /// Release and protocol versions reported by a peer daemon.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PeerRelease {
-    /// AiRC build version, including commit metadata when available.
+    /// AiRC version. For the local daemon, the build version with commit
+    /// metadata when available; for a peer, what its advertisement carries:
+    /// the release version alone from current builds.
     pub version: String,
     /// Sync version the peer sends.
     pub sync: u8,

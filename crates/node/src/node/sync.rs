@@ -272,7 +272,8 @@ impl Node {
                 unopened.push(replica.empty_summary());
             }
         }
-        for summary in summaries.iter().chain(&unopened) {
+        let received = summaries.len();
+        for (index, summary) in summaries.iter().chain(&unopened).enumerate() {
             if !self.mailbox_tracks(&summary.channel) {
                 continue;
             }
@@ -284,6 +285,11 @@ impl Node {
                 continue;
             }
             let mailbox = replica.mailbox_access(self.transport, &from.0);
+            // A peer's own summary of a channel it shares, or a mailbox's,
+            // is evidence for a signing hold.
+            let evidence = index < received
+                && self.hold.is_some()
+                && (mailbox == MailboxAccess::Active || replica.shared_with(&identities));
             if mailbox == MailboxAccess::Active {
                 self.peers.entry(from.clone()).or_default();
             }
@@ -315,6 +321,9 @@ impl Node {
                 if !self.mailbox {
                     offers.push(summary.channel.clone());
                 }
+            }
+            if evidence {
+                self.note_hold_evidence(from, summary, mailbox == MailboxAccess::Active);
             }
         }
         for source in offers {

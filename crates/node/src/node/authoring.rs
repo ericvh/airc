@@ -222,6 +222,9 @@ impl Node {
         if replica.is_closed() {
             return Err(self.closed_channel(channel));
         }
+        // A genesis too: its channel ID derives from its retry key or a
+        // successor roster, so it may have been written before.
+        self.check_signing_hold(me, channel)?;
         let last = replica.last_seq(me);
         let control_prev = last.and_then(|(_, id)| {
             let envelope = &replica.entry(id)?.envelope;

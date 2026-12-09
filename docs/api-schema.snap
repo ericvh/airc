@@ -96,6 +96,7 @@ source: crates/cli/tests/cli/output.rs
     "quorum_propose": "Written",
     "quorum_release": "Written",
     "quorum_renew": "Written",
+    "signing_release": "SigningRelease",
     "status": "Status",
     "status_list": "{statuses: [MemberStatus]}",
     "status_set": "Written",
@@ -399,6 +400,27 @@ source: crates/cli/tests/cli/output.rs
         "properties": {
           "op": {
             "const": "stop",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Releases the signing hold (ADR 0037) after the owner established\nthat the state directory holds the latest entries and votes it\nsigned: for `channel` alone, or the whole hold, migration votes\nincluded. Primary identity only. Result: [`SigningRelease`].",
+        "properties": {
+          "channel": {
+            "default": null,
+            "description": "Channel token or name; absent releases the whole hold.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "signing_release",
             "type": "string"
           }
         },
@@ -10121,7 +10143,7 @@ source: crates/cli/tests/cli/output.rs
               "type": "integer"
             },
             "version": {
-              "description": "AiRC build version, including commit metadata when available.",
+              "description": "AiRC version. For the local daemon, the build version with commit\nmetadata when available; for a peer, what its advertisement carries:\nthe release version alone from current builds.",
               "type": "string"
             }
           },
@@ -11108,8 +11130,69 @@ source: crates/cli/tests/cli/output.rs
       "title": "SearchResults",
       "type": "object"
     },
+    "SigningRelease": {
+      "$defs": {
+        "HeldStream": {
+          "description": "An identity and a channel a signing hold covers.",
+          "properties": {
+            "channel": {
+              "description": "The channel token.",
+              "type": "string"
+            },
+            "identity": {
+              "description": "The local identity.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "channel"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `signing_release` released.",
+      "properties": {
+        "ended": {
+          "description": "Whether the whole hold ended, migration votes included.",
+          "type": "boolean"
+        },
+        "released": {
+          "description": "The identities and channels released.",
+          "items": {
+            "$ref": "#/$defs/HeldStream"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "released",
+        "ended"
+      ],
+      "title": "SigningRelease",
+      "type": "object"
+    },
     "Status": {
       "$defs": {
+        "HeldStream": {
+          "description": "An identity and a channel a signing hold covers.",
+          "properties": {
+            "channel": {
+              "description": "The channel token.",
+              "type": "string"
+            },
+            "identity": {
+              "description": "The local identity.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "identity",
+            "channel"
+          ],
+          "type": "object"
+        },
         "NameSource": {
           "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
           "oneOf": [
@@ -11148,7 +11231,7 @@ source: crates/cli/tests/cli/output.rs
               "type": "integer"
             },
             "version": {
-              "description": "AiRC build version, including commit metadata when available.",
+              "description": "AiRC version. For the local daemon, the build version with commit\nmetadata when available; for a peer, what its advertisement carries:\nthe release version alone from current builds.",
               "type": "string"
             }
           },
@@ -11215,6 +11298,34 @@ source: crates/cli/tests/cli/output.rs
           "required": [
             "version",
             "program"
+          ],
+          "type": "object"
+        },
+        "SigningHold": {
+          "description": "A signing hold: the daemon writes no entry where it covers an identity\nand a channel, and signs no migration vote or bootstrap approval that\nneeds a new lock, until a peer shows the identity's latest entry in the\nchannel, or `signing_release` releases it.",
+          "properties": {
+            "held": {
+              "description": "The identities and channels the hold still covers.",
+              "items": {
+                "$ref": "#/$defs/HeldStream"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why the hold was placed: `moved`, the journal is another file than\nthe one the state directory last ran with; `older_journal`, it holds\nan earlier own position than recorded outside it.",
+              "type": "string"
+            },
+            "since_ms": {
+              "description": "When the hold was placed, in Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reason",
+            "since_ms",
+            "held"
           ],
           "type": "object"
         },
@@ -11411,6 +11522,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "Set when the daemon's program file was replaced by a usable build of\na version not earlier than its own, and the daemon runs in the\nforeground. A service daemon restarts instead. Absent from daemons\nthat predate it."
+        },
+        "signing_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SigningHold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set while a signing hold is in effect: the state directory may have\nbeen restored from an older copy (ADR 0037). Absent from daemons\nthat predate it."
         },
         "sub": {
           "anyOf": [
