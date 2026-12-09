@@ -342,10 +342,13 @@ impl Channel {
         } else if self.retractions.contains_key(id) {
             self.enforce_retraction(id, registry);
         }
-        self.recheck_retractions(registry);
         if op.is_some() {
             // A policy or membership change can change which edits and
-            // retractions hold.
+            // retractions hold, and make one hold or stop holding.
+            self.recheck_retractions = true;
+        }
+        self.recheck_retractions(registry);
+        if op.is_some() {
             self.revision_changed();
         }
     }

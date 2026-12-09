@@ -46,8 +46,9 @@ sealed bytes, in place of the body. The body travels beside the signed
 header. A header without its body still verifies, keeps its log position,
 and can form a fork proof. Sync transfers a header without a body when the
 sender holds none. The receiver stores it as a held position without
-content, and accepts the body later unless a retraction of the entry is
-held. Entries in earlier versions keep their format. Version 21 carries
+content, and accepts the body later unless a retraction of the entry
+holds. A retraction that stops holding, because a concurrent removal voids
+it, lets the body back. Entries in earlier versions keep their format. Version 21 carries
 chat messages, reactions, and attachment pieces as well as the new bodies,
 so that every body a retraction removes is detachable.
 
@@ -168,7 +169,10 @@ Effects on a replica that holds the retraction:
   placeholder is shown, so a thread never loses its head without notice.
   A replica sees forwards in the same channel only.
 - Hidden is a display rule only. Every honest replica receives the
-  retraction, and the target's log position stays visible.
+  retraction, and the target's log position stays visible. A reader that
+  read the target is told of a hidden retraction, without a placeholder,
+  so that an agent drops what it holds.
+- A moderation retraction a reader cannot open counts as hidden.
 - `reason` in the retraction is present only when the moderator makes it
   public. It holds a code and optional text.
 - The moderator's client sends a `ModerationNotice { channel, target,
@@ -258,7 +262,15 @@ Recorded on 2026-12-09:
   member retracting are refused; a keyless mailbox discards the body; a
   notice waits in the journal while the direct channel cannot be opened,
   survives a checkpoint, and is sent once it can; a fork proof between two
-  headers without bodies is accepted.
+  headers without bodies is accepted; a retraction voided by a concurrent
+  removal gives the discarded body back on every peer; a hidden retraction
+  is reported among a read's changes, and so is a retraction of a
+  sub-channel message in that sub-channel's read; edits a mailbox still
+  holds are not transferred again to a member that discarded them; a
+  member that received a reaction's header from a mailbox alone receives
+  its body from members; a notice of a second moderator's retraction is
+  borne out; a reader that cannot open a moderation retraction sees no
+  placeholder.
 - Store: journal 27 reads databases of versions 18 to 26 with their rows
   and records unchanged (`airc-store` tests, and the journal upgrade from
   26 with a version 9 checkpoint in `airc-runtime`), and a row that a

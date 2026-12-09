@@ -100,24 +100,39 @@ pub(super) struct InProgress(Arc<super::Inner>);
 
 impl Drop for InProgress {
     fn drop(&mut self) {
-        self.0.requests.send_modify(|count| *count -= 1);
+        self.0.requests.send_modify(|requests| requests.count -= 1);
     }
 }
 
 impl Shared {
     /// Counts a request as in progress until the guard is dropped.
     fn in_progress(&self) -> InProgress {
-        self.requests.send_modify(|count| *count += 1);
+        self.requests.send_modify(|requests| requests.count += 1);
         InProgress(Arc::clone(&self.inner))
     }
 
-    /// Counts `request` as in progress from its dispatch, unless it may
-    /// wait for an entry or a change: a restart ends such a wait as `stop`
-    /// does. [`Self::answering`] counts it once its dispatch returns.
-    fn dispatching(&self, request: &Request) -> Option<InProgress> {
+    /// Counts a request just read as in progress, unless a restart began:
+    /// then `None`, and the request is dropped without effect. Counting and
+    /// the check are one step, so that a restart either sees the request
+    /// in progress or the request sees the restart.
+    fn admitted(&self) -> Option<InProgress> {
+        let mut admitted = false;
+        self.requests.send_if_modified(|requests| {
+            admitted = !requests.draining;
+            requests.count += usize::from(admitted);
+            admitted
+        });
+        admitted.then(|| InProgress(Arc::clone(&self.inner)))
+    }
+
+    /// Counts `request`, `admitted` as read, as in progress from its
+    /// dispatch, unless it may wait for an entry or a change: a restart
+    /// ends such a wait as `stop` does. [`Self::answering`] counts it once
+    /// its dispatch returns.
+    fn dispatching(&self, request: &Request, admitted: InProgress) -> Option<InProgress> {
         let waits =
             request.waits() || matches!(request, Request::Changes { wait_ms, .. } if *wait_ms > 0);
-        (!waits).then(|| self.in_progress())
+        (!waits).then_some(admitted)
     }
 
     /// Counts a request whose dispatch returned as in progress until its
@@ -194,6 +209,9 @@ impl Shared {
             return;
         }
         while let Some(call) = connection.read().await {
+            let Some(admitted) = self.admitted() else {
+                return;
+            };
             if !self.binding_active(admission) {
                 return;
             }
@@ -216,7 +234,7 @@ impl Shared {
                     ..
                 }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
                 Ok(call) => {
-                    let dispatching = self.dispatching(&call.request);
+                    let dispatching = self.dispatching(&call.request, admitted);
                     let outcome = tokio::select! {
                         biased;
                         outcome = self.dispatch(call.request) => outcome,
@@ -241,6 +259,10 @@ impl Shared {
     pub(super) async fn serve(self: Arc<Self>, stream: local::Stream) {
         let mut connection = Connection::new(stream);
         while let Some(call) = connection.read().await {
+            // Read after a restart began: the connection ends unanswered.
+            let Some(admitted) = self.admitted() else {
+                return;
+            };
             let mut stop = false;
             let mut busy = None;
             let outcome = match call {
@@ -260,6 +282,8 @@ impl Shared {
                         expires,
                         sub,
                     }) => {
+                        // A bound connection is not a request in progress.
+                        drop(admitted);
                         connection.bound = true;
                         tokio::select! {
                             biased;
@@ -275,7 +299,7 @@ impl Shared {
                 },
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
                     Ok(actor) => {
-                        let dispatching = self.dispatching(&call.request);
+                        let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
                         let outcome = actor.dispatch(call.request).await;
                         busy = Some(self.answering(dispatching));

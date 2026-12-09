@@ -45,6 +45,9 @@ pub(super) struct Names {
     /// When a frame was last sent to each endpoint.
     sent: BTreeMap<PeerId, u64>,
     revision: u64,
+    /// Signature checks made, for tests.
+    #[cfg(test)]
+    checks: usize,
 }
 
 impl Names {
@@ -73,6 +76,23 @@ impl Names {
         now_ms.saturating_sub(held.accepted_ms) >= VERIFY_INTERVAL_MS
     }
 
+    /// Whether `name`, not yet verified, has a lower revision than a name
+    /// held for the same identity, so that it would be ignored.
+    fn superseded(&self, name: &SignedName) -> bool {
+        self.received
+            .values()
+            .any(|held| held.name.identity == name.identity && held.name.revision > name.revision)
+    }
+
+    /// Whether a name from `from` can take a place in the cache: it holds
+    /// one for `from`, has room, or, for a priority endpoint, holds one of
+    /// an endpoint without priority.
+    fn has_room(&self, from: &PeerId, priority: bool) -> bool {
+        self.received.contains_key(from)
+            || self.received.len() < MAX_PEERS
+            || (priority && self.received.values().any(|held| !held.priority))
+    }
+
     /// Records a verified name from `from`. A lower revision than one held
     /// for the same identity is ignored. When the cache is full, a priority
     /// endpoint takes the place of the least recently seen endpoint without
@@ -85,11 +105,7 @@ impl Names {
         priority: bool,
         now_ms: u64,
     ) {
-        if self
-            .received
-            .values()
-            .any(|held| held.name.identity == name.identity && held.name.revision > name.revision)
-        {
+        if self.superseded(name) {
             return;
         }
         if !self.received.contains_key(from) && self.received.len() >= MAX_PEERS {
@@ -247,7 +263,10 @@ impl Node {
     /// refreshes it without a signature check; another frame within
     /// [`VERIFY_INTERVAL_MS`] of it is dropped. An endpoint added by address
     /// (`known_address`) or holding a binding has priority for a place in
-    /// the cache. Nothing is sent in reply.
+    /// the cache. A frame that would be ignored, because it carries a lower
+    /// revision than a name held for its identity or finds no place in the
+    /// cache, is dropped before its signature is checked. Nothing is sent
+    /// in reply.
     pub(super) fn received_name_frame(
         &mut self,
         datagram: &Datagram,
@@ -261,10 +280,20 @@ impl Node {
         let Ok(frame) = NameAdvertisement::from_bytes(&datagram.bytes) else {
             return;
         };
+        if self.names.superseded(&frame.name) {
+            return;
+        }
+        let priority = self.peer_identities(from, now_ms).next().is_some() || known_address();
+        if !self.names.has_room(from, priority) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.names.checks += 1;
+        }
         let Ok(name) = frame.open(&from.0, &self.registry) else {
             return;
         };
-        let priority = self.peer_identities(from, now_ms).next().is_some() || known_address();
         self.names
             .note(from, name, &datagram.bytes, priority, now_ms);
     }
@@ -381,16 +410,23 @@ mod tests {
         bob.handle(&frame, 0);
         assert_eq!(bob.peer_name(&ada_peer).unwrap().revision, 2);
 
-        // An earlier revision of the same identity, from the same endpoint.
+        // An earlier revision of the same identity, from the same endpoint,
+        // is dropped without a signature check, each time it arrives.
         ada.set_advertised_name(Some((&me, "Old", 1))).unwrap();
-        ada.announce_name(&bob_peer, SEND_INTERVAL_MS);
-        deliver(&mut ada, &mut bob, SEND_INTERVAL_MS);
+        let checks = bob.names.checks;
+        for round in 1..4 {
+            ada.tick(round * SEND_INTERVAL_MS);
+            ada.announce_name(&bob_peer, round * SEND_INTERVAL_MS);
+            deliver(&mut ada, &mut bob, round * SEND_INTERVAL_MS);
+        }
+        assert_eq!(bob.names.checks, checks);
         assert_eq!(bob.peer_name(&ada_peer).unwrap().name, "Ada");
 
         // A later revision replaces it.
         ada.set_advertised_name(Some((&me, "Ada L.", 3))).unwrap();
-        ada.announce_name(&bob_peer, 2 * SEND_INTERVAL_MS);
-        deliver(&mut ada, &mut bob, 2 * SEND_INTERVAL_MS);
+        ada.tick(4 * SEND_INTERVAL_MS);
+        ada.announce_name(&bob_peer, 4 * SEND_INTERVAL_MS);
+        deliver(&mut ada, &mut bob, 4 * SEND_INTERVAL_MS);
         assert_eq!(bob.peer_name(&ada_peer).unwrap().name, "Ada L.");
     }
 
@@ -446,10 +482,13 @@ mod tests {
         }
         assert!(bob.peer_name(&endpoint(MAX_PEERS - 1)).is_some());
 
-        // Another stranger finds no place.
+        // Another stranger finds no place, and its signature is not
+        // checked.
         let late = endpoint(MAX_PEERS);
+        let checks = bob.names.checks;
         bob.handle(&frame(&late, b"late", "Late"), 1_000);
         assert!(bob.peer_name(&late).is_none());
+        assert_eq!(bob.names.checks, checks);
 
         // An endpoint added by address takes the place of the stranger seen
         // least recently.

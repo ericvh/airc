@@ -1,7 +1,7 @@
 //! Journal append, upgrade, checkpoint, and replay.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -30,6 +30,15 @@ pub struct Rehearsal {
     /// it is, when it will upgrade it.
     pub backup: Option<String>,
 }
+
+/// Prefix of the directory a rehearsal upgrades a copy of the journal in.
+const REHEARSAL_PREFIX: &str = ".journal-check-";
+/// File inside a rehearsal directory that its rehearsal holds locked.
+const REHEARSAL_LOCK: &str = "lock";
+/// File in the state directory held locked while a rehearsal directory is
+/// made and locked, and while stale ones are removed, so that no cleanup
+/// sees a new directory before its rehearsal holds it.
+const REHEARSALS_LOCK: &str = ".journal-check.lock";
 
 /// Fewest tail records that make a checkpoint due.
 const CHECKPOINT_INTERVAL: usize = 256;
@@ -74,7 +83,45 @@ impl Journal {
     /// does not decode are refused.
     pub fn open(paths: &Paths) -> Result<(Self, JournalContents), Error> {
         Self::refuse_earlier_file(paths)?;
+        Self::remove_stale_rehearsals(&paths.dir);
         Self::open_at(paths.journal())
+    }
+
+    /// Removes the directories of rehearsals that no process runs any
+    /// more, such as one whose `daemon check` was killed at its time limit.
+    /// A rehearsal holds the lock file of its directory until it ends; a
+    /// directory without a lock file is stale too. Failures are ignored:
+    /// the next call tries again.
+    pub fn remove_stale_rehearsals(dir: &Path) {
+        let Ok(_guard) = Self::lock_rehearsals(dir) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(REHEARSAL_PREFIX)
+            {
+                continue;
+            }
+            let path = entry.path();
+            let lock = std::fs::OpenOptions::new()
+                .write(true)
+                .open(path.join(REHEARSAL_LOCK));
+            match lock {
+                Ok(file) if file.try_lock().is_ok() => {
+                    let _ = std::fs::remove_dir_all(&path);
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let _ = std::fs::remove_dir_all(&path);
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// The journal file of versions before the database. Starting without
@@ -95,10 +142,8 @@ impl Journal {
         let path = paths.journal();
         let found = airc_store::inspect(&path)?;
         if found.is_some_and(|found| found < airc_store::VERSION) {
-            let scratch = tempfile::Builder::new()
-                .prefix(".journal-check-")
-                .tempdir_in(&paths.dir)
-                .map_err(io_at(&paths.dir))?;
+            Self::remove_stale_rehearsals(&paths.dir);
+            let (scratch, _lock) = Self::rehearsal_dir(&paths.dir)?;
             let trial = scratch.path().join("journal.db");
             airc_store::copy(&path, &trial)?;
             Self::open_at(trial)?;
@@ -110,6 +155,35 @@ impl Journal {
                 .filter(|found| *found < airc_store::VERSION)
                 .map(|found| format!("journal.db{}", airc_store::backup_suffix(found))),
         })
+    }
+
+    /// Holds the lock that orders making rehearsal directories with
+    /// removing stale ones, until the returned file is dropped.
+    fn lock_rehearsals(dir: &Path) -> std::io::Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(REHEARSALS_LOCK))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    /// A new rehearsal directory in `dir` and its lock file, held locked.
+    fn rehearsal_dir(dir: &Path) -> Result<(tempfile::TempDir, std::fs::File), Error> {
+        let _guard = Self::lock_rehearsals(dir).map_err(io_at(dir))?;
+        let scratch = tempfile::Builder::new()
+            .prefix(REHEARSAL_PREFIX)
+            .tempdir_in(dir)
+            .map_err(io_at(dir))?;
+        let path = scratch.path().join(REHEARSAL_LOCK);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|file| file.lock().map(|()| file))
+            .map_err(io_at(&path))?;
+        Ok((scratch, file))
     }
 
     fn open_at(path: PathBuf) -> Result<(Self, JournalContents), Error> {
@@ -1025,6 +1099,31 @@ mod tests {
         fs::write(paths.dir.join("journal"), b"airc-journal 2\n").unwrap();
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
         let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn stale_rehearsal_directories_are_removed_and_running_ones_kept() {
+        let (_temp, paths) = scratch("journal-stale-rehearsal");
+        fs::create_dir_all(&paths.dir).unwrap();
+        // Left by a killed rehearsal: unlocked, or without a lock file.
+        let killed = paths.dir.join(".journal-check-killed");
+        fs::create_dir_all(&killed).unwrap();
+        fs::write(killed.join("lock"), b"").unwrap();
+        fs::write(killed.join("journal.db"), b"copy").unwrap();
+        let bare = paths.dir.join(".journal-check-bare");
+        fs::create_dir_all(&bare).unwrap();
+        // A rehearsal in progress holds its lock.
+        let (running, _lock) = Journal::rehearsal_dir(&paths.dir).unwrap();
+        Journal::remove_stale_rehearsals(&paths.dir);
+        assert!(!killed.exists());
+        assert!(!bare.exists());
+        assert!(running.path().exists());
+
+        // Opening the journal removes them too.
+        fs::create_dir_all(&bare).unwrap();
+        drop(Journal::open(&paths).unwrap());
+        assert!(!bare.exists());
+        assert!(running.path().exists());
     }
 
     #[test]

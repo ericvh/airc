@@ -49,18 +49,25 @@ The desktop client's part is to install its bundled command.
 - **Program check.** Every 10 s, the daemon reads the device, inode, size,
   and modification time of its program file, following symbolic links. A change starts a candidate. A candidate is accepted when the
   identity is unchanged at the next check and these succeed with the new
-  file, run by absolute path with a 10 s limit:
-  - `airc --version`, which names a version not earlier than the running
-    one;
-  - `airc --state-dir DIR daemon check --json`, which reads the state
-    directory without changing it and reports that it reads the journal.
+  file, run by absolute path:
+  - `airc --version`, within 10 s, which names a version not earlier than
+    the running one;
+  - `airc --state-dir DIR daemon check --json`, within 120 s, which reads
+    the state directory without changing it and reports that it reads the
+    journal. It may copy and upgrade a long journal, which takes longer
+    than `--version`. A check killed at its limit leaves its copy of the
+    journal, which the daemon then removes, as each check and each daemon
+    start remove copies no running check holds.
   A rejected candidate is logged once with the reason and checked again
   only after the file changes again. A missing file is logged and never
   accepted.
 - **Restart under launchd.** The daemon knows it runs as a service from
   its definition: launchd sets `XPC_SERVICE_NAME` to the job's label, and
   the label is the one `airc service` derives from the state directory. With an accepted candidate it stops accepting local API
-  connections, lets requests in progress finish for at most 10 s, ends
+  connections and reading requests on open ones, lets the requests it
+  read finish for at most 10 s, ends a connection whose next request
+  arrives meanwhile without an answer and without its effect, so that the
+  client can retry it on the new daemon, ends
   pending waits as `daemon stop` does, and exits with status 75
   (`EX_TEMPFAIL`). launchd starts the new file. The log names the old and
   new versions.
@@ -146,8 +153,12 @@ Implemented and tested:
 - Desktop: unit tests in `crates/gui/src/service/command.rs` of the
   install decision (the service's program is the installed path, the
   bytes differ, and the bundled version is not older; an older bundled
-  build is refused), of concurrent installs leaving one whole file, and of
-  the time limit on `--version`. A display-free test in
+  build is refused), of concurrent installs leaving one whole file, of an
+  older install decided before a newer one not replacing it under the
+  install lock, of partial files of an interrupted install being removed,
+  and of the time limit on `--version`. A unit test in
+  `crates/daemon/src/program.rs` runs a `daemon check` that outlives its
+  limit and leaves a journal copy: it is killed and the copy removed. A display-free test in
   `crates/gui/src/app/tests/revisions.rs` shows a `restart_needed` value
   set in the test's status in the daemon window.
 

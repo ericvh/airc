@@ -17,8 +17,12 @@ use crate::state::Paths;
 
 /// Time between two checks of the program file.
 pub const INTERVAL: Duration = Duration::from_secs(10);
-/// Longest run of each command that validates a replaced program file.
+/// Longest run of `--version` on a replaced program file.
 pub const LIMIT: Duration = release::VERSION_LIMIT;
+/// Longest run of `daemon check` on a replaced program file. It copies and
+/// upgrades the journal when the new build writes a later format, which
+/// takes longer than `--version` for a long history.
+pub const CHECK_LIMIT: Duration = Duration::from_secs(120);
 /// Longest wait for requests in progress before a service daemon exits.
 pub const DRAIN: Duration = Duration::from_secs(10);
 
@@ -36,8 +40,10 @@ pub struct ProgramCheck {
     pub service: bool,
     /// Time between two checks: [`INTERVAL`].
     pub interval: Duration,
-    /// Longest run of `--version` and of `daemon check`: [`LIMIT`].
+    /// Longest run of `--version`: [`LIMIT`].
     pub limit: Duration,
+    /// Longest run of `daemon check`: [`CHECK_LIMIT`].
+    pub check_limit: Duration,
     /// Longest wait for requests in progress before a service daemon
     /// exits: [`DRAIN`].
     pub drain: Duration,
@@ -58,6 +64,7 @@ impl ProgramCheck {
             service,
             interval: INTERVAL,
             limit: LIMIT,
+            check_limit: CHECK_LIMIT,
             drain: DRAIN,
         }
     }
@@ -215,27 +222,39 @@ pub(crate) fn judge_check(stdout: &str) -> Result<(), String> {
 }
 
 /// Runs `program` with `args` for at most `limit`. Returns its exit status
-/// and standard output.
+/// and standard output. A program still running at the limit is killed,
+/// and has ended when this returns.
 async fn run(
     program: &Path,
     args: &[&OsStr],
     limit: Duration,
 ) -> Result<(ExitStatus, String), String> {
-    let mut command = tokio::process::Command::new(program);
-    command
+    use tokio::io::AsyncReadExt;
+    let mut child = tokio::process::Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(limit, command.output())
-        .await
-        .map_err(|_| format!("did not finish within {} ms", limit.as_millis()))?
+        .kill_on_drop(true)
+        .spawn()
         .map_err(|error| format!("cannot be run: {error}"))?;
-    Ok((
-        output.status,
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    ))
+    let mut stdout = child.stdout.take().expect("piped");
+    let finished = tokio::time::timeout(limit, async {
+        let mut output = Vec::new();
+        let read = stdout.read_to_end(&mut output).await;
+        let status = child.wait().await;
+        read.and(status).map(|status| (status, output))
+    })
+    .await;
+    match finished {
+        Ok(Ok((status, output))) => Ok((status, String::from_utf8_lossy(&output).into_owned())),
+        Ok(Err(error)) => Err(format!("cannot be run: {error}")),
+        Err(_) => {
+            // Killed and waited for, so that what it left can be removed.
+            let _ = child.kill().await;
+            Err(format!("did not finish within {} ms", limit.as_millis()))
+        }
+    }
 }
 
 /// Runs the program file with `--version` and then with `daemon check`.
@@ -256,9 +275,10 @@ async fn validate(check: &ProgramCheck, paths: &Paths) -> Result<String, String>
         OsStr::new("daemon"),
         OsStr::new("check"),
     ];
-    let (_, stdout) = run(&check.program, &args, check.limit)
-        .await
-        .map_err(|reason| format!("daemon check {reason}"))?;
+    let checked = run(&check.program, &args, check.check_limit).await;
+    // A check killed at its limit leaves its copy of the journal.
+    airc_runtime::Journal::remove_stale_rehearsals(&paths.dir);
+    let (_, stdout) = checked.map_err(|reason| format!("daemon check {reason}"))?;
     judge_check(&stdout)?;
     Ok(version)
 }
@@ -463,6 +483,34 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::rename(&staged, path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_daemon_check_killed_at_its_limit_leaves_no_journal_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let program = directory.path().join("airc");
+        // `daemon check` starts a rehearsal and outlives its limit.
+        std::fs::write(
+            &program,
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'airc 99.0.0'; exit 0; fi\n\
+             mkdir \"$2/.journal-check-killed\"\nexec sleep 30\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut check = ProgramCheck::new(program, false);
+        check.check_limit = Duration::from_millis(500);
+        // `--version` keeps its own limit.
+        assert_eq!(check.limit, LIMIT);
+        let paths = Paths::at(&state);
+        let started = std::time::Instant::now();
+        let refused = validate(&check, &paths).await.unwrap_err();
+        assert!(refused.contains("did not finish"), "{refused}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(!state.join(".journal-check-killed").exists());
     }
 
     #[cfg(unix)]

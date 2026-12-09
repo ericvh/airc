@@ -183,9 +183,17 @@ pub(crate) struct Channel {
     /// until first needed after a restart or after keys arrived.
     #[serde(skip)]
     refs: Option<revisions::Refs>,
-    /// Whether keys arrived since the held retractions were last checked.
+    /// Whether keys, retractions, or ACL operations arrived since the held
+    /// retractions were last checked.
     #[serde(skip)]
     recheck_retractions: bool,
+    /// Headers held without the body this replica discarded or refused
+    /// under a retraction that holds, by the retracted entry: the header
+    /// itself, or the message an edit, reaction, or attachment piece
+    /// belongs to. A summary reports these as held. Not saved: after a
+    /// restart, the first copy refused fills it again.
+    #[serde(skip)]
+    withheld: BTreeMap<MsgId, revisions::Withheld>,
     /// The summary of held logs, rebuilt after any change of the held
     /// slots, their signatures, or forks. Every sync with every peer starts
     /// from it.
@@ -240,6 +248,7 @@ impl Channel {
             retractions: BTreeMap::new(),
             refs: None,
             recheck_retractions: false,
+            withheld: BTreeMap::new(),
             summary: std::cell::OnceCell::new(),
         }
     }

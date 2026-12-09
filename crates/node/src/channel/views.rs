@@ -154,6 +154,21 @@ impl Channel {
                             feed.insert(id.clone(), position);
                         }
                     }
+                    // A retraction is a control entry of the main stream. It
+                    // also takes a position in the sub-channel stream of a
+                    // target the reader holds, so that readers of that
+                    // stream learn of it.
+                    if let Body::Retract { target, .. } = &body
+                        && sub.is_none()
+                        && view.seen.contains(target)
+                        && let Some(tagged) = self
+                            .entries
+                            .get(target)
+                            .and_then(|entry| entry.envelope.sub.clone())
+                    {
+                        readable.insert((local.clone(), Some(tagged.clone())));
+                        view.tagged.entry(tagged).or_default().push(id.clone());
+                    }
                     match body {
                         Body::BlobChunk(_) => continue,
                         Body::Contract(_) => view.contracts.push(id.clone()),
@@ -195,11 +210,12 @@ impl Channel {
         id: &MsgId,
         registry: &Registry,
     ) -> Option<Body> {
-        let entry = self.entries.get(id)?;
-        if !entry.holds_body() {
+        if !self.entries.get(id)?.holds_body()
+            || (self.retractions.contains_key(id) && self.is_retracted(id, registry))
+        {
             return None;
         }
-        let envelope = &entry.envelope;
+        let envelope = &self.entries[id].envelope;
         let Some(sealed) = envelope.body.sealed() else {
             let takes_part = match &self.direct {
                 Some((a, b)) => reader == a || reader == b,
@@ -360,7 +376,8 @@ impl Channel {
 
     /// The entries that edits and retractions at positions after `after`
     /// and through `through` of a stream revise, each once, at its own
-    /// position, as a read returns it.
+    /// position, as a read returns it. The target of a hidden retraction,
+    /// which a read skips, comes without content.
     pub(crate) fn revised_targets(
         &mut self,
         reader: Reader<'_>,
@@ -398,14 +415,25 @@ impl Channel {
                 continue;
             };
             let index = usize::try_from(position - 1).unwrap_or(usize::MAX);
-            out.extend(self.read_positions(
+            let read = self.read_positions(
                 reader,
                 stream.as_ref(),
                 std::iter::once(index),
                 1,
                 registry,
                 false,
-            ));
+            );
+            if !read.is_empty() {
+                out.extend(read);
+            } else if self.is_valid(&target)
+                && self.could_read(reader.identity, &target)
+                && self.is_retracted(&target, registry)
+            {
+                // A hidden retraction shows no placeholder, but a reader
+                // that read the message is still told of it.
+                let envelope = &self.entries[&target].envelope;
+                out.push((position, target, envelope.body.clone(), envelope.hops));
+            }
         }
         out
     }

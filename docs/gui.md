@@ -662,7 +662,11 @@ across sections. Long lists and settings scroll inside the window.
   not move with the application, and a newer application replaces the
   command at the next start or restart. A file of another origin at that
   path is replaced. The copy is one rename and carries no extended
-  attribute. `~/.local/bin` is not added to the shell's search path.
+  attribute. The version comparison and the rename happen while the client
+  holds the lock file `~/.local/bin/.airc.lock`, so an install by another
+  copy of the application cannot slip between them. Partial files
+  `.airc.PID.N` that an interrupted install left there are removed first.
+  `~/.local/bin` is not added to the shell's search path.
 - The command used in a bundle is `~/.local/bin/airc` while it equals the
   bundled one, else the bundled one. Outside a bundle it is the file named
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the

@@ -260,9 +260,9 @@ struct Inner {
     /// Datagrams on their way out. The daemon starts every send at once.
     outbox: Mutex<Outbox>,
     stop: Notify,
-    /// The number of requests in progress that do not wait for an entry,
-    /// which a restart lets finish.
-    requests: watch::Sender<usize>,
+    /// The requests in progress that do not wait for an entry, which a
+    /// restart lets finish, and whether a restart stopped taking new ones.
+    requests: watch::Sender<Requests>,
     /// The replaced program file a restart would run, once the program
     /// check accepted one.
     restart_needed: watch::Receiver<Option<api::RestartNeeded>>,
@@ -825,7 +825,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             address_watches: Mutex::new(waiting::Watches::default()),
             outbox: Mutex::new(Outbox::new(usize::MAX)),
             stop: Notify::new(),
-            requests: watch::Sender::new(0),
+            requests: watch::Sender::new(Requests::default()),
             restart_needed: restart_needed.clone(),
         }),
     });
@@ -862,7 +862,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             datagram = shared.transport.recv() => match datagram {
                 Some(datagram) => {
                     let mut core = shared.core();
-                    let revision = core.node.version_revision();
+                    let revision = revisions(&core.node);
                     if shared.owner_only(&core, &datagram.from) {
                         core.node.handle_owner_contact(&datagram, now());
                     } else {
@@ -870,7 +870,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                             shared.transport.has_address(&datagram.from)
                         });
                     }
-                    if core.node.version_revision() != revision {
+                    if revisions(&core.node) != revision {
                         shared.touch();
                     }
                 }
@@ -878,9 +878,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             },
             _ = timer.tick() => {
                 let mut core = shared.core();
-                let revision = core.node.version_revision();
+                let revision = revisions(&core.node);
                 core.node.tick(now());
-                if core.node.version_revision() != revision {
+                if revisions(&core.node) != revision {
                     shared.touch();
                 }
                 // At most one frame every five seconds per endpoint: a new
@@ -936,9 +936,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                             replaced_by = %replacement.version,
                             "the program file was replaced; the service daemon restarts"
                         );
-                        // New connections fail; those open finish their
-                        // requests.
+                        // New connections fail; those open finish the
+                        // requests they read, and read no other.
                         listener = None;
+                        shared.requests.send_modify(|requests| requests.draining = true);
                         draining = Some((tokio::time::Instant::now() + drain, replacement));
                     }
                     // `status` reports it from now on.
@@ -980,7 +981,26 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     Ok(ended)
 }
 
+/// What clients read from the node apart from channels: version
+/// observations and advertised names. A change moves the change counter.
+fn revisions(node: &Node) -> (u64, u64) {
+    (node.version_revision(), node.name_revision())
+}
+
+/// The requests a restart lets finish.
+#[derive(Clone, Copy, Debug, Default)]
+struct Requests {
+    /// Requests read and in progress that do not wait for an entry.
+    count: usize,
+    /// Set when a restart begins: a request read from then on is dropped
+    /// unanswered, and its connection ends.
+    draining: bool,
+}
+
 /// Completes once no request that counts in `requests` is in progress.
-async fn idle(requests: &watch::Sender<usize>) {
-    let _ = requests.subscribe().wait_for(|count| *count == 0).await;
+async fn idle(requests: &watch::Sender<Requests>) {
+    let _ = requests
+        .subscribe()
+        .wait_for(|requests| requests.count == 0)
+        .await;
 }
