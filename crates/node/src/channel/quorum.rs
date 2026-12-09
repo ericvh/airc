@@ -67,23 +67,15 @@ impl Channel {
                 if envelope.channel != self.id {
                     continue;
                 }
-                let Some(sealed) = envelope.body.sealed() else {
-                    continue;
-                };
-                let Some(keys) = self
-                    .keyring
-                    .get(reader)
-                    .and_then(|ring| ring.get(&sealed.epoch))
-                else {
-                    continue;
-                };
-                if sealed.chain != Chain::Control {
+                if envelope
+                    .body
+                    .sealed()
+                    .is_none_or(|sealed| sealed.chain != Chain::Control)
+                {
                     continue;
                 }
-                let slot = envelope.slot();
-                let Ok(Body::Quorum(op @ QuorumOp::Declare { .. })) = sealed
-                    .open(slot, keys, registry)
-                    .and_then(|body| envelope.opened(&body).map(|()| body))
+                let Some(Body::Quorum(op @ QuorumOp::Declare { .. })) =
+                    self.open_sealed(reader, &envelope, registry)
                 else {
                     continue;
                 };

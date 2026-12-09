@@ -5,7 +5,7 @@ use airc_proto::{
     BlobChunk, BlobRef, Body, Chain, ChannelId, Content, IdemKey, MsgId, attachment_digest, limits,
 };
 
-use super::authoring::derived_idem;
+use super::authoring::{ATTACHMENT_PIECE_DOMAIN, derived_idem};
 use super::{Error, Node};
 pub use crate::channel::Attachment;
 
@@ -72,7 +72,7 @@ impl Node {
             let retry = derived_idem(
                 &self.registry,
                 channel.suite(),
-                &[b"airc/attachment-piece-retry/v1".as_slice(), &input],
+                &[ATTACHMENT_PIECE_DOMAIN, &input],
             )?;
             let piece = self.author_in(
                 me,

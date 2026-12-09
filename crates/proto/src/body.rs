@@ -121,35 +121,12 @@ impl Content {
 
     /// Checks content sizes, mention spans, and suite tags.
     pub fn validate(&self, suite: SuiteId) -> Result<()> {
-        check_max("text", limits::MAX_TEXT_BYTES, self.text.len())?;
-        check_max("mentions", limits::MAX_MENTIONS, self.mentions.len())?;
+        validate::validate_text(suite, &self.text, &self.mentions)?;
         check_max(
             "attachments",
             limits::MAX_ATTACHMENTS,
             self.attachments.len(),
         )?;
-        let mut cursor = 0usize;
-        for mention in &self.mentions {
-            match &mention.target {
-                MentionTarget::Identity(key) | MentionTarget::Owner(key) if key.suite != suite => {
-                    return Err(Error::Invalid("mention target uses another suite"));
-                }
-                _ => {}
-            }
-            if let Some(span) = mention.span {
-                let (start, end) = (span.start as usize, span.end as usize);
-                if start >= end || end > self.text.len() {
-                    return Err(Error::Invalid("mention span out of range"));
-                }
-                if !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) {
-                    return Err(Error::Invalid("mention span splits a character"));
-                }
-                if start < cursor {
-                    return Err(Error::Invalid("mention spans overlap or are unordered"));
-                }
-                cursor = end;
-            }
-        }
         for blob in &self.attachments {
             blob.validate_metadata(suite)?;
             if blob.pieces.len() != (blob.size as usize).div_ceil(limits::BLOB_CHUNK_BYTES) {

@@ -209,7 +209,7 @@ impl Channel {
             // A header held without its body is reported once its body is
             // not wanted: while a retraction that holds removed it.
             if entry.signed.is_none()
-                || (!entry.envelope.has_body() && !self.withheld.contains_key(id))
+                || (!entry.envelope.has_body() && !self.revisions.is_withheld(id))
                 || self.forks.get(author).is_some_and(|f| *seq >= f.seq)
             {
                 continue;

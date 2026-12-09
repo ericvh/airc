@@ -62,7 +62,7 @@ delegated creator and an observer, recovery into a different suite,
 conflicting trusted owner pins, and refusal of a retired voting key.
 An approval lock survives journal replay and compaction. The v23 upgrade
 fixture preserves an installed policy and a vote lock from version 6.
-[Owner and bootstrap tests](../../crates/node/tests/owner_history.rs) · [Journal tests](../../crates/runtime/src/journal.rs)
+[Owner tests](../../crates/node/tests/owner_history.rs) · [Bootstrap tests](../../crates/node/tests/owner_migration.rs) · [Journal tests](../../crates/runtime/src/journal.rs)
 
 Replica tests reconstruct a certified group boundary after retention and
 restart, require both ACL heads after a simulated partition, and reject

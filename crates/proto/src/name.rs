@@ -5,13 +5,11 @@ use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{Family, check_name, encode};
+use crate::limits::MAX_NAME_FRAME_BYTES;
 use crate::{Error, Result, signing_input};
 
 /// Signing domain of [`SignedName`].
-pub const NAME_DOMAIN: &str = "airc/peer-name/v1";
-
-/// Largest name advertisement frame, prefix included.
-pub const MAX_NAME_FRAME_BYTES: usize = 8 * 1024;
+pub(crate) const NAME_DOMAIN: &str = "airc/peer-name/v1";
 
 const FRAMES: Family = Family {
     prefix: b"\0AIRC\x05",
@@ -36,7 +34,7 @@ pub struct SignedName {
     /// Revision of the card the name was taken from. A receiver keeps the
     /// highest revision per identity.
     pub revision: u64,
-    /// Signature over the [`NameStatement`] in [`NAME_DOMAIN`].
+    /// Signature over the `NameStatement` in the domain `airc/peer-name/v1`.
     pub signature: Signature,
 }
 
@@ -229,7 +227,7 @@ mod tests {
         }
         .verify(None, &registry)
         .unwrap();
-        for domain in ["airc/peer-name/v2", crate::PEER_AUTH_DOMAIN] {
+        for domain in ["airc/peer-name/v2", crate::peer_auth::PEER_AUTH_DOMAIN] {
             let signature = Classic
                 .sign(&secret, &signing_input(domain, &payload))
                 .unwrap();

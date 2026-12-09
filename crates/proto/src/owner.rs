@@ -11,8 +11,8 @@ pub use statement::{OwnerSigners, OwnerStatement};
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Detached, check_max};
-use crate::{Error, Result, decode_strict, encode, limits, signing_input};
+use crate::encoding::{Bounded, Detached};
+use crate::{Error, Result, limits, signing_input};
 
 const VERSION: u8 = 1;
 const DOMAIN: &str = "airc/owner-history/v1";
@@ -239,31 +239,24 @@ impl OwnerRecord {
 
     /// Encodes a record in the detached portable format.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let bytes = encode(&(&self.payload, &self.endorsements))?;
-        check_max("owner record", limits::MAX_OWNER_RECORD_BYTES, bytes.len())?;
-        Ok(bytes)
+        RECORDS.encode(&(&self.payload, &self.endorsements))
     }
 
     /// Decodes one bounded, canonical record. This does not verify its proofs.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max("owner record", limits::MAX_OWNER_RECORD_BYTES, bytes.len())?;
-        let (payload, endorsements) = decode_strict(bytes)?;
+        let (payload, endorsements) = RECORDS.decode(bytes)?;
         let record = Self {
             payload,
             endorsements,
         };
         record.validate_proofs()?;
-        record.statement()?;
+        record.change()?;
         Ok(record)
-    }
-
-    fn statement(&self) -> Result<OwnerChange> {
-        STATEMENT.decode(&self.payload)
     }
 
     /// The change the record states. History verification checks it.
     pub fn change(&self) -> Result<OwnerChange> {
-        self.statement()
+        STATEMENT.decode(&self.payload)
     }
 
     /// The keys that endorsed the record, in ascending order.
@@ -272,7 +265,7 @@ impl OwnerRecord {
     }
 
     fn validate_proofs(&self) -> Result<()> {
-        if self.endorsements.len() > 2 * limits::MAX_RECOVERY_SIGNERS + 2
+        if self.endorsements.len() > limits::MAX_OWNER_ENDORSEMENTS
             || !self
                 .endorsements
                 .windows(2)
@@ -320,6 +313,12 @@ impl OwnerRecord {
 fn encode_statement(change: &OwnerChange) -> Result<Vec<u8>> {
     STATEMENT.encode(change)
 }
+
+/// A record: the statement bytes and the endorsements.
+const RECORDS: Bounded = Bounded {
+    what: "owner record",
+    max: limits::MAX_OWNER_RECORD_BYTES,
+};
 
 /// A statement inside a record: the version byte and the canonical change.
 const STATEMENT: Detached = Detached {

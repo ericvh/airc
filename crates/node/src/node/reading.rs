@@ -233,21 +233,17 @@ impl Node {
     ) -> Item {
         let watched = replica.thread_addresses(reader, &id, &body, registry);
         let revision = replica.revision(reader.identity, &id, registry);
-        let entry = replica.entry(&id).expect("read returns held entries");
-        let envelope = entry.envelope.clone();
-        let arrived_ms = entry.arrived_ms;
-        let (author_owner, kind) = replica.principal(&id).expect("read returns held entries");
+        let envelope = replica
+            .entry(&id)
+            .expect("read returns held entries")
+            .envelope
+            .clone();
+        let addressed = watched || envelope.addresses(&body, reader.identity, reader.owner);
         Item {
             position,
-            owner: author_owner,
-            kind,
-            addressed: watched || envelope.addresses(&body, reader.identity, reader.owner),
             hops,
-            id,
-            envelope,
-            arrived_ms,
-            body,
             revision,
+            ..replica.item(id, envelope, body, addressed)
         }
     }
 

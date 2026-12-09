@@ -76,7 +76,7 @@ fn save_and_restart(
     };
     let mut legacy = restart(&upgraded);
     // Version 8 holds the ACL ancestry, which version 9 derives on restore.
-    let previous = world.node(peer).checkpoint_version_8().unwrap();
+    let previous = world.node(peer).checkpoint_at_version(8).unwrap();
     assert_eq!(previous.state.first(), Some(&8));
     assert!(previous.state.len() > full.state.len());
     assert!(

@@ -176,24 +176,10 @@ pub(crate) struct Channel {
     /// node's applied cutovers, which the checkpoint keeps.
     #[serde(skip)]
     boundary: Option<BTreeMap<PublicKey, u64>>,
-    /// Retractions held, by the entry each names. Rebuilt from the entries.
+    /// Retractions held, references among opened bodies, and bodies
+    /// withheld under retractions. Rebuilt from the entries; not saved.
     #[serde(skip)]
-    retractions: BTreeMap<MsgId, BTreeSet<MsgId>>,
-    /// Content entries a local identity opened that refer to others. `None`
-    /// until first needed after a restart or after keys arrived.
-    #[serde(skip)]
-    refs: Option<revisions::Refs>,
-    /// Whether keys, retractions, or ACL operations arrived since the held
-    /// retractions were last checked.
-    #[serde(skip)]
-    recheck_retractions: bool,
-    /// Headers held without the body this replica discarded or refused
-    /// under a retraction that holds, by the retracted entry: the header
-    /// itself, or the message an edit, reaction, or attachment piece
-    /// belongs to. A summary reports these as held. Not saved: after a
-    /// restart, the first copy refused fills it again.
-    #[serde(skip)]
-    withheld: BTreeMap<MsgId, revisions::Withheld>,
+    revisions: revisions::State,
     /// The summary of held logs, rebuilt after any change of the held
     /// slots, their signatures, or forks. Every sync with every peer starts
     /// from it.
@@ -245,10 +231,7 @@ impl Channel {
             failed: Vec::new(),
             watches: BTreeMap::new(),
             boundary: None,
-            retractions: BTreeMap::new(),
-            refs: None,
-            recheck_retractions: false,
-            withheld: BTreeMap::new(),
+            revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
         }
     }
@@ -260,6 +243,32 @@ impl Channel {
         let envelope = &self.entries.get(id)?.envelope;
         let principal = self.principal_for(envelope.clone(), id);
         Some(principal)
+    }
+
+    /// The item of entry `id` with `envelope` and its decrypted `body`, at
+    /// position 0, with the envelope's hops and no revision: the caller
+    /// replaces what its read knows better. `addressed` is whether the
+    /// entry addresses the reader. The envelope need not be held.
+    pub(crate) fn item(
+        &mut self,
+        id: MsgId,
+        envelope: Envelope,
+        body: Body,
+        addressed: bool,
+    ) -> crate::Item {
+        let (owner, kind) = self.principal_for(envelope.clone(), &id);
+        crate::Item {
+            position: 0,
+            arrived_ms: self.entries.get(&id).and_then(|entry| entry.arrived_ms),
+            hops: envelope.hops,
+            id,
+            envelope,
+            body,
+            owner,
+            kind,
+            addressed,
+            revision: crate::Revision::default(),
+        }
     }
 
     fn principal_for(

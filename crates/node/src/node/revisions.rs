@@ -4,12 +4,9 @@ use airc_crypto::PublicKey;
 use airc_proto::{AclOp, Body, ChannelId, IdemKey, Mention, MsgId, Reason, Visibility, limits};
 use serde::{Deserialize, Serialize};
 
-use super::authoring::{DraftKind, derived_idem};
+use super::authoring::{DraftKind, NOTICE_DOMAIN, derived_idem};
 use super::{Error, Node, Stored};
 use crate::channel::{RetractionKind, RevisionText};
-
-/// Domain of the retry key of the moderation notice for one retraction.
-const NOTICE_DOMAIN: &[u8] = b"airc/moderation-notice/v1";
 
 /// New text and mentions for a chat message of the writer.
 pub struct EditMessage {

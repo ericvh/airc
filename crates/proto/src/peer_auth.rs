@@ -6,15 +6,16 @@ use airc_crypto::suites::Hybrid;
 use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{check_max, decode_strict, encode};
+use crate::encoding::{Bounded, encode};
+use crate::limits::MAX_PEER_AUTH_PROOF_BYTES;
 use crate::signing_input;
 use crate::{Error, Result};
 
 /// Version of [`PeerAuthProof`] and of the statement it signs.
-pub const PEER_AUTH_VERSION: u8 = 1;
+pub(crate) const PEER_AUTH_VERSION: u8 = 1;
 
 /// Signing domain of peer authentication proofs.
-pub const PEER_AUTH_DOMAIN: &str = "airc/peer-auth/v1";
+pub(crate) const PEER_AUTH_DOMAIN: &str = "airc/peer-auth/v1";
 
 /// TLS exporter label from which the signed connection secret is derived.
 /// The exporter context is empty.
@@ -23,8 +24,11 @@ pub const PEER_AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-airc-peer-auth-v1";
 /// Length of the exporter output a proof signs.
 pub const PEER_AUTH_EXPORTER_BYTES: usize = 64;
 
-/// Largest encoded proof.
-pub const MAX_PEER_AUTH_PROOF_BYTES: usize = 8 * 1024;
+/// The encoded proof, at most [`MAX_PEER_AUTH_PROOF_BYTES`].
+const PROOFS: Bounded = Bounded {
+    what: "peer authentication proof",
+    max: MAX_PEER_AUTH_PROOF_BYTES,
+};
 
 /// End of the connection a proof speaks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -39,7 +43,7 @@ pub enum PeerRole {
 /// connection; it is never transmitted.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct PeerAuthStatement {
-    /// [`PEER_AUTH_VERSION`].
+    /// The peer authentication version, 1.
     pub version: u8,
     /// TLS exporter output for [`PEER_AUTH_EXPORTER_LABEL`], empty context.
     #[serde(with = "airc_crypto::bytes")]
@@ -80,11 +84,12 @@ impl PeerAuthStatement {
 /// One end's proof that it holds `key` on this connection.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct PeerAuthProof {
-    /// [`PEER_AUTH_VERSION`].
+    /// The peer authentication version, 1.
     pub version: u8,
     /// The signer's peer authentication key, suite `0x0003`.
     pub key: PublicKey,
-    /// Signature over the [`PeerAuthStatement`] in [`PEER_AUTH_DOMAIN`].
+    /// Signature over the [`PeerAuthStatement`] in the domain
+    /// `airc/peer-auth/v1`.
     pub signature: Signature,
 }
 
@@ -127,23 +132,12 @@ impl PeerAuthProof {
 
     /// The canonical encoding.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let bytes = encode(self)?;
-        check_max(
-            "peer authentication proof",
-            MAX_PEER_AUTH_PROOF_BYTES,
-            bytes.len(),
-        )?;
-        Ok(bytes)
+        PROOFS.encode(self)
     }
 
     /// Decodes a proof, refusing more than [`MAX_PEER_AUTH_PROOF_BYTES`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max(
-            "peer authentication proof",
-            MAX_PEER_AUTH_PROOF_BYTES,
-            bytes.len(),
-        )?;
-        decode_strict(bytes)
+        PROOFS.decode(bytes)
     }
 }
 

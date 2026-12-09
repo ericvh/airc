@@ -87,6 +87,44 @@ pub(super) struct Refs {
     forwards: BTreeMap<MsgId, BTreeSet<MsgId>>,
 }
 
+/// What a replica derives about retractions from its entries. Rebuilt from
+/// the entries after a restart.
+#[derive(Default)]
+pub(super) struct State {
+    /// Retractions held, by the entry each names.
+    retractions: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    /// Content entries a local identity opened that refer to others. `None`
+    /// until first needed after a restart or after keys arrived.
+    refs: Option<Refs>,
+    /// Whether keys, retractions, or ACL operations arrived since the held
+    /// retractions were last checked.
+    recheck: bool,
+    /// Headers held without the body this replica discarded or refused
+    /// under a retraction that holds, by the retracted entry: the header
+    /// itself, or the message an edit, reaction, or attachment piece
+    /// belongs to. A summary reports these as held. After a restart, the
+    /// first copy refused fills it again.
+    withheld: BTreeMap<MsgId, Withheld>,
+}
+
+impl State {
+    /// Whether a retraction of `id` is held, whether or not it holds.
+    pub(super) fn holds_retraction_of(&self, id: &MsgId) -> bool {
+        self.retractions.contains_key(id)
+    }
+
+    /// Asks for the held retractions to be checked again at the next
+    /// [`Channel::recheck_retractions`].
+    pub(super) fn mark_recheck(&mut self) {
+        self.recheck = true;
+    }
+
+    /// Whether this replica withholds the body of held entry `id`.
+    pub(super) fn is_withheld(&self, id: &MsgId) -> bool {
+        self.withheld.contains_key(id)
+    }
+}
+
 /// Why this replica holds a header without its body.
 pub(super) struct Withheld {
     /// The retracted entry: the header itself, or the message it belongs to.
@@ -100,25 +138,26 @@ impl Channel {
     /// Records a stored entry in the indexes of retractions and edits.
     pub(super) fn index_revision(&mut self, id: &MsgId, envelope: &Envelope) {
         if let Some(target) = envelope.body.retracts() {
-            self.retractions
+            self.revisions
+                .retractions
                 .entry(target.clone())
                 .or_default()
                 .insert(id.clone());
-            self.recheck_retractions = true;
+            self.revisions.mark_recheck();
         }
     }
 
     /// Forgets the references found so far, and checks the retractions
     /// held again: keys that arrived can open more entries.
     pub(super) fn forget_refs(&mut self) {
-        self.refs = None;
-        self.recheck_retractions = true;
+        self.revisions.refs = None;
+        self.revisions.mark_recheck();
     }
 
     /// Builds the index of references from every held content entry a
     /// local identity can open, if it is not built.
     fn ensure_refs(&mut self, registry: &Registry) {
-        if self.refs.is_some() {
+        if self.revisions.refs.is_some() {
             return;
         }
         let candidates: Vec<MsgId> = self
@@ -134,7 +173,7 @@ impl Channel {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        self.refs = Some(Refs::default());
+        self.revisions.refs = Some(Refs::default());
         for id in candidates {
             if let Some(body) = self.peek_body(&id, registry) {
                 self.index_refs(&id, &body);
@@ -151,7 +190,7 @@ impl Channel {
             .entries
             .get(id)
             .map(|entry| entry.envelope.author.clone());
-        let Some(refs) = &mut self.refs else {
+        let Some(refs) = &mut self.revisions.refs else {
             return false;
         };
         match body {
@@ -203,7 +242,7 @@ impl Channel {
     /// that the index of references stays complete and an edit, reaction,
     /// or attachment piece of a retracted message is discarded at once.
     pub(super) fn note_stored(&mut self, id: &MsgId, registry: &Registry) {
-        if self.refs.is_none() && self.retractions.is_empty() {
+        if self.revisions.refs.is_none() && self.revisions.retractions.is_empty() {
             return;
         }
         let content = self.entries.get(id).is_some_and(|entry| {
@@ -226,10 +265,11 @@ impl Channel {
     /// operations arrived. A body withheld under a retraction that no
     /// longer holds is wanted again, and the summary says so.
     pub(super) fn recheck_retractions(&mut self, registry: &Registry) {
-        if !std::mem::take(&mut self.recheck_retractions) {
+        if !std::mem::take(&mut self.revisions.recheck) {
             return;
         }
         let withheld: Vec<(MsgId, MsgId, bool)> = self
+            .revisions
             .withheld
             .iter()
             .map(|(id, why)| (id.clone(), why.target.clone(), why.keyless))
@@ -241,10 +281,10 @@ impl Channel {
                     .get(&id)
                     .is_some_and(|entry| self.holds_key_for(&entry.envelope));
             if keyed || !self.is_retracted(&target, registry) {
-                self.withheld.remove(&id);
+                self.revisions.withheld.remove(&id);
             }
         }
-        let targets: Vec<MsgId> = self.retractions.keys().cloned().collect();
+        let targets: Vec<MsgId> = self.revisions.retractions.keys().cloned().collect();
         for target in targets {
             self.enforce_retraction(&target, registry);
         }
@@ -255,10 +295,9 @@ impl Channel {
     /// seal `envelope`.
     fn holds_key_for(&self, envelope: &Envelope) -> bool {
         envelope.body.sealed().is_some_and(|sealed| {
-            self.keyring.values().any(|ring| {
-                ring.get(&sealed.epoch)
-                    .is_some_and(|keys| keys.key(sealed.chain).is_some())
-            })
+            self.keyring
+                .keys()
+                .any(|reader| self.sealing_keys(reader, sealed).is_some())
         })
     }
 
@@ -270,12 +309,9 @@ impl Channel {
         if sealed.ciphertext.is_empty() {
             return None;
         }
-        self.keyring.values().find_map(|ring| {
-            let keys = ring.get(&sealed.epoch)?;
-            keys.key(sealed.chain)?;
-            let body = sealed.open(envelope.slot(), keys, registry).ok()?;
-            envelope.opened(&body).is_ok().then_some(body)
-        })
+        self.keyring
+            .keys()
+            .find_map(|reader| self.open_sealed(reader, envelope, registry))
     }
 
     /// The body of a held sealed entry, decrypted with the key of any local
@@ -347,7 +383,7 @@ impl Channel {
     /// `id`, under the retraction of `target`.
     fn withhold(&mut self, id: &MsgId, target: MsgId, keyless: bool) {
         let why = Withheld { target, keyless };
-        if self.withheld.insert(id.clone(), why).is_none() {
+        if self.revisions.withheld.insert(id.clone(), why).is_none() {
             self.summary_changed();
         }
     }
@@ -413,6 +449,7 @@ impl Channel {
         let mut edits = Vec::new();
         self.ensure_refs(registry);
         let candidates: Vec<MsgId> = self
+            .revisions
             .refs
             .as_ref()
             .and_then(|refs| refs.edits.get(target))
@@ -443,6 +480,7 @@ impl Channel {
             return body;
         };
         if self
+            .revisions
             .refs
             .as_ref()
             .is_some_and(|refs| !refs.edits.contains_key(id))
@@ -576,7 +614,13 @@ impl Channel {
         target: &MsgId,
         registry: &Registry,
     ) -> Option<(MsgId, RetractionKind)> {
-        let candidates: Vec<MsgId> = self.retractions.get(target)?.iter().cloned().collect();
+        let candidates: Vec<MsgId> = self
+            .revisions
+            .retractions
+            .get(target)?
+            .iter()
+            .cloned()
+            .collect();
         candidates.into_iter().find_map(|id| {
             if !self.is_valid(&id) {
                 return None;
@@ -600,6 +644,7 @@ impl Channel {
         registry: &Registry,
     ) -> bool {
         if !self
+            .revisions
             .retractions
             .get(target)
             .is_some_and(|held| held.contains(retraction))
@@ -736,7 +781,7 @@ impl Channel {
             return;
         };
         self.ensure_refs(registry);
-        let dependents: Vec<MsgId> = self.refs.as_ref().map_or_default(|refs| {
+        let dependents: Vec<MsgId> = self.revisions.refs.as_ref().map_or_default(|refs| {
             let chunks = original
                 .idem
                 .and_then(|upload| refs.chunks.get(&(original.author.clone(), upload)));
@@ -889,12 +934,7 @@ impl Channel {
         else {
             return false;
         };
-        sealed.chain == Chain::Content
-            && self
-                .keyring
-                .get(reader)
-                .and_then(|ring| ring.get(&sealed.epoch))
-                .is_some_and(|keys| keys.key(Chain::Content).is_some())
+        sealed.chain == Chain::Content && self.sealing_keys(reader, sealed).is_some()
     }
 
     /// Whether a readable reply in the stream, or a forward in this
@@ -911,6 +951,7 @@ impl Channel {
         }
         self.ensure_refs(registry);
         let forwards: Vec<MsgId> = self
+            .revisions
             .refs
             .as_ref()
             .and_then(|refs| refs.forwards.get(id))
@@ -952,6 +993,6 @@ impl Channel {
     /// Whether a held entry was retracted and a reader that holds its key
     /// keeps its position: it read the entry or could have.
     pub(super) fn keeps_retracted(&self, reader: &PublicKey, id: &MsgId) -> bool {
-        self.retractions.contains_key(id) && self.could_read(reader, id)
+        self.revisions.retractions.contains_key(id) && self.could_read(reader, id)
     }
 }

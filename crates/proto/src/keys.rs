@@ -7,8 +7,8 @@
 use core::fmt;
 
 use airc_crypto::{
-    Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, SuiteId,
-    SymmetricKey,
+    Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, Suite,
+    SuiteId, SymmetricKey,
 };
 use serde::{Deserialize, Serialize};
 
@@ -164,12 +164,9 @@ impl Wrap {
         entropy: &mut dyn Entropy,
     ) -> Result<Self> {
         let suite = registry.get(slot.channel.suite())?;
-        let (encapsulation, shared) = suite.encapsulate(kem, entropy)?;
-        let key = suite.derive_key(WRAP_CONTEXT, shared.expose(), suite.aead_key_len());
-        // The key is used once, so a fixed nonce is safe.
-        let nonce = vec![0u8; suite.aead_nonce_len()];
         let aad = encode(&(slot.channel, slot.author, slot.seq, recipient))?;
-        let ciphertext = suite.seal(&key, &nonce, &aad, &encode(bundle)?)?;
+        let (encapsulation, ciphertext) =
+            seal_once(suite, WRAP_CONTEXT, kem, &aad, &encode(bundle)?, entropy)?;
         Ok(Self {
             recipient: recipient.clone(),
             encapsulation,
@@ -185,12 +182,52 @@ impl Wrap {
         registry: &Registry,
     ) -> Result<KeyBundle> {
         let suite = registry.get(slot.channel.suite())?;
-        let shared = suite.decapsulate(secret, &self.encapsulation)?;
-        let key = suite.derive_key(WRAP_CONTEXT, shared.expose(), suite.aead_key_len());
-        let nonce = vec![0u8; suite.aead_nonce_len()];
         let aad = encode(&(slot.channel, slot.author, slot.seq, &self.recipient))?;
-        decode_strict(&suite.open(&key, &nonce, &aad, &self.ciphertext)?)
+        decode_strict(&open_once(
+            suite,
+            WRAP_CONTEXT,
+            secret,
+            &self.encapsulation,
+            &aad,
+            &self.ciphertext,
+        )?)
     }
+}
+
+/// Seals `plaintext` to `recipient` under a fresh encapsulation in `suite`,
+/// authenticating `aad`: the AEAD key is derived under `context` from the
+/// encapsulated secret. Each encapsulation yields a new key that seals this
+/// one message, so the nonce is fixed at zero and never repeats under a key.
+/// Returns the encapsulation and the ciphertext.
+pub(crate) fn seal_once(
+    suite: &dyn Suite,
+    context: &str,
+    recipient: &KemPublicKey,
+    aad: &[u8],
+    plaintext: &[u8],
+    entropy: &mut dyn Entropy,
+) -> Result<(KemCiphertext, Vec<u8>)> {
+    let (encapsulation, shared) = suite.encapsulate(recipient, entropy)?;
+    let key = suite.derive_key(context, shared.expose(), suite.aead_key_len());
+    let nonce = vec![0u8; suite.aead_nonce_len()];
+    let ciphertext = suite.seal(&key, &nonce, aad, plaintext)?;
+    Ok((encapsulation, ciphertext))
+}
+
+/// Opens what [`seal_once`] sealed under `context` with the recipient's
+/// KEM secret key.
+pub(crate) fn open_once(
+    suite: &dyn Suite,
+    context: &str,
+    secret: &KemSecretKey,
+    encapsulation: &KemCiphertext,
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>> {
+    let shared = suite.decapsulate(secret, encapsulation)?;
+    let key = suite.derive_key(context, shared.expose(), suite.aead_key_len());
+    let nonce = vec![0u8; suite.aead_nonce_len()];
+    Ok(suite.open(&key, &nonce, aad, ciphertext)?)
 }
 
 /// An encrypted body.

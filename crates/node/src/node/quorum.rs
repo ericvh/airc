@@ -6,7 +6,7 @@ use airc_proto::{
     QuorumOp, QuorumPosition, QuorumRequest, QuorumStatement, Role, Signed, roster_id,
 };
 
-use super::authoring::derived_idem;
+use super::authoring::{QUORUM_RENEW_DOMAIN, derived_idem};
 use super::{Error, Node};
 use crate::QuorumState;
 use crate::channel::Reject;
@@ -442,11 +442,9 @@ impl Node {
             let Ok(encoded) = airc_proto::encode(&(&lease.grant, lease.deadline_ms)) else {
                 continue;
             };
-            let Ok(idem) = derived_idem(
-                &registry,
-                channel.suite(),
-                &[b"airc/quorum-auto-renew/v1".as_slice(), &encoded],
-            ) else {
+            let Ok(idem) =
+                derived_idem(&registry, channel.suite(), &[QUORUM_RENEW_DOMAIN, &encoded])
+            else {
                 continue;
             };
             let _ = self.request_quorum_lease(

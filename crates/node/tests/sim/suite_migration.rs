@@ -10,10 +10,9 @@ use airc_proto::migration::{
     MigrationCertificate, MigrationOwner, MigrationPolicy, MigrationRoster, MigrationSeat,
     MigrationVoter, SuccessorTerms,
 };
-use airc_proto::owner::{
-    OwnerChange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, RecoveryPolicy, VerifiedOwnerHistory,
-};
+use airc_proto::owner::{OwnerChange, OwnerId, OwnerRecord, RecoveryPolicy, VerifiedOwnerHistory};
 
+use super::common::{link, readable, sign};
 use super::*;
 
 /// Every built-in suite except hybrid: a build that predates it.
@@ -26,46 +25,9 @@ fn registry_without_hybrid() -> Registry {
     registry
 }
 
-struct Keys {
-    secret: SecretKey,
-    kem: KemSecretKey,
-    signing: PublicKey,
-    encapsulation: KemPublicKey,
-}
-
-impl Keys {
-    fn new(suite: SuiteId, seed: &str) -> Self {
-        let registry = Registry::default();
-        let suite = registry.get(suite).unwrap();
-        let (secret, signing) = suite
-            .sig_keygen(&mut SeededEntropy::new(seed.as_bytes()))
-            .unwrap();
-        let (kem, encapsulation) = suite
-            .kem_keygen(&mut SeededEntropy::new(format!("kem {seed}").as_bytes()))
-            .unwrap();
-        Self {
-            secret,
-            kem,
-            signing,
-            encapsulation,
-        }
-    }
-
-    fn owner_keys(&self) -> OwnerKeys {
-        OwnerKeys {
-            signing: self.signing.clone(),
-            encapsulation: self.encapsulation.clone(),
-        }
-    }
-}
-
-fn signed(change: &OwnerChange, signers: &[&Keys]) -> OwnerRecord {
-    let registry = Registry::default();
-    let endorsements = signers
-        .iter()
-        .map(|keys| change.endorse(&keys.secret, &registry).unwrap())
-        .collect();
-    OwnerRecord::new(change, endorsements).unwrap()
+/// Key pairs derived as [`World`] derives an identity's.
+fn keys(suite: SuiteId, seed: &str) -> Identity {
+    Identity::named(&Registry::default(), suite, seed)
 }
 
 /// An enrolled owner on one node. Its root key is in the source suite and
@@ -76,44 +38,39 @@ struct Participant {
     pin: OwnerId,
     root: OwnerRecord,
     rotation: OwnerRecord,
-    owner: Keys,
+    owner: Identity,
     /// The identity that holds the source seat: the root key itself, or a
     /// delegate of it.
-    device: Keys,
+    device: Identity,
     chain: Vec<Signed<Delegation>>,
-    next: Keys,
-    voter: Keys,
+    next: Identity,
+    voter: Identity,
 }
 
 impl Participant {
     fn new(name: &str, source: SuiteId, successor: SuiteId, delegated: bool) -> Self {
         let registry = Registry::default();
-        let owner = Keys::new(source, &format!("{name} owner"));
-        let voter = Keys::new(source, &format!("{name} voter"));
-        let next = Keys::new(successor, &format!("{name} next"));
+        let owner = keys(source, &format!("{name} owner"));
+        let voter = keys(source, &format!("{name} voter"));
+        let next = keys(successor, &format!("{name} next"));
         let enroll = OwnerChange::Enroll {
-            keys: owner.owner_keys(),
-            recovery: RecoveryPolicy::new(1, vec![voter.signing.clone()], &registry).unwrap(),
+            keys: owner.keys.clone(),
+            recovery: RecoveryPolicy::new(1, vec![voter.keys.signing.clone()], &registry).unwrap(),
         };
         let pin = enroll.enrollment_id(&registry).unwrap();
-        let root = signed(&enroll, &[&owner, &voter]);
+        let root = sign(&enroll, [&owner, &voter], &registry);
         let history =
             VerifiedOwnerHistory::verify(&pin, std::slice::from_ref(&root), &registry).unwrap();
         let rotate = OwnerChange::Rotate {
-            link: OwnerLink {
-                owner: history.owner().clone(),
-                previous: history.records().last().unwrap().clone(),
-                sequence: history.records().len() as u64,
-                current: history.keys().clone(),
-            },
-            replacement: next.owner_keys(),
+            link: link(&history),
+            replacement: next.keys.clone(),
         };
-        let rotation = signed(&rotate, &[&owner, &next]);
+        let rotation = sign(&rotate, [&owner, &next], &registry);
         let (device, chain) = if delegated {
-            let device = Keys::new(source, &format!("{name} device"));
+            let device = keys(source, &format!("{name} device"));
             let delegation = Delegation {
-                issuer: owner.signing.clone(),
-                subject: device.signing.clone(),
+                issuer: owner.keys.signing.clone(),
+                subject: device.keys.signing.clone(),
                 kind: ParticipantKind::Human,
                 may_delegate: false,
                 channels: ChannelScope::Any,
@@ -124,7 +81,7 @@ impl Participant {
             let chain = vec![Signed::seal(&delegation, &owner.secret, &registry).unwrap()];
             (device, chain)
         } else {
-            (Keys::new(source, &format!("{name} owner")), Vec::new())
+            (keys(source, &format!("{name} owner")), Vec::new())
         };
         Self {
             peer: PeerId(name.as_bytes().to_vec()),
@@ -141,12 +98,7 @@ impl Participant {
 
     /// A node of this participant holding its source identity.
     fn node(&self, registry: Registry, entropy: &str) -> Node {
-        let mut node = Node::new(
-            registry,
-            self.peer.clone(),
-            TransportKind::InMemory,
-            Box::new(SeededEntropy::new(entropy.as_bytes())),
-        );
+        let mut node = super::common::node(registry, &self.peer.0, entropy.as_bytes());
         node.add_identity(
             self.device.secret.clone(),
             self.device.kem.clone(),
@@ -178,7 +130,7 @@ fn policy(source: &ChannelId, parties: &[&Participant]) -> MigrationPolicy {
             .iter()
             .map(|party| MigrationVoter {
                 owner: MigrationOwner::Enrolled(party.pin.clone()),
-                authority: party.voter.signing.clone(),
+                authority: party.voter.keys.signing.clone(),
             })
             .collect(),
         &Registry::default(),
@@ -187,13 +139,11 @@ fn policy(source: &ChannelId, parties: &[&Participant]) -> MigrationPolicy {
 }
 
 fn pin_policy(node: &mut Node, policy: &MigrationPolicy) -> Vec<Stored> {
-    let expected = policy.id(&Registry::default()).unwrap();
-    let record = node
-        .prepare_migration_policy(&expected, policy)
-        .unwrap()
-        .unwrap();
-    node.restore(record.clone()).unwrap();
-    vec![record]
+    vec![super::common::pin_policy(
+        node,
+        policy,
+        &Registry::default(),
+    )]
 }
 
 fn certify(
@@ -201,47 +151,16 @@ fn certify(
     policy: &MigrationPolicy,
     voters: &[&Participant],
 ) -> MigrationCertificate {
-    let registry = Registry::default();
-    let votes = voters
-        .iter()
-        .map(|party| {
-            draft
-                .proposal
-                .endorse(
-                    &draft.proposal.policy,
-                    policy,
-                    &party.voter.secret,
-                    &registry,
-                )
-                .unwrap()
-        })
-        .collect();
-    MigrationCertificate::new(draft.proposal.clone(), votes).unwrap()
+    super::common::certify(
+        draft.proposal.clone(),
+        policy,
+        voters.iter().map(|party| &party.voter.secret),
+        &Registry::default(),
+    )
 }
 
 fn apply(node: &mut Node, certificate: &MigrationCertificate, draft: &airc_node::MigrationDraft) {
-    for record in node
-        .apply_migration(certificate, &draft.history, &draft.roster, None)
-        .unwrap()
-    {
-        node.restore(record).unwrap();
-    }
-}
-
-/// Chat texts `me` reads, or nothing when it cannot read the channel.
-fn readable(node: &mut Node, me: &PublicKey, channel: &ChannelId) -> Vec<String> {
-    node.read(me, channel, 0, usize::MAX).map_or_else(
-        |_| Vec::new(),
-        |items| {
-            items
-                .into_iter()
-                .filter_map(|item| match item.body {
-                    Body::Chat { content, .. } => Some(content.text),
-                    _ => None,
-                })
-                .collect()
-        },
-    )
+    super::common::apply(node, certificate, &draft.history, &draft.roster, None);
 }
 
 fn sorted(mut texts: Vec<String>) -> Vec<String> {
@@ -311,24 +230,24 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
                 .unwrap();
         }
         world.kems.insert(
-            party.device.signing.clone(),
-            party.device.encapsulation.clone(),
+            party.device.keys.signing.clone(),
+            party.device.keys.encapsulation.clone(),
         );
         world.nodes.insert(party.peer.clone(), node);
     }
     let source = world
         .node(&creator.peer)
-        .create_channel(&creator.device.signing, "source", &[], idem(1), NOW)
+        .create_channel(&creator.device.keys.signing, "source", &[], idem(1), NOW)
         .unwrap();
     for (n, member) in [writer, reader, absent].into_iter().enumerate() {
         world
             .node(&creator.peer)
             .grant(
-                &creator.device.signing,
+                &creator.device.keys.signing,
                 &source,
                 MemberAdmission {
-                    subject: &member.device.signing,
-                    kem_key: &member.device.encapsulation,
+                    subject: &member.device.keys.signing,
+                    kem_key: &member.device.keys.encapsulation,
                     chain: &member.chain,
                     role: Role::Writer,
                     history: HistoryAccess::Full,
@@ -340,12 +259,22 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
         world.node(&member.peer).join(&source);
     }
     world.settle();
-    let first = world.say(&creator.peer, &creator.device.signing, &source, "Opened");
-    let reply = world.say(&writer.peer, &writer.device.signing, &source, "Replied");
+    let first = world.say(
+        &creator.peer,
+        &creator.device.keys.signing,
+        &source,
+        "Opened",
+    );
+    let reply = world.say(
+        &writer.peer,
+        &writer.device.keys.signing,
+        &source,
+        "Replied",
+    );
     let payload = vec![0x5a; 3_000];
     let attached = attach(
         world.node(&writer.peer),
-        &writer.device.signing,
+        &writer.device.keys.signing,
         &source,
         &payload,
     );
@@ -385,7 +314,7 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
     let draft = world
         .node(&writer.peer)
         .propose_migration(
-            &writer.device.signing,
+            &writer.device.keys.signing,
             &source,
             &SuccessorDraft {
                 suite: Hybrid::ID,
@@ -423,7 +352,7 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
     assert_eq!(
         world
             .node(&creator.peer)
-            .activate_successor(&creator.next.signing, &source, NOW)
+            .activate_successor(&creator.next.keys.signing, &source, NOW)
             .unwrap(),
         Some(successor.clone())
     );
@@ -433,13 +362,13 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
     world.settle();
     world.say(
         &creator.peer,
-        &creator.next.signing,
+        &creator.next.keys.signing,
         &successor,
         "First in the successor",
     );
     world.say(
         &writer.peer,
-        &writer.next.signing,
+        &writer.next.keys.signing,
         &successor,
         "Second in the successor",
     );
@@ -449,13 +378,20 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
         assert_eq!(
             sorted(readable(
                 world.node(&party.peer),
-                &party.next.signing,
+                &party.next.keys.signing,
                 &successor
             )),
             both
         );
         // No source identity opens the successor's first epoch.
-        assert!(readable(world.node(&party.peer), &party.device.signing, &successor).is_empty());
+        assert!(
+            readable(
+                world.node(&party.peer),
+                &party.device.keys.signing,
+                &successor
+            )
+            .is_empty()
+        );
     }
 
     // The absent peer restarts from its journal with its keys and catches
@@ -482,22 +418,33 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
     assert_eq!(
         sorted(readable(
             world.node(&absent.peer),
-            &absent.next.signing,
+            &absent.next.keys.signing,
             &successor
         )),
         both
     );
-    assert!(readable(world.node(&absent.peer), &absent.device.signing, &successor).is_empty());
+    assert!(
+        readable(
+            world.node(&absent.peer),
+            &absent.device.keys.signing,
+            &successor
+        )
+        .is_empty()
+    );
     world.say(
         &absent.peer,
-        &absent.next.signing,
+        &absent.next.keys.signing,
         &successor,
         "Back after the cutover",
     );
     world.settle();
     assert!(
-        readable(world.node(&reader.peer), &reader.next.signing, &successor)
-            .contains(&"Back after the cutover".to_owned())
+        readable(
+            world.node(&reader.peer),
+            &reader.next.keys.signing,
+            &successor
+        )
+        .contains(&"Back after the cutover".to_owned())
     );
 
     // Every peer reads the source under its original suite: the same
@@ -505,13 +452,13 @@ fn group_migrates_with_a_peer_offline(source_suite: SuiteId, seed: u64) {
     for party in &parties {
         let node = world.node(&party.peer);
         assert_eq!(
-            sorted(readable(node, &party.device.signing, &source)),
+            sorted(readable(node, &party.device.keys.signing, &source)),
             ["Attached before the migration", "Opened", "Replied"]
         );
         assert_eq!(held_bytes(node, &source, &source_ids), expected_bytes);
-        let hash = attachment_hash(node, &party.device.signing, &source, &attached);
+        let hash = attachment_hash(node, &party.device.keys.signing, &source, &attached);
         assert_eq!(
-            node.attachment(&party.device.signing, &source, &attached, &hash)
+            node.attachment(&party.device.keys.signing, &source, &attached, &hash)
                 .unwrap()
                 .bytes,
             payload
@@ -546,9 +493,9 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     let (source, opened) = world
         .node(&alice.peer)
         .dm(
-            &alice.owner.signing,
-            &bob.owner.signing,
-            Some(&bob.owner.encapsulation),
+            &alice.owner.keys.signing,
+            &bob.owner.keys.signing,
+            Some(&bob.owner.keys.encapsulation),
             Content::text("Opened"),
             idem(1),
             NOW,
@@ -557,11 +504,11 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     world.settle();
     world.node(&bob.peer).join(&source);
     world.settle();
-    let reply = world.say(&bob.peer, &bob.owner.signing, &source, "Replied");
+    let reply = world.say(&bob.peer, &bob.owner.keys.signing, &source, "Replied");
     let payload = vec![0x3c; 2_500];
     let attached = attach(
         world.node(&alice.peer),
-        &alice.owner.signing,
+        &alice.owner.keys.signing,
         &source,
         &payload,
     );
@@ -597,7 +544,7 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     let draft = world
         .node(&alice.peer)
         .propose_migration(
-            &alice.owner.signing,
+            &alice.owner.keys.signing,
             &source,
             &SuccessorDraft {
                 suite: Hybrid::ID,
@@ -609,7 +556,12 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     let successor = draft.roster.successor().clone();
     assert_eq!(
         successor,
-        ChannelId::direct(&alice.next.signing, &bob.next.signing, &world.registry).unwrap()
+        ChannelId::direct(
+            &alice.next.keys.signing,
+            &bob.next.keys.signing,
+            &world.registry
+        )
+        .unwrap()
     );
     let certificate = certify(&draft, &policy, &[&alice, &bob]);
     apply(world.node(&alice.peer), &certificate, &draft);
@@ -629,9 +581,9 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     let (to, _) = world
         .node(&alice.peer)
         .dm(
-            &alice.next.signing,
-            &bob.next.signing,
-            Some(&bob.next.encapsulation),
+            &alice.next.keys.signing,
+            &bob.next.keys.signing,
+            Some(&bob.next.keys.encapsulation),
             Content::text("First in the successor"),
             idem(2),
             NOW,
@@ -643,7 +595,7 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     world.settle();
     world.say(
         &bob.peer,
-        &bob.next.signing,
+        &bob.next.keys.signing,
         &successor,
         "Second in the successor",
     );
@@ -652,20 +604,20 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     for party in [&alice, &bob] {
         let node = world.node(&party.peer);
         assert_eq!(
-            sorted(readable(node, &party.next.signing, &successor)),
+            sorted(readable(node, &party.next.keys.signing, &successor)),
             both
         );
         // The retired root key is no recipient of the successor's first
         // epoch, and still reads the source under the classic suite.
-        assert!(readable(node, &party.owner.signing, &successor).is_empty());
+        assert!(readable(node, &party.owner.keys.signing, &successor).is_empty());
         assert_eq!(
-            sorted(readable(node, &party.owner.signing, &source)),
+            sorted(readable(node, &party.owner.keys.signing, &source)),
             ["Attached before the migration", "Opened", "Replied"]
         );
         assert_eq!(held_bytes(node, &source, &source_ids), expected_bytes);
-        let hash = attachment_hash(node, &party.owner.signing, &source, &attached);
+        let hash = attachment_hash(node, &party.owner.keys.signing, &source, &attached);
         assert_eq!(
-            node.attachment(&party.owner.signing, &source, &attached, &hash)
+            node.attachment(&party.owner.keys.signing, &source, &attached, &hash)
                 .unwrap()
                 .bytes,
             payload
@@ -697,24 +649,24 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
                 .unwrap();
         }
         world.kems.insert(
-            party.device.signing.clone(),
-            party.device.encapsulation.clone(),
+            party.device.keys.signing.clone(),
+            party.device.keys.encapsulation.clone(),
         );
         world.nodes.insert(party.peer.clone(), node);
     }
     let source = world
         .node(&creator.peer)
-        .create_channel(&creator.device.signing, "source", &[], idem(1), NOW)
+        .create_channel(&creator.device.keys.signing, "source", &[], idem(1), NOW)
         .unwrap();
     for (n, member) in [writer, stale].into_iter().enumerate() {
         world
             .node(&creator.peer)
             .grant(
-                &creator.device.signing,
+                &creator.device.keys.signing,
                 &source,
                 MemberAdmission {
-                    subject: &member.device.signing,
-                    kem_key: &member.device.encapsulation,
+                    subject: &member.device.keys.signing,
+                    kem_key: &member.device.keys.encapsulation,
                     chain: &member.chain,
                     role: Role::Writer,
                     history: HistoryAccess::Full,
@@ -728,7 +680,7 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
     world.settle();
     world.say(
         &stale.peer,
-        &stale.device.signing,
+        &stale.device.keys.signing,
         &source,
         "From the stale build",
     );
@@ -759,7 +711,7 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
     let draft = world
         .node(&creator.peer)
         .propose_migration(
-            &creator.device.signing,
+            &creator.device.keys.signing,
             &source,
             &SuccessorDraft {
                 suite: Hybrid::ID,
@@ -769,13 +721,13 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
         )
         .unwrap();
     let successor = draft.roster.successor().clone();
-    assert!(draft.roster.seated(&stale.next.signing).is_some());
+    assert!(draft.roster.seated(&stale.next.keys.signing).is_some());
     let certificate = certify(&draft, &policy, &[creator, writer]);
     let migration = certificate.proposal().id(&world.registry).unwrap();
     apply(world.node(&creator.peer), &certificate, &draft);
     world
         .node(&creator.peer)
-        .activate_successor(&creator.next.signing, &source, NOW)
+        .activate_successor(&creator.next.keys.signing, &source, NOW)
         .unwrap();
     world.node(&writer.peer).join(&successor);
     world.settle();
@@ -816,7 +768,7 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
     // cutover a peer offers and joins the successor.
     world.say(
         &creator.peer,
-        &creator.next.signing,
+        &creator.next.keys.signing,
         &successor,
         "Written before the upgrade",
     );
@@ -845,11 +797,15 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
     upgraded.join(&successor);
     world.settle();
     assert_eq!(
-        readable(world.node(&stale.peer), &stale.next.signing, &successor),
+        readable(
+            world.node(&stale.peer),
+            &stale.next.keys.signing,
+            &successor
+        ),
         ["Written before the upgrade"]
     );
     assert_eq!(
-        readable(world.node(&stale.peer), &stale.device.signing, &source),
+        readable(world.node(&stale.peer), &stale.device.keys.signing, &source),
         ["From the stale build"]
     );
 }
@@ -875,16 +831,16 @@ fn an_authenticated_cutover_refuses_a_substitute_suite() {
     }
     let source = world
         .node(&creator.peer)
-        .create_channel(&creator.device.signing, "source", &[], idem(1), NOW)
+        .create_channel(&creator.device.keys.signing, "source", &[], idem(1), NOW)
         .unwrap();
     world
         .node(&creator.peer)
         .grant(
-            &creator.device.signing,
+            &creator.device.keys.signing,
             &source,
             MemberAdmission {
-                subject: &writer.device.signing,
-                kem_key: &writer.device.encapsulation,
+                subject: &writer.device.keys.signing,
+                kem_key: &writer.device.keys.encapsulation,
                 chain: &writer.chain,
                 role: Role::Writer,
                 history: HistoryAccess::Full,
@@ -911,7 +867,7 @@ fn an_authenticated_cutover_refuses_a_substitute_suite() {
     let draft = world
         .node(&creator.peer)
         .propose_migration(
-            &creator.device.signing,
+            &creator.device.keys.signing,
             &source,
             &SuccessorDraft {
                 suite: Hybrid::ID,
@@ -931,10 +887,10 @@ fn an_authenticated_cutover_refuses_a_substitute_suite() {
         .seats()
         .iter()
         .map(|seat| {
-            let keys = Keys::new(PostQuantum::ID, &format!("substitute {:?}", seat.owner));
+            let substitute = keys(PostQuantum::ID, &format!("substitute {:?}", seat.owner));
             MigrationSeat {
-                identity: keys.signing,
-                kem_key: keys.encapsulation,
+                identity: substitute.keys.signing,
+                kem_key: substitute.keys.encapsulation,
                 ..seat.clone()
             }
         })

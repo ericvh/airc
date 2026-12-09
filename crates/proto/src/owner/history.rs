@@ -29,7 +29,7 @@ impl VerifiedOwnerHistory {
         let (enrollment, updates) = records
             .split_first()
             .ok_or(Error::Invalid("empty owner history"))?;
-        let OwnerChange::Enroll { keys, recovery } = enrollment.statement()? else {
+        let OwnerChange::Enroll { keys, recovery } = enrollment.change()? else {
             return Err(Error::Invalid("expected owner enrollment"));
         };
         let input = signing_input(DOMAIN, &enrollment.payload);
@@ -61,7 +61,7 @@ impl VerifiedOwnerHistory {
         for record in updates {
             let input = signing_input(DOMAIN, &record.payload);
             let id = record_id(hash_suite, &input, registry)?;
-            let replacement = match record.statement()? {
+            let replacement = match record.change()? {
                 OwnerChange::Enroll { .. } => {
                     return Err(Error::Invalid("repeated owner enrollment"));
                 }

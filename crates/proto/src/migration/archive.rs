@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::validate_digest;
 use crate::encoding::{Detached, check_max, encode, take, take_seq};
+use crate::keys::{open_once, seal_once};
 use crate::{ChannelId, Envelope, EpochKeys, Error, MsgId, Result, Signed, limits};
 
 const VERSION: u8 = 1;
@@ -59,12 +60,15 @@ impl HistoryArchive {
         validate_keys(&source, keys, registry)?;
         let suite = registry.get(recipient.suite)?;
         suite.validate_kem_key(recipient)?;
-        let (encapsulation, shared) = suite.encapsulate(recipient, entropy)?;
-        let key = suite.derive_key(KEY_CONTEXT, shared.expose(), suite.aead_key_len());
-        // The key is used once, so a fixed nonce is safe.
-        let nonce = vec![0u8; suite.aead_nonce_len()];
         let aad = associated(&source, recipient)?;
-        let sealed = suite.seal(&key, &nonce, &aad, &encode(&keys)?)?;
+        let (encapsulation, sealed) = seal_once(
+            suite,
+            KEY_CONTEXT,
+            recipient,
+            &aad,
+            &encode(&keys)?,
+            entropy,
+        )?;
         let archive = Self {
             source,
             recipient: recipient.clone(),
@@ -100,11 +104,15 @@ impl HistoryArchive {
         registry: &Registry,
     ) -> Result<Vec<(MsgId, EpochKeys)>> {
         let suite = registry.get(self.recipient.suite)?;
-        let shared = suite.decapsulate(secret, &self.encapsulation)?;
-        let key = suite.derive_key(KEY_CONTEXT, shared.expose(), suite.aead_key_len());
-        let nonce = vec![0u8; suite.aead_nonce_len()];
         let aad = associated(&self.source, &self.recipient)?;
-        let plaintext = suite.open(&key, &nonce, &aad, &self.keys)?;
+        let plaintext = open_once(
+            suite,
+            KEY_CONTEXT,
+            secret,
+            &self.encapsulation,
+            &aad,
+            &self.keys,
+        )?;
         let (count, rest): (usize, _) = take(&plaintext)?;
         check_max(
             "history archive epochs",
