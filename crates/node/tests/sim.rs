@@ -25,6 +25,8 @@ mod common;
 
 use common::{Identity, chat_texts};
 
+#[path = "sim/acl_benchmark.rs"]
+mod acl_benchmark;
 #[path = "sim/attachments.rs"]
 mod attachments;
 #[path = "sim/bare_headers.rs"]

@@ -107,11 +107,21 @@ key. Neither verifies in place of the other.
   seconds, which keeps the receiver's 60-second entry current. Nodes
   neither reply to it nor forward it.
 - A receiver checks a frame's signature at most once every 2.5 seconds per
-  endpoint. A frame identical to the one it last accepted from that
-  endpoint refreshes the entry without a check; another frame sooner than
-  2.5 seconds after the accepted one is dropped. A frame that would be
-  ignored, with a lower revision than a name held for its identity or with
-  no place in a full cache, is dropped before its signature is checked.
+  endpoint, whether the check succeeds or fails, and whether or not the
+  endpoint has an accepted name. A frame identical to the one it last
+  accepted from that endpoint refreshes the entry without a check; another
+  frame sooner than 2.5 seconds after the last check of a frame from that
+  endpoint is dropped. The receiver records the last check per endpoint
+  for 2.5 seconds, apart from the name cache and for at most 256
+  endpoints. When that record is full, a frame from an endpoint added by
+  address or holding a binding takes the place of the oldest check of an
+  endpoint that had neither, and a frame from any other new endpoint is
+  dropped unchecked; an endpoint whose check gave way can be checked again
+  within its 2.5 seconds. A frame that would be ignored, with a lower
+  revision than a name held for its identity or with no place in a full
+  cache, is dropped before its signature is checked. The revision is read
+  from the unverified frame, so a claimed higher revision is checked, at
+  the same rate.
 - A name that appears, changes, or expires advances the daemon's change
   counter.
 - A mailbox advertises no name: its node refuses to sign one.
@@ -209,7 +219,13 @@ Recorded:
   is ignored and a higher one replaces it; a frame relayed by another
   endpoint is dropped; a repeated frame refreshes the entry without a
   check, a different frame within 2.5 seconds is dropped, and an invalid
-  one after it is checked and dropped; a lower revision and a frame that
+  one after it is checked and dropped; a stream of distinct invalid frames
+  every 100 ms for 10 seconds, each claiming a higher revision, is checked
+  once per 2.5 seconds from an endpoint with an accepted name and from one
+  without, counted by verifier calls, and a valid frame within 2.5 seconds
+  of a failed check waits for the interval; a record full of recent checks
+  drops a new stranger unchecked and gives way to an endpoint added by
+  address; a lower revision and a frame that
   finds no place in a full cache are dropped without a signature check; a
   full cache makes room for an endpoint added by address or holding a
   binding and for no other; a

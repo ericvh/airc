@@ -167,7 +167,7 @@ pub(crate) struct AclEntry {
 /// Operation and the last log position it leaves valid under old authority.
 pub(crate) type Cutoff = (MsgId, Option<u64>);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct RoleCutoff {
     id: MsgId,
     through: Option<u64>,
@@ -175,7 +175,7 @@ struct RoleCutoff {
 }
 
 /// Membership derived from a set of ACL operations.
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Resolution {
     pub creator: Option<PublicKey>,
     /// Sub-identities one issuer may have as members at a time.
@@ -430,6 +430,17 @@ pub(crate) struct AclGraph {
     /// The resolution at `heads`, until they change.
     #[serde(skip)]
     current: Option<Arc<Resolution>>,
+    /// The last pass that resolved the current heads, or extended such a
+    /// pass, kept so that an operation citing every one of its heads is
+    /// applied to it instead of resolving every operation again.
+    #[serde(skip)]
+    tail: Option<Tail>,
+}
+
+/// A completed resolution pass and the heads whose operations it resolved.
+struct Tail {
+    heads: Vec<MsgId>,
+    pass: Pass,
 }
 
 /// The encoded fields of an [`AclGraph`].
@@ -466,6 +477,7 @@ impl Default for AclGraph {
             has_genesis: false,
             memo: LruCache::new(MEMO_CAPACITY),
             current: None,
+            tail: None,
         }
     }
 }
@@ -541,6 +553,7 @@ impl AclGraph {
         self.has_genesis = self.ops.values().any(|e| matches!(e.op, Op::Create { .. }));
         self.memo.clear();
         self.current = None;
+        self.tail = None;
     }
 
     /// Whether `id` is one of `heads` or an ancestor of one.
@@ -554,6 +567,10 @@ impl AclGraph {
     pub fn state_at(&mut self, heads: &[MsgId]) -> Arc<Resolution> {
         if let Some(found) = self.memo.get(heads) {
             return found.clone();
+        }
+        if let Some(extended) = self.extend_tail(heads) {
+            self.memo.insert(heads.to_vec(), extended.clone());
+            return extended;
         }
         let mut reachable = RoaringBitmap::new();
         for head in heads {
@@ -572,9 +589,47 @@ impl AclGraph {
                 set.insert(head.clone());
             }
         }
-        let resolution = Arc::new(self.resolve(&set, false));
+        let pass = self.resolve_set(&set, false);
+        let resolution = Arc::new(pass.state.clone());
+        if heads.len() == self.heads.len() && heads.iter().all(|head| self.heads.contains(head)) {
+            self.tail = Some(Tail {
+                heads: heads.to_vec(),
+                pass,
+            });
+        }
         self.memo.insert(heads.to_vec(), resolution.clone());
         resolution
+    }
+
+    /// The resolution at `heads` from the kept tail, when `heads` is one
+    /// operation that cites every head of the tail and only operations the
+    /// tail resolved. Its operations are then those of the tail and itself,
+    /// and it is linearized after all of them, so a full resolution would
+    /// repeat the tail's passes, with the same exclusions, and then place
+    /// it. None when the operation would exclude operations the tail
+    /// applied: the full resolution starts over.
+    fn extend_tail(&mut self, heads: &[MsgId]) -> Option<Arc<Resolution>> {
+        let [head] = heads else {
+            return None;
+        };
+        let entry = self.ops.get(head)?;
+        let tail = self.tail.as_ref()?;
+        let extends = tail.heads.iter().all(|cited| entry.auth.contains(cited))
+            && entry
+                .auth
+                .iter()
+                .all(|cited| self.covers(&tail.heads, cited));
+        if !extends {
+            return None;
+        }
+        let mut pass = self.tail.take()?.pass;
+        self.place_one(&mut pass, head, false).ok()?;
+        let resolution = Arc::new(pass.state.clone());
+        self.tail = Some(Tail {
+            heads: heads.to_vec(),
+            pass,
+        });
+        Some(resolution)
     }
 
     /// Membership as of every operation held.
@@ -622,7 +677,7 @@ impl AclGraph {
         }
         set.iter()
             .all(|id| self.ops.contains_key(id) || self.archive.contains_key(id))
-            .then(|| self.resolve(&set, true))
+            .then(|| self.resolve_set(&set, true).state)
     }
 
     fn operation(&self, id: &MsgId, historical: bool) -> &AclEntry {
@@ -674,12 +729,13 @@ impl AclGraph {
         order
     }
 
-    fn resolve(&self, set: &BTreeSet<MsgId>, historical: bool) -> Resolution {
+    /// The completed pass that resolves `set`.
+    fn resolve_set(&self, set: &BTreeSet<MsgId>, historical: bool) -> Pass {
         let order = self.linearize(set, historical);
         let mut banned: BTreeSet<MsgId> = BTreeSet::new();
         loop {
             match self.resolve_pass(&order, &banned, historical) {
-                Ok(state) => return state,
+                Ok(pass) => return pass,
                 Err(late) => banned.extend(late),
             }
         }
@@ -689,57 +745,61 @@ impl AclGraph {
     /// the operations to ban when an operation sets a cutoff that operations
     /// already applied are past: they were placed earlier only by
     /// tie-break, and the resolution starts over without them.
-    fn resolve_pass<'a>(
-        &'a self,
-        order: &'a [MsgId],
+    fn resolve_pass(
+        &self,
+        order: &[MsgId],
         banned: &BTreeSet<MsgId>,
         historical: bool,
-    ) -> Result<Resolution, Vec<MsgId>> {
-        let mut pass = Pass {
-            state: Resolution::default(),
-            applied: BTreeMap::new(),
-            prior_roles: BTreeMap::new(),
-            removed_mailboxes: BTreeMap::new(),
-        };
+    ) -> Result<Pass, Vec<MsgId>> {
+        let mut pass = Pass::default();
         for id in order {
-            if banned.contains(id) {
-                continue;
+            if !banned.contains(id) {
+                self.place_one(&mut pass, id, historical)?;
             }
-            let entry = self.operation(id, historical);
-            let ancestors = self
-                .ancestry
-                .get(id)
-                .expect("every inserted operation has an ancestry");
-            if is_cut(pass.state.cutoffs.get(&entry.author), entry.seq, |r| {
-                ancestors.contains(r)
-            }) || pass
-                .state
-                .role_limit(&entry.author, entry.seq, |r| ancestors.contains(r))
-                .is_some()
-            {
-                continue;
-            }
-            let at = Placing {
-                id,
-                entry,
-                ancestors,
-                role: pass.role(entry, ancestors),
-            };
-            let removal = match pass.place(&at) {
-                Step::Skip => continue,
-                Step::Restart(late) => return Err(late),
-                Step::Apply(removal) => removal,
-            };
-            if let Some((subject, through)) = removal {
-                pass.remove(&at, subject, through)?;
-            }
-            pass.state.valid.insert(id.clone());
-            pass.applied
-                .entry(&entry.author)
-                .or_default()
-                .push((entry.seq, id));
         }
-        Ok(pass.state)
+        Ok(pass)
+    }
+
+    /// Places operation `id` after the operations `pass` placed. Fails as
+    /// [`AclGraph::resolve_pass`] does.
+    fn place_one(&self, pass: &mut Pass, id: &MsgId, historical: bool) -> Result<(), Vec<MsgId>> {
+        let entry = self.operation(id, historical);
+        let ancestors = self
+            .ancestry
+            .get(id)
+            .expect("every inserted operation has an ancestry");
+        if is_cut(pass.state.cutoffs.get(&entry.author), entry.seq, |r| {
+            ancestors.contains(r)
+        }) || pass
+            .state
+            .role_limit(&entry.author, entry.seq, |r| ancestors.contains(r))
+            .is_some()
+        {
+            return Ok(());
+        }
+        let at = Placing {
+            id,
+            entry,
+            ancestors,
+            role: pass.role(entry, ancestors),
+        };
+        let removal = match pass.place(&at) {
+            Step::Skip => return Ok(()),
+            Step::Restart(late) => return Err(late),
+            Step::Apply(removal) => removal,
+        };
+        if let Some((subject, through)) = removal {
+            pass.remove(&at, subject, through)?;
+        }
+        pass.state.valid.insert(id.clone());
+        let applied = (entry.seq, id.clone());
+        match pass.applied.get_mut(&entry.author) {
+            Some(by_author) => by_author.push(applied),
+            None => {
+                pass.applied.insert(entry.author.clone(), vec![applied]);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -763,21 +823,24 @@ struct Placing<'a> {
     role: Option<Role>,
 }
 
-/// One pass of [`AclGraph::resolve`] over the linearized operations.
-struct Pass<'a> {
+/// One pass of [`AclGraph::resolve_set`] over the linearized operations.
+/// It owns what it holds, so that a completed pass can be kept and
+/// extended (see [`AclGraph::extend_tail`]).
+#[derive(Default)]
+struct Pass {
     state: Resolution,
     /// Operations applied so far, by author, with their log positions. A
     /// cutoff names its authors, so finding the operations past it reads
     /// only theirs: scanning every applied operation made a resolution
     /// O(operations × removals).
-    applied: BTreeMap<&'a PublicKey, Vec<(u64, &'a MsgId)>>,
+    applied: BTreeMap<PublicKey, Vec<(u64, MsgId)>>,
     /// Roles members held before each demotion, by member.
-    prior_roles: BTreeMap<PublicKey, Vec<(&'a MsgId, Role)>>,
+    prior_roles: BTreeMap<PublicKey, Vec<(MsgId, Role)>>,
     /// Removals of each mailbox endpoint.
-    removed_mailboxes: BTreeMap<(TransportKind, &'a [u8]), BTreeSet<&'a MsgId>>,
+    removed_mailboxes: BTreeMap<(TransportKind, Vec<u8>), BTreeSet<MsgId>>,
 }
 
-impl<'a> Pass<'a> {
+impl<'a> Pass {
     /// Applied operations written past the cutoff that `cutoffs` give
     /// their authors: `None` cuts every operation of the author, `Some(seq)`
     /// those after `seq`. They were placed earlier only by tie-break.
@@ -792,7 +855,7 @@ impl<'a> Pass<'a> {
                 applied
                     .iter()
                     .filter(move |(seq, _)| through.is_none_or(|cut| *seq > cut))
-                    .map(|(_, id)| (*id).clone())
+                    .map(|(_, id)| id.clone())
             })
             .collect()
     }
@@ -1018,7 +1081,7 @@ impl<'a> Pass<'a> {
             self.prior_roles
                 .entry(identity.clone())
                 .or_default()
-                .push((id, member.role));
+                .push((id.clone(), member.role));
             member.role = *lower;
             member.role_by = id.clone();
             self.state
@@ -1050,7 +1113,7 @@ impl<'a> Pass<'a> {
         let allowed = self.state.mailboxes.entry(*transport).or_default();
         let removed = self
             .removed_mailboxes
-            .entry((*transport, endpoint))
+            .entry((*transport, endpoint.clone()))
             .or_default();
         if *enabled {
             if removed.iter().any(|id| !at.ancestors.contains(id)) {
@@ -1063,7 +1126,7 @@ impl<'a> Pass<'a> {
                 .or_default()
                 .insert(endpoint.clone());
         } else {
-            removed.insert(at.id);
+            removed.insert(at.id.clone());
             allowed.remove(endpoint);
         }
         Step::Apply(None)

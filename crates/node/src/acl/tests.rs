@@ -443,3 +443,84 @@ fn removing_an_issuer_removes_its_sub_identities_in_any_arrival_order() {
     assert!(!state.cutoffs.contains_key(&key(21)));
     assert!(!state.valid.contains(&id(14)) && !state.valid.contains(&id(15)));
 }
+
+mod extension {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Operation `n` of a random history written by A, B, and C: grants,
+    /// removals with and without a cutoff, demotions, leaves, and
+    /// rekeys, each chosen by `kind`. Operation 0 is the genesis.
+    fn operation(n: u8, kind: u8, author: u8, seq: u64) -> Op {
+        let subject = [B, C][usize::from(kind / 8 % 2)];
+        let role =
+            [Role::Reader, Role::Writer, Role::Operator, Role::Admin][usize::from(kind / 16 % 4)];
+        if n == 0 {
+            return create();
+        }
+        match kind % 8 {
+            0 | 1 => grant(subject, role),
+            2 => Op::Revoke {
+                subject: key(subject),
+                through: (!kind.is_multiple_of(3)).then_some(u64::from(kind / 3 % 4)),
+                dependents: Vec::new(),
+            },
+            3 => Op::Demote {
+                subject: key(subject),
+                admission: id(10 + kind / 2 % n),
+                role: role.min(Role::Writer),
+                through: Some(seq.saturating_sub(1)),
+                dependents: Vec::new(),
+            },
+            4 if author != A => Op::Leave,
+            5 => Op::Rekey,
+            _ => grant(subject, Role::Writer),
+        }
+    }
+
+    proptest! {
+        /// Resolving after each arrival, which extends the kept pass when
+        /// an operation cites every head, gives the memberships of
+        /// resolving every operation at once, at the current heads and at
+        /// each operation.
+        #[test]
+        fn extending_the_kept_pass_matches_a_full_resolution(
+            steps in prop::collection::vec((any::<u8>(), 0u8..3, any::<bool>(), any::<u32>()), 1..40),
+        ) {
+            let mut incremental = AclGraph::default();
+            let mut entries: Vec<(MsgId, AclEntry)> = Vec::new();
+            let mut seqs = [0u64; 3];
+            for (n, (kind, author, extends, mask)) in steps.into_iter().enumerate() {
+                let n = n as u8;
+                let author = if n == 0 { A } else { [A, B, C][usize::from(author)] };
+                let seq = seqs[usize::from(author - 1)];
+                seqs[usize::from(author - 1)] += 1;
+                let auth: Vec<MsgId> = if extends {
+                    incremental.heads()
+                } else {
+                    (0..n)
+                        .filter(|parent| mask & (1 << (parent % 32)) != 0 || *parent + 1 == n)
+                        .map(|parent| id(10 + parent))
+                        .collect()
+                };
+                let entry = AclEntry {
+                    author: key(author),
+                    seq,
+                    auth,
+                    op: operation(n, kind, author, seq),
+                };
+                incremental.insert(id(10 + n), entry.clone());
+                entries.push((id(10 + n), entry));
+                let resolved = incremental.current();
+
+                let mut full = AclGraph::default();
+                for (op, entry) in &entries {
+                    full.insert(op.clone(), entry.clone());
+                }
+                prop_assert_eq!(&resolved, &full.current());
+                let at = [id(10 + kind % (n + 1))];
+                prop_assert_eq!(incremental.state_at(&at), full.historical(&at).map(Arc::new).unwrap());
+            }
+        }
+    }
+}
