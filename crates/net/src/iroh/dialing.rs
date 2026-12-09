@@ -66,7 +66,6 @@ impl Shared {
                     // its own so that a panic is recorded as a failure.
                     let shared = Arc::clone(self);
                     tokio::spawn(async move {
-                        let entry = entry;
                         let admission = tokio::spawn({
                             let shared = Arc::clone(&shared);
                             async move {

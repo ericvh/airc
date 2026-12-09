@@ -1,11 +1,85 @@
-//! Work the daemon does on its schedule, outside requests: successions,
-//! admission through issued invitations, and repeated join requests.
+//! Work the daemon does outside requests: datagrams received, and on its
+//! schedule sync rounds, successions, admission through issued
+//! invitations, and repeated join requests.
 
+use airc_net::Datagram;
+use airc_node::Node;
 use airc_proto::HistoryAccess;
 
-use super::{Core, Shared, idem, now, text};
+use super::{Core, Shared, idem, now, profile, text};
+
+/// Ticks between sync rounds with every known peer.
+const SYNC_EVERY: u32 = 4;
+/// Ticks between writes of when peers were last connected: a minute.
+const RECORD_CONTACTS_EVERY: u32 = 120;
+
+/// What clients read from the node apart from channels: version
+/// observations and advertised names. A change moves the change counter.
+fn revisions(node: &Node) -> (u64, u64) {
+    (node.version_revision(), node.name_revision())
+}
 
 impl Shared {
+    /// Hands `datagram` to the node: an endpoint reached only as an owner
+    /// contact is limited to owner contact traffic.
+    pub(super) fn receive(&self, datagram: &Datagram) {
+        let mut core = self.core();
+        let revision = revisions(&core.node);
+        if self.owner_only(&core, &datagram.from) {
+            core.node.handle_owner_contact(datagram, now());
+        } else {
+            core.node.handle_with_address_check(datagram, now(), || {
+                self.transport.has_address(&datagram.from)
+            });
+        }
+        if revisions(&core.node) != revision {
+            self.touch();
+        }
+    }
+
+    /// Advances the node for tick number `ticks` and runs the work due at
+    /// it. True after a sync round, when removed helpers are swept.
+    pub(super) fn tick(&self, ticks: u32) -> bool {
+        let mut core = self.core();
+        let revision = revisions(&core.node);
+        core.node.tick(now());
+        if revisions(&core.node) != revision {
+            self.touch();
+        }
+        // At most one frame every five seconds per endpoint: a new
+        // connection gets the name within a tick.
+        for peer in self.transport.connected() {
+            core.node.announce_name(&peer, now());
+        }
+        let sync = ticks.is_multiple_of(SYNC_EVERY);
+        if sync {
+            let peers = self.peers(&core);
+            for peer in &peers {
+                let _ = core.node.sync(peer, now());
+            }
+            let Core {
+                node, owner_routes, ..
+            } = &mut *core;
+            for peer in owner_routes.difference(&peers) {
+                let _ = node.sync_owner_contact(peer, now());
+            }
+            self.rejoin(&mut core);
+        }
+        if ticks.is_multiple_of(SYNC_EVERY * 3) {
+            for peer in self.transport.connected() {
+                core.node.announce_release(&peer);
+            }
+            self.tend_successions(&mut core);
+        }
+        if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
+            self.publish_profile(&mut core, true);
+        }
+        if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) {
+            self.record_contacts(&mut core);
+        }
+        sync
+    }
+
     /// Keeps the successions this replica applied going: tracks each
     /// undisputed successor, starts it when this identity holds its
     /// creator seat, and delivers the source's history keys this identity

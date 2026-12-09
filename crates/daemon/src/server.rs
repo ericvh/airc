@@ -56,10 +56,6 @@ mod waiting;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
-/// Ticks between sync rounds with every known peer.
-const SYNC_EVERY: u32 = 4;
-/// Ticks between writes of when peers were last connected: a minute.
-const RECORD_CONTACTS_EVERY: u32 = 120;
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
@@ -721,59 +717,12 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         let mut sweep_helpers = false;
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => {
-                    let mut core = shared.core();
-                    let revision = revisions(&core.node);
-                    if shared.owner_only(&core, &datagram.from) {
-                        core.node.handle_owner_contact(&datagram, now());
-                    } else {
-                        core.node.handle_with_address_check(&datagram, now(), || {
-                            shared.transport.has_address(&datagram.from)
-                        });
-                    }
-                    if revisions(&core.node) != revision {
-                        shared.touch();
-                    }
-                }
+                Some(datagram) => shared.receive(&datagram),
                 None => break,
             },
             _ = timer.tick() => {
-                let mut core = shared.core();
-                let revision = revisions(&core.node);
-                core.node.tick(now());
-                if revisions(&core.node) != revision {
-                    shared.touch();
-                }
-                // At most one frame every five seconds per endpoint: a new
-                // connection gets the name within a tick.
-                for peer in shared.transport.connected() {
-                    core.node.announce_name(&peer, now());
-                }
                 ticks += 1;
-                if ticks.is_multiple_of(SYNC_EVERY) {
-                    let peers = shared.peers(&core);
-                    for peer in &peers {
-                        let _ = core.node.sync(peer, now());
-                    }
-                    let Core { node, owner_routes, .. } = &mut *core;
-                    for peer in owner_routes.difference(&peers) {
-                        let _ = node.sync_owner_contact(peer, now());
-                    }
-                    shared.rejoin(&mut core);
-                    sweep_helpers = true;
-                }
-                if ticks.is_multiple_of(SYNC_EVERY * 3) {
-                    for peer in shared.transport.connected() {
-                        core.node.announce_release(&peer);
-                    }
-                    shared.tend_successions(&mut core);
-                }
-                if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
-                    shared.publish_profile(&mut core, true);
-                }
-                if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) && shared.record_contacts(&mut core) {
-                    core.store_saved_or_warn(&shared.paths, "peer history");
-                }
+                sweep_helpers = shared.tick(ticks);
             }
             connection = async { listener.as_ref().expect("listening").accept().await },
                 if listener.is_some() => {
@@ -829,23 +778,12 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         follower.abort();
     }
     connections.shutdown().await;
-    {
-        let mut core = shared.core();
-        if shared.record_contacts(&mut core) {
-            core.store_saved_or_warn(&shared.paths, "peer history");
-        }
-    }
+    shared.record_contacts(&mut shared.core());
     shared.flush();
     shared.transport.close().await;
     drop(shared);
     drop(listener);
     Ok(ended)
-}
-
-/// What clients read from the node apart from channels: version
-/// observations and advertised names. A change moves the change counter.
-fn revisions(node: &Node) -> (u64, u64) {
-    (node.version_revision(), node.name_revision())
 }
 
 /// The requests a restart lets finish.

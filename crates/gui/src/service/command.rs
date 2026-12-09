@@ -98,9 +98,9 @@ fn lock_name() -> String {
 /// newer one installed meanwhile. The lock file stays: an install that
 /// opened it before its removal would lock the removed file while another
 /// locks a new one, and earlier builds do not check for that. Partial
-/// files that an interrupted install left are removed first. The copy replaces `to` in one rename and carries
-/// no extended attribute, so that a download's quarantine does not follow
-/// it.
+/// files that an interrupted install left are removed first. The copy
+/// replaces `to` in one rename and carries no extended attribute, so that
+/// a download's quarantine does not follow it.
 fn install_if(
     from: &Path,
     to: &Path,
