@@ -475,6 +475,7 @@ impl Channel {
                         body,
                         hops: 0,
                         revision: crate::Revision::default(),
+                        principal: None,
                     },
                 ),
             );

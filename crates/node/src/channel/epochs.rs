@@ -284,7 +284,7 @@ impl Channel {
             .iter()
             .filter(|(_, entry)| entry.holds_body())
             .filter_map(|(id, entry)| match &entry.envelope.body {
-                body if let Some(sealed) = body.sealed() => Some((id, &entry.envelope, sealed)),
+                body if let Some(sealed) = body.sealed() => Some((id, &*entry.envelope, sealed)),
                 _ => None,
             })
     }

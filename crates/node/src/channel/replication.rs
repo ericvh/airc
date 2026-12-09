@@ -92,6 +92,7 @@ impl Channel {
     }
 
     /// Log positions held, excluding positions at or after a fork.
+    #[cfg(test)]
     pub fn summary(&self) -> Summary {
         Summary {
             retain_since_ms: self.retention.since_ms,
@@ -158,10 +159,16 @@ impl Channel {
             .filter(|log| !disputed.contains_key(&log.author))
             .map(|log| (&log.author, normalized(&log.ranges)))
             .collect();
+        let reported = have
+            .iter()
+            .filter(|(author, _)| !disputed.contains_key(*author))
+            .map(|(&author, log)| (author, normalized(&log.ranges)))
+            .collect();
         PeerLogs {
             theirs,
             have,
             disputed,
+            reported,
             bare,
             own_bare,
         }
@@ -337,10 +344,13 @@ impl Channel {
     /// Partitions the known log into pages of at most `page_ranges` held
     /// and bare ranges together.
     pub fn summary_windows(&self, page_ranges: usize) -> Vec<Summary> {
-        let mut whole = self.summary();
-        let advertised_forks = std::mem::take(&mut whole.forks)
-            .into_iter()
+        // Borrowed: the pages copy what they report.
+        let whole = self.held();
+        let advertised_forks = whole
+            .forks
+            .iter()
             .take(MAX_ADVERTISED_FORKS)
+            .map(|(author, seq)| (author.clone(), *seq))
             .collect();
         // Every range in log order, and whether it is bare.
         let mut ranges: Vec<(&PublicKey, (u64, u64), bool)> = whole
@@ -479,22 +489,11 @@ impl Channel {
         if peer.disputed.is_empty() && !self.holds_more_than(&peer) {
             return Vec::new();
         }
-        let reported: Positions<'_> = peer
-            .have
-            .iter()
-            .filter(|(author, _)| !peer.disputed.contains_key(*author))
-            .map(|(&author, log)| (author, normalized(&log.ranges)))
-            .collect();
-        let at = |ranges: &Positions<'_>, author: &PublicKey, seq: u64| {
-            ranges
-                .get(author)
-                .is_some_and(|ranges| contains_position(ranges, seq))
-        };
         let wanted = |this: &Self, id: &MsgId| {
             let entry = &this.entries[id];
             let envelope = &entry.envelope;
             theirs.window.contains(&envelope.author, envelope.seq)
-                && !at(&reported, &envelope.author, envelope.seq)
+                && !peer.reports(&envelope.author, envelope.seq)
                 // A peer holding the header wants only the body.
                 && (entry.holds_body() || !at(&peer.bare, &envelope.author, envelope.seq))
                 // Held past a cutover's boundary, and not passed on.
@@ -575,20 +574,33 @@ impl Channel {
         // entries held with their body, then for headers held alone, which
         // a peer may hold already. A peer that does not count this
         // replica's bare headers as held is not offered them, as in
-        // `lacking`. A full batch ends the walk early.
-        for bodies in [true, false] {
-            for index in 0..self.order.len() {
-                let id = &self.order[index];
-                if self.entries[id].holds_body() != bodies
-                    || heads.contains(id)
-                    || (!bodies && !peer.own_bare && self.is_bare(id))
-                {
-                    continue;
-                }
-                let id = id.clone();
-                if take(self, &id) {
-                    return;
-                }
+        // `lacking`. A full batch ends the walk early. The first pass notes
+        // where the headers are, so the second visits only those.
+        // An entry the peer reports as held is passed over without `take`.
+        let mut headers = Vec::new();
+        for index in 0..self.order.len() {
+            let id = &self.order[index];
+            let entry = &self.entries[id];
+            if !entry.holds_body() {
+                headers.push(index);
+                continue;
+            }
+            if peer.reports(&entry.envelope.author, entry.envelope.seq) || heads.contains(id) {
+                continue;
+            }
+            let id = id.clone();
+            if take(self, &id) {
+                return;
+            }
+        }
+        for index in headers {
+            let id = &self.order[index];
+            if heads.contains(id) || (!peer.own_bare && self.is_bare(id)) {
+                continue;
+            }
+            let id = id.clone();
+            if take(self, &id) {
+                return;
             }
         }
     }
@@ -596,6 +608,13 @@ impl Channel {
 
 /// Positions of each author as ascending, disjoint ranges.
 type Positions<'a> = BTreeMap<&'a PublicKey, Cow<'a, [(u64, u64)]>>;
+
+/// Whether `ranges` hold `author`'s position `seq`.
+fn at(ranges: &Positions<'_>, author: &PublicKey, seq: u64) -> bool {
+    ranges
+        .get(author)
+        .is_some_and(|ranges| contains_position(ranges, seq))
+}
 
 /// What a peer's summary reports, prepared once per
 /// [`Channel::missing_for`].
@@ -607,6 +626,9 @@ struct PeerLogs<'a> {
     /// `theirs` reports differently from the entry held at that position,
     /// with the held entry.
     disputed: BTreeMap<&'a PublicKey, MsgId>,
+    /// The positions `theirs` reports as held, of every author not
+    /// disputed.
+    reported: Positions<'a>,
     /// The bare positions of every author not disputed.
     bare: Positions<'a>,
     /// Whether this replica's own bare positions count as held.
@@ -614,6 +636,12 @@ struct PeerLogs<'a> {
 }
 
 impl PeerLogs<'_> {
+    /// Whether the peer reports `author`'s position `seq` as held, and
+    /// does not dispute the author's log: such an entry is never sent.
+    fn reports(&self, author: &PublicKey, seq: u64) -> bool {
+        at(&self.reported, author, seq)
+    }
+
     /// The bare positions of `author`.
     fn bare_of(&self, author: &PublicKey) -> &[(u64, u64)] {
         self.bare
@@ -813,7 +841,7 @@ mod tests {
             id,
             Entry {
                 signed: Some(signed),
-                envelope,
+                envelope: envelope.into(),
                 arrived_ms: None,
             },
         );

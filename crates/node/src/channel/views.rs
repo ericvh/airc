@@ -1,6 +1,7 @@
 //! The entries a local identity can read and their positions in its streams.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
@@ -27,7 +28,18 @@ pub(crate) struct Positioned {
     pub hops: u8,
     /// How edits and a retraction changed the entry for the reader.
     pub revision: Revision,
+    /// The author's owner and asserted kind, where the read looked them
+    /// up: [`Channel::item`] then does not look them up again.
+    pub principal: Option<(PublicKey, Option<ParticipantKind>)>,
 }
+
+/// What [`Channel::readable`] returns for an entry a read includes.
+type Readable = (
+    Body,
+    u8,
+    Revision,
+    Option<(PublicKey, Option<ParticipantKind>)>,
+);
 
 pub(crate) enum ReadOrder {
     After(u64),
@@ -420,7 +432,7 @@ impl Channel {
             body
         };
         let addressed = envelope.addresses(&body, reader.identity, reader.owner);
-        let mut item = self.item(id, envelope, body, addressed);
+        let mut item = self.item(id, Arc::new(envelope), body, addressed, None);
         item.hops = self.visible_hops(&reader, &item.envelope, &item.body, item.kind, registry)?;
         Some(item)
     }
@@ -497,6 +509,7 @@ impl Channel {
                     hops: envelope.hops,
                     id: target,
                     revision,
+                    principal: None,
                 });
             }
         }
@@ -608,7 +621,7 @@ impl Channel {
             else {
                 break;
             };
-            if let Some((body, hops, revision)) =
+            if let Some((body, hops, revision, principal)) =
                 self.readable(&reader, sub, &id, registry, top_level)
             {
                 out.push(Positioned {
@@ -617,6 +630,7 @@ impl Channel {
                     body,
                     hops,
                     revision,
+                    principal,
                 });
             }
         }
@@ -635,7 +649,7 @@ impl Channel {
         id: &MsgId,
         registry: &Registry,
         top_level: bool,
-    ) -> Option<(Body, u8, Revision)> {
+    ) -> Option<Readable> {
         if !self.is_valid(id) {
             return None;
         }
@@ -646,7 +660,7 @@ impl Channel {
                 edited: None,
                 retraction: Some(retraction),
             };
-            return Some((body, hops, revision));
+            return Some((body, hops, revision, None));
         };
         // Edits change the text and mentions of a chat message, not its kind.
         if matches!(
@@ -668,7 +682,7 @@ impl Channel {
         }
         // Borrows the envelope: cloning it, ciphertext included, cost more
         // than the lookups, and only hops other entries imply need it.
-        let (kind, claimed) = {
+        let ((owner, kind), claimed) = {
             let Self {
                 entries,
                 acl,
@@ -677,7 +691,7 @@ impl Channel {
             } = &mut *self;
             let envelope = &entries[id].envelope;
             (
-                super::principal_in(acl, direct, envelope, id).1,
+                super::principal_in(acl, direct, envelope, id),
                 envelope.hops,
             )
         };
@@ -691,7 +705,7 @@ impl Channel {
             edited,
             retraction: None,
         };
-        Some((body, hops, revision))
+        Some((body, hops, revision, Some((owner, kind))))
     }
 
     /// `hops`, unless the reader is an agent and they exceed the channel's

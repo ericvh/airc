@@ -1,6 +1,7 @@
 //! Identities, channel replicas, and the sync protocol.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use airc_crypto::{Entropy, KemPublicKey, PublicKey, Registry};
 use airc_net::{Datagram, PeerId};
@@ -84,8 +85,8 @@ pub struct Item {
     /// Envelope ID.
     pub id: MsgId,
     /// The envelope as signed. Its body is sealed unless it is an ACL
-    /// operation.
-    pub envelope: Envelope,
+    /// operation. Shared with the replica that holds it.
+    pub envelope: Arc<Envelope>,
     /// When this replica stored the entry, if recorded, in Unix milliseconds.
     pub arrived_ms: Option<u64>,
     /// The body, decrypted. Content from other owners is untrusted input.

@@ -1,5 +1,7 @@
 //! Per-replica content retention on signed key-epoch boundaries.
 
+use std::sync::Arc;
+
 use airc_proto::{Chain, Envelope};
 
 use super::Channel;
@@ -50,7 +52,7 @@ impl Channel {
             entry.signed = None;
             self.summary.take();
             self.unsaved.insert(id.clone());
-            if let Some(body) = entry.envelope.body.sealed_mut() {
+            if let Some(body) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {
                 body.ciphertext = Vec::new();
             }
             self.opened.remove(&id);

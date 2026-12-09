@@ -1319,7 +1319,7 @@ fn a_forged_moderation_notice_is_not_borne_out() {
                 target,
                 retraction,
                 ..
-            } => Some((item.envelope.author, channel, target, retraction)),
+            } => Some((item.envelope.author.clone(), channel, target, retraction)),
             _ => None,
         })
         .collect();

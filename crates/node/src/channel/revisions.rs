@@ -587,9 +587,9 @@ impl Channel {
             if check_edit(target, &original.envelope, original_body, envelope, &body).is_err() {
                 continue;
             }
-            let (seq, auth) = (envelope.seq, envelope.auth.clone());
-            if self.is_valid(&id) && self.policy_at(&auth).edits {
-                edits.push((seq, id, body));
+            let envelope = Arc::clone(envelope);
+            if self.is_valid(&id) && self.policy_at(&envelope.auth).edits {
+                edits.push((envelope.seq, id, body));
             }
         }
         edits.sort_by_key(|(seq, _, _)| *seq);
@@ -1027,7 +1027,7 @@ impl Channel {
         } else {
             entry.signed = None;
         }
-        if let Some(sealed) = entry.envelope.body.sealed_mut() {
+        if let Some(sealed) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {
             sealed.ciphertext = Vec::new();
         }
         self.opened.remove(id);
@@ -1103,7 +1103,7 @@ impl Channel {
         reader: &PublicKey,
         id: &MsgId,
         registry: &Registry,
-    ) -> Option<(Envelope, Body)> {
+    ) -> Option<(Arc<Envelope>, Body)> {
         if !self.is_valid(id) {
             return None;
         }
@@ -1114,9 +1114,9 @@ impl Channel {
     /// Who is told of a moderation retraction of `target`: its author, or
     /// the issuer of a sub-identity author.
     pub(crate) fn notice_recipient(&mut self, target: &MsgId) -> Option<PublicKey> {
-        let envelope = self.entries.get(target)?.envelope.clone();
+        let envelope = Arc::clone(&self.entries.get(target)?.envelope);
         if self.is_direct() {
-            return Some(envelope.author);
+            return Some(envelope.author.clone());
         }
         let issuer = self
             .acl
@@ -1124,7 +1124,7 @@ impl Channel {
             .members
             .get(&envelope.author)
             .and_then(|member| member.issuer.clone());
-        Some(issuer.unwrap_or(envelope.author))
+        Some(issuer.unwrap_or_else(|| envelope.author.clone()))
     }
 
     /// Whether a held entry was retracted and a reader that holds its key

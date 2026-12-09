@@ -241,6 +241,36 @@ Comparing summaries with the log and building them, which sync 10 extends
 with bare positions, is 4–6% in all, and was left as it is. Verifying the transport bindings that every `Sync`
 frame repeats was 6% of the catch-up without retractions; a node now
 verifies the same binding once.
+
+Re-measured at `97f6688`, after sync 10's bare ranges gained the ID of
+their last header, and after the change that shares envelopes with read
+items. Instructions retired by a whole benchmark run (`/usr/bin/time -l`;
+classic suite, two runs each, within 0.3% of each other), at `c4cf21c`
+(the measurements above), at `97f6688`, and after:
+
+| Instructions, millions | `c4cf21c` | `97f6688` | After |
+|---|---|---|---|
+| `benchmark_retractions`, spread | 5,541 | 5,637 | 5,577 |
+| `benchmark_retractions`, block | 4,772 | 4,849 | 4,822 |
+| `benchmark_delivery_and_catch_up`, 2,000 messages | 4,320 | 4,255 | 4,214 |
+
+The retraction benchmark grew by 1.6–1.8% from `c4cf21c` to `97f6688`
+with both patterns, and the simulation itself changed between them: it
+sends release advertisements before each sync and catches up through one
+helper. Only the block pattern holds bare headers, so the head IDs are not
+what grew. Building and comparing summaries (`held_logs`,
+`summary_windows`, `peer_logs`, `missing_for`) is 6–7% of the classic
+block catch-up in a CPU profile and 3–5% of a whole
+`benchmark_delivery_and_catch_up` run with 8,000 messages. Since then,
+`summary_windows` borrows the cached summary instead of copying it, and
+the walk of the log for a peer that lacks more than a batch passes over
+the entries the peer reports as held after one lookup each, and visits in
+its second pass only the headers the first pass found. Catch-up time
+per entry is unchanged within run-to-run variation (three interleaved runs,
+`97f6688` against after, µs per entry: classic spread 64.5–66.1 against
+63.6–67.3, block 61.2 against 59.8–61.4, without retractions 66.6–67.3
+against 65.8–66.4; hybrid spread 935–938 against 931–939, block 917
+against 913–921): the walk is bound by memory access to entries.
 [Benchmark](../../crates/node/tests/sim/benchmark.rs) · [Suite costs](../../crates/crypto/tests/suite_costs.rs)
 [Peer authentication tests](../../crates/net/tests/iroh.rs) · [Process tests](../../crates/cli/tests/cli/peer_auth.rs) · [Key file upgrade tests](../../crates/keys/src/lib.rs)
 

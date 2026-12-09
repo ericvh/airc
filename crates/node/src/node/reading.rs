@@ -235,20 +235,22 @@ impl Node {
             body,
             hops,
             revision,
+            principal,
         }: Positioned,
     ) -> Item {
         let watched = replica.thread_addresses(reader, &id, &body, registry);
-        let envelope = replica
-            .entry(&id)
-            .expect("read returns held entries")
-            .envelope
-            .clone();
+        let envelope = std::sync::Arc::clone(
+            &replica
+                .entry(&id)
+                .expect("read returns held entries")
+                .envelope,
+        );
         let addressed = watched || envelope.addresses(&body, reader.identity, reader.owner);
         Item {
             position,
             hops,
             revision,
-            ..replica.item(id, envelope, body, addressed)
+            ..replica.item(id, envelope, body, addressed, principal)
         }
     }
 

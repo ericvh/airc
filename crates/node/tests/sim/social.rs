@@ -254,7 +254,7 @@ fn the_latest_status_by_log_position_holds_whatever_the_arrival_order() {
         node.statuses(me, &channel)
             .unwrap()
             .into_iter()
-            .map(|item| (item.envelope.author, item.body))
+            .map(|item| (item.envelope.author.clone(), item.body))
             .collect::<BTreeMap<_, _>>()
     };
     let original = summarize(world.node(a), author);

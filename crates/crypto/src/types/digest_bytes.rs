@@ -8,8 +8,9 @@ use super::write_hex;
 
 /// The bytes of a [`Digest`](super::Digest). Digests of up to 32 bytes,
 /// which every registered suite makes, are held inline; longer ones, up to
-/// [`DigestBytes::MAX`], on the heap. They encode, compare, and hash
-/// exactly as a `Vec<u8>` of the same bytes does.
+/// [`DigestBytes::MAX`], on the heap. They encode and compare exactly as
+/// a `Vec<u8>` of the same bytes does. They hash as one write of the
+/// bytes, without the length a `Vec<u8>` writes first.
 #[derive(Clone)]
 pub struct DigestBytes(Held);
 
@@ -135,7 +136,10 @@ impl Ord for DigestBytes {
 
 impl core::hash::Hash for DigestBytes {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.as_slice().hash(state);
+        // A digest is a map key in most replica indexes. A suite makes
+        // digests of one length, so the length adds nothing to a key that
+        // also hashes its suite.
+        state.write(self.as_slice());
     }
 }
 
