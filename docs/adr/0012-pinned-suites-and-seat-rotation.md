@@ -2,8 +2,10 @@
 
 ## Status
 
-Accepted. Implemented. [Owner-wide recovery](0028-owner-key-recovery.md)
-is proposed.
+Accepted. Implemented. Seat rotation moves one member's seat in one group
+channel with the former key's consent. Recovery of an owner's root key, and
+moving a channel to a successor without that consent, are a separate
+decision: [ADR 0028](0028-owner-key-recovery.md), accepted and implemented.
 
 ## Context
 

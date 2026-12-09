@@ -1470,6 +1470,52 @@ fn a_retraction_voided_by_a_concurrent_removal_gives_the_body_back() {
 }
 
 #[test]
+fn a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided() {
+    let mut world = World::new(3519);
+    let (channel, parties) =
+        shared_channel(&mut world, &["owner", "alice", "carol", "walt", "pat"]);
+    let [(o, owner), (a, alice), (c, carol), (w, walt), (p, pat)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for admin in [alice, carol] {
+        world.grant(o, owner, &channel, admin, Role::Admin, HistoryAccess::Full);
+    }
+    world.settle();
+    let message = world.say(w, walt, &channel, "keep me");
+    world.settle();
+
+    // Walt discards the body under Alice's retraction, then restarts from a
+    // checkpoint while Carol's concurrent removal of Alice is still on the
+    // other side of the partition.
+    world
+        .net
+        .partition(&[a.clone(), w.clone()], &[o.clone(), c.clone(), p.clone()]);
+    retract(&mut world, a, alice, &channel, &message, Visibility::Shown).unwrap();
+    let key = world.fresh();
+    world
+        .node(c)
+        .revoke(carol, &channel, alice, key, NOW)
+        .unwrap();
+    world.settle();
+    assert!(!holds_body(&mut world, w, &channel, &message));
+    let checkpoint = world.node(w).checkpoint().unwrap();
+    let (mut restarted, _) = world.detached_node("walt", "walt", "walt restarted");
+    restarted.restore_checkpoint(&checkpoint).unwrap();
+    restarted.restored();
+    world.nodes.insert(w.clone(), restarted);
+    assert!(!holds_body(&mut world, w, &channel, &message));
+
+    world.net.heal();
+    world.settle();
+    assert!(holds_body(&mut world, w, &channel, &message));
+    for (peer, reader) in [(w, walt), (p, pat)] {
+        let read = item(&mut world, peer, reader, &channel, &message).unwrap();
+        assert_eq!(read.body.content().unwrap().text, "keep me");
+        assert!(read.revision.retraction.is_none());
+    }
+}
+
+#[test]
 fn a_keyless_mailbox_gives_the_body_back_when_a_removal_voids_a_retraction() {
     let mut world = World::new(3525);
     let (channel, parties) = shared_channel(&mut world, &["owner", "alice", "walt", "pat"]);

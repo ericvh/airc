@@ -27,6 +27,14 @@ serves other than ACL operations and retractions until it is below nine
 tenths of the ceiling or, in practice, restarted with a higher one, and
 keeps serving what it holds
 ([ADR 0007](0007-keyless-mailbox.md#amendments), amended 2026-12-09).
+"Everything" excludes retracted bodies: under
+[ADR 0035](0035-edit-and-retract-messages.md#retractions) a mailbox discards
+the body of a retracted version 21 content entry and keeps its header. A
+mailbox also withholds the body of a version 21 edit, reaction, or
+attachment piece that a retraction names directly, which a member with
+keys keeps. A member that is late and served only by a mailbox then
+receives a verified header without that body, and gets the body from any
+member that kept it once one is online.
 
 ## Consequences
 

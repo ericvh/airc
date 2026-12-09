@@ -50,7 +50,7 @@ The daemon's SQLite test restores a checkpoint with a replayed tail.
 [Checkpoint simulation](../../crates/node/tests/sim/checkpoints.rs) · [Daemon checkpoint tests](../../crates/runtime/src/journal.rs)
 
 ```sh
-AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture
+AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-runtime --lib benchmark_journal_growth -- --ignored --nocapture
 ```
 
 The benchmark uses one Classic channel with locally authored messages

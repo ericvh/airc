@@ -298,9 +298,21 @@ impl Node {
     }
 
     /// The name an endpoint advertised in the last 60 seconds, verified
-    /// against the endpoint key its connection authenticated.
+    /// against the endpoint key its connection authenticated. Freshness is
+    /// per identity: when another endpoint holds a later revision for the
+    /// same identity, that revision is returned, so a rename seen at one
+    /// endpoint relabels the others.
     pub fn peer_name(&self, peer: &PeerId) -> Option<&SignedName> {
-        self.names.received.get(peer).map(|held| &held.name)
+        let held = &self.names.received.get(peer)?.name;
+        Some(
+            self.names
+                .received
+                .values()
+                .map(|other| &other.name)
+                .filter(|other| other.identity == held.identity)
+                .max_by_key(|other| other.revision)
+                .unwrap_or(held),
+        )
     }
 
     /// The identities `peer` holds unexpired transport bindings for at
@@ -495,6 +507,19 @@ mod tests {
         ada.announce_name(&bob_peer, 4 * SEND_INTERVAL_MS);
         deliver(&mut ada, &mut bob, 4 * SEND_INTERVAL_MS);
         assert_eq!(bob.peer_name(&ada_peer).unwrap().name, "Ada L.");
+    }
+
+    #[test]
+    fn a_rename_at_one_endpoint_relabels_another_endpoint_of_the_identity() {
+        let (mut bob, _) = node(2, b"bob");
+        let first = PeerId(vec![1; 32]);
+        let second = PeerId(vec![3; 32]);
+        bob.handle(&frame_at(&first, b"ada", "Ada", 2), 1_000);
+        bob.handle(&frame_at(&second, b"ada", "Ada L.", 3), 1_000);
+        assert_eq!(bob.peer_name(&second).unwrap().name, "Ada L.");
+        // The first endpoint still holds revision 2 but shows the later name.
+        assert_eq!(bob.peer_name(&first).unwrap().revision, 3);
+        assert_eq!(bob.peer_name(&first).unwrap().name, "Ada L.");
     }
 
     #[test]

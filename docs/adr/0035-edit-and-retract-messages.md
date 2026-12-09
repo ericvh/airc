@@ -100,7 +100,10 @@ their own messages.
 - Addressing follows the effective revision. A client withdraws unread
   Activity items and [desktop notifications](0034-desktop-notifications.md)
   for addressees the edit removed. A notification already read, or already
-  delivered to another peer's agent, stays delivered. A `SubMention`
+  delivered to another peer's agent, stays delivered. Withdrawal reaches
+  only notifications the running desktop client raised in this session on
+  macOS and Linux: Windows toasts and notifications left by an earlier
+  client run stay in the system's list, as ADR 0034 records. A `SubMention`
   already sent cannot be recalled. Its addressees no longer listed in the
   effective revision are not addressed by it.
 
@@ -223,8 +226,10 @@ already read the content cannot be made to forget it.
 - A retraction limits further spread among honest replicas. It does not
   revoke content from any reader that already holds it, from peers on
   older builds, or from local backups.
-- The visible target field tells keyless mailboxes and relays which entry
-  was retracted and by which identity. The reason, visibility, and
+- The visible target field tells keyless mailboxes, and any other endpoint
+  that receives the envelope, which entry was retracted and by which
+  identity. An iroh relay forwards the end-to-end QUIC connection and sees
+  only connection metadata, not envelopes. The reason, visibility, and
   edit contents stay sealed.
 - Entries before envelope 21 lose fork provability at a retracted
   position.
@@ -236,6 +241,12 @@ already read the content cannot be made to forget it.
   authors.
 
 ## Verification
+
+A body discarded before a checkpoint and restart comes back once its
+retraction is voided (`a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`).
+Not tested: an entry before envelope 21 discarded whole under a retraction
+that is later voided. This build writes no earlier envelope, so the test
+needs a fixture of a version 17 chat entry.
 
 Required:
 
