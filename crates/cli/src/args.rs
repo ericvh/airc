@@ -29,7 +29,7 @@ pub(crate) use identity::{
 pub(crate) use recovery::{MigrationCommand, OwnerCommand};
 pub(crate) use runtime::{
     DaemonCommand, DaemonRunArgs, MailboxCommand, PeerAuthCommand, PeerCommand, RunArgs,
-    ServiceCommand,
+    ServiceCommand, UpdateCommand,
 };
 
 pub(crate) const AFTER_HELP: &str = "\
@@ -165,6 +165,9 @@ pub(crate) enum Command {
     /// Control the daemon as a launchd service of the login session (macOS).
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// Check for a newer release of AiRC. Nothing is installed.
+    #[command(subcommand)]
+    Update(UpdateCommand),
     /// Show, delegate, and protect this identity.
     #[command(subcommand)]
     Identity(IdentityCommand),

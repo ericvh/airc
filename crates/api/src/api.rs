@@ -82,7 +82,7 @@ pub use profiles::{
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
     API_VERSION, Changes, Peer, PeerAuth, PeerAuthKey, PeerHint, PeerPin, PeerRelease, PeerState,
-    PeerVersion, RotationOffer, Status, Sub, SuiteNotice, VersionLayer,
+    PeerVersion, RestartNeeded, RotationOffer, Status, Sub, SuiteNotice, VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 

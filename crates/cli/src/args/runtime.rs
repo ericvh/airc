@@ -41,6 +41,20 @@ pub(crate) enum DaemonCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum UpdateCommand {
+    /// Report the latest release, whether it is newer than this build, and
+    /// the command that installs it.
+    ///
+    /// The command makes one request, to
+    /// https://github.com/hugoferreira/airc/releases/latest, and reads the
+    /// release tag from the redirect. It sends no identifier, but GitHub
+    /// sees the address of this computer. The command downloads and
+    /// installs nothing: Homebrew or the user installs the release, and a
+    /// daemon run as a service restarts into it.
+    Check,
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ServiceCommand {
     /// Start the daemon now and at each login.
     ///

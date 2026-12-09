@@ -164,11 +164,23 @@ impl Party {
 
     /// Starts a supplied daemon build while retaining this party's state directory.
     pub fn start_daemon_using(&mut self, executable: &Path, options: &[&str]) {
+        self.start_daemon_with(executable, options, &[]);
+    }
+
+    /// As [`Self::start_daemon_using`], with the environment variables in
+    /// `environment` added.
+    pub fn start_daemon_with(
+        &mut self,
+        executable: &Path,
+        options: &[&str],
+        environment: &[(&str, &str)],
+    ) {
         assert!(self.daemon.is_none(), "fixture daemon already started");
         let mut args = vec!["daemon", "run"];
         args.extend_from_slice(options);
         let log = File::create(self.daemon_log_path()).unwrap();
         let mut command = self.command_using(executable, &args);
+        command.envs(environment.iter().copied());
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -226,11 +238,25 @@ impl Party {
         assert!(!self.dir.join(locator).exists());
     }
 
+    /// Whether the daemon started by this party still runs.
+    pub fn daemon_running(&mut self) -> bool {
+        self.daemon
+            .as_mut()
+            .is_some_and(|daemon| daemon.try_wait().unwrap().is_none())
+    }
+
+    /// Waits for the daemon to exit by itself and returns its status.
+    pub fn daemon_exit(&mut self) -> std::process::ExitStatus {
+        let mut daemon = self.daemon.take().expect("a daemon was started");
+        process::wait_for_child(&mut daemon, WAIT).unwrap()
+    }
+
     fn daemon_log_path(&self) -> PathBuf {
         self.temporary.path().join("daemon.stderr")
     }
 
-    fn daemon_log(&self) -> String {
+    /// What the daemon wrote to stderr so far.
+    pub fn daemon_log(&self) -> String {
         fs::read_to_string(self.daemon_log_path()).unwrap_or_default()
     }
 

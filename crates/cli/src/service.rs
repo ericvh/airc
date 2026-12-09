@@ -4,7 +4,14 @@
 mod launchd;
 
 #[cfg(target_os = "macos")]
-pub(crate) use launchd::execute;
+pub(crate) use launchd::{execute, runs_as_service};
+
+/// Whether this process runs as the service of a state directory: never
+/// without launchd.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn runs_as_service(_paths: &airc_state::Paths) -> bool {
+    false
+}
 
 /// Fails: only launchd is supported.
 #[cfg(not(target_os = "macos"))]

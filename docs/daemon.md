@@ -275,7 +275,7 @@ airc daemon check                    # can this build start the daemon?
 
 `--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.
 
-`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
+`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM, and as the service also for a replaced program file (see [Program check](#program-check)). Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
 
 `$AIRC_LOG` sets which diagnostics `daemon run` and `mailbox run` write to stderr. It holds comma-separated directives, each a level (`off`, `error`, `warn`, `info`, `debug`, `trace`) or `TARGET=LEVEL`, where `TARGET` is a module path prefix such as `iroh` or `airc_net`. `iroh=warn,airc_net=debug` logs `airc_net` at `debug` and `iroh` at `warn`. Targets that no directive names log at the bare level, else at `warn`. Unset or empty means `warn`. Any other value gives one warning on stderr and `warn`.
 
@@ -358,6 +358,16 @@ separately. Use the transport endpoint ID printed by `airc daemon status` in
 `airc peer lookup ENDPOINT`, then add the returned token to start syncing.
 [DNS record format](https://docs.rs/iroh-dns/1.6.0/iroh_dns/endpoint_info/).
 
+### Program check
+
+The daemon follows its program file, the path it was started from (on macOS as invoked, symbolic links not resolved; on Linux resolved), as [ADR 0032](adr/0032-daemon-follows-installed-program.md) decides.
+
+- `daemon run` reads the identity of the program file before it loads the keys. Every 10 s the daemon reads the device, inode, size, and modification time of the program file, following symbolic links. A change makes a candidate. A candidate whose identity is unchanged at the next check is run by its absolute path, with a limit of 10 s each, as `airc --version` and as `airc --state-dir DIR --no-input --json daemon check`. It is accepted when the version is not earlier than the running one and `daemon check` succeeds with a `reads_version` not below `journal_version`.
+- A rejected candidate is logged once with the reason and checked again only after the file changes again. A missing file is logged once and never accepted.
+- A service daemon (see [Service](#service-macos)) that accepts a candidate stops accepting connections, lets requests in progress finish for at most 10 s (a request that waits counts from the end of its wait until its answer is written), ends pending waits (`changes`, and `message_read`, `message_wait`, `message_fetch`, and `attachment_get` with a wait) as `daemon stop` does, and exits with status 75. launchd starts the new file. The log names both versions.
+- A foreground daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
+- Builds with debug assertions, which the process tests run, read the interval in milliseconds from `$AIRC_TEST_PROGRAM_CHECK_MS` and the limit for requests in progress from `$AIRC_TEST_PROGRAM_DRAIN_MS`. Release builds ignore both.
+
 ### Service (macOS)
 
 `airc service` runs the daemon as a launchd agent of the login session, with the verbs of `brew services`.
@@ -376,13 +386,25 @@ airc service info
 - The definition holds the path of the `airc` binary that wrote it, `--state-dir`, `--no-input`, the options of `daemon run` given, `--passphrase-file` when the keys are protected and a file is named by the option or `$AIRC_PASSPHRASE_FILE`, and `$AIRC_LOG` when set. A move of the binary or a change of options needs `service stop` and `service start`.
 - The definition is written as an XML property list. An argument, path, or `$AIRC_LOG` value with a control character is refused with `invalid_argument` before anything is written. Two definitions are the same when their keys and values are equal; formatting, escapes, and key order do not count.
 - The daemon cannot prompt. Protected keys without a passphrase file or a passphrase in the credential store give `keys_locked` before anything is written.
-- launchd starts the daemon again when it exits with a failure (`KeepAlive`, `SuccessfulExit` false), at most once in 10 s. After `airc daemon stop` the daemon exits with status 0 and stays stopped; the job stays loaded. `service start` with the same options or `service restart` starts it again.
+- launchd starts the daemon again when it exits with a failure (`KeepAlive`, `SuccessfulExit` false), at most once in 10 s. A daemon knows that it runs as the service of its state directory when `XPC_SERVICE_NAME`, which launchd sets to the job's label, equals the label above; its [program check](#program-check) then exits with status 75 for a replaced program file. After `airc daemon stop` the daemon exits with status 0 and stays stopped; the job stays loaded. `service start` with the same options or `service restart` starts it again.
 - `start` and `run` for a service that already runs with the same definition change nothing and succeed. With another definition they fail with `service_loaded`. With a daemon running outside the service they fail with `daemon_already_running`.
 - `restart` unloads the job and loads the recorded definition again. With none recorded it acts as `start` without options.
 - `stop` and `kill` unload the job, which ends the daemon with SIGTERM, and return once launchd no longer holds it. `stop` also removes both definitions. Both succeed when there is nothing to stop.
 - The JSON result of every verb holds `label`, `state_dir`, `registered` (a definition is in `~/Library/LaunchAgents`), `loaded`, `running`, `pid`, `last_exit`, `plist`, and `log`; every verb but `info` adds `changed`.
 - It also holds `program`, `run_options`, and `network`, read from the definition in `plist`; all are null without a definition. `program` is the program the definition runs; the desktop compares it with the files present to find a moved application. `run_options` is null when the definition does not run `daemon run`. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, and `loopback`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, and `dns_discovery`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
 - On other systems every verb fails with `service_unsupported`.
+
+## Update check
+
+`airc update check` reports whether a newer release exists, as [ADR 0033](adr/0033-update-check-and-package-managers.md) decides. It downloads and installs nothing.
+
+- It requests `https://github.com/hugoferreira/airc/releases/latest` once, without following the redirect and without reading a curlrc, and reads the release tag from the `Location` header. The tag must be a version with an optional leading `v`. It sends no identifier; GitHub sees the computer's address. It uses no state directory and no daemon.
+- The request is made by `/usr/bin/curl` on macOS and by `curl` from an absolute `PATH` entry elsewhere, with a limit of 20 s. The status and `Location` are read from the last answer, after any proxy reply to `CONNECT`.
+- The installation method follows the command's path with symbolic links resolved: under Homebrew's `Cellar/airc`, `homebrew_formula` (`brew upgrade airc`); while `Caskroom/airc` exists under `$HOMEBREW_PREFIX`, `/opt/homebrew`, or `/usr/local`, in an application bundle or with the bytes of `Contents/MacOS/airc` in a bundle of the cask's record or `AiRC.app` in `/Applications` or `~/Applications` (as the desktop client's copy at `~/.local/bin/airc` has), `homebrew_cask` (`brew upgrade --cask airc`); otherwise `other`, installed from the release page.
+- Versions are compared by Semantic Versioning precedence; build metadata such as `+g0123456789ab` does not count.
+- The JSON result has `running`, `latest`, `tag`, `newer`, `installation`, `install` (the command, or null for `other`), and `release_page` (the page of the tag on GitHub, built from the tag). Text shows the install command only when the release is newer.
+- Failures use `update_check`.
+- Builds with debug assertions, which the process tests run, request `$AIRC_TEST_UPDATE_URL` instead when it is set, over HTTP or HTTPS. Release builds ignore it.
 
 ## Text forms
 
@@ -455,6 +477,7 @@ shapes used by JSON clients.
 | `daemon check` | Check the local files for startup and rehearse a pending journal upgrade |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
+| `update check` | Report the latest release, whether it is newer, and how to install it; see [Update check](#update-check) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
 | `peer add ADDR`, `peer list` | Peers to sync with, their negotiated QUIC key exchange groups, and their peer authentication results |
@@ -708,6 +731,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|
 | `claude init`, `codex init` | Absolute path to the installed skill |
 | `service info` | label, registered, loaded, running, PID, last exit status, definition path, log path |
+| `update check` | latest version, newer, installation method, install command, release page |
 | `peer list` | peer, connected, address, state (`connected`, `waiting`, `unreachable`, `offline`, or empty from an earlier daemon) |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
@@ -745,6 +769,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | 1 | The request failed |
 | 2 | Usage error |
 | 3 | No daemon is running for the state directory |
+| 75 | `daemon run` as the service: the program check accepted a replaced program file, and launchd starts it |
 
 | Error code | Meaning | Retryable |
 |---|---|---|
@@ -783,6 +808,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
 | `mailbox_failed` | `mailbox run` could not start or stopped with an error | No |
+| `update_check` | `update check` could not make the request, found no curl, or got an answer without a `Location` that names a release tag | No |
 | `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
 
@@ -862,7 +888,10 @@ accept up to 100 entries per bound request. `status` reports `api_version`, curr
 The CLI, the MCP server, and the desktop compare it with their own before
 relying on other answers (`airc_api::client::check_version`).
 Its optional `release` field identifies the running daemon's build and
-protocol versions.
+protocol versions. Its optional `restart_needed` field, with `version` and
+`program`, is set when the [program check](#program-check) of a foreground
+daemon accepted a replaced program file; `airc daemon status` shows it as
+a `Restart:` line.
 When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),
 observed version, highest locally supported version, and count.
@@ -883,7 +912,7 @@ notice, including when a peer sends no release advertisement. `airc peer list`
 shows these details in text and JSON.
 
 The Unix state directory protects access to the socket. The Windows pipe
-grants access to its owner and the system account. The local endpoint trusts
+grants access to its owner and the system account. The local API trusts
 its callers to select an identity. See [local daemon access](trust.md#local-daemon-access)
 for the host's responsibility when giving a helper access.
 

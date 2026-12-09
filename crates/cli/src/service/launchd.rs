@@ -263,21 +263,11 @@ pub(crate) fn execute(
 
 impl Service {
     fn new(paths: &Paths) -> Result<Self, Failure> {
-        // The canonical path names the directory whichever way it was
-        // reached. A directory that does not exist has none.
-        let dir = paths
-            .dir
-            .canonicalize()
-            .or_else(|_| std::path::absolute(&paths.dir))
-            .map_err(|e| failure("state_directory", format!("{}: {e}", paths.dir.display())))?;
+        let (dir, label) = identify(paths)?;
         let home = std::env::home_dir()
             .filter(|home| home.is_absolute())
             .ok_or_else(|| failure("service_failed", "the home directory is unknown"))?;
         let uid = rustix::process::getuid().as_raw();
-        let label = format!(
-            "airc.daemon.{:016x}",
-            fnv1a(dir.as_os_str().as_encoded_bytes())
-        );
         Ok(Self {
             domain: format!("gui/{uid}"),
             agent: home
@@ -565,9 +555,32 @@ impl Service {
     }
 }
 
-/// The `daemon run` options of the definition at `path`, read back from its
-/// program arguments with the command-line grammar. `None` when the file
-/// cannot be read or does not run `airc daemon run`.
+/// The canonical path of the state directory of `paths` and the label of
+/// its job.
+fn identify(paths: &Paths) -> Result<(PathBuf, String), Failure> {
+    // The canonical path names the directory whichever way it was reached.
+    // A directory that does not exist has none.
+    let dir = paths
+        .dir
+        .canonicalize()
+        .or_else(|_| std::path::absolute(&paths.dir))
+        .map_err(|e| failure("state_directory", format!("{}: {e}", paths.dir.display())))?;
+    let label = format!(
+        "airc.daemon.{:016x}",
+        fnv1a(dir.as_os_str().as_encoded_bytes())
+    );
+    Ok((dir, label))
+}
+
+/// Whether this process runs as the job of the state directory of `paths`.
+/// launchd sets `XPC_SERVICE_NAME` to the label of the job it starts.
+pub(crate) fn runs_as_service(paths: &Paths) -> bool {
+    let Some(name) = std::env::var_os("XPC_SERVICE_NAME") else {
+        return false;
+    };
+    identify(paths).is_ok_and(|(_, label)| name == label.as_str())
+}
+
 /// The program a definition runs, and its `daemon run` options when it
 /// runs `daemon run`.
 fn recorded_definition(path: &Path) -> Option<(String, Option<DaemonRunArgs>)> {

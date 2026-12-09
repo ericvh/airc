@@ -25,6 +25,7 @@ mod recovery;
 mod subchannels;
 mod subidentities;
 mod task;
+mod update;
 
 use passphrases::Passphrases;
 
@@ -127,6 +128,10 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
     if let Some(host) = host {
         return skills::install(host, cli.state_dir).map(CommandOutput::Buffered);
     }
+    // An update check uses no state directory.
+    if let Command::Update(command) = cli.command {
+        return update::execute(command).map(CommandOutput::Buffered);
+    }
     let session = Session {
         paths: Paths::resolve(cli.state_dir)?,
         acting: cli.acting,
@@ -143,7 +148,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
             suite,
         } => identity::init(protect, credential_store, suite, &session.paths, &input),
         Command::Identity(command) => identity::execute(command, &session, &input),
-        Command::Daemon(command) => daemon::execute(command, &session, &input),
+        Command::Daemon(command) => return daemon::execute(command, &session, &input),
         Command::Service(command) => {
             service::execute(&session.paths, command, || input.unattended(&session.paths))
         }
@@ -167,6 +172,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Profile(command) => profile::profile(command, &session),
         Command::Claude(_)
         | Command::Codex(_)
+        | Command::Update(_)
         | Command::Mcp { .. }
         | Command::Completions { .. }
         | Command::Man => {

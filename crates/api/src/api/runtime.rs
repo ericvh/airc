@@ -44,9 +44,24 @@ pub struct Status {
     /// use. Absent from daemons that predate it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suite_notices: Vec<SuiteNotice>,
+    /// Set when the daemon's program file was replaced by a usable build of
+    /// a version not earlier than its own, and the daemon runs in the
+    /// foreground. A service daemon restarts instead. Absent from daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_needed: Option<RestartNeeded>,
     /// Set when the request acts as a sub-identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Sub>,
+}
+
+/// A replaced program file that a restart of the daemon would run.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct RestartNeeded {
+    /// The version the program file reports with `--version`.
+    pub version: String,
+    /// The program file: the path the daemon was started from.
+    pub program: String,
 }
 
 /// Where an incompatible version was seen.

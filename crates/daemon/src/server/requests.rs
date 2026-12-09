@@ -275,6 +275,7 @@ impl Shared {
             release: Some(api::PeerRelease::local()),
             version_notices,
             suite_notices,
+            restart_needed: self.restart_needed.borrow().clone(),
             sub,
         })
     }

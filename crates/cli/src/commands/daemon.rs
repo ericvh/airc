@@ -1,8 +1,10 @@
 //! Foreground daemon lifecycle and status commands.
 
 use airc_api::api::{self, Request};
-use airc_daemon::Options;
+use std::process::ExitCode;
+
 use airc_daemon::state;
+use airc_daemon::{Ended, Options, ProgramCheck};
 use airc_state::Paths;
 use airc_state::settings;
 use secrecy::SecretString;
@@ -10,19 +12,33 @@ use serde_json::json;
 
 use super::{Passphrases, Session};
 use crate::args::{DaemonCommand, DaemonRunArgs};
-use crate::output::{Failure, Output, failure, label, typed, utc};
+use crate::output::{CommandOutput, Failure, Output, failure, label, typed, utc};
+
+/// Exit status of a service daemon that accepted a replaced program file
+/// (`EX_TEMPFAIL`): launchd starts the program file again.
+const RESTART_STATUS: u8 = 75;
 
 pub(super) fn execute(
     command: DaemonCommand,
     session: &Session,
     input: &Passphrases,
-) -> Result<Output, Failure> {
+) -> Result<CommandOutput, Failure> {
     let paths = &session.paths;
     match command {
         DaemonCommand::Run(args) => {
+            // The program file's identity is read before anything slow.
+            let program = program_check(paths);
             let passphrase = input.unlock(paths)?;
-            run_daemon(paths, args, passphrase)
+            run_daemon(paths, args, passphrase, program)
         }
+        command => report(command, session).map(CommandOutput::Buffered),
+    }
+}
+
+fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> {
+    let paths = &session.paths;
+    match command {
+        DaemonCommand::Run(_) => unreachable!("handled by execute"),
         DaemonCommand::Changes { after, wait } => {
             let value = session.call(Request::Changes {
                 after,
@@ -95,10 +111,20 @@ pub(super) fn execute(
                     );
                     out
                 });
+            let restart = status
+                .restart_needed
+                .as_ref()
+                .map_or_else(String::new, |restart| {
+                    format!(
+                        "\nRestart:   needed to run {} from {}",
+                        label(&restart.version),
+                        label(&restart.program)
+                    )
+                });
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{}{notices}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{}{notices}",
                     status.identity,
                     status.contact,
                     status.endpoint,
@@ -158,7 +184,8 @@ fn run_daemon(
     paths: &Paths,
     args: DaemonRunArgs,
     passphrase: Option<SecretString>,
-) -> Result<Output, Failure> {
+    program: Option<ProgramCheck>,
+) -> Result<CommandOutput, Failure> {
     super::init_service_diagnostics();
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
@@ -188,16 +215,66 @@ fn run_daemon(
         .build()
         .map_err(|e| failure("daemon_failed", e.to_string()))?;
     let dir = paths.dir.display().to_string();
-    runtime
-        .block_on(airc_daemon::run(options, || {
-            eprintln!("airc: daemon running for {dir}");
-        }))
+    let ended = runtime
+        .block_on(airc_daemon::run_with_program_check(
+            options,
+            program,
+            || {
+                eprintln!("airc: daemon running for {dir}");
+            },
+        ))
         .map_err(|e| failure(e.code(), e.to_string()))?;
-    Ok(Output {
-        plain: None,
-        value: json!({}),
-        text: "Daemon stopped".to_owned(),
-    })
+    match ended {
+        Ended::Stopped => Ok(CommandOutput::Buffered(Output {
+            plain: None,
+            value: json!({}),
+            text: "Daemon stopped".to_owned(),
+        })),
+        Ended::RestartNeeded(replacement) => {
+            eprintln!(
+                "airc: daemon restarting to run {} from {}",
+                label(&replacement.version),
+                label(&replacement.program)
+            );
+            Ok(CommandOutput::Streamed(ExitCode::from(RESTART_STATUS)))
+        }
+    }
+}
+
+/// How the daemon follows its program file: the path this process was
+/// started from, and whether it runs as the launchd service of `paths`.
+/// `None` when the path is unknown.
+fn program_check(paths: &Paths) -> Option<ProgramCheck> {
+    let program = std::env::current_exe()
+        .and_then(std::path::absolute)
+        .inspect_err(|error| {
+            eprintln!("airc: the program file is unknown, so updates are not followed: {error}");
+        })
+        .ok()?;
+    let check = ProgramCheck::new(program, crate::service::runs_as_service(paths));
+    // Test builds take shorter times from the process tests.
+    #[cfg(debug_assertions)]
+    let check = test_times(check);
+    Some(check)
+}
+
+/// `check` with the interval and the drain limit, in milliseconds, of
+/// `$AIRC_TEST_PROGRAM_CHECK_MS` and `$AIRC_TEST_PROGRAM_DRAIN_MS`.
+#[cfg(debug_assertions)]
+fn test_times(mut check: ProgramCheck) -> ProgramCheck {
+    let milliseconds = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+            .map(std::time::Duration::from_millis)
+    };
+    if let Some(interval) = milliseconds("AIRC_TEST_PROGRAM_CHECK_MS") {
+        check.interval = interval;
+    }
+    if let Some(drain) = milliseconds("AIRC_TEST_PROGRAM_DRAIN_MS") {
+        check.drain = drain;
+    }
+    check
 }
 
 /// The settings of `daemon.yaml` with each option given taking the place

@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. Not implemented.
+Proposed. The update check, `airc update check`, is implemented. The
+desktop client's part (the question, the `gui.yaml` setting, the daily
+check, and the notice in the daemon window) is not.
 
 ## Context
 
@@ -28,21 +30,27 @@ AiRC reports a newer release and names the command that installs it. It
 downloads and installs nothing. Package managers and the user install;
 [ADR 0032](0032-daemon-follows-installed-program.md) restarts the daemon.
 
-- **Command.** `airc update check` requests
+- **Update check.** `airc update check` requests
   `https://github.com/hugoferreira/airc/releases/latest` without following
   the redirect, and reads the release tag from the `Location` header. It
   sends no identifier and makes no other request. It reports the running
-  version, the latest version, and how this copy was installed:
+  version, the latest version, whether it is newer, and the installation
+  method of this copy:
   - the command under Homebrew's `Cellar`: `brew upgrade airc`;
-  - a bundle with a Homebrew cask record for `airc`:
+  - with a Homebrew cask record for `airc`, a bundle, or a copy with the
+    bytes of the command in the cask's bundle, such as
+    `~/.local/bin/airc` that the desktop client installs:
     `brew upgrade --cask airc`;
   - otherwise: the release page.
   It fails with `update_check` when the request or the tag cannot be read.
-  The request uses `/usr/bin/curl` on macOS and adds no HTTP dependency.
-- **Desktop client.** The client asks once whether to check for new
-  releases; the answer is stored in `gui.yaml`, which takes a new version
-  and an upgrade step. Checking is off until the user turns it on. With
-  checking on, the client runs `airc update check` at most once a day and
+  The request uses `/usr/bin/curl` on macOS, and elsewhere `curl` from
+  `PATH`, failing with `update_check` without one. It adds no HTTP
+  dependency.
+- **Desktop client.** The desktop client asks once whether to check for
+  new releases; the answer is stored in `gui.yaml`, which takes a new
+  version and an upgrade step. Checking is off until the user turns it on.
+  With checking on, the desktop client runs `airc update check` at most
+  once a day and
   shows a newer release in the daemon window with its install command and a
   link to its release notes.
 - **MCP.** No tool checks or installs releases.
@@ -59,19 +67,33 @@ package manager owns, and never asks for administrator rights.
 - Users of the disk image without Homebrew download each release by hand,
   and each download is blocked at first launch until they click Open
   Anyway. Users who never turn checking on are not told about releases.
-- The check trusts GitHub's redirect. A wrong tag can only make the client
-  show a wrong notice, because nothing is downloaded.
+- The update check trusts GitHub's redirect. A wrong tag can only make
+  the desktop client show a wrong notice, because nothing is downloaded.
+  The release page it names is built from the tag, which must be a
+  version, and not taken from the redirect.
 - Review this decision when users outside Homebrew ask for automatic
   installation, when releases gain a Developer ID signature and
   notarization, or when Linux or Windows packages are published.
 
 ## Verification
 
-None recorded. Required:
+Implemented and tested:
 
-- Unit tests of the tag parsing, the version comparison, and the
-  installation method for `Cellar`, cask, and other paths.
-- A process test of `airc update check` against a local HTTP server that
-  answers with a redirect, a missing `Location`, and a failure.
-- A `gui.yaml` upgrade test from the current version.
+- Unit tests in `crates/api/src/release.rs` of the tag parsing and the
+  version comparison, and in `crates/cli/src/commands/update.rs` of the
+  installation method for `Cellar`, cask, other paths, and a copy of the
+  cask's command in temporary directories, and of the `Location` header
+  after a proxy's reply to `CONNECT`.
+- Process tests in `crates/cli/tests/cli/update.rs` of `airc update check`
+  against a local HTTP server: a redirect to a newer release (text,
+  `--plain`, and `--json`), a redirect to the running release, an answer
+  without `Location`, a redirect to the release list, and a connection
+  closed without an answer. Test builds take the address from `AIRC_TEST_UPDATE_URL`;
+  release builds ignore it.
+
+Not run or not implemented:
+
+- The desktop client's part and its `gui.yaml` upgrade test: the desktop
+  is not changed yet.
 - A manual check of the daemon window notice for a cask install.
+- A check on Linux or Windows, where `curl` comes from `PATH`.

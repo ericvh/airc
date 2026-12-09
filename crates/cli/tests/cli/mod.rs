@@ -16,8 +16,11 @@ mod output;
 mod peer_auth;
 mod post_quantum;
 mod profile;
+#[cfg(unix)]
+mod program;
 mod quorum;
 mod recovery;
 mod rotation;
 mod runtime;
+mod update;
 mod versions;

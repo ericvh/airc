@@ -11,12 +11,14 @@ mod check;
 pub mod identity;
 mod owner_contacts;
 pub mod owner_history;
+mod program;
 mod server;
 pub use airc_state::settings;
 pub mod state;
 
 pub use check::{CheckError, check};
 pub use owner_contacts::check_owner_contacts;
-pub use server::{Error, Options, run};
+pub use program::ProgramCheck;
+pub use server::{Ended, Error, Options, run, run_with_program_check};
 
 pub use airc_runtime::{driver, shutdown_signal};
