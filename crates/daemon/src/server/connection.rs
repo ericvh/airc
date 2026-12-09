@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::watch;
 use tokio_util::codec::FramedRead;
 
-use super::{Request, Shared, api, local, now, result};
+use super::{Answer, Request, Shared, api, local, now, result};
 use api::{Call, Response};
 
 /// How long to try replying before shutting down for a local stop request.
@@ -48,10 +48,8 @@ impl Connection {
         )
     }
 
-    async fn write(&mut self, outcome: Result<Value, api::Error>) -> std::io::Result<()> {
-        let response = Response::from(outcome);
-        let mut bytes = serde_json::to_vec(&response).expect("response serializes");
-        bytes.push(b'\n');
+    async fn write(&mut self, outcome: Result<Answer, api::Error>) -> std::io::Result<()> {
+        let bytes = response_line(outcome);
         self.stream.get_mut().get_mut().write_all(&bytes).await
     }
 
@@ -72,6 +70,26 @@ impl Drop for Connection {
             pipe.inner().assume_flushed();
         }
     }
+}
+
+/// The response line for `outcome`, with its newline. JSON text of a
+/// result is placed where `Response` serializes its value.
+fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
+    let mut bytes = match outcome {
+        Ok(Answer::Text(text)) => {
+            let mut bytes = Vec::with_capacity(text.len() + 24);
+            bytes.extend_from_slice(br#"{"ok":true,"result":"#);
+            bytes.extend_from_slice(&text);
+            bytes.push(b'}');
+            bytes
+        }
+        Ok(Answer::Value(value)) => {
+            serde_json::to_vec(&Response::from(Ok(value))).expect("response serializes")
+        }
+        Err(error) => serde_json::to_vec(&Response::from(Err(error))).expect("response serializes"),
+    };
+    bytes.push(b'\n');
+    bytes
 }
 
 /// Completes at expiry or when the daemon forgets the admission. Renewal
@@ -154,7 +172,7 @@ impl Shared {
         })
     }
 
-    async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Value, api::Error> {
+    async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Answer, api::Error> {
         let local = super::requests::classify(&mut request).changes_local_state;
         let reminder_changed = matches!(request, Request::MessageSave { .. });
         let outcome = self.handle(request).await;
@@ -170,7 +188,7 @@ impl Shared {
     async fn reply(
         self: &Arc<Self>,
         connection: &mut Connection,
-        outcome: Result<Value, api::Error>,
+        outcome: Result<Answer, api::Error>,
         stop: bool,
     ) -> bool {
         let outcome = self.flush_outcome(outcome);
@@ -184,8 +202,8 @@ impl Shared {
 
     fn flush_outcome(
         self: &Arc<Self>,
-        outcome: Result<Value, api::Error>,
-    ) -> Result<Value, api::Error> {
+        outcome: Result<Answer, api::Error>,
+    ) -> Result<Answer, api::Error> {
         if self.flush() {
             outcome
         } else {
@@ -204,7 +222,7 @@ impl Shared {
         admission: &watch::Receiver<u64>,
         sub: Value,
     ) {
-        let outcome = self.flush_outcome(Ok(sub));
+        let outcome = self.flush_outcome(Ok(sub.into()));
         if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
             return;
         }
@@ -316,5 +334,24 @@ impl Shared {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Answer, Response, api, response_line};
+
+    #[test]
+    fn a_result_as_text_gives_the_line_of_its_value() {
+        let value = json!({ "b": [1, 2.5, null], "a": "\u{1}" });
+        let mut line = serde_json::to_vec(&Response::from(Ok(value.clone()))).unwrap();
+        line.push(b'\n');
+        let text = serde_json::to_vec(&value).unwrap();
+        assert_eq!(response_line(Ok(Answer::Text(text))), line);
+        assert_eq!(response_line(Ok(Answer::Value(value))), line);
+        let error = api::Error::argument("limit");
+        assert!(response_line(Err(error)).starts_with(br#"{"ok":false,"error":"#));
     }
 }

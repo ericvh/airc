@@ -17,18 +17,23 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
         job.append(text, 0.0, format.clone());
         return;
     }
-    let token_char =
-        |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '+' | '/' | '=' | '-' | '_');
-    let mut start = 0;
+    // Token characters are ASCII, so words are found byte by byte. A word
+    // starts and ends next to an ASCII byte, on character boundaries.
+    let token_byte = |byte: u8| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'+' | b'/' | b'=' | b'-' | b'_')
+    };
+    let bytes = text.as_bytes();
+    let mut at = 0;
     let mut plain = 0;
-    for (at, ch) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), ' ')))
-    {
-        if token_char(ch) {
-            continue;
+    while at < bytes.len() {
+        while at < bytes.len() && !token_byte(bytes[at]) {
+            at += 1;
         }
-        if is_identifier(&text[start..at]) {
+        let start = at;
+        while at < bytes.len() && token_byte(bytes[at]) {
+            at += 1;
+        }
+        if start < at && is_identifier(&text[start..at]) {
             if plain < start {
                 job.append(&text[plain..start], 0.0, format.clone());
             }
@@ -38,7 +43,6 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
             job.append(&text[start..at], 0.0, mono);
             plain = at;
         }
-        start = at + ch.len_utf8();
     }
     if plain < text.len() {
         job.append(&text[plain..], 0.0, format.clone());
@@ -49,6 +53,14 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
 /// or shortened, or a digest, address, or hash of another notation.
 fn is_identifier(word: &str) -> bool {
     let hex = |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_hexdigit());
+    // Most words of prose: without a colon or a digit, only a long hex
+    // string qualifies.
+    if !word
+        .bytes()
+        .any(|byte| byte == b':' || byte.is_ascii_digit())
+    {
+        return word.len() >= 16 && hex(word);
+    }
     let word = word.trim_end_matches(':');
     if let Some(value) = word.strip_prefix("0x") {
         return value.len() >= 2 && hex(value);
@@ -93,6 +105,33 @@ mod tests {
             .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
             .collect();
         assert_eq!(mono, ["0001:89abcdef", "3ab4c5d"]);
+    }
+
+    #[test]
+    fn tokens_next_to_characters_of_several_bytes_are_found() {
+        let text = "é0001:89abcdef—ok 🙂deadbeefdeadbeef🙂 ü 1234567ab";
+        let job = label(text, 14.0, Color32::WHITE);
+        let sections: Vec<_> = job
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    section.format.font_id.family == FontFamily::Monospace,
+                    &job.text[section.byte_range.start.0..section.byte_range.end.0],
+                )
+            })
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                (false, "é"),
+                (true, "0001:89abcdef"),
+                (false, "—ok 🙂"),
+                (true, "deadbeefdeadbeef"),
+                (false, "🙂 ü "),
+                (true, "1234567ab"),
+            ]
+        );
     }
 
     #[test]

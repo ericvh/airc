@@ -9,7 +9,7 @@ use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, 
 use serde::{Deserialize, Serialize};
 
 /// The typeface of proportional text.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Face {
     /// Lato 2, bundled with the client.
@@ -279,6 +279,24 @@ impl Typography {
     /// Width of a column of message text in a space `available` points
     /// wide: the measure, or the space if that is narrower.
     pub(crate) fn column(&self, ui: &Ui, available: f32) -> f32 {
+        available.min((f32::from(self.measure) * self.advance(ui)).ceil())
+    }
+
+    /// Average advance of the characters of [`SAMPLE`]. The layout of each
+    /// row asks for it, and each glyph width resolves the font anew, so it
+    /// is kept in the context for the face, size, and scale it was
+    /// measured at.
+    fn advance(&self, ui: &Ui) -> f32 {
+        let ctx = ui.ctx();
+        let id = Id::unique((
+            "typography advance",
+            self.font,
+            self.size.to_bits(),
+            ctx.pixels_per_point().to_bits(),
+        ));
+        if let Some(advance) = ctx.data(|data| data.get_temp::<f32>(id)) {
+            return advance;
+        }
         let font = FontId::proportional(self.size);
         let width: f32 = ui.fonts_mut(|fonts| {
             SAMPLE
@@ -287,7 +305,8 @@ impl Typography {
                 .sum()
         });
         let advance = width / SAMPLE.chars().count() as f32;
-        available.min((f32::from(self.measure) * advance).ceil())
+        ctx.data_mut(|data| data.insert_temp(id, advance));
+        advance
     }
 }
 
