@@ -29,6 +29,17 @@ pub enum SendKey {
     CommandEnter,
 }
 
+/// What a desktop notification shows of the item it announces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationContent {
+    /// The author, the conversation, and the start of the text.
+    #[default]
+    Full,
+    /// "New message", with no author, conversation, or text.
+    Generic,
+}
+
 /// The emoji the toolbar of a message adds as a reaction in one click, in
 /// the order shown: at most [`QuickReactions::MAX`], each one emoji that a
 /// reaction takes, none twice.
@@ -111,6 +122,9 @@ pub struct Preferences {
     /// Whether desktop notifications are held back. Unread counts and
     /// Activity are unchanged.
     pub do_not_disturb: bool,
+    /// What a desktop notification passes to the system: everything, or
+    /// only that something arrived.
+    pub notification_content: NotificationContent,
     /// Whether the client runs the update check once a day. Absent until
     /// the user answers the question; off until then.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +139,7 @@ impl Default for Preferences {
             pictures: true,
             quick_reactions: QuickReactions::default(),
             do_not_disturb: false,
+            notification_content: NotificationContent::default(),
             update_check: None,
         }
     }

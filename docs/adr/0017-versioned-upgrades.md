@@ -24,6 +24,14 @@ peer uses an incompatible wire format.
   endpoints. Answer an older sync datagram with a fixed, rate-limited notice
   outside the sync payload. Expose observations through daemon status and
   show an update notice in the CLI and desktop.
+- Advertise the release version and the sync and envelope versions to
+  connected endpoints in a release advertisement. The sync version selects
+  what is written to the receiver. The advertisement carries the manifest
+  release version without the source commit; the commit stays in local
+  diagnostics (`airc --version`, `daemon status`). Amended 2026-12-09 after
+  the [architecture decision review](../adr-review.md#unintended-information-disclosure):
+  the advertisement reaches every connected endpoint, also with name
+  advertising off, and the commit identified the deployed revision.
 
 ## Consequences
 
@@ -37,6 +45,9 @@ formats. Envelope 18 adds [in-place demotion](0030-in-place-role-demotion.md).
 Other entries use envelope 17. Readers keep support for version 15 history
 and version 16 forwards. The sync notice reaches builds that understand it.
 Older peers need the release channel to learn to upgrade.
+A connected endpoint learns the sender's release number, independently of
+name and discovery settings. Builds before the 2026-12-09 amendment still
+send their commit; every build parses both forms.
 
 ## Verification
 
@@ -44,4 +55,11 @@ A sync 7/8 process rehearsal verified warnings in both directions,
 preserved journal 19 checkpoints and tails after restart, and caught up
 after both peers upgraded. Migration tests cover keys, saved state, and
 desktop settings, and check refusal of newer formats.
+`peer_release_carries_no_source_commit` (`crates/proto/src/sync.rs`)
+checks the frame and that an earlier frame with a commit still parses;
+`an_advertisement_without_a_commit_selects_the_sync_version`
+(`crates/node/src/node/versions.rs`) and the simulation test
+`an_upgraded_peer_pair_returns_to_sync_10` check the sync selection; the
+process test `known_loopback_peer_can_exchange_version_notices` checks the
+frame a running daemon sends.
 [Version notices and rehearsal command](../protocol.md#version-notices) · [Daemon migrations](../daemon.md#state-directory) · [Desktop migrations](../gui.md#versions-of-guiyaml)

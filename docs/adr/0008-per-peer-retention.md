@@ -25,6 +25,14 @@ requesting identity has the keys. Mailboxes retain everything.
 ## Consequences
 
 Peers choose their storage cost independently of membership and access.
+A backup of a replica holds what it retains: a copy made after a cutoff
+lacks the discarded content, and only another peer that kept it can
+supply it again. A history archive carries keys and the entries that
+check them, not ordinary messages or attachment pieces, so it is no
+backup of content. A write succeeds at local commit; until another
+replica or a backup holds it, it has one durable copy
+([Backup and restore](../daemon.md#backup-and-restore), amended
+2026-12-09).
 An epoch can span more time than requested. A compacted replica preserves
 discarded entry IDs and positions, but cannot prove a fork from a discarded
 signature on its own. An on-demand result can be read without entering

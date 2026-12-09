@@ -38,6 +38,23 @@ pub(crate) enum DaemonCommand {
     /// it, and then deletes it. The command does not need a passphrase. It
     /// can run while the daemon uses the directory.
     Check,
+    /// Write a consistent copy of the state directory to a new directory.
+    ///
+    /// The copy holds the keys file, the delegation, the saved state
+    /// (saved messages, reminders, watches, cursors, peers), the
+    /// sub-identities, the profile, the owner contacts, the settings, the
+    /// imported history archives, and the journal with every committed
+    /// write. The command can run while the daemon uses the directory. The
+    /// directory must not exist or be empty; it is created readable by you
+    /// only. The copy holds the secret keys as keys.json stores them: in
+    /// clear unless the keys are protected. To restore, stop the daemon and
+    /// start it with --state-dir set to the copy, or move the copy into
+    /// place.
+    Backup {
+        /// The new directory to write the copy to.
+        #[arg(long, value_name = "DIR")]
+        to: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]

@@ -407,7 +407,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
 
     assert_eq!(Daemon::load(&second).unwrap(), initial_settings);
     receiver.until("1 connected");
-    let release = format!("AiRC {}", airc_proto::BUILD_VERSION);
+    // A peer advertises its release version without the source commit.
+    let release = format!("AiRC {}", airc_proto::RELEASE_VERSION);
     receiver.until(&release);
     sender.until(&release);
     let bounds = |screen: &Screen| {

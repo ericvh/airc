@@ -292,7 +292,9 @@ impl PeerState {
 /// Release and protocol versions reported by a peer daemon.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PeerRelease {
-    /// AiRC build version, including commit metadata when available.
+    /// AiRC version. For the local daemon, the build version with commit
+    /// metadata when available; for a peer, what its advertisement carries:
+    /// the release version alone from current builds.
     pub version: String,
     /// Sync version the peer sends.
     pub sync: u8,

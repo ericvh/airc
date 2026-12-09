@@ -8,8 +8,8 @@ use airc_api::text::{parse_peer_addr, peer_addr};
 use airc_net::iroh::Transport;
 use airc_net::{Config, Relays};
 use airc_proto::{
-    BUILD_VERSION, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, PeerRelease, VersionNotice,
-    WIRE_VERSION, Wire,
+    BUILD_VERSION, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, PeerRelease, RELEASE_VERSION,
+    VersionNotice, WIRE_VERSION, Wire,
 };
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
@@ -136,7 +136,10 @@ fn known_loopback_peer_can_exchange_version_notices() {
             loop {
                 let received = peer.recv().await.unwrap();
                 if let Some(release) = PeerRelease::from_bytes(&received.bytes) {
-                    assert_eq!(release.version, BUILD_VERSION);
+                    // The release version alone: the source commit of the
+                    // build stays in local status.
+                    assert_eq!(release.version, RELEASE_VERSION);
+                    assert_eq!(release.sync, WIRE_VERSION);
                     assert_eq!(received.from, daemon_addr.peer);
                     break;
                 }
@@ -158,13 +161,13 @@ fn known_loopback_peer_can_exchange_version_notices() {
     assert_eq!(
         peer_entry["release"],
         json!({
-            "version": BUILD_VERSION,
+            "version": RELEASE_VERSION,
             "sync": WIRE_VERSION,
             "envelope": MAX_ENVELOPE_VERSION,
         })
     );
     party.assert(&["peer", "list"], None).success().stdout(
-        predicates::str::contains(format!("AiRC {BUILD_VERSION}"))
+        predicates::str::contains(format!("AiRC {RELEASE_VERSION}"))
             .and(predicates::str::contains("Update AiRC")),
     );
     party.assert(&["daemon", "status"], None).success().stdout(

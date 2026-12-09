@@ -779,10 +779,22 @@ then 1–64 ASCII version characters (`A–Z`, `a–z`, `0–9`, `.`, `+`, `-`).
 Daemons and mailboxes send it periodically to connected endpoints. The receiver
 keeps the reported version for 60 seconds in a cache of at most 256 authenticated
 endpoints. Builds that predate the advertisement ignore it and continue
-syncing with compatible peers. The advertisement supplies display metadata.
-Its version string includes the source commit when the sender was built from
-a [Git checkout](rust-development.md#build-and-release-versions).
-Update notices still come from observed protocol mismatches.
+syncing with compatible peers. The sync version it reports selects the sync
+version written to the sender (see [Encoding](#encoding)); the version
+string is display metadata. Update notices still come from observed
+protocol mismatches.
+
+**Disclosure.** The advertisement goes to every connected endpoint,
+independently of name advertising (`advertise_name`), contact tokens, and
+discovery settings: turning those off does not stop it. It tells the
+receiver the sender's sync version, highest envelope version, and release
+version, such as `0.1.0`. This build sends the manifest release version
+alone. The source commit and `.dirty` mark of a build from a
+[Git checkout](rust-development.md#build-and-release-versions) stay local:
+`airc --version` and `daemon status` report them. Earlier builds sent the
+full build version, such as `0.1.0+g0123456789ab`; receivers parse both
+forms in the same frame layout. The sync and envelope versions also show
+in ordinary traffic, so the advertisement adds the release number.
 
 A known endpoint is one added by address, one with an unexpired proven
 binding for a current member of a shared channel, or one authorized as a
