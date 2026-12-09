@@ -25,12 +25,8 @@ const INVOKE_LIMIT: Duration = if cfg!(test) {
 /// credential store, `init --credential-store`, can wait on an unlock or
 /// access prompt of the Secret Service or the Keychain and has none: a kill
 /// there could leave a stored credential without its `keys.json`.
-fn limit(args: &[&str]) -> Duration {
-    if args.contains(&"--credential-store") {
-        Duration::MAX
-    } else {
-        INVOKE_LIMIT
-    }
+fn limit(args: &[&str]) -> Option<Duration> {
+    (!args.contains(&"--credential-store")).then_some(INVOKE_LIMIT)
 }
 
 /// The command an application bundle holds beside this executable.
@@ -180,7 +176,7 @@ pub(crate) fn update_command() -> Option<PathBuf> {
 fn version(program: &Path) -> Option<String> {
     let output = output_within(
         Command::new(program).arg("--version"),
-        airc_api::release::VERSION_LIMIT,
+        Some(airc_api::release::VERSION_LIMIT),
     )
     .ok()?;
     let stdout = String::from_utf8(output.stdout).ok()?;

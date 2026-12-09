@@ -43,6 +43,18 @@ impl From<client::Error> for Failure {
     }
 }
 
+impl From<api::Error> for Failure {
+    fn from(error: api::Error) -> Self {
+        Self { exit: 1, error }
+    }
+}
+
+impl From<airc_daemon::Error> for Failure {
+    fn from(error: airc_daemon::Error) -> Self {
+        error.api().into()
+    }
+}
+
 impl From<state::Error> for Failure {
     fn from(error: state::Error) -> Self {
         Self {

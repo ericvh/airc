@@ -1,13 +1,14 @@
 //! Datagrams between iroh endpoints on the loopback interface.
 
+mod common;
+
 use std::time::Duration;
 
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
 use airc_net::iroh::{Error, MAX_DATAGRAM_BYTES, Transport};
 use airc_net::{Config, Limits, PeerAddr, Relays};
-
-const WAIT: Duration = Duration::from_secs(30);
+use common::{WAIT, local};
 
 async fn endpoint(relays: Relays, direct: bool) -> Transport {
     endpoint_with_policy(relays, direct, false).await
@@ -28,23 +29,6 @@ async fn endpoint_with_policy(relays: Relays, direct: bool, require_hybrid: bool
         .await
         .expect("endpoint comes online");
     transport
-}
-
-/// The endpoint's address with its socket addresses moved to the loopback
-/// interface. The macOS application firewall asks for approval, per test
-/// binary, before it lets traffic in on other interfaces.
-fn local(transport: &Transport) -> PeerAddr {
-    let mut addr = transport.addr();
-    for socket in &mut addr.direct {
-        socket.set_ip(if socket.is_ipv4() {
-            std::net::Ipv4Addr::LOCALHOST.into()
-        } else {
-            std::net::Ipv6Addr::LOCALHOST.into()
-        });
-    }
-    addr.direct.sort();
-    addr.direct.dedup();
-    addr
 }
 
 async fn next(transport: &Transport) -> (PeerId, Vec<u8>) {

@@ -3,14 +3,15 @@
 //! with `airc/1` and with `airc/2` peer authentication. Prints one line per
 //! mode with the median and 90th percentile in milliseconds.
 
+mod common;
+
 use std::time::{Duration, Instant};
 
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{SeededEntropy, Suite};
 use airc_net::iroh::Transport;
-use airc_net::{Config, PeerAddr, Relays};
-
-const WAIT: Duration = Duration::from_secs(30);
+use airc_net::{Config, Relays};
+use common::{WAIT, local};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -52,20 +53,6 @@ async fn bind(mode: Mode, seed: u64) -> Transport {
     })
     .await
     .unwrap()
-}
-
-fn local(transport: &Transport) -> PeerAddr {
-    let mut addr = transport.addr();
-    for socket in &mut addr.direct {
-        socket.set_ip(if socket.is_ipv4() {
-            std::net::Ipv4Addr::LOCALHOST.into()
-        } else {
-            std::net::Ipv6Addr::LOCALHOST.into()
-        });
-    }
-    addr.direct.sort();
-    addr.direct.dedup();
-    addr
 }
 
 async fn receive(transport: &Transport) {
