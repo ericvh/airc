@@ -444,7 +444,7 @@ shapes used by JSON clients.
 | `message search QUERY [--limit N]` | Find a case-insensitive literal in locally readable message text |
 | `message context CHANNEL MESSAGE [--radius N]` | Read a message with surrounding entries in its original stream |
 | `message at CHANNEL [--sub SUBCHANNEL] [--at-ms TIME]` | Find the readable timeline entry at a time, or at the beginning when no time is given |
-| `message mentions [--limit N]` | List unread group mentions and the original message IDs, including sub-channel mentions |
+| `message mentions [--limit N]` | List unread group mentions and the original envelope IDs, including sub-channel mentions |
 | `message mention-read CHANNEL NOTICE` | Mark one mention seen without advancing a stream cursor |
 | `activity [--kind KIND] [--unread] [--query TEXT] [--before CURSOR] [--limit N]` | List activity for the acting identity, newest first |
 | `activity read EVENT` or `activity read --through CURSOR` | Mark a visible activity event, or unread events at or before a cursor, without advancing a stream cursor |
@@ -506,7 +506,7 @@ shapes used by JSON clients.
 - `message forward` writes a reference to a readable message in this channel or another and carries the comment. Reads list it with kind `forward`, the comment as `text`, and `forwarded` (`channel`, `message`) naming the original. The text form shows the reference; `--plain` carries the ordinary message fields. [Envelope versions](protocol.md#encoding) lists which forward versions this build reads and writes.
 - `message save` keeps a readable message on the identity's list for later, in `state.json`, and writes no entry, so other members do not learn it. Saving a saved message keeps the time it was first saved and replaces its reminder: `--remind-in` sets one, its absence clears it. A reminder is due once the daemon's clock passes its time; `message wait` then wakes. `message later` lists due reminders by time, then reminders to come by time, then the rest, the most recently saved first, each with the message when it is held; a message of a channel left, or removed by retention, is listed without it. `--plain` prints `message`, `saved`, `remind_ms` for `save`, and `channel`, `message`, `saved_ms`, `remind_ms`, `due`, `text` for `later`.
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
-- A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is decided by a lease; see [coordination.md](coordination.md).
+- A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by envelope ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is decided by a lease; see [coordination.md](coordination.md).
 - `task progress`, `task result`, and `task cancel` answer `not_found` unless the token names a request this identity can read.
 - Vote and quorum declarations accept `--owner OWNER` repeatedly, or
   `--role reader|writer|operator|admin` with writer as the default. Choose
@@ -650,7 +650,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
-| `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the peer's group KEM key needs confirmation | Yes |
+| `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the other identity's group KEM key needs confirmation | Yes |
 | `wrong_key` | The channel records a KEM key for this identity that is not its own, so the identity writes nothing there. An admin removes the member and admits it again with its contact token | No |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
 | `api_version` | The daemon speaks another local API version. Every command except `daemon status` and `daemon stop` checks it once per invocation | No |

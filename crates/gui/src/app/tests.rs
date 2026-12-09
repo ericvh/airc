@@ -599,7 +599,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     // The member's menu opens its profile, built from the channels both
     // are in: the agent's owner is this identity, which is a member here.
     screen.click_control(Id::unique(("member-options", Some(agent.as_str()))));
-    screen.click("Show profile");
+    screen.click("Show participant");
     screen.until("Channels you share");
     screen.until("# Release workflow");
     screen.until("Accountable owner");
@@ -620,7 +620,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         participant,
         airc_api::participant::read(&mut client, &agent).unwrap()
     );
-    let shown = crate::participant::Profile::from(participant);
+    let shown = crate::participant::Participant::from(participant);
     assert_eq!(
         (
             &shown.identity,

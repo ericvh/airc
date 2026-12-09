@@ -31,7 +31,7 @@ mod previews;
 mod profile;
 mod service;
 pub mod settings;
-pub use airc_api::ssh::Profile as SshProfile;
+pub use airc_api::ssh::RemoteDaemon;
 mod syntax;
 mod theme;
 mod thread;

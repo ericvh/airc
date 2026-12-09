@@ -1,5 +1,5 @@
 //! Another participant as the channels this identity shares with it show
-//! it: a glance on hover and a profile pane.
+//! it: a glance on hover and a participant pane.
 //!
 //! Everything here is read from group channels of which this identity is a
 //! current member. A channel it left or was removed from is not read, though
@@ -19,7 +19,7 @@ use crate::widgets;
 mod model;
 
 use model::Link;
-pub(crate) use model::{Glance, Profile, glances, read};
+pub(crate) use model::{Glance, Participant, glances, read};
 
 fn kind_label(kind: api::Kind) -> &'static str {
     match kind {
@@ -56,10 +56,10 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
     }
 }
 
-/// The profile pane's state.
+/// The participant pane's state.
 pub(crate) struct ParticipantView {
     pub identity: String,
-    pub profile: Option<Profile>,
+    pub profile: Option<Participant>,
     pub error: Option<String>,
 }
 
@@ -86,7 +86,7 @@ pub(crate) enum PaneAction {
 
 const AVATAR: f32 = 56.0;
 
-/// Draws the profile pane.
+/// Draws the participant pane.
 pub(crate) fn pane(
     ui: &mut Ui,
     view: &ParticipantView,
@@ -94,7 +94,7 @@ pub(crate) fn pane(
 ) -> Option<PaneAction> {
     let mut action = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Profile").size(18.0).strong());
+        ui.label(RichText::new("Participant").size(18.0).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if Icon::Close
                 .button(
@@ -126,7 +126,7 @@ pub(crate) fn pane(
     action
 }
 
-fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<PaneAction> {
+fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Option<PaneAction> {
     let mut action = None;
     let name = profile.name();
     ui.horizontal(|ui| {
@@ -339,7 +339,7 @@ fn chip(ui: &mut Ui, text: &str) {
 fn link(ui: &mut Ui, link: &Link) -> bool {
     let text = theme::display_name(link.name.as_deref(), &link.identity);
     ui.add(egui::Link::new(RichText::new(text).color(ACCENT)))
-        .on_hover_text("Show profile")
+        .on_hover_text("Show participant")
         .clicked()
 }
 

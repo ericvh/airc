@@ -8,12 +8,12 @@
 use airc_state::Paths;
 use serde::{Deserialize, Serialize};
 
-use crate::endpoint::Endpoint;
+use crate::connection::Target;
 
 /// A saved desktop connection to a daemon on a remote Unix host.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Profile {
+pub struct RemoteDaemon {
     /// Label shown in Connections.
     pub name: String,
     /// An OpenSSH host alias or user and host.
@@ -24,7 +24,7 @@ pub struct Profile {
     pub identity: String,
 }
 
-impl Profile {
+impl RemoteDaemon {
     /// The profile with its identity checked as well as its target.
     pub fn checked(self) -> Result<Self, String> {
         let mut profile = self.target()?;
@@ -169,19 +169,22 @@ fn found(output: &str) -> Vec<Found> {
 
 /// The daemon sockets of the remote user on the profile's host.
 #[cfg(not(unix))]
-pub fn discover(_: &Profile) -> Result<Vec<Found>, String> {
+pub fn discover(_: &RemoteDaemon) -> Result<Vec<Found>, String> {
     Err("SSH daemon connections are available on Unix desktops.".into())
 }
 
 /// The daemon sockets of the remote user on the profile's host.
 #[cfg(unix)]
-pub fn discover(profile: &Profile) -> Result<Vec<Found>, String> {
+pub fn discover(profile: &RemoteDaemon) -> Result<Vec<Found>, String> {
     discover_with(profile, std::path::Path::new("ssh"))
 }
 
 /// [`discover`] with the OpenSSH program at `program`.
 #[cfg(unix)]
-pub fn discover_with(profile: &Profile, program: &std::path::Path) -> Result<Vec<Found>, String> {
+pub fn discover_with(
+    profile: &RemoteDaemon,
+    program: &std::path::Path,
+) -> Result<Vec<Found>, String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -250,9 +253,9 @@ pub fn discover_with(profile: &Profile, program: &std::path::Path) -> Result<Vec
 /// remote socket. Dropping it ends the process.
 pub struct Tunnel {
     /// The profile reached.
-    pub profile: Profile,
+    pub profile: RemoteDaemon,
     /// The forwarded socket, pinned to the profile's identity.
-    pub endpoint: Endpoint,
+    pub target: Target,
     #[cfg(unix)]
     child: std::process::Child,
     #[cfg(unix)]
@@ -271,31 +274,31 @@ impl Tunnel {
     /// Forwards a local socket to the profile's remote socket and checks
     /// that the daemon there answers as the profile's identity.
     #[cfg(not(unix))]
-    pub fn open(_: Profile) -> Result<Self, String> {
+    pub fn open(_: RemoteDaemon) -> Result<Self, String> {
         Err("SSH daemon connections are available on Unix desktops.".into())
     }
 
     /// Forwards a local socket to the profile's remote socket and checks
     /// that the daemon there answers as the profile's identity.
     #[cfg(unix)]
-    pub fn open(profile: Profile) -> Result<Self, String> {
+    pub fn open(profile: RemoteDaemon) -> Result<Self, String> {
         Self::start(profile, std::path::Path::new("ssh"))
     }
 
     /// [`Tunnel::open`] with the OpenSSH program at `program`.
     #[cfg(unix)]
-    pub fn start(profile: Profile, program: &std::path::Path) -> Result<Self, String> {
+    pub fn start(profile: RemoteDaemon, program: &std::path::Path) -> Result<Self, String> {
         use std::time::Duration;
 
         let (paths, child, directory) = forward(&profile, program)?;
         let tunnel = Self {
-            endpoint: Endpoint::pinned(paths, profile.identity.clone()),
+            target: Target::pinned(paths, profile.identity.clone()),
             profile,
             child,
             _directory: directory,
         };
         tunnel
-            .endpoint
+            .target
             .connect(Duration::from_secs(3))
             .map_err(|error| error.to_string())?;
         Ok(tunnel)
@@ -306,7 +309,7 @@ impl Tunnel {
 /// compare with the one the remote host shows before it is saved. The
 /// connection is closed afterwards.
 #[cfg(not(unix))]
-pub fn identify(_: &Profile) -> Result<String, String> {
+pub fn identify(_: &RemoteDaemon) -> Result<String, String> {
     Err("SSH daemon connections are available on Unix desktops.".into())
 }
 
@@ -314,18 +317,18 @@ pub fn identify(_: &Profile) -> Result<String, String> {
 /// compare with the one the remote host shows before it is saved. The
 /// connection is closed afterwards.
 #[cfg(unix)]
-pub fn identify(profile: &Profile) -> Result<String, String> {
+pub fn identify(profile: &RemoteDaemon) -> Result<String, String> {
     identify_with(profile, std::path::Path::new("ssh"))
 }
 
 /// [`identify`] with the OpenSSH program at `program`.
 #[cfg(unix)]
-pub fn identify_with(profile: &Profile, program: &std::path::Path) -> Result<String, String> {
+pub fn identify_with(profile: &RemoteDaemon, program: &std::path::Path) -> Result<String, String> {
     use crate::api;
     use std::time::Duration;
 
     let (paths, mut child, _directory) = forward(profile, program)?;
-    let status = Endpoint::local(paths)
+    let status = Target::local(paths)
         .connect(Duration::from_secs(3))
         .and_then(|mut client| client.call_as::<api::Status>(&api::Request::Status))
         .map_err(|error| error.to_string());
@@ -340,7 +343,7 @@ pub fn identify_with(profile: &Profile, program: &std::path::Path) -> Result<Str
 /// socket, and waits until the local socket exists.
 #[cfg(unix)]
 fn forward(
-    profile: &Profile,
+    profile: &RemoteDaemon,
     program: &std::path::Path,
 ) -> Result<(Paths, std::process::Child, tempfile::TempDir), String> {
     use std::fs::File;
@@ -529,9 +532,9 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let profile = Profile {
+        let profile = RemoteDaemon {
             host: "airc-test".into(),
-            ..Profile::default()
+            ..RemoteDaemon::default()
         };
         let found = discover_with(&profile, &program).unwrap();
         assert_eq!(

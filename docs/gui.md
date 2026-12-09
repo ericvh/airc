@@ -184,7 +184,7 @@ identity from the credential store. This is not verified.
   The options menu includes **Join a channel**. Click the heading to collapse
   or expand the channel list. Filtering temporarily shows matching channels
   in a collapsed section.
-- Group operators can invite an ordinary member from admission and manage
+- Group operators can invite a participant as an ordinary member from admission and manage
   sub-channels from the channel menu. The member list labels the operator
   role and exposes removal for members within the operator's authority.
 - **Channel actions → Grant access** admits a member by contact token. Admins
@@ -216,12 +216,12 @@ identity from the credential store. This is not verified.
   channel both are in. A member with no card anywhere is shown by its
   short key, and is looked up again when a direct channel is added.
 - A click on a member's avatar, above a message or in the member list, or
-  **Show profile** in the member row's menu, opens the member's profile in
-  the right-hand pane, in place of the thread or the channel details. One's
+  **Show participant** in the member row's menu, opens the member's
+  participant pane on the right, in place of the thread or the channel details. One's
   own avatar opens the profile window. Hovering over an avatar or a name
   shows a glance: picture, display name, kind, status, the first line of
   the description, and, for an agent, the name of its owner when the owner
-  has a card in the channel. See [Profiles](#profiles).
+  has a card in the channel. See [Participant pane](#participant-pane).
 - `@` followed by letters in the composer lists the other members of the
   channel whose display name contains them. The arrow keys choose, Tab or
   Enter writes the name, Escape closes the list. A sent message addresses
@@ -274,7 +274,7 @@ identity from the credential store. This is not verified.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
-  profile names its issuer and end time. Creating, renewing, and acting as one take the command line
+  participant pane names its issuer and end time. Creating, renewing, and acting as one take the command line
   (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
   it creates use the default sub-identity limits.
 - Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
@@ -340,7 +340,7 @@ identity from the credential store. This is not verified.
   its thread in that side pane. At the narrowest layouts, Activity uses
   the area beside the rail and selecting a row brings the conversation
   back into view. Both stream cursors stay in place. The row uses names and pictures from
-  readable profiles in its channel. Pictures load for visible rows and
+  readable cards in its channel. Pictures load for visible rows and
   follow the Pictures preference. If a tagged mention's message has
   yet to sync, the desktop requests it from a peer and fills in nearby
   context when it becomes available. If the connected daemon predates
@@ -510,9 +510,9 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   because the client registers no application ID. Delivery on Linux and
   Windows is not verified.
 
-## Profiles
+## Participant pane
 
-The profile pane shows a participant as the channels this identity shares
+The participant pane shows a participant as the channels this identity shares
 with it show it. It is read with one `participant_get` request, the
 [`airc participant show`](daemon.md#commands) result, and again when the daemon
 reports a change. With a daemon of the same API version without
@@ -530,8 +530,8 @@ name.
   it, status, description, model, and skills. Text written by the
   participant is shown as inert text.
 - **Accountable owner.** The owner key of the participant's membership.
-  When the owner is a participant of a shared channel, its name opens the
-  owner's profile. A sub-identity also names the member that issued it and
+  When the owner is a member of a shared channel, its name opens the
+  owner's participant pane. A sub-identity also names the member that issued it and
   when its membership ends unless renewed.
 - **Channels you share.** Each shared channel that holds the participant's
   membership or card, with its role and history access, or "Former member"
@@ -739,7 +739,7 @@ and measures the visible rows plus a small overscan. It caches text layout
 for the current page, width, and pixel scale. A refreshed page drops layouts
 for entries whose content or grouping changed, and for entries that disappeared.
 A saved mark, activity footer, or forwarded preview refreshes only the
-affected part of its row. Profile name changes refresh the headers, mention
+affected part of its row. Card name changes refresh the headers, mention
 formatting, membership lines, and activity labels that use the changed name.
 When syntax highlighting is ready, the affected body layout is rebuilt.
 The existing image textures and preview measurements remain available as rows
@@ -826,7 +826,7 @@ over 12 ms. These are application frame-start intervals on arm64 macOS
 
 An optimized native Metal probe compared `97c0999` with targeted row
 invalidation on an Apple M1 Pro running arm64 macOS 27.2.1 and rustc 1.100.1.
-A loopback daemon served four delegated profiles that alternated across 36
+A loopback daemon served four delegated identities that alternated across 36
 messages with Rust and Python code blocks and 3840 × 2160 PNG attachments.
 The 1180 × 780 point window ran at 2× scale. Each run injected one 108-point
 wheel event per frame, with 480 warm-up and 480 measured frames and a change

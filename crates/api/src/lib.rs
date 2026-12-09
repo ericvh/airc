@@ -10,8 +10,8 @@
 pub mod api;
 pub mod attachment;
 pub mod client;
+pub mod connection;
 pub mod discovery;
-pub mod endpoint;
 pub mod limits;
 pub mod lists;
 pub mod local;

@@ -11,7 +11,7 @@ use airc_api::{
 
 /// A participant, from the channels this identity shares with it.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) struct Profile {
+pub(crate) struct Participant {
     pub identity: String,
     /// Whether this is the local identity.
     pub me: bool,
@@ -72,7 +72,7 @@ pub(crate) struct SubIdentity {
     pub expires_ms: Option<u64>,
 }
 
-impl Profile {
+impl Participant {
     /// Whether no shared channel holds anything about the participant.
     pub fn unknown(&self) -> bool {
         self.channels.is_empty() && self.direct.is_none()
@@ -83,7 +83,7 @@ impl Profile {
     }
 }
 
-impl From<api::Participant> for Profile {
+impl From<api::Participant> for Participant {
     /// The profile the window shows: current memberships first, then
     /// former ones, each by name; sub-identities by name; the owner linked
     /// when it is another participant of a shared channel.
@@ -147,8 +147,8 @@ impl From<api::Participant> for Profile {
 
 /// Reads the profile of `identity` from the daemon: with `participant_get`, or
 /// from its channels and their rosters when the daemon lacks it.
-pub(crate) fn read(client: &mut Client, identity: &str) -> Result<Profile, Error> {
-    airc_api::participant::get(client, identity).map(Profile::from)
+pub(crate) fn read(client: &mut Client, identity: &str) -> Result<Participant, Error> {
+    airc_api::participant::get(client, identity).map(Participant::from)
 }
 
 /// What the hover glance shows beyond the picture and the status, for the
@@ -278,8 +278,8 @@ mod tests {
         me: &str,
         channels: &[api::Channel],
         snapshots: &[Snapshot],
-    ) -> Profile {
-        Profile::from(airc_api::participant::assemble(
+    ) -> Participant {
+        Participant::from(airc_api::participant::assemble(
             identity, me, channels, snapshots,
         ))
     }

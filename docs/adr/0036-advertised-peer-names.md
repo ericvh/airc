@@ -19,7 +19,7 @@ shows keys alone:
 - A connected endpoint with no proven binding in a shared channel has no
   label in daemon status, version warnings, or the desktop's peer views.
 
-Operators compare long hexadecimal keys, or keep their own notes, to tell
+Users compare long hexadecimal keys, or keep their own notes, to tell
 these parties apart. The [trust model](../trust.md#limits) already treats
 names as claims: not unique, freely copied, never addresses. A friendly
 name outside channels keeps that status. Read access stays key possession,
@@ -71,7 +71,7 @@ and ignores a lower one. The timestamp is display metadata only.
 
 ### Sub-identities
 
-A sub-identity has a profile name per channel: the display name of the card
+A sub-identity has a card name per channel: the display name of the card
 it publishes in the one channel its sub-delegation names, set today with
 `airc --as IDENTITY card set CHANNEL --name NAME`. The daemon's
 `profile.json` does not apply to it, and this decision adds no profile per
@@ -81,7 +81,7 @@ only. Every party that can see the sub-identity is a member of that
 channel and reads its card there.
 Where that card is missing, clients show the issuer's name with the
 sub-identity's key, as the issuer relation already does in the
-[profile pane](../gui.md#profiles). A sub-identity's name is never
+[participant pane](../gui.md#participant-pane). A sub-identity's name is never
 advertised for its issuer or for another channel.
 
 ### Display
@@ -142,5 +142,5 @@ Required before acceptance, none recorded:
 - A process test in which a sub-identity sets a card name in its channel:
   members see it, and no token or frame of the daemon carries it.
 
-[Profiles](../gui.md#profiles) · [Trust limits](../trust.md#limits) ·
+[Participant pane](../gui.md#participant-pane) · [Trust limits](../trust.md#limits) ·
 [Text forms](../daemon.md#text-forms)

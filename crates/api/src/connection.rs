@@ -12,12 +12,12 @@ use crate::client::{Client, Error};
 
 /// Where a client reaches a daemon, and the identity it expects there.
 #[derive(Clone, Debug)]
-pub struct Endpoint {
+pub struct Target {
     paths: Paths,
     identity: Option<String>,
 }
 
-impl Endpoint {
+impl Target {
     /// The daemon of the state directory `paths`, acting as its primary
     /// identity.
     pub fn local(paths: Paths) -> Self {
@@ -82,7 +82,7 @@ fn timeout(client: Client, limit: Duration) -> Result<Client, Error> {
 /// A connection to the daemon that one thread keeps between requests. It
 /// is opened when first needed and again after it fails.
 pub struct Connection {
-    endpoint: Endpoint,
+    target: Target,
     limit: Duration,
     client: Option<Client>,
 }
@@ -90,9 +90,9 @@ pub struct Connection {
 impl Connection {
     /// A connection to `endpoint`, not yet open, whose reads and writes
     /// each wait at most `limit`.
-    pub fn new(endpoint: Endpoint, limit: Duration) -> Self {
+    pub fn new(target: Target, limit: Duration) -> Self {
         Self {
-            endpoint,
+            target,
             limit,
             client: None,
         }
@@ -101,7 +101,7 @@ impl Connection {
     /// The open connection, or a new one.
     pub fn client(&mut self) -> Result<&mut Client, Error> {
         if self.client.is_none() {
-            self.client = Some(self.endpoint.connect(self.limit)?);
+            self.client = Some(self.target.connect(self.limit)?);
         }
         Ok(self.client.as_mut().expect("connected above"))
     }

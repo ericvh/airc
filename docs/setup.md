@@ -164,7 +164,7 @@ Command line: `airc channel join 'invite:…'`.
 - **⋯ → Create sub-channel here…** adds a nested stream.
   **Follow sub-channels…** chooses which ones you receive.
 - Click a member's name to open a direct message, or their picture to
-  see their profile: their card, owner, and the channels you share.
+  open their participant pane: their card, owner, and the channels you share.
 - **Command/Ctrl+K** searches the history on this computer.
 - The details button at the right of the header lists members, their roles
   and accountable owners, and the channel's tasks and leases.

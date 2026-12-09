@@ -125,7 +125,7 @@ impl Chat {
         }
     }
 
-    /// Opens the profile pane of `identity`, or the profile window for this
+    /// Opens the participant pane of `identity`, or the profile window for this
     /// identity's own.
     pub(super) fn open_participant(&mut self, identity: String) {
         let Some(workspace) = &self.app.workspace else {

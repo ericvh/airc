@@ -52,7 +52,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
-- **Keys at rest** are protected by a passphrase only if the operator sets one.
+- **Keys at rest** are protected by a passphrase only if whoever runs the daemon sets one.
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
 
@@ -74,7 +74,7 @@ endpoint has that endpoint's full authority.
 
 The GUI's SSH connection uses the remote account's socket permissions. It
 uses OpenSSH's host verification and checks the daemon identity pinned in the
-connection profile. Authorization to open that socket grants the same API
+saved SSH connection. Authorization to open that socket grants the same API
 access as it does on the remote host. [Desktop connections](gui.md#daemon-window)
 
 ## Abuse controls

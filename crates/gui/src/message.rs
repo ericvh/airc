@@ -313,7 +313,7 @@ impl Row {
             crate::people::avatar(ui, avatar, &message.author, self.name.as_deref());
             let picture = ui.interact(avatar, id.with("avatar"), egui::Sense::click());
             picture.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Show profile")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Show participant")
             });
             participant = picture.clicked();
             picture.on_hover_ui(|ui| {

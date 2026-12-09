@@ -9,7 +9,7 @@ use airc_api::api;
 use airc_api::discovery::{self, LocalDaemon};
 use egui::{Context, Id, RichText, TextEdit, Ui};
 
-use crate::SshProfile;
+use crate::RemoteDaemon;
 use crate::picker::Pending;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 use airc_api::ssh::Found;
@@ -26,11 +26,11 @@ pub(crate) const PICKER: &str = "daemon-picker";
 const MENU_LIST: f32 = 200.0;
 
 pub(crate) struct Choices<'a> {
-    pub endpoint: airc_api::endpoint::Endpoint,
+    pub target: airc_api::connection::Target,
     /// The launcher's own state directory.
     pub home: &'a Path,
     pub alternatives: &'a [PathBuf],
-    pub ssh: &'a [SshProfile],
+    pub ssh: &'a [RemoteDaemon],
     pub pending_write: bool,
     pub connecting: bool,
 }
@@ -117,7 +117,7 @@ enum Probe {
 
 /// The two steps of adding an SSH connection.
 pub(super) struct SshSheet {
-    profile: SshProfile,
+    profile: RemoteDaemon,
     /// The identity found at the target, once it was reached.
     found: Option<String>,
     /// The daemons found on the host, when there are several.
@@ -129,7 +129,7 @@ pub(super) struct SshSheet {
 impl SshSheet {
     fn new() -> Self {
         Self {
-            profile: SshProfile::default(),
+            profile: RemoteDaemon::default(),
             found: None,
             choices: Vec::new(),
             probing: None,
@@ -138,9 +138,9 @@ impl SshSheet {
     }
 
     /// The first step, filled in with a saved connection.
-    pub(super) fn edit(profile: &SshProfile) -> Self {
+    pub(super) fn edit(profile: &RemoteDaemon) -> Self {
         Self {
-            profile: SshProfile {
+            profile: RemoteDaemon {
                 identity: String::new(),
                 ..profile.clone()
             },
@@ -198,14 +198,14 @@ impl SshSheet {
 /// Reaches the daemon of a profile and reads its identity. Without a
 /// socket, the host's running daemons are listed first: one is used, and
 /// several are offered.
-fn probe(profile: SshProfile) -> Probe {
+fn probe(profile: RemoteDaemon) -> Probe {
     probe_with(profile, airc_api::ssh::discover, airc_api::ssh::identify)
 }
 
 fn probe_with(
-    mut profile: SshProfile,
-    discover: impl FnOnce(&SshProfile) -> Result<Vec<Found>, String>,
-    identify: impl FnOnce(&SshProfile) -> Result<String, String>,
+    mut profile: RemoteDaemon,
+    discover: impl FnOnce(&RemoteDaemon) -> Result<Vec<Found>, String>,
+    identify: impl FnOnce(&RemoteDaemon) -> Result<String, String>,
 ) -> Probe {
     if profile.socket.is_empty() {
         let mut found = match discover(&profile) {
@@ -612,7 +612,7 @@ impl DaemonPane {
                                 .add_enabled(!busy, theme::primary("Connect over SSH"))
                                 .clicked()
                             {
-                                connect = Some(SshProfile {
+                                connect = Some(RemoteDaemon {
                                     identity: identity.clone(),
                                     ..form.profile.clone()
                                 });
@@ -675,16 +675,16 @@ mod tests {
 
     #[test]
     fn one_daemon_found_is_used_and_several_are_offered() {
-        let profile = SshProfile {
+        let profile = RemoteDaemon {
             name: "build".into(),
             host: "build-01".into(),
-            ..SshProfile::default()
+            ..RemoteDaemon::default()
         };
         let at = |socket: &str| Found {
             socket: socket.into(),
             identity: None,
         };
-        let identify = |profile: &SshProfile| Ok(format!("identity at {}", profile.socket));
+        let identify = |profile: &RemoteDaemon| Ok(format!("identity at {}", profile.socket));
         assert!(matches!(
             probe_with(profile.clone(), |_| Ok(vec![at("/a.sock")]), identify),
             Probe::Identified { socket, identity }
@@ -699,7 +699,7 @@ mod tests {
             Probe::Failed(reason) if reason.starts_with("No AiRC daemon was found")
         ));
         // A socket given is reached without looking for others.
-        let given = SshProfile {
+        let given = RemoteDaemon {
             socket: "/given.sock".into(),
             ..profile
         };

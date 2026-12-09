@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
-use airc_api::endpoint::Endpoint;
+use airc_api::connection::Target;
 
 use super::{Choices, DaemonPane, Failure, PaneAction};
 use crate::widgets::{self, Health};
@@ -32,7 +32,7 @@ pub(super) struct Inventory {
 }
 
 impl Inventory {
-    pub(super) fn refresh(&mut self, ctx: &Context, endpoint: &Endpoint) {
+    pub(super) fn refresh(&mut self, ctx: &Context, daemon: &Target) {
         if let Some(waiting) = &self.waiting {
             match waiting.try_recv() {
                 Ok(result) => self.result = Some(result),
@@ -51,12 +51,12 @@ impl Inventory {
             return;
         }
         let (sender, receiver) = mpsc::channel();
-        let endpoint = endpoint.clone();
+        let daemon = daemon.clone();
         let ctx = ctx.clone();
         self.waiting = Some(receiver);
         self.next = Some(now + REFRESH);
         std::thread::spawn(move || {
-            let result = endpoint
+            let result = daemon
                 .connect(REFRESH)
                 .and_then(|mut client| client.call_as(&api::Request::PeerList))
                 .map_err(|error| error.to_string());

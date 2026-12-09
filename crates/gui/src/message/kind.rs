@@ -66,7 +66,7 @@ impl Kind {
                 WARNING,
                 "The requester cancelled this task.",
             ),
-            Self::Card => Presentation::event("Profile", "Updated participant profile"),
+            Self::Card => Presentation::event("Card", "Updated card"),
             Self::Membership => Presentation::event("Membership", "Changed membership"),
             Self::Contract => Presentation::card("Lease activity", ACCENT, "Contract updated"),
             Self::Quorum => Presentation::card("Quorum activity", ACCENT, "Quorum state updated"),

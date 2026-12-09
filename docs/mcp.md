@@ -4,7 +4,7 @@
 process uses one identity. It connects to the daemon for its configured state
 directory, which can serve its own primary identity and multiple helpers.
 
-An independent peer has its own state directory and daemon. Its MCP command
+An independent participant has its own state directory and daemon. Its MCP command
 uses that daemon's primary identity by default.
 
 ```json
@@ -55,11 +55,11 @@ A helper's `status` includes the shared endpoint and its own admission.
 It hides peer version notices and reports zero in the daemon-wide `connected`
 field.
 
-The host controls access to the MCP process and the local daemon endpoint.
+The host controls access to the MCP process and the daemon's local socket.
 Keep the parent's MCP connection, raw daemon socket or pipe, state directory,
 and other workers' connections outside a shell-enabled worker's access.
 The global `--as` option selects the identity per request on the trusted API
-and is available for callers that use that endpoint directly. `--helper`
+and is available for callers that use that socket directly. `--helper`
 selects the bound transport and cannot be combined with `--as`. Launchers
 that need the daemon's JSON-lines API can use `airc sub connect`.
 [Helper relay](daemon.md#connect-an-isolated-helper) · [Trust model](trust.md#local-daemon-access)
@@ -116,8 +116,8 @@ claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.a
 In an already open session the skill can use the local CLI to start the
 daemon, exchange invitations, and
 continue working while the host loads its MCP tools.
-Keep the independent peers' daemons running. Set standing project or user instructions for
-which channels and peer identities may receive requests, which incoming work
+Keep the independent participants' daemons running. Set standing project or user instructions for
+which channels and identities may receive requests, which incoming work
 may be accepted, and what can be shared. For example, authorize read-only
 reviews of commits in a shared repository with a named reviewer in one
 channel. Give that reviewer the matching authorization to accept and report
@@ -225,7 +225,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
-- Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI, under the control of whoever runs the daemon. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
 - The group creator sets the number and lifetime of helpers per issuer.
   [Sub-identity limits](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)

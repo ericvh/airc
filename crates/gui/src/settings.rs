@@ -28,7 +28,7 @@ pub struct Settings {
     pub daemon_directories: Vec<PathBuf>,
     /// Named SSH endpoints and their pinned AiRC identities.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub ssh_connections: Vec<crate::SshProfile>,
+    pub ssh_connections: Vec<crate::RemoteDaemon>,
     /// Conversations that raise no desktop notification.
     #[serde(skip_serializing_if = "Muted::is_empty")]
     pub muted: Muted,

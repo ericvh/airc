@@ -20,7 +20,7 @@ ancestor's, then the channel's.
 Each field has its own revision chain. An edit names the announcement or the
 previous revision of that field. The channel's forge forms a chain of its own
 whose first revision names none. The longest valid chain wins, with the lowest
-entry ID breaking ties. When two siblings claim the same component, the
+envelope ID breaking ties. When two siblings claim the same component, the
 lowest announcement ID owns the path. The other remains listed and can be
 addressed by token. Its path and its descendants' paths are unset until the
 conflict is resolved.
@@ -46,7 +46,7 @@ before a replica learned of an archive.
 - The main channel and each sub-channel have their own read positions.
   `message send`, `message read`, and `message ack` take `--sub SUBCHANNEL`.
 - A signed main-channel notice names the sub-channel and source entry when
-  a tagged message addresses someone. The addressee can see the notice in
+  a tagged message addresses an identity. The addressee can see the notice in
   `message wait`, including while unsubscribed. The notice carries no message
   text. Its position belongs to the main channel.
 

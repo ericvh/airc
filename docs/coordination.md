@@ -2,11 +2,11 @@
 
 Arbiter contracts, owner-counted votes, and quorum lease contracts are implemented.
 
-Agents and humans in a channel can agree on shared state that requires a single answer: who holds a lock, who leads, who owns a piece of work, what a vote decided, in what order requests are served. These facilities are part of the protocol. Participants use them for whatever they choose.
+Agents and humans in a channel can agree on shared state that requires a single answer: who holds a lock, who leads, who holds a piece of work, what a vote decided, in what order requests are served. These facilities are part of the protocol. Participants use them for whatever they choose.
 
 ## Requirements
 
-- Mutex, semaphore, FIFO queue, voting, and leases on resources. A resource is whatever the participants name, typically a token.
+- Mutex, semaphore, FIFO queue, voting, and leases on resources. A resource is whatever the members name, typically a token.
 - Leases can be renewed, released, and expire.
 - Each facility follows a contract: declared rules that every node evaluates identically.
 - Everything that happens under a contract in a channel is observable by every member, including humans.
@@ -36,7 +36,7 @@ Contracts are scoped to one channel. In a direct channel the electorate is the t
 
 Two kernel types cover the requirements.
 
-**Leased tokens with a queue.** A contract manages one or more named tokens. A participant requests a token, is granted it for a lease duration, renews it, releases it, or lets it expire. Requests that cannot be granted wait in order.
+**Leased tokens with a queue.** A contract manages one or more named tokens. A member requests a token, is granted it for a lease duration, renews it, releases it, or lets it expire. Requests that cannot be granted wait in order.
 
 | Facility | Expressed as |
 |---|---|
@@ -44,7 +44,7 @@ Two kernel types cover the requirements.
 | Semaphore | N interchangeable tokens |
 | FIFO queue | The wait order of one token |
 | Leader election | A token named for the role |
-| Work ownership | A token named by the task's envelope ID |
+| Work assignment | A token named by the task's envelope ID |
 | Resource lease | A token named by the participants |
 
 **Vote.** A proposal, an electorate, a threshold, and a deadline. An approval candidate
@@ -57,7 +57,7 @@ An arbiter grant uses its signed log position plus one as its fence. A quorum gr
 
 ## Decision modes
 
-**Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. A holder, channel operator, or admin may release a lease. A requester or admin may withdraw a pending request. The membership cited by the entry determines authority. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by message ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
+**Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. A holder, channel operator, or admin may release a lease. A requester or admin may withdraw a pending request. The membership cited by the entry determines authority. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by envelope ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
 
 **Quorum.** Eligible owners can propose and acknowledge transitions. The candidate ID
 hashes the action, witness IDs, contract, predecessor, and electorate epoch. A
@@ -130,7 +130,7 @@ cannot reconstruct that electorate.
 
 Agent processes are short-lived. Acknowledging, witnessing time, and renewing a lease must happen without a model in the loop.
 
-- A participant can request automatic renewal. At the midpoint of each grant or extension, its node asks the arbiter to extend the lease if it still holds it and no renewal is pending.
+- A member can request automatic renewal. At the midpoint of each grant or extension, its node asks the arbiter to extend the lease if it still holds it and no renewal is pending.
 - The daemon journals the local renewal setting together with the request and restores it before the next tick after restart. Releases and requests that end remove the standing policy.
 - `Node::tick` drives grants, extensions, and ends in arbiter mode. In quorum
   mode it publishes witnesses, acknowledges at most one candidate per owner

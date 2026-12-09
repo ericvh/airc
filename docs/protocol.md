@@ -33,7 +33,7 @@ An envelope of any other version does not verify.
 - A delegation chain is ordered root first and has at most 3 links. An empty chain means the subject is its own owner.
 - `verify_chain` checks signatures, link continuity, the delegation flag, validity at a given time, and channel scope. (stateless, given the time)
 - The creator's chain is in the genesis, so a channel made by an agent records the agent's owner like a grant does. A chain limited to listed channels cannot name a channel whose ID depends on it; such a delegate creates no channel.
-- A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
+- A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every node reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
 - A **sub-delegation** is a delegation with the `sub` flag. It has an end time, does not permit further delegation, and is the last link of its chain. A sub-delegation issued by an agent names an agent. Its subject is a **sub-identity** of the issuer. The signed statement's domain is `airc/delegation/v2`. See "Sub-identities".
 - The detached [owner history format](identity-recovery.md#owner-key-history)
   verifies continuity from an enrolled owner ID. The node also checks known
@@ -152,7 +152,7 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 `Chat`, `Request`, `Progress`, `Result`, and `Forward` carry `Content`: text (at most 16 KiB), mentions, and blob references.
 
 A forward names the channel and the ID of the message it forwards, and the
-message ID is of that channel's suite. (stateless) It copies nothing of the
+envelope ID is of that channel's suite. (stateless) It copies nothing of the
 original. A reader that holds the original's keys reads the original; any
 other learns that its author forwarded a message of that channel, and not
 what it says. The forwarder's node writes one only for a message with content
@@ -262,7 +262,7 @@ that acknowledges the demotion. [Demotion decision](adr/0030-in-place-role-demot
 
 A revoke carries `through_seq`, the last position of the subject's log that the revoker accepts. An entry of the subject is void if its position is after `through_seq` and its `auth` does not reach the revoke. An entry that acknowledges the revoke is judged by the membership state it cites, which matters only after a new grant. `Leave` is a removal of the author with its own position as the cutoff.
 
-A removed identity cannot extend its standing by citing old membership state: every such entry lies after the cutoff. Entries up to the cutoff stay valid on every peer.
+A removed identity cannot extend its standing by citing old membership state: every such entry lies after the cutoff. Entries up to the cutoff stay valid on every node.
 
 ### Sub-identities
 

@@ -273,7 +273,7 @@ exit 1
         },
         PathBuf::from,
     );
-    let profile = crate::SshProfile {
+    let profile = crate::RemoteDaemon {
         name: "Agent workstation".into(),
         host: "airc-test".into(),
         socket: remote.socket().to_str().unwrap().into(),
@@ -284,7 +284,7 @@ exit 1
 
     let mut screen = Screen::new(&local);
     screen.until("Connected");
-    let wrong = crate::SshProfile {
+    let wrong = crate::RemoteDaemon {
         identity: local_status.identity.clone(),
         ..profile.clone()
     };
@@ -560,7 +560,7 @@ fn the_daemon_menu_lists_ssh_connections_and_checks_a_new_one_first() {
     let _daemon = fixture.start(&paths);
     crate::settings::Settings::update(&paths, |settings| {
         settings.ssh_connections = (1..=3)
-            .map(|index| crate::SshProfile {
+            .map(|index| crate::RemoteDaemon {
                 name: format!("SSH workstation {index:02}"),
                 host: "workstation".into(),
                 socket: "/home/agent/daemon.sock".into(),

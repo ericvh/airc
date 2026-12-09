@@ -46,7 +46,7 @@ pub(super) enum Action {
     Daemon,
     PeerVersions,
     SwitchDaemon(std::path::PathBuf),
-    ConnectSsh(crate::SshProfile),
+    ConnectSsh(crate::RemoteDaemon),
     /// A peer address to add; true when it retries a saved peer.
     AddDirectPeer(String, bool),
     CloseDaemon,

@@ -17,7 +17,7 @@ use crate::service::{Choices, PaneAction};
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
 };
-use airc_api::endpoint::Endpoint;
+use airc_api::connection::Target;
 
 use super::{Chat, JumpSource, actions::Action};
 
@@ -69,7 +69,7 @@ impl Chat {
                 .frame(theme::panel(SIDEBAR, 13, 12))
                 .show(ui, |ui| self.participant_pane(ui, &mut actions));
         }
-        // The profile pane takes the place of the thread and the details
+        // The participant pane takes the place of the thread and the details
         // while it is open.
         if !activity && !participant && self.app.thread.is_some() && width >= 900.0 {
             Panel::right("conversation-thread")
@@ -96,7 +96,7 @@ impl Chat {
                 .show(ui, |ui| self.conversation(ui, &mut actions));
         }
         if !activity && participant && width < 900.0 {
-            egui::Window::new("Profile")
+            egui::Window::new("Participant")
                 .id(Id::unique("floating-person"))
                 .title_bar(false)
                 .default_width(300.0)
@@ -154,9 +154,9 @@ impl Chat {
             let local = self.remote.is_none().then_some(&self.paths);
             let alternatives = self.connections.alternatives(local);
             let choices = Choices {
-                endpoint: self.remote.as_ref().map_or_else(
-                    || Endpoint::local(self.paths.clone()),
-                    |tunnel| tunnel.endpoint.clone(),
+                target: self.remote.as_ref().map_or_else(
+                    || Target::local(self.paths.clone()),
+                    |tunnel| tunnel.target.clone(),
                 ),
                 home: self.connections.home(),
                 alternatives: &alternatives,

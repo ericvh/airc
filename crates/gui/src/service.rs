@@ -56,7 +56,7 @@ pub(crate) enum PaneAction {
     /// Attach the workspace to another local daemon.
     Switch(PathBuf),
     /// Establish an SSH connection before replacing the current workspace.
-    ConnectSsh(crate::SshProfile),
+    ConnectSsh(crate::RemoteDaemon),
     /// Save a direct peer address through the selected daemon's local API.
     AddDirectPeer(String),
     /// Add a saved peer's address again, so that the daemon tries it anew.
@@ -119,7 +119,7 @@ pub(crate) struct DaemonPane {
     peer_address: String,
     adding_peer: bool,
     peers: peers::Inventory,
-    remote: Option<crate::SshProfile>,
+    remote: Option<crate::RemoteDaemon>,
     sheet: Option<Sheet>,
     discovery: connections::Discovery,
     service: Option<Service>,
@@ -145,7 +145,7 @@ impl DaemonPane {
         ctx: &Context,
         paths: &Paths,
         home: &Path,
-        remote: Option<&crate::SshProfile>,
+        remote: Option<&crate::RemoteDaemon>,
     ) -> Self {
         let (send, outcomes) = mpsc::channel();
         let loaded = if remote.is_some() {
@@ -229,7 +229,7 @@ impl DaemonPane {
         let mut action = self.collect().then_some(PaneAction::Reconnect);
         let status = status.filter(|_| online);
         if status.is_some() {
-            self.peers.refresh(ctx, &choices.endpoint);
+            self.peers.refresh(ctx, &choices.target);
         } else {
             self.peers = peers::Inventory::default();
         }

@@ -19,7 +19,7 @@ use crate::service::DaemonPane;
 use crate::theme::{self, literal};
 use crate::thread::Thread;
 use crate::timeline::Timeline;
-use airc_api::endpoint::Endpoint;
+use airc_api::connection::Target;
 
 mod actions;
 mod compose;
@@ -135,7 +135,7 @@ struct App {
     held_unread: Option<Stream>,
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
-    /// The profile pane of another participant, while it is open.
+    /// The participant pane of another participant, while it is open.
     participant: Option<ParticipantView>,
     /// The daemon window, while it is open.
     daemon: Option<DaemonPane>,
@@ -195,11 +195,11 @@ impl Chat {
         if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
             app.daemon = Some(DaemonPane::new(ctx, &paths, &paths.dir, None));
         }
-        let endpoint = remote.as_ref().map_or_else(
-            || Endpoint::local(paths.clone()),
-            |tunnel| tunnel.endpoint.clone(),
+        let target = remote.as_ref().map_or_else(
+            || Target::local(paths.clone()),
+            |tunnel| tunnel.target.clone(),
         );
-        let worker = Worker::start(ctx.clone(), endpoint)
+        let worker = Worker::start(ctx.clone(), target)
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();
         Self {

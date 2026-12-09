@@ -9,7 +9,7 @@ use airc_state::Paths;
 use crate::attachment::Destination;
 use crate::settings::Settings;
 use crate::theme::literal;
-use airc_api::ssh::{Profile, Tunnel};
+use airc_api::ssh::{RemoteDaemon, Tunnel};
 
 use super::{Chat, Draft};
 
@@ -24,7 +24,7 @@ enum Location {
 pub(super) struct Connections {
     home: Paths,
     recent: Vec<PathBuf>,
-    pub(super) ssh: Vec<Profile>,
+    pub(super) ssh: Vec<RemoteDaemon>,
     pub(super) connecting: Option<Receiver<Result<Tunnel, String>>>,
     drafts: HashMap<(Location, String), HashMap<Destination, Draft>>,
 }
@@ -74,7 +74,7 @@ impl Connections {
     fn remember(
         &mut self,
         path: &Paths,
-        remote: Option<&Profile>,
+        remote: Option<&RemoteDaemon>,
     ) -> Result<(), airc_state::Error> {
         if let Some(profile) = remote {
             self.ssh.retain(|entry| entry.name != profile.name);
@@ -123,7 +123,7 @@ impl Chat {
         Ok(())
     }
 
-    pub(super) fn connect_ssh(&mut self, profile: Profile) -> Result<(), String> {
+    pub(super) fn connect_ssh(&mut self, profile: RemoteDaemon) -> Result<(), String> {
         if self.app.pending_write.is_some() || self.connections.connecting.is_some() {
             return Err("Wait for the current action to finish before switching.".into());
         }

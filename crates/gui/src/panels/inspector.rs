@@ -222,7 +222,7 @@ impl Inspector {
                                 Sense::click(),
                             );
                             picture.widget_info(|| {
-                                WidgetInfo::labeled(Role::Button, true, "Show profile")
+                                WidgetInfo::labeled(Role::Button, true, "Show participant")
                             });
                             if picture.clicked() {
                                 action = Some(InfoAction::Participant(identity.clone()));
@@ -289,7 +289,7 @@ impl Inspector {
                                             }
                                         }
                                         if let Some((identity, _, _)) = &row.participant
-                                            && ui.button("Show profile").clicked()
+                                            && ui.button("Show participant").clicked()
                                         {
                                             action =
                                                 Some(InfoAction::Participant(identity.clone()));

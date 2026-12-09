@@ -36,7 +36,7 @@ statuses were introduced earlier with envelope 15 and journal 17.
 
 Unit tests exercise the visibility rules and the display-free desktop test
 opens a member profile.
-[Desktop profiles](../gui.md#profiles) · [Profile process tests](../../crates/cli/tests/cli/profile.rs)
+[Desktop participant pane](../gui.md#participant-pane) · [Profile process tests](../../crates/cli/tests/cli/profile.rs)
 
 [ADR 0036](0036-advertised-peer-names.md) proposes advertising the profile's
 name outside shared channels.

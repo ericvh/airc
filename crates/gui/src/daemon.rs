@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use airc_api::{
     api::{self, Request},
     client::{Client, Error},
-    endpoint::{Connection, Endpoint},
+    connection::{self, Connection},
     lists,
 };
 
@@ -198,7 +198,7 @@ pub(crate) enum Event {
     /// The answer of [`Watch::Alerts`].
     Alerts(Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
-    Participant(String, Result<Box<participant::Profile>, Error>),
+    Participant(String, Result<Box<participant::Participant>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<api::Message, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
@@ -230,7 +230,7 @@ impl Drop for Worker {
 }
 
 impl Worker {
-    pub fn start(ctx: egui::Context, endpoint: Endpoint) -> std::io::Result<Self> {
+    pub fn start(ctx: egui::Context, daemon: connection::Target) -> std::io::Result<Self> {
         let (commands, queued) = mpsc::channel();
         let (results, events) = mpsc::channel();
         let (lookups, lookup_queue) = mpsc::channel();
@@ -246,25 +246,23 @@ impl Worker {
             ("airc-gui daemon", queued),
             ("airc-gui lookup", lookup_queue),
         ] {
-            let (ctx, endpoint, results) = (ctx.clone(), endpoint.clone(), results.clone());
+            let (ctx, daemon, results) = (ctx.clone(), daemon.clone(), results.clone());
             std::thread::Builder::new()
                 .name(name.into())
-                .spawn(move || {
-                    serve(&ctx, Connection::new(endpoint, CALL_LIMIT), &jobs, &results)
-                })?;
+                .spawn(move || serve(&ctx, Connection::new(daemon, CALL_LIMIT), &jobs, &results))?;
         }
         {
-            let endpoint = endpoint.clone();
+            let daemon = daemon.clone();
             let workers = [worker.commands.clone(), worker.lookups.clone()];
             let stopped = worker.stopped.clone();
             std::thread::Builder::new()
                 .name("airc-gui changes".into())
-                .spawn(move || watch_changes(endpoint, &workers, &stopped))?;
+                .spawn(move || watch_changes(daemon, &workers, &stopped))?;
         }
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
             .spawn(move || {
-                let mut connection = Connection::new(endpoint, CALL_LIMIT);
+                let mut connection = Connection::new(daemon, CALL_LIMIT);
                 while let Ok(key) = image_requests.recv() {
                     let result = previews::load(&ctx, connection.client(), &key);
                     if matches!(result, Err(previews::ErrorKind::Temporary)) {
@@ -289,14 +287,14 @@ const CHANGES_WAIT: Duration = Duration::from_secs(25);
 /// Waits on the daemon's change counter and tells the workers to read
 /// their watches when it moves, and when the daemon goes away or comes
 /// back. Ends when the workers are gone.
-fn watch_changes(endpoint: Endpoint, workers: &[Sender<Query>], stopped: &AtomicBool) {
+fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped: &AtomicBool) {
     let mut client: Option<Client> = None;
     let mut generation = 0;
     let mut reachable = true;
     while !stopped.load(Ordering::Relaxed) {
         let answer = client
             .take()
-            .map_or_else(|| endpoint.connect(CHANGES_WAIT * 2), Ok)
+            .map_or_else(|| daemon.connect(CHANGES_WAIT * 2), Ok)
             .and_then(|mut connected| {
                 let changes: api::Changes = connected.call_as(&Request::Changes {
                     after: generation,
@@ -342,7 +340,7 @@ enum Answer {
     Activity(api::ActivityPage),
     Alerts(api::ActivityPage),
     Later(api::LaterList),
-    Participant(Box<participant::Profile>),
+    Participant(Box<participant::Participant>),
 }
 
 impl Watch {

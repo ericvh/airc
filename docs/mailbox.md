@@ -78,7 +78,7 @@ compaction, so that pruned entries leave the journal. One driver,
 
 - A checkpoint holds the verified replica indexes, held signed envelopes,
   and local policies. The indexes and policies are one value, compressed
-  with zstd. Each envelope is a row keyed by its entry ID, written when the
+  with zstd. Each envelope is a row keyed by its envelope ID, written when the
   entry is added and again when retention prunes it or it is fetched again.
   The ancestry of ACL operations is not stored: restoring the checkpoint
   derives it from the operations.
