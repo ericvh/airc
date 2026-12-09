@@ -242,6 +242,8 @@ already read the content cannot be made to forget it.
 
 ## Verification
 
+A daemon of the build before sync 9 (`fb5497c`, sync 8) receives the version notice from this build, and both keep their channels across the upgrade (`two_daemon_builds_warn_and_keep_channels_across_restart`). Run on 2026-12-09 on macOS arm64 against `ac7627c` (sync 10), with earlier builds of this repository as the peer, loopback, no relay. Tests in `crates/cli/tests/cli/versions.rs`, ignored by default and driven by environment variables naming the earlier binary.
+
 A body discarded before a checkpoint and restart comes back once its
 retraction is voided (`a_body_discarded_before_a_restart_comes_back_when_its_retraction_is_voided`).
 Not tested: an entry before envelope 21 discarded whole under a retraction

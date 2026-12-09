@@ -14,7 +14,7 @@ use airc_proto::{
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
 
-use crate::common::{Party, text};
+use crate::common::{Party, peer_entry, text};
 
 #[test]
 fn known_loopback_peer_can_exchange_version_notices() {
@@ -181,8 +181,21 @@ fn known_loopback_peer_can_exchange_version_notices() {
     });
 }
 
+/// Whether `dir` holds a journal copy made by an upgrade (`journal.db.vN`).
+fn kept_upgrade_copy(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("journal.db.v"))
+                .is_some_and(|version| version.parse::<u32>().is_ok())
+        })
+    })
+}
+
 #[test]
-#[ignore = "requires AIRC_TEST_PREVIOUS_WIRE pointing at a daemon with the previous sync version"]
+#[ignore = "requires AIRC_TEST_PREVIOUS_WIRE pointing at a daemon of sync version MIN_WIRE_VERSION - 1"]
 fn two_daemon_builds_warn_and_keep_channels_across_restart() {
     let previous_build = PathBuf::from(
         std::env::var_os("AIRC_TEST_PREVIOUS_WIRE").expect("supply the previous-wire build"),
@@ -231,21 +244,21 @@ fn two_daemon_builds_warn_and_keep_channels_across_restart() {
     bob.stop();
     bob.start();
     let upgraded_bob = bob.json(&["daemon", "status"]);
-    assert!(bob.dir.join("journal.db.v19").is_file());
+    assert!(kept_upgrade_copy(&bob.dir), "no journal upgrade copy");
     assert_eq!(upgraded_bob["identity"], initial_bob["identity"]);
     assert_eq!(upgraded_bob["endpoint"], initial_bob["endpoint"]);
     for (party, peer, supported, version) in [
         (
             &alice,
             &upgraded_bob["endpoint"],
-            WIRE_VERSION - 1,
+            MIN_WIRE_VERSION - 1,
             WIRE_VERSION,
         ),
         (
             &bob,
             &initial_alice["endpoint"],
             WIRE_VERSION,
-            WIRE_VERSION - 1,
+            MIN_WIRE_VERSION - 1,
         ),
     ] {
         party.until(&["daemon", "status"], |status| {
@@ -266,7 +279,7 @@ fn two_daemon_builds_warn_and_keep_channels_across_restart() {
 
     alice.stop();
     alice.start();
-    assert!(alice.dir.join("journal.db.v19").is_file());
+    assert!(kept_upgrade_copy(&alice.dir), "no journal upgrade copy");
     alice.json(&[
         "peer",
         "add",
@@ -280,4 +293,88 @@ fn two_daemon_builds_warn_and_keep_channels_across_restart() {
     bob.until(&["daemon", "status"], |status| {
         status.get("version_notices").is_none()
     });
+}
+
+/// A daemon of a sync-compatible build from before the name advertisement
+/// frame (ADR 0036) keeps syncing with a daemon that sends the frame.
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_NAMES pointing at a sync 9 build without name frames"]
+fn a_build_without_name_frames_keeps_syncing_with_an_advertising_daemon() {
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_NAMES").expect("supply the build before name frames"),
+    );
+    let mut old = Party::new("names-old");
+    let mut new = Party::new("names-new");
+    old.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    new.start_daemon(&["--no-relay", "--loopback", "--advertise-name"]);
+    new.json(&["profile", "set", "--name", "Advertiser"]);
+    let new_status = new.json(&["daemon", "status"]);
+    old.json(&["peer", "add", &text(&new_status, "addr")]);
+    // The earlier build writes the invitation, a version it and this build
+    // both read.
+    let channel = text(&old.json(&["channel", "create", "names"]), "channel");
+    let invite = text(
+        &old.json(&["channel", "invite", &channel, "--history", "full"]),
+        "invite",
+    );
+    old.json(&["message", "send", &channel, "from the earlier build"]);
+    new.json(&["channel", "join", &invite]);
+    new.sees(&channel, &["from the earlier build"]);
+    // Past several name frames (one every 5 s at most), both directions
+    // still sync.
+    std::thread::sleep(std::time::Duration::from_secs(12));
+    new.json(&["message", "send", &channel, "from the advertising build"]);
+    old.sees(
+        &channel,
+        &["from the earlier build", "from the advertising build"],
+    );
+    old.json(&["message", "send", &channel, "after the frames"]);
+    new.sees(
+        &channel,
+        &[
+            "from the earlier build",
+            "from the advertising build",
+            "after the frames",
+        ],
+    );
+}
+
+/// A daemon of a build from before peer authentication (ALPN airc/1 only)
+/// is reported `absent` in compatibility mode and refused in required mode.
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_PEER_AUTH pointing at a build that speaks only airc/1"]
+fn a_build_without_peer_authentication_is_absent_or_refused() {
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_PEER_AUTH")
+            .expect("supply the build before peer authentication"),
+    );
+    // The earlier build reads only key files it wrote. Builds before peer
+    // authentication use sync 8, which this build does not read, so only
+    // the transport results are checked; the sync notice is covered by
+    // two_daemon_builds_warn_and_keep_channels_across_restart.
+    let mut old = Party::uninitialized("auth-old");
+    let initialized = std::process::Command::new(&previous)
+        .arg("--state-dir")
+        .arg(&old.dir)
+        .arg("init")
+        .output()
+        .unwrap();
+    assert!(initialized.status.success(), "{initialized:?}");
+    let mut compatible = Party::new("auth-compatible");
+    let mut strict = Party::new("auth-strict");
+    old.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    compatible.start_daemon(&["--no-relay", "--loopback"]);
+    strict.start_daemon(&["--no-relay", "--loopback", "--require-peer-auth"]);
+    let old_status = old.json(&["daemon", "status"]);
+    let old_endpoint = text(&old_status, "endpoint");
+    compatible.json(&["peer", "add", &text(&old_status, "addr")]);
+    strict.json(&["peer", "add", &text(&old_status, "addr")]);
+    let entry = peer_entry(&compatible, &old_endpoint, |peer| {
+        peer["peer_auth"] == "absent"
+    });
+    assert_eq!(entry["connected"], true, "{entry}");
+    std::thread::sleep(Duration::from_secs(5));
+    let entry = peer_entry(&strict, &old_endpoint, |_| true);
+    assert_ne!(entry["peer_auth"], "authenticated", "{entry}");
+    assert_ne!(entry["connected"], true, "{entry}");
 }

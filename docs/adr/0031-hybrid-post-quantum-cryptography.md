@@ -151,6 +151,8 @@ taken place; one is advisable before the suite is relied on.
 
 ## Verification
 
+A daemon of a build from before peer authentication (`bf40301`, ALPN `airc/1` only) is reported `absent` by a daemon in compatibility mode and refused by one in required mode (`a_build_without_peer_authentication_is_absent_or_refused`). Run on 2026-12-09 on macOS arm64 against `ac7627c` (sync 10), with earlier builds of this repository as the peer, loopback, no relay. Tests in `crates/cli/tests/cli/versions.rs`, ignored by default and driven by environment variables naming the earlier binary.
+
 | Area | Required before rollout |
 |---|---|
 | Peer key exchange | Inspect the negotiated key exchange group at both ends of direct and relayed peer QUIC sessions. Run with public and self-hosted relays, exercise reconnection and an older peer, and verify that required mode rejects a classical connection in both directions. Measure handshake latency and bytes on constrained paths. |

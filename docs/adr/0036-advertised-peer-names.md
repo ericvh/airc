@@ -210,6 +210,8 @@ upgraded without key changes, and its original bytes are kept as
 
 ## Verification
 
+A daemon of a sync-compatible build from before the name advertisement frame (`491cc79`, sync 9) keeps syncing in both directions with a daemon that sends the frame (`a_build_without_name_frames_keeps_syncing_with_an_advertising_daemon`). Run on 2026-12-09 on macOS arm64 against `ac7627c` (sync 10), with earlier builds of this repository as the peer, loopback, no relay. Tests in `crates/cli/tests/cli/versions.rs`, ignored by default and driven by environment variables naming the earlier binary.
+
 Recorded:
 
 - Unit tests in `airc-proto` for `SignedName`: a signature over another
