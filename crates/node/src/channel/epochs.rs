@@ -104,6 +104,10 @@ impl Channel {
                 .insert(id.clone(), keys.recipients().cloned().collect());
         }
         let slot = envelope.slot();
+        // Whether a local identity gained a key that can open a held entry.
+        // The epoch this update creates seals none yet: an entry sealed
+        // under it waits until the update is stored.
+        let mut opens_more = false;
         for wrap in &keys.wraps {
             let Some(secret) = locals.get(&wrap.recipient) else {
                 continue;
@@ -112,7 +116,6 @@ impl Channel {
                 self.failed.push((wrap.recipient.clone(), id.clone()));
                 continue;
             };
-            self.forget_refs();
             let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
             let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
             for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
@@ -121,16 +124,21 @@ impl Channel {
                 }
                 match ring.get_mut(&epoch) {
                     None => {
+                        opens_more |= epoch != *id;
                         ring.insert(epoch, delivered);
                     }
                     // Keys already held are never replaced, only completed.
                     Some(held) => {
                         if held.content.is_none() && held.control == delivered.control {
+                            opens_more |= delivered.content.is_some();
                             held.content = delivered.content;
                         }
                     }
                 }
             }
+        }
+        if opens_more {
+            self.forget_refs();
         }
     }
 
@@ -198,9 +206,9 @@ impl Channel {
         &self.epochs
     }
 
-    /// Whether `keys` open a held entry sealed under `epoch` and `chain`.
-    /// None when no such entry is held with its ciphertext, so the key
-    /// cannot be checked yet.
+    /// Whether `keys` open a held entry sealed under `epoch` and `chain`:
+    /// of those held with their ciphertext, the one with the lowest ID.
+    /// None when no such entry is held, so the key cannot be checked yet.
     pub(crate) fn opens(
         &self,
         epoch: &MsgId,
@@ -208,9 +216,10 @@ impl Channel {
         keys: &EpochKeys,
         registry: &Registry,
     ) -> Option<bool> {
-        let (envelope, sealed) = self.sealed_entries().find_map(|(envelope, sealed)| {
-            (sealed.epoch == *epoch && sealed.chain == chain).then_some((envelope, sealed))
-        })?;
+        let (_, envelope, sealed) = self
+            .sealed_entries()
+            .filter(|(_, _, sealed)| sealed.epoch == *epoch && sealed.chain == chain)
+            .min_by_key(|(id, _, _)| *id)?;
         let slot = envelope.slot();
         Some(sealed.open(slot, keys, registry).is_ok())
     }
@@ -219,7 +228,7 @@ impl Channel {
     /// ciphertext: those a key can open here.
     pub(crate) fn sealed_epochs(&self) -> BTreeSet<(MsgId, Chain)> {
         self.sealed_entries()
-            .map(|(_, sealed)| (sealed.epoch.clone(), sealed.chain))
+            .map(|(_, _, sealed)| (sealed.epoch.clone(), sealed.chain))
             .collect()
     }
 
@@ -248,7 +257,8 @@ impl Channel {
             smallest
                 .entry((sealed.epoch.clone(), sealed.chain))
                 .and_modify(|held| {
-                    if size < held.0 {
+                    // Of equal sizes, the lowest ID.
+                    if (size, id) < (held.0, &held.1) {
                         *held = (size, id.clone());
                     }
                 })
@@ -269,12 +279,12 @@ impl Channel {
 
     /// Sealed entries held with their ciphertext, which retention may have
     /// discarded.
-    fn sealed_entries(&self) -> impl Iterator<Item = (&Envelope, &Sealed)> {
+    fn sealed_entries(&self) -> impl Iterator<Item = (&MsgId, &Envelope, &Sealed)> {
         self.entries
-            .values()
-            .filter(|entry| entry.holds_body())
-            .filter_map(|entry| match &entry.envelope.body {
-                body if let Some(sealed) = body.sealed() => Some((&entry.envelope, sealed)),
+            .iter()
+            .filter(|(_, entry)| entry.holds_body())
+            .filter_map(|(id, entry)| match &entry.envelope.body {
+                body if let Some(sealed) = body.sealed() => Some((id, &entry.envelope, sealed)),
                 _ => None,
             })
     }

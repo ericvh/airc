@@ -3,6 +3,7 @@
 //! discards.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
@@ -10,8 +11,8 @@ use airc_proto::{
     Visibility, check_edit, decode_strict,
 };
 
-use super::{Channel, Reader};
-use crate::acl::Policy;
+use super::{Channel, IdMap, Reader};
+use crate::acl::{Policy, Resolution};
 
 /// Who retracted an entry, relative to its author.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,14 +78,14 @@ pub struct RevisionText {
 #[derive(Default)]
 pub(super) struct Refs {
     /// Edits by the message they name.
-    edits: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    edits: IdMap<BTreeSet<MsgId>>,
     /// Reactions by the message they name.
-    reactions: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    reactions: IdMap<BTreeSet<MsgId>>,
     /// Attachment pieces by their author and the retry key of the message
     /// they belong to.
     chunks: BTreeMap<(PublicKey, IdemKey), BTreeSet<MsgId>>,
     /// Forwards of a message of this channel, by that message.
-    forwards: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    forwards: IdMap<BTreeSet<MsgId>>,
 }
 
 /// What a replica derives about retractions from its entries. Rebuilt from
@@ -92,19 +93,39 @@ pub(super) struct Refs {
 #[derive(Default)]
 pub(super) struct State {
     /// Retractions held, by the entry each names.
-    retractions: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    retractions: IdMap<BTreeSet<MsgId>>,
     /// Content entries a local identity opened that refer to others. `None`
     /// until first needed after a restart or after keys arrived.
     refs: Option<Refs>,
-    /// Whether keys, retractions, or ACL operations arrived since the held
-    /// retractions were last checked.
-    recheck: bool,
+    /// Which held retractions to check again, after keys or ACL operations
+    /// arrived.
+    recheck: Recheck,
     /// Headers held without the body this replica discarded or refused
     /// under a retraction that holds, by the retracted entry: the header
     /// itself, or the message an edit, reaction, or attachment piece
     /// belongs to. A summary reports these as held. After a restart, the
     /// first copy refused fills it again.
     withheld: BTreeMap<MsgId, Withheld>,
+}
+
+/// Which held retractions [`Channel::recheck_retractions`] checks.
+#[derive(Default)]
+enum Recheck {
+    /// None: nothing they depend on changed.
+    #[default]
+    None,
+    /// Every one.
+    All,
+    /// Those whose validity the ACL operations stored since this
+    /// membership was current can change. Whether a retraction holds
+    /// depends on the membership through its validity alone: its authority
+    /// follows the memberships it and its target cite, which later
+    /// operations leave as they are.
+    Membership {
+        before: Arc<Resolution>,
+        /// The operations stored since.
+        stored: BTreeSet<MsgId>,
+    },
 }
 
 impl State {
@@ -116,7 +137,28 @@ impl State {
     /// Asks for the held retractions to be checked again at the next
     /// [`Channel::recheck_retractions`].
     pub(super) fn mark_recheck(&mut self) {
-        self.recheck = true;
+        self.recheck = Recheck::All;
+    }
+
+    /// Asks for the held retractions whose validity ACL operations stored
+    /// since `before` was the current membership, `stored` the latest, can
+    /// change to be checked
+    /// again at the next [`Channel::recheck_retractions`]. Nothing else
+    /// they depend on may change before then: whatever else changes marks
+    /// all of them.
+    pub(super) fn mark_membership_recheck(&mut self, before: Arc<Resolution>, stored: &MsgId) {
+        match &mut self.recheck {
+            Recheck::None => {
+                self.recheck = Recheck::Membership {
+                    before,
+                    stored: BTreeSet::from([stored.clone()]),
+                };
+            }
+            Recheck::Membership { stored: all, .. } => {
+                all.insert(stored.clone());
+            }
+            Recheck::All => {}
+        }
     }
 
     /// Whether this replica withholds the body of held entry `id`.
@@ -278,17 +320,27 @@ impl Channel {
         }
     }
 
-    /// Checks every held retraction again, once keys, retractions, or ACL
-    /// operations arrived. A body withheld under a retraction that no
-    /// longer holds is wanted again, and the summary says so.
+    /// Checks the held retractions again, once keys or ACL operations
+    /// arrived: every one, or after ACL operations alone those whose
+    /// validity they can change. A body withheld under a retraction that
+    /// no longer holds is wanted again, and the summary says so.
     pub(super) fn recheck_retractions(&mut self, registry: &Registry) {
-        if !std::mem::take(&mut self.revisions.recheck) {
-            return;
-        }
+        let targets = match std::mem::take(&mut self.revisions.recheck) {
+            Recheck::None => return,
+            Recheck::All => None,
+            Recheck::Membership { before, stored } => {
+                let targets = self.membership_recheck_targets(&before, &stored);
+                if targets.is_empty() {
+                    return;
+                }
+                Some(targets)
+            }
+        };
         let withheld: Vec<(MsgId, MsgId, bool)> = self
             .revisions
             .withheld
             .iter()
+            .filter(|(_, why)| targets.as_ref().is_none_or(|t| t.contains(&why.target)))
             .map(|(id, why)| (id.clone(), why.target.clone(), why.keyless))
             .collect();
         for (id, target, keyless) in withheld {
@@ -301,11 +353,75 @@ impl Channel {
                 self.revisions.withheld.remove(&id);
             }
         }
-        let targets: Vec<MsgId> = self.revisions.retractions.keys().cloned().collect();
+        // In ID order: enforcing one retraction can discard the body of
+        // another target, an edit of the first, which changes what holds
+        // for it.
+        let targets: Vec<MsgId> = match targets {
+            Some(targets) => targets.into_iter().collect(),
+            None => {
+                let mut all: Vec<MsgId> = self.revisions.retractions.keys().cloned().collect();
+                all.sort_unstable();
+                all
+            }
+        };
         for target in targets {
             self.enforce_retraction(&target, registry);
         }
         self.summary_changed();
+    }
+
+    /// The targets of held retractions whose validity can differ from what
+    /// it was under `before`, the membership current before the ACL
+    /// operations `stored` were. A retraction counts under the
+    /// membership it cites, which stays as it was, and under the current
+    /// one through the operations that admitted its author and set its
+    /// role, and its author's removals and demotions.
+    fn membership_recheck_targets(
+        &mut self,
+        before: &Resolution,
+        stored: &BTreeSet<MsgId>,
+    ) -> BTreeSet<MsgId> {
+        if self.is_direct() {
+            return BTreeSet::new();
+        }
+        let (operations, identities) = self.acl.current().standing_changes(before);
+        // An operation stored since is none that a held retraction's
+        // membership rests on: an entry cites only operations held before
+        // it, and so does the membership it cites, and no retraction was
+        // stored since.
+        let operations: BTreeSet<MsgId> = operations.difference(stored).cloned().collect();
+        let mut targets = BTreeSet::new();
+        if operations.is_empty() && identities.is_empty() {
+            return targets;
+        }
+        let held: Vec<(MsgId, MsgId)> = self
+            .revisions
+            .retractions
+            .iter()
+            .flat_map(|(target, ids)| ids.iter().map(move |id| (target.clone(), id.clone())))
+            .collect();
+        for (target, id) in held {
+            if targets.contains(&target) {
+                continue;
+            }
+            let Some((author, auth)) = self.author_and_auth(&id) else {
+                continue;
+            };
+            let affected = identities.contains(&author)
+                || self
+                    .acl
+                    .state_at(&auth)
+                    .members
+                    .get(&author)
+                    .is_some_and(|member| {
+                        operations.contains(&member.admitted_by)
+                            || operations.contains(&member.role_by)
+                    });
+            if affected {
+                targets.insert(target);
+            }
+        }
+        targets
     }
 
     /// Whether a local identity holds the key of the epoch and chain that
@@ -430,28 +546,12 @@ impl Channel {
         (!self.is_direct()).then(|| self.acl.current().policy)
     }
 
-    /// Whether `edit`, an entry of the reader whose body it can open, is a
-    /// valid edit of `target`.
-    fn edit_applies(
-        &mut self,
-        target: &MsgId,
-        original: &Envelope,
-        original_body: &Body,
-        edit: &MsgId,
-        edit_body: &Body,
-    ) -> bool {
-        let Some(envelope) = self.entries.get(edit).map(|entry| &entry.envelope) else {
-            return false;
-        };
-        if check_edit(target, original, original_body, envelope, edit_body).is_err() {
-            return false;
-        }
-        let auth = envelope.auth.clone();
-        self.is_valid(edit) && self.policy_at(&auth).edits
-    }
-
     /// The valid edits of a chat message that `reader` can open, ascending
     /// by log position, with their bodies. Empty for a retracted message.
+    ///
+    /// An edit is valid when it is valid for the message (see
+    /// [`check_edit`]), counts under the membership, and the policy its cited
+    /// membership states permits edits.
     fn valid_edits(
         &mut self,
         reader: &PublicKey,
@@ -469,19 +569,26 @@ impl Channel {
             .as_ref()
             .and_then(|refs| refs.edits.get(target))
             .map_or_default(|edits| edits.iter().cloned().collect());
-        if candidates.is_empty() {
+        if candidates.is_empty() || !self.entries.contains_key(target) {
             return Vec::new();
         }
-        let Some(original) = self.entries.get(target).map(|entry| entry.envelope.clone()) else {
-            return Vec::new();
-        };
         let mut edits = Vec::new();
         for id in candidates {
             let Some(body) = self.raw_body(reader, &id, registry) else {
                 continue;
             };
-            if self.edit_applies(target, &original, original_body, &id, &body) {
-                let seq = self.entries[&id].envelope.seq;
+            // Borrows both envelopes: cloning the message, ciphertext
+            // included, cost more than the check.
+            let (Some(original), Some(edit)) = (self.entries.get(target), self.entries.get(&id))
+            else {
+                continue;
+            };
+            let envelope = &edit.envelope;
+            if check_edit(target, &original.envelope, original_body, envelope, &body).is_err() {
+                continue;
+            }
+            let (seq, auth) = (envelope.seq, envelope.auth.clone());
+            if self.is_valid(&id) && self.policy_at(&auth).edits {
                 edits.push((seq, id, body));
             }
         }
@@ -490,34 +597,43 @@ impl Channel {
     }
 
     /// `body`, a message `reader` read as entry `id`, with the text and
-    /// mentions of its effective revision.
-    pub(super) fn effective(
+    /// mentions of its effective revision, and that revision when the
+    /// message was edited. The valid edits are found once for both.
+    pub(super) fn revised(
         &mut self,
         reader: &PublicKey,
         id: &MsgId,
         body: Body,
         registry: &Registry,
-    ) -> Body {
-        let Body::Chat { content, reply_to } = &body else {
-            return body;
-        };
-        if self.revisions.unedited(id) {
-            return body;
+    ) -> (Body, Option<Edited>) {
+        if !matches!(body, Body::Chat { .. }) || self.revisions.unedited(id) {
+            return (body, None);
         }
-        let Some((_, _, Body::Edit { text, mentions, .. })) = self
-            .valid_edits(reader, id, &body, registry)
-            .into_iter()
-            .next_back()
-        else {
-            return body;
+        let mut edits = self.valid_edits(reader, id, &body, registry);
+        let revisions = edits.len();
+        let Some((_, edit, last)) = edits.pop() else {
+            return (body, None);
         };
-        let mut content = content.clone();
-        content.text = text;
-        content.mentions = mentions;
-        Body::Chat {
-            content,
-            reply_to: reply_to.clone(),
-        }
+        let edited = Edited {
+            timestamp_ms: self.entries[&edit].envelope.timestamp_ms,
+            edit,
+            revisions,
+        };
+        let body = match (body, last) {
+            (
+                Body::Chat {
+                    mut content,
+                    reply_to,
+                },
+                Body::Edit { text, mentions, .. },
+            ) => {
+                content.text = text;
+                content.mentions = mentions;
+                Body::Chat { content, reply_to }
+            }
+            (body, _) => body,
+        };
+        (body, Some(edited))
     }
 
     /// Every revision of a chat message `reader` can read, the original
@@ -568,15 +684,9 @@ impl Channel {
         if self.revisions.unedited(id) {
             return Revision::default();
         }
-        let edited = self.raw_body(reader, id, registry).and_then(|body| {
-            let edits = self.valid_edits(reader, id, &body, registry);
-            let (_, edit, _) = edits.last()?;
-            Some(Edited {
-                timestamp_ms: self.entries[edit].envelope.timestamp_ms,
-                edit: edit.clone(),
-                revisions: edits.len(),
-            })
-        });
+        let edited = self
+            .raw_body(reader, id, registry)
+            .and_then(|body| self.revised(reader, id, body, registry).1);
         Revision {
             edited,
             retraction: None,
@@ -645,9 +755,8 @@ impl Channel {
             if !self.is_valid(&id) {
                 return None;
             }
-            let envelope = self.entries.get(&id)?.envelope.clone();
-            let kind =
-                self.retraction_authority(&envelope.author, &envelope.auth, target, registry)?;
+            let (author, auth) = self.author_and_auth(&id)?;
+            let kind = self.retraction_authority(&author, &auth, target, registry)?;
             Some((id, kind))
         })
     }
@@ -673,13 +782,20 @@ impl Channel {
         {
             return false;
         }
-        let Some(envelope) = self.entries.get(retraction).map(|e| e.envelope.clone()) else {
+        let Some((held, auth)) = self.author_and_auth(retraction) else {
             return false;
         };
-        envelope.author == *author
+        held == *author
             && self
-                .retraction_authority(author, &envelope.auth, target, registry)
+                .retraction_authority(author, &auth, target, registry)
                 .is_some()
+    }
+
+    /// The author of held entry `id` and the ACL operations it cites,
+    /// without the rest of its envelope.
+    fn author_and_auth(&self, id: &MsgId) -> Option<(PublicKey, Vec<MsgId>)> {
+        let envelope = &self.entries.get(id)?.envelope;
+        Some((envelope.author.clone(), envelope.auth.clone()))
     }
 
     /// Whether `target` has a retraction that holds.
@@ -697,20 +813,20 @@ impl Channel {
         target: &MsgId,
         registry: &Registry,
     ) -> Option<RetractionKind> {
-        let original = self.entries.get(target)?.envelope.clone();
         // Only content entries are retracted; control entries carry the
         // channel's state. The chain is visible to replicas without keys.
-        if original.body.sealed()?.chain != Chain::Content {
+        if self.entries.get(target)?.envelope.body.sealed()?.chain != Chain::Content {
             return None;
         }
-        if *retractor == original.author {
+        let (written_by, written_under) = self.author_and_auth(target)?;
+        if *retractor == written_by {
             return Some(RetractionKind::SelfRetraction);
         }
         if self.is_direct() {
             return None;
         }
-        let written = self.acl.state_at(&original.auth);
-        let author = written.members.get(&original.author)?.clone();
+        let written = self.acl.state_at(&written_under);
+        let author = written.members.get(&written_by)?.clone();
         // An issuer of the author's delegation, directly or earlier in its
         // chain, or the issuer of a sub-identity.
         if author.issued_by(retractor)
@@ -724,7 +840,7 @@ impl Channel {
         // The successor of the author's seat, through signed rotations that
         // the membership the retraction cites holds.
         let acting = self.acl.state_at(auth);
-        let mut seat = original.author.clone();
+        let mut seat = written_by.clone();
         let mut steps = 0;
         while let Some(next) = acting.successors.get(&seat) {
             if next == retractor {
@@ -739,7 +855,7 @@ impl Channel {
         let role = acting.members.get(retractor)?.role;
         let policy = acting.policy;
         // A helper is judged by its issuer.
-        let subject = author.issuer.clone().unwrap_or(original.author.clone());
+        let subject = author.issuer.clone().unwrap_or(written_by);
         let held = |state: &crate::acl::Resolution| {
             state
                 .members
@@ -924,14 +1040,15 @@ impl Channel {
     /// The placeholder a reader sees for a retracted entry it could read,
     /// as the entry's body without content: shown for a self retraction
     /// and a shown moderation retraction, and for a hidden one only while
-    /// a held reply or forward refers to the entry.
+    /// a held reply or forward refers to the entry. Comes with the
+    /// retraction.
     pub(super) fn placeholder(
         &mut self,
         reader: &Reader<'_>,
         sub: Option<&MsgId>,
         id: &MsgId,
         registry: &Registry,
-    ) -> Option<Body> {
+    ) -> Option<(Body, Retraction)> {
         if !self.could_read(reader.identity, id) {
             return None;
         }
@@ -941,7 +1058,7 @@ impl Channel {
         {
             return None;
         }
-        Some(self.entries[id].envelope.body.clone())
+        Some((self.entries[id].envelope.body.clone(), retraction))
     }
 
     /// Whether `reader` holds the key of a content entry held here, so

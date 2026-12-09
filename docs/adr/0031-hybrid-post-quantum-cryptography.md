@@ -220,6 +220,27 @@ holds 11.9 MB of state against 0.72 MB for classic: the state keys two
 indexes by author key and log position or retry key, and a hybrid key is
 2,049 bytes. The store compresses the state. Changing that layout changes
 the checkpoint format.
+
+Sync 10 (summaries with bare positions, and the walk in two passes) came
+after those measurements, and the benchmark turns the joiner's quota off
+and adds a pattern that retracts one block of 400 messages. Measured at
+`03a098f` and after the later read and recheck changes, three interleaved
+runs each, catch-up per entry (`benchmark_delivery_and_catch_up` for the
+case without retractions, 2,000 messages):
+
+| Catch-up per entry, µs | `03a098f` | After |
+|---|---|---|
+| Classic, spread retractions | 66–68 | 60–61 |
+| Classic, one block | 62–65 | 57–59 |
+| Hybrid, spread retractions | 938–946 | 893–924 |
+| Hybrid, one block | 904–913 | 882–906 |
+| Classic, no retractions | 73–76 | 67–71 |
+
+Envelope signature verification is 57–65% of a classic catch-up.
+Comparing summaries with the log and building them, which sync 10 extends
+with bare positions, is 4–6% in all, and was left as it is. Verifying the transport bindings that every `Sync`
+frame repeats was 6% of the catch-up without retractions; a node now
+verifies the same binding once.
 [Benchmark](../../crates/node/tests/sim/benchmark.rs) · [Suite costs](../../crates/crypto/tests/suite_costs.rs)
 [Peer authentication tests](../../crates/net/tests/iroh.rs) · [Process tests](../../crates/cli/tests/cli/peer_auth.rs) · [Key file upgrade tests](../../crates/keys/src/lib.rs)
 

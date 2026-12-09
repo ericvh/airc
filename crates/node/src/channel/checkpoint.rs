@@ -98,10 +98,10 @@ pub(super) mod entries {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     use super::{EntryState, VERSION_3};
-    use crate::channel::Entry;
+    use crate::channel::{Entry, IdMap};
 
     pub(in crate::channel) fn serialize<S: Serializer>(
-        entries: &BTreeMap<MsgId, Entry>,
+        entries: &IdMap<Entry>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         if !VERSION_3.get() {
@@ -122,10 +122,10 @@ pub(super) mod entries {
 
     pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<MsgId, Entry>, D::Error> {
+    ) -> Result<IdMap<Entry>, D::Error> {
         if !VERSION_3.get() {
             <()>::deserialize(deserializer)?;
-            return Ok(BTreeMap::new());
+            return Ok(IdMap::default());
         }
         type HeldEntries = BTreeMap<MsgId, EntryState<Signed<Envelope>, Envelope>>;
         HeldEntries::deserialize(deserializer)?

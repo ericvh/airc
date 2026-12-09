@@ -295,7 +295,9 @@ impl Channel {
         // sync goes on with peers that have not learned the cutover. It
         // changes no membership and delivers no keys.
         let outside = self.outside_boundary(author, envelope.seq);
+        let mut before = None;
         if let Some(entry) = acl_entry.filter(|_| !outside) {
+            before = Some(self.acl.current());
             self.acl.insert(id.clone(), entry);
             self.subchannel_cache.clear();
             self.invalidate_addressing();
@@ -343,9 +345,14 @@ impl Channel {
             self.enforce_retraction(id, registry);
         }
         if op.is_some() {
-            // A policy or membership change can change which edits and
-            // retractions hold, and make one hold or stop holding.
-            self.revisions.mark_recheck();
+            // A membership change can make a retraction hold or stop
+            // holding. Retention that moved can too.
+            match before {
+                Some(before) if self.retention.since_ms.is_none() => {
+                    self.revisions.mark_membership_recheck(before, id);
+                }
+                _ => self.revisions.mark_recheck(),
+            }
         }
         self.recheck_retractions(registry);
         if op.is_some() {
@@ -568,6 +575,9 @@ impl Channel {
         self.acl.remove_from(&author, seq);
         self.subchannel_cache.clear();
         self.invalidate_addressing();
+        // The author's entries from `seq` on, and memberships its
+        // operations made, stop counting.
+        self.revisions.mark_recheck();
         self.forks.insert(author, Fork { seq, first, second });
         self.summary_changed();
         if self.retention.since_ms.is_some() {

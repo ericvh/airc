@@ -1,6 +1,6 @@
 //! Replica of one channel.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
@@ -30,10 +30,15 @@ pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
 pub use revisions::{Edited, Retraction, RetractionKind, Revision, RevisionText};
-pub(crate) use views::{ReadOrder, Reader};
+pub(crate) use views::{Positioned, ReadOrder, Reader};
 
 use crate::acl::{AclGraph, Member, is_cut};
 use crate::subchannel::{self, Subchannel};
+
+/// A map keyed by entry ID, looked up several times for each entry read.
+/// Its iteration order is arbitrary: a caller that picks one of several
+/// entries orders them itself.
+pub(crate) type IdMap<V> = HashMap<MsgId, V, hashlink::DefaultHashBuilder>;
 
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
@@ -121,7 +126,7 @@ pub(crate) struct Channel {
     /// Saved as one checkpoint row each, not with the replica state: the
     /// field encodes to nothing. See [`checkpoint::entries`].
     #[serde(with = "checkpoint::entries")]
-    entries: BTreeMap<MsgId, Entry>,
+    entries: IdMap<Entry>,
     /// Entries added or changed since the last checkpoint was written.
     #[serde(skip)]
     unsaved: BTreeSet<MsgId>,
@@ -142,7 +147,7 @@ pub(crate) struct Channel {
     keyring: BTreeMap<PublicKey, BTreeMap<MsgId, EpochKeys>>,
     /// Decrypted bodies.
     #[serde(skip)]
-    opened: BTreeMap<MsgId, Body>,
+    opened: IdMap<Body>,
     views: BTreeMap<PublicKey, View>,
     /// Resolved sub-channel metadata, invalidated when controls change.
     #[serde(skip)]
@@ -286,7 +291,7 @@ impl Channel {
         Self {
             id,
             direct,
-            entries: BTreeMap::new(),
+            entries: IdMap::default(),
             unsaved: BTreeSet::new(),
             order: Vec::new(),
             slots: BTreeMap::new(),
@@ -297,7 +302,7 @@ impl Channel {
             idem: BTreeMap::new(),
             epochs: BTreeMap::new(),
             keyring: BTreeMap::new(),
-            opened: BTreeMap::new(),
+            opened: IdMap::default(),
             views: BTreeMap::new(),
             subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
@@ -462,6 +467,7 @@ impl Channel {
         self.acl
             .remove_where(|author, seq| heads.get(author).is_none_or(|last| seq > *last));
         self.boundary = Some(heads);
+        self.revisions.mark_recheck();
         self.subchannel_cache.clear();
         self.invalidate_addressing();
         self.dirty.extend(self.views.keys().cloned());

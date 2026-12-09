@@ -1,5 +1,7 @@
 use super::*;
-use airc_node::{EditMessage, Policy, RetractMessage, RetractionKind};
+use airc_node::{
+    EditMessage, MemberRoleChange, MemberRoleUpdate, Policy, RetractMessage, RetractionKind,
+};
 use airc_proto::{Reason, ReasonCode, Visibility};
 
 fn mention(target: &PublicKey) -> Mention {
@@ -1450,6 +1452,94 @@ fn a_retraction_voided_by_a_concurrent_removal_gives_the_body_back() {
     world.net.heal();
     world.settle();
     for (peer, reader) in [(c, carol), (w, walt), (p, pat)] {
+        assert!(holds_body(&mut world, peer, &channel, &message));
+        let read = item(&mut world, peer, reader, &channel, &message).unwrap();
+        assert_eq!(read.body.content().unwrap().text, "keep me");
+        assert!(read.revision.retraction.is_none());
+    }
+}
+
+#[test]
+fn a_keyless_mailbox_gives_the_body_back_when_a_removal_voids_a_retraction() {
+    let mut world = World::new(3525);
+    let (channel, parties) = shared_channel(&mut world, &["owner", "alice", "walt", "pat"]);
+    let [(o, owner), (a, alice), (w, walt), (p, pat)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(o, owner, &channel, alice, Role::Admin, HistoryAccess::Full);
+    let m = add_mailbox(&mut world, o, owner, &channel);
+    world.settle();
+    let message = world.say(w, walt, &channel, "keep me");
+    world.settle();
+
+    // The removal delivers keys to members, not to the mailbox: only the
+    // removal of the retraction's author voids it there. The mailbox
+    // learns the removal from Pat, who never held the retraction and still
+    // holds the body, and wants the body again.
+    world
+        .net
+        .partition(&[a.clone(), w.clone(), m.clone()], &[o.clone(), p.clone()]);
+    retract(&mut world, a, alice, &channel, &message, Visibility::Shown).unwrap();
+    world.settle();
+    assert!(!holds_body(&mut world, &m, &channel, &message));
+    let key = world.fresh();
+    world
+        .node(o)
+        .revoke(owner, &channel, alice, key, NOW)
+        .unwrap();
+    world.settle();
+
+    world.net.heal();
+    world
+        .net
+        .partition(&[m.clone(), p.clone()], &[o.clone(), a.clone(), w.clone()]);
+    world.settle();
+    assert!(holds_body(&mut world, &m, &channel, &message));
+    let read = item(&mut world, p, pat, &channel, &message).unwrap();
+    assert!(read.revision.retraction.is_none());
+}
+
+#[test]
+fn a_retraction_whose_authors_promotion_loses_effect_gives_the_body_back() {
+    let mut world = World::new(3524);
+    let (channel, parties) = shared_channel(&mut world, &["owner", "bob", "alice", "walt", "pat"]);
+    let [(o, owner), (b, bob), (a, alice), (w, walt), (p, pat)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(o, owner, &channel, bob, Role::Admin, HistoryAccess::Full);
+    world.settle();
+    let message = world.say(w, walt, &channel, "keep me");
+    world.settle();
+
+    // Bob promotes Alice, who retracts; on the other side the owner
+    // demotes Bob before the promotion, which then takes no effect. The
+    // demotion names Bob, not Alice, and delivers no keys: only the lost
+    // promotion voids her retraction.
+    world
+        .net
+        .partition(&[b.clone(), a.clone(), w.clone()], &[o.clone(), p.clone()]);
+    world.grant(b, bob, &channel, alice, Role::Admin, HistoryAccess::Full);
+    world.settle();
+    retract(&mut world, a, alice, &channel, &message, Visibility::Shown).unwrap();
+    world.settle();
+    assert!(!holds_body(&mut world, w, &channel, &message));
+    let key = world.fresh();
+    let demotion = MemberRoleUpdate {
+        subject: bob,
+        role: Role::Writer,
+        change: MemberRoleChange::Demote {
+            previous: Role::Admin,
+        },
+    };
+    world
+        .node(o)
+        .change_member_role(owner, &channel, demotion, key, NOW)
+        .unwrap();
+    world.settle();
+
+    world.net.heal();
+    world.settle();
+    for (peer, reader) in [(o, owner), (w, walt), (p, pat)] {
         assert!(holds_body(&mut world, peer, &channel, &message));
         let read = item(&mut world, peer, reader, &channel, &message).unwrap();
         assert_eq!(read.body.content().unwrap().text, "keep me");

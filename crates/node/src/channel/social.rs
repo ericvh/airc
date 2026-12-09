@@ -5,11 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{Body, Card, MentionTarget, MsgId, normalize_reaction_emoji};
 
-use super::{Channel, Reader};
+use super::{Channel, Positioned, Reader};
 use crate::{Activity, Reaction};
-
-/// A read position, entry ID, readable body, and hop count.
-type Positioned = (u64, MsgId, Body, u8);
 
 /// The latest toggle of each reaction: one per scope, emoji under
 /// [`normalize_reaction_emoji`], and author. Of two toggles by one author,
@@ -447,11 +444,7 @@ impl Channel {
 
     /// The latest status entry of each author, by the author's log, with
     /// its read position. Arrival order does not matter.
-    pub(crate) fn statuses(
-        &mut self,
-        reader: &PublicKey,
-        registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    pub(crate) fn statuses(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Positioned> {
         let count = self.views.get(reader).map_or(0, |view| view.order.len());
         let mut latest: BTreeMap<PublicKey, (u64, Positioned)> = BTreeMap::new();
         for index in 0..count {
@@ -472,7 +465,18 @@ impl Channel {
             }
             latest.insert(
                 envelope.author.clone(),
-                (envelope.seq, (index as u64 + 1, id, body, 0)),
+                (
+                    envelope.seq,
+                    // A status is never edited, and a readable body has no
+                    // retraction that holds.
+                    Positioned {
+                        position: index as u64 + 1,
+                        id,
+                        body,
+                        hops: 0,
+                        revision: crate::Revision::default(),
+                    },
+                ),
             );
         }
         latest.into_values().map(|(_, entry)| entry).collect()
@@ -484,7 +488,7 @@ impl Channel {
         sub: Option<&MsgId>,
         positions: impl Iterator<Item = usize>,
         registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    ) -> Vec<Positioned> {
         self.read_positions(reader, sub, positions, usize::MAX, registry, false)
     }
 }

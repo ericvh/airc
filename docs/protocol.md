@@ -467,8 +467,14 @@ retraction of the entry. (node)
   stops being valid, for example because a concurrent removal's cutoff
   voids it, stops holding, and the bodies it removed are accepted again
   from peers that kept them. An arriving retraction can change what holds
-  only for its own target, so the node judges that target at once; ACL
-  operations and keys make it judge every held retraction again.
+  only for its own target, so the node judges that target at once. Keys
+  that open held entries, fork proofs, cutovers, and ACL operations in a
+  channel with retention make it judge every held retraction again.
+  Another ACL operation makes it judge the retractions whose validity it
+  can change: those whose author's removals or demotions changed, or whose
+  cited membership of the author rests on an operation that took or lost
+  effect. Authority follows the memberships the retraction and its target
+  cite, which a later operation leaves as they are. (node)
 - A replica that holds the retraction discards the target's body, its
   edits, its attachment pieces (those its author wrote under the message's
   retry key), and reactions to it, and does not store them if they arrive
@@ -505,13 +511,26 @@ retraction of the entry. (node)
   and learns the retraction.
 
 Reading 800 messages, a quarter edited and an eighth retracted, in pages
-of 80 newest first takes 141 µs a page (`benchmark_read_pages`; Apple M1
-Pro, release profile, classic suite), against 195 µs before validity checks
-stopped cloning the envelope and a message that no edit names stopped
-looking up its revisions. The rest is mostly map lookups by entry ID:
-each item checks validity, opens its body, and looks up its retraction and
-revisions, and an edited message computes its valid edits twice, for its
-text and for its revision.
+of 80 newest first takes 65–69 µs a page (`benchmark_read_pages`; Apple M1
+Pro, macOS 27, rustc 1.100.1, release profile, classic suite, four
+interleaved runs), against 146–153 µs at `03a098f`, 141 µs in an earlier
+measurement, and 195 µs before validity checks stopped cloning the
+envelope. At `03a098f`, B-tree searches by entry ID were 57% of a page.
+The replica now keeps its entries, opened bodies, retractions, and edit
+references in hash maps by entry ID; a read finds an edited message's
+valid edits once, for its text and its revision, and takes a retracted
+message's retraction from its placeholder; validity, hop counts, and
+retraction authority borrow the envelope instead of cloning it. Cloning
+the envelope and body that each item returns is now the largest part, about
+30% of a page.
+
+With 500 retractions held (`benchmark_retractions`, 2,000 messages, three
+interleaved runs), a grant takes 0.47–0.54 ms to write, against 1.5–2.0 ms
+at `03a098f` (hybrid suite: 2.0–3.2 ms against 3.8–4.5 ms). It changes no
+author's standing, so no retraction is judged again, and the epoch key it
+delivers opens no held entry, so the index of references is kept. Before,
+both were rebuilt: every held retraction judged twice and every held body
+decrypted. Wrapping the new epoch key is most of what remains.
 
 ## Quorum evidence
 
@@ -642,6 +661,9 @@ byte comes first, followed by the canonical encoding.
 - On `Sync`, a peer records the identities whose bindings name the sending
   endpoint and are unexpired and authorized. Each use of a cached binding
   for summaries, pushed entries, or history fetches checks its expiry.
+  A sender repeats its bindings in every `Sync` frame; a node verifies the
+  signature of the same bytes once, keeping the 256 bindings received
+  most recently, and checks expiry, endpoint, and authorization each time.
   The peer sends the envelopes the sender lacks and may read and answers
   with its own `Sync` unless `reply` is set. One exchange brings two peers
   that know each other's identities up to date. First contact takes two.

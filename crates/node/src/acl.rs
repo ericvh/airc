@@ -230,6 +230,35 @@ impl Resolution {
             .min()
     }
 
+    /// What differs from `earlier` among what decides whether an entry
+    /// that is not an ACL operation counts (see `valid_envelope` in
+    /// `channel.rs`): the operations that took or lost effect, and the
+    /// identities whose removals or demotions differ.
+    pub(crate) fn standing_changes(
+        &self,
+        earlier: &Resolution,
+    ) -> (BTreeSet<MsgId>, BTreeSet<PublicKey>) {
+        let operations = self
+            .valid
+            .symmetric_difference(&earlier.valid)
+            .cloned()
+            .collect();
+        let mut identities = BTreeSet::new();
+        for (key, cutoffs) in self.cutoffs.iter().chain(&earlier.cutoffs) {
+            if self.cutoffs.get(key) != Some(cutoffs) || earlier.cutoffs.get(key) != Some(cutoffs) {
+                identities.insert(key.clone());
+            }
+        }
+        for (key, cutoffs) in self.role_cutoffs.iter().chain(&earlier.role_cutoffs) {
+            if self.role_cutoffs.get(key) != Some(cutoffs)
+                || earlier.role_cutoffs.get(key) != Some(cutoffs)
+            {
+                identities.insert(key.clone());
+            }
+        }
+        (operations, identities)
+    }
+
     fn owner<'a>(&'a self, key: &'a PublicKey) -> &'a PublicKey {
         self.rotated_owners.get(key).unwrap_or(key)
     }
