@@ -811,9 +811,17 @@ mod tests {
         let space = gap_rect(&text.galley, at)
             .unwrap()
             .translate(text.pos.to_vec2());
-        let ring = output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, Shape::Circle(circle)
-                if space.contains(circle.center) && circle.stroke.color == theme::ACCENT)
+        let ring = output.shapes.iter().any(|shape| match &shape.shape {
+            Shape::Path(path) if path.closed && !path.points.is_empty() => {
+                let sum = path
+                    .points
+                    .iter()
+                    .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2());
+                let centre = (sum / path.points.len() as f32).to_pos2();
+                space.contains(centre)
+                    && path.stroke.color == egui::epaint::ColorMode::Solid(theme::ACCENT)
+            }
+            _ => false,
         });
         assert!(ring, "no icon drawn in {space:?}");
 

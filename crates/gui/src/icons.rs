@@ -226,21 +226,22 @@ impl Icon {
                 );
             }
             Self::PersonAdd | Self::PersonRemove => {
-                pen.circle(8., 7.5, 3.75);
-                pen.path_r(
+                // Person, scaled down to leave room for the sign.
+                pen.circle(8.5, 7.5, 4.);
+                pen.shape_r(
                     &[
-                        (2.5, 21.),
-                        (2.5, 17.5),
-                        (5.5, 14.),
-                        (10.5, 14.),
-                        (13.5, 17.5),
-                        (13.5, 21.),
+                        (2., 21.),
+                        (2., 18.25),
+                        (5.5, 15.),
+                        (11.5, 15.),
+                        (15., 18.25),
+                        (15., 21.),
                     ],
-                    2.5,
+                    3.0,
                 );
-                pen.line((14.5, 9.5), (22., 9.5));
+                pen.line((16.5, 9.), (22., 9.));
                 if matches!(self, Self::PersonAdd) {
-                    pen.line((18.25, 5.75), (18.25, 13.25));
+                    pen.line((19.25, 6.25), (19.25, 11.75));
                 }
             }
             Self::Search => pen.lens((10., 10.), 6.75, 10.75),
@@ -283,8 +284,10 @@ impl Icon {
             }
             Self::Lock | Self::Unlock => {
                 pen.frame((4.5, 10.5), (19.5, 21.), 2.5);
+                // An open shackle is raised, leaving a clear gap on its free side.
+                let top = if matches!(self, Self::Lock) { 7. } else { 5.5 };
                 let mut shackle = vec![(8., 10.5)];
-                shackle.extend(arc((12., 7.), 4., 180., 360.));
+                shackle.extend(arc((12., top), 4., 180., 360.));
                 if matches!(self, Self::Lock) {
                     shackle.push((16., 10.5));
                 }
@@ -308,9 +311,11 @@ impl Icon {
                 pen.path(&[(8.5, 12.), (11., 14.5), (15.5, 9.5)]);
             }
             Self::Key => {
-                pen.circle(7.5, 7.5, 4.5);
-                pen.path(&[(10.75, 10.75), (20.5, 20.5), (22., 19.)]);
-                pen.line((17., 17.), (19.25, 14.75));
+                // Horizontal, so its outline differs from Search's lens.
+                pen.circle(6.75, 12., 4.25);
+                pen.dot(6.75, 12., 1.25);
+                pen.path(&[(11., 12.), (21.25, 12.), (21.25, 16.)]);
+                pen.line((17., 12.), (17., 15.));
             }
             Self::Bell | Self::BellOff => pen.bell(matches!(self, Self::BellOff)),
             Self::Feed => {
@@ -364,8 +369,10 @@ impl Icon {
                 pen.line((12.5, 15.5), (17.5, 15.5));
             }
             Self::Refresh => {
-                pen.curve(&arc((12., 12.), 8., -25., 305.), false);
-                pen.path(&[(16.5, 2.5), (16.5, 5.5), (13.25, 6.)]);
+                // Clockwise from the right, ending at the top with an open
+                // head pointing into the gap.
+                pen.curve(&arc((12., 12.), 7.5, -20., 270.), false);
+                pen.path(&[(9.25, 1.75), (12., 4.5), (9.25, 7.25)]);
             }
             Self::Details => {
                 pen.frame((2.5, 4.5), (21.5, 19.5), 3.0);
@@ -562,6 +569,10 @@ impl Icon {
     }
 }
 
+/// Stroke width in pixels from which open strokes end in disc caps. A
+/// narrower stroke is extended instead; see `Pen::curve`.
+const ROUND_CAP_PIXELS: f32 = 4.0;
+
 /// Corner radius of filleted outlines, in grid units.
 const CORNER: f32 = 1.5;
 
@@ -630,9 +641,31 @@ impl Pen<'_> {
                 .add(egui::Shape::closed_line(points, self.stroke));
             return;
         }
-        if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
-            self.cap(first);
-            self.cap(last);
+        let mut points = points;
+        let count = points.len();
+        if count < 2 {
+            return;
+        }
+        let pixels_per_point = self.painter.pixels_per_point();
+        let (first, last) = (count - 1, 0);
+        if self.stroke.width * pixels_per_point < ROUND_CAP_PIXELS {
+            // A disc over the end would overlap the stroke's anti-aliased
+            // sides, and the overlap shows as a bulb wider than the line.
+            // At this width a round end differs from a square one by under
+            // half a pixel, so the stroke itself is extended: 0.8 of the
+            // half width matches the area of a round cap.
+            let reach = self.stroke.width * 0.4;
+            extend(&mut points, last, 1, reach);
+            extend(&mut points, first, count - 2, reach);
+        } else {
+            self.cap(points[last]);
+            self.cap(points[first]);
+            // Epaint ends an open stroke flat and fades it over one pixel
+            // beyond the end, across the whole width; ending the stroke one
+            // pixel short keeps the corners of that fade inside the cap.
+            let feather = 1.0 / pixels_per_point;
+            extend(&mut points, last, 1, -feather);
+            extend(&mut points, first, count - 2, -feather);
         }
         self.painter.line(points, self.stroke);
     }
@@ -668,12 +701,13 @@ impl Pen<'_> {
         );
     }
 
-    /// A ring whose stroke is centred on `radius`. Epaint strokes circles
-    /// outside their radius, so the radius it gets is half a stroke less.
+    /// A ring whose stroke is centred on `radius`, drawn as a closed path of
+    /// 36 points. Epaint strokes its own circles outside their radius, from
+    /// a coarse polygon for small radii whose corners show as bumps.
     fn circle(&self, x: f32, y: f32, radius: f32) {
-        let radius = radius * self.scale - self.stroke.width * 0.5;
-        self.painter
-            .circle_stroke(self.at((x, y)), radius, self.stroke);
+        let mut ring = arc((x, y), radius, 0., 360.);
+        ring.pop();
+        self.curve(&ring, true);
     }
 
     fn dot(&self, x: f32, y: f32, radius: f32) {
@@ -682,9 +716,11 @@ impl Pen<'_> {
 
     fn bell(&self, muted: bool) {
         if muted {
-            self.curve(&arc((12., 9.5), 6., 230., 360.), false);
+            // The bell stops 3 units, centre to centre, either side of the
+            // slash, so a stroke-wide gap stays visible at small sizes.
+            self.curve(&arc((12., 9.5), 6., 237., 360.), false);
             self.line((18., 9.5), (18., 13.25));
-            self.path_r(&[(6., 9.5), (6., 14.5), (3.5, 17.), (14., 17.)], 1.0);
+            self.path_r(&[(6., 10.25), (6., 14.5), (3.5, 17.), (12.75, 17.)], 1.0);
             self.line((3., 3.), (21., 21.));
         } else {
             let mut outline = vec![(3.5, 17.), (6., 14.5)];
@@ -823,6 +859,16 @@ impl Pen<'_> {
                 }
             }
         }
+    }
+}
+
+/// Moves the end of `points` at `index` along its segment, away from the
+/// point at `toward`, by `distance` (towards it when negative). A segment
+/// shorter than twice the distance is left as it is.
+fn extend(points: &mut [Pos2], index: usize, toward: usize, distance: f32) {
+    let along = points[index] - points[toward];
+    if along.length() > distance.abs() * 2.0 {
+        points[index] += along.normalized() * distance;
     }
 }
 

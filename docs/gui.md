@@ -848,10 +848,11 @@ and 21 points, then a context panel: the rail, sidebar rows, a header
 toolbar, message actions with one control hovered, a menu, a caption line,
 and the composer. `AIRC_GLYPHS` sets the output path (default
 `airc-glyphs.png` in the temporary directory), and `AIRC_GLYPHS_FILTER`
-keeps only glyphs whose name contains the given text. A new glyph is added
-to the inspector's list; its exhaustive name match fails to compile until
-it is. The test `glyphs_stay_inside_their_square` checks that no glyph
-paints outside its square.
+keeps only glyphs whose name contains the given text. The `glyphs!` macro
+that declares `Icon` and `FormatIcon` also lists every glyph for the sheet,
+so a new variant appears on it without further changes. The test
+`glyphs_stay_inside_their_square` checks that no glyph paints outside its
+square.
 
 ![The glyph inspector's sheet: every glyph over its design grid and at three sizes, then the glyphs in the rail, sidebar, header, message actions, menu, caption line, and composer](images/glyphs.png)
 
