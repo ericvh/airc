@@ -305,11 +305,15 @@ fn a_build_without_name_frames_keeps_syncing_with_an_advertising_daemon() {
     );
     let mut old = Party::new("names-old");
     let mut new = Party::new("names-new");
+    let mut observer = Party::new("names-observer");
     old.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
     new.start_daemon(&["--no-relay", "--loopback", "--advertise-name"]);
+    observer.start();
     new.json(&["profile", "set", "--name", "Advertiser"]);
     let new_status = new.json(&["daemon", "status"]);
+    let old_status = old.json(&["daemon", "status"]);
     old.json(&["peer", "add", &text(&new_status, "addr")]);
+    observer.json(&["peer", "add", &text(&new_status, "addr")]);
     // The earlier build writes the invitation, a version it and this build
     // both read.
     let channel = text(&old.json(&["channel", "create", "names"]), "channel");
@@ -320,9 +324,18 @@ fn a_build_without_name_frames_keeps_syncing_with_an_advertising_daemon() {
     old.json(&["message", "send", &channel, "from the earlier build"]);
     new.json(&["channel", "join", &invite]);
     new.sees(&channel, &["from the earlier build"]);
-    // Past several name frames (one every 5 s at most), both directions
-    // still sync.
-    std::thread::sleep(std::time::Duration::from_secs(12));
+    peer_entry(&new, &text(&old_status, "endpoint"), |peer| {
+        peer["connected"] == true
+    });
+    let new_endpoint = text(&new_status, "endpoint");
+    peer_entry(&observer, &new_endpoint, |peer| {
+        peer["name"] == "Advertiser" && peer["name_source"] == "advertised"
+    });
+    // A fresh frame is advertised while the earlier build is connected.
+    new.json(&["profile", "set", "--name", "Renamed advertiser"]);
+    peer_entry(&observer, &new_endpoint, |peer| {
+        peer["name"] == "Renamed advertiser" && peer["name_source"] == "advertised"
+    });
     new.json(&["message", "send", &channel, "from the advertising build"]);
     old.sees(
         &channel,
@@ -373,8 +386,9 @@ fn a_build_without_peer_authentication_is_absent_or_refused() {
         peer["peer_auth"] == "absent"
     });
     assert_eq!(entry["connected"], true, "{entry}");
-    std::thread::sleep(Duration::from_secs(5));
-    let entry = peer_entry(&strict, &old_endpoint, |_| true);
+    let entry = peer_entry(&strict, &old_endpoint, |peer| {
+        peer["failure"] == airc_net::iroh::Error::PeerAuthAbsent.to_string()
+    });
     assert_ne!(entry["peer_auth"], "authenticated", "{entry}");
     assert_ne!(entry["connected"], true, "{entry}");
 }
