@@ -82,3 +82,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0064](0064-delimited-text-tables.md) | Show CSV and TSV as bounded tables | Proposed |
 | [0065](0065-composer-slash-commands.md) | Run slash commands from the composer of the desktop client | Proposed |
 | [0066](0066-countdown-messages.md) | Carry a countdown's end in one message and notify at each desktop | Proposed |
+| [0067](0067-ignore-messages-and-participants.md) | Ignore messages and participants in the daemon, without writing an entry | Proposed |

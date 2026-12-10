@@ -101,6 +101,8 @@ message at the end sends it late when it was closed.
   everyone.
 - A mute is held in memory. After a restart the client counts a muted
   countdown again if its message is still unread in Activity.
+  [ADR 0067](0067-ignore-messages-and-participants.md) proposes an ignore
+  held by the daemon in its place.
 - A retraction the reader's daemon has not received by the end does not
   stop that reader's notification.
 - A message removed by retention, or of a channel left, cannot be read at
