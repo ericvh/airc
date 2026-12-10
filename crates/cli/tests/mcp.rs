@@ -210,6 +210,8 @@ fn the_server_follows_the_protocol() {
             "revisions",
             "search",
             "message_context",
+            "set_ignore",
+            "ignores",
             "message_at",
             "ack",
             "wait",

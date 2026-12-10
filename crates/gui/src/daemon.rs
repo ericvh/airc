@@ -32,6 +32,7 @@ impl Stream {
 pub(crate) struct PageKey {
     pub stream: Stream,
     pub anchor: Anchor,
+    pub include_ignored: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +105,7 @@ pub(crate) struct ThreadKey {
     pub message: String,
     pub before: Option<u64>,
     pub after: Option<u64>,
+    pub include_ignored: bool,
 }
 
 /// What a worker re-reads on its own while the window shows it.
@@ -163,8 +165,9 @@ pub(crate) enum Query {
     LoadAttachment(attachment::Destination, PathBuf),
     Upload(attachment::Upload),
     Ack(Stream, u64),
-    Search(u64, String),
-    Jump(u64, Target),
+    Search(u64, String, bool),
+    Ignores,
+    Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
     Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
@@ -189,6 +192,7 @@ pub(crate) enum WriteResult {
     Invite(api::Invite),
     Written(api::Written),
     Profile(api::ProfileState),
+    Ignores(api::Ignores),
     Updated,
 }
 
@@ -202,6 +206,7 @@ pub(crate) enum Event {
     AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
+    Ignores(Result<api::Ignores, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
     Date(u64, Stream, Result<Option<String>, Error>),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
@@ -366,6 +371,7 @@ impl Watch {
                 Self::Page(key) => Answer::Page(page(client, key)?),
                 Self::Thread(key) => {
                     Answer::Thread(Box::new(client.call_as(&Request::MessageThread {
+                        include_ignored: key.include_ignored,
                         channel: key.stream.channel.clone(),
                         message: key.message.clone(),
                         before: key.before,
@@ -610,18 +616,23 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::Ack(stream, position, result)
         }
-        Query::Search(serial, query) => Event::Search(
+        Query::Search(serial, query, include_ignored) => Event::Search(
             serial,
             connection.call(|c| {
                 c.call_as(&Request::MessageSearch {
+                    include_ignored,
                     query,
                     limit: Some(60),
                 })
             }),
         ),
+        Query::Ignores => {
+            Event::Ignores(connection.call(|client| client.call_as(&Request::IgnoreList)))
+        }
         Query::Original(key) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::MessageFetch {
+                    include_ignored: false,
                     channel: key.0.clone(),
                     message: key.1.clone(),
                     wait_ms: Some(0),
@@ -632,6 +643,7 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         Query::Countdown(channel, message) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::MessageFetch {
+                    include_ignored: true,
                     channel: channel.clone(),
                     message: message.clone(),
                     wait_ms: Some(0),
@@ -701,8 +713,8 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::Date(serial, stream, result)
         }
-        Query::Jump(serial, target) => {
-            let result = connection.call(|c| jump(c, &target));
+        Query::Jump(serial, target, include_ignored) => {
+            let result = connection.call(|c| jump(c, &target, include_ignored));
             Event::Jump(serial, target, result)
         }
     }
@@ -712,26 +724,33 @@ fn context(
     client: &mut Client,
     channel: &str,
     message: &str,
+    include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
     client.call_as(&Request::MessageContext {
+        include_ignored,
         channel: channel.to_owned(),
         message: message.to_owned(),
         radius: None,
     })
 }
 
-fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Error> {
-    let local = context(client, &target.channel, &target.message);
+fn jump(
+    client: &mut Client,
+    target: &Target,
+    include_ignored: bool,
+) -> Result<api::MessageContext, Error> {
+    let local = context(client, &target.channel, &target.message, include_ignored);
     if !target.fetch || !matches!(&local, Err(Error::Api(error)) if error.code == "not_found") {
         return local;
     }
     let message: api::Message = client.call_as(&Request::MessageFetch {
+        include_ignored,
         channel: target.channel.clone(),
         message: target.message.clone(),
         wait_ms: Some(2500),
     })?;
     // Sync may have filled the stream during the explicit fetch.
-    if let Ok(context) = context(client, &target.channel, &target.message) {
+    if let Ok(context) = context(client, &target.channel, &target.message, include_ignored) {
         return Ok(context);
     }
     let sub = if message.kind == api::MessageKind::SubMention {
@@ -744,6 +763,7 @@ fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Err
         activity: Vec::new(),
         page: api::HistoryPage {
             items: vec![message],
+            omitted: 0,
             cursor: 0,
             older: false,
         },
@@ -754,7 +774,7 @@ fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Err
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     let Stream { channel, sub } = &key.stream;
     if let Anchor::Around(message) | Anchor::Detached(message) = &key.anchor {
-        let mut context = context(client, channel, message)?;
+        let mut context = context(client, channel, message, key.include_ignored)?;
         if &context.sub != sub {
             return Err(Error::Protocol);
         }
@@ -782,6 +802,7 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
         None
     };
     let timeline: api::TimelinePage = client.call_as(&Request::MessageTimeline {
+        include_ignored: key.include_ignored,
         channel: channel.clone(),
         sub: sub.clone(),
         before,
@@ -955,6 +976,7 @@ fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
         | Request::ChannelJoin { .. }
         | Request::ChannelDirect { .. } => client.call_as(request).map(WriteResult::Channel),
         Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
+        Request::IgnoreSet { .. } => client.call_as(request).map(WriteResult::Ignores),
         Request::ProfileSet { .. } | Request::ProfileStatus { .. } => {
             client.call_as(request).map(WriteResult::Profile)
         }

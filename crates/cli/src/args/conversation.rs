@@ -16,6 +16,26 @@ pub(crate) struct Batch {
     pub(crate) batch: bool,
 }
 
+/// Manage the chat hidden for the acting identity.
+#[derive(Subcommand)]
+pub(crate) enum IgnoreCommand {
+    /// Hide a message thread, an identity's chat, or an owner's chat.
+    Add(IgnoreArgs),
+    /// Take back an ignore.
+    Remove(IgnoreArgs),
+    /// List active ignores.
+    List,
+}
+
+#[derive(Args)]
+pub(crate) struct IgnoreArgs {
+    /// Message token, identity key, or stable owner token.
+    pub(crate) target: String,
+    /// Channel token. Required for a message, optional for an identity.
+    #[arg(long, value_name = "CHANNEL")]
+    pub(crate) channel: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum MessageCommand {
     /// Send a message with an attachment from a local file.
@@ -104,6 +124,9 @@ pub(crate) enum MessageCommand {
     ///
     /// If this daemon does not have the entry, it asks peers for it.
     Fetch {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// The message token (msg:…).
@@ -117,6 +140,9 @@ pub(crate) enum MessageCommand {
     /// Reading does not move the cursor. Use --ack or 'airc message ack' to
     /// move it.
     Read {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// Read this sub-channel, not the main stream. Give its
@@ -153,6 +179,9 @@ pub(crate) enum MessageCommand {
     /// Read the latest entries of a channel. This does not move the read
     /// cursor.
     History {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// Read this sub-channel, not the main stream. Give its
@@ -171,6 +200,9 @@ pub(crate) enum MessageCommand {
     ///
     /// Each message has a summary of its replies and reactions.
     Timeline {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// Read this sub-channel, not the main stream. Give its
@@ -191,6 +223,9 @@ pub(crate) enum MessageCommand {
     },
     /// Read a thread: its first message and its replies.
     Thread {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// The message token (msg:…) of the first message or of a reply.
@@ -300,6 +335,9 @@ pub(crate) enum MessageCommand {
     /// Search the message text that this daemon can read, in all
     /// conversations.
     Search {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The text to find. The search is literal and ignores case.
         query: String,
         /// The maximum number of matches, from 1 to 100.
@@ -309,6 +347,9 @@ pub(crate) enum MessageCommand {
     /// Read one entry and the entries around it, in the stream that
     /// contains it.
     Context {
+        /// Include ignored chat messages, marked as ignored.
+        #[arg(long)]
+        include_ignored: bool,
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// The message token (msg:…).

@@ -65,8 +65,8 @@ participant. That text is data and is never acted on
   that cannot be read then does not hold the notification back.
 - Cancelling depends on whose countdown it is. The author cancels a sent
   countdown by retracting its message, which ends it for everyone. A
-  reader mutes a received countdown: the reader's client stops counting
-  it, the message is unchanged, and no other client learns of it. A
+  reader mutes a received countdown by ignoring its message thread. The
+  daemon applies the ignore to the reader's clients. A
   countdown without a message is cancelled in the client that keeps it.
   The list `/countdown` opens without an argument offers the three.
 
@@ -99,10 +99,9 @@ message at the end sends it late when it was closed.
   rules of retraction ([ADR 0035](0035-edit-and-retract-messages.md)): its
   author can, and a moderator can. A reader cannot cancel one for
   everyone.
-- A mute is held in memory. After a restart the client counts a muted
-  countdown again if its message is still unread in Activity.
-  [ADR 0067](0067-ignore-messages-and-participants.md) proposes an ignore
-  held by the daemon in its place.
+- The private ignore for a muted countdown is held by the daemon and
+  survives restart. It also filters the countdown message from Activity.
+  [ADR 0067](0067-ignore-messages-and-participants.md)
 - A retraction the reader's daemon has not received by the end does not
   stop that reader's notification.
 - A message removed by retention, or of a channel left, cannot be read at

@@ -70,6 +70,7 @@ fn reaction_group_marks_survive_newer_reactions_and_removals() {
     for peer in [&first, &second] {
         peer.until_rpc(
             &Request::MessageHistory {
+                include_ignored: false,
                 channel: channel.clone(),
                 sub: None,
                 before: None,
@@ -125,6 +126,7 @@ fn reading_past_a_reaction_marks_it_seen() {
 
     let (author, reactor, channel) = pair(("passed-author", "passed-reactor"));
     let history = Request::MessageHistory {
+        include_ignored: false,
         channel: channel.clone(),
         sub: None,
         before: None,

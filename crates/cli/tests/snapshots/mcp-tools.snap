@@ -273,6 +273,10 @@ source: crates/cli/tests/mcp.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "message": {
             "description": "Message token.",
             "type": "string"
@@ -646,6 +650,10 @@ source: crates/cli/tests/mcp.rs
             "description": "The channel.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "description": "Largest number of entries to return. 100 when absent.",
             "minimum": 0,
@@ -695,6 +703,10 @@ source: crates/cli/tests/mcp.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "description": "Number of entries to return, from 1 through 100. Defaults to 100.",
             "minimum": 0,
@@ -737,6 +749,10 @@ source: crates/cli/tests/mcp.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "description": "Maximum messages, 1 through 100.",
             "minimum": 0,
@@ -778,6 +794,10 @@ source: crates/cli/tests/mcp.rs
           "channel": {
             "description": "Channel token.",
             "type": "string"
+          },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
           },
           "limit": {
             "description": "Maximum replies, 1 through 100.",
@@ -1009,6 +1029,10 @@ source: crates/cli/tests/mcp.rs
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "description": "Number of matches to return, from 1 through 100. Defaults to 100.",
             "minimum": 0,
@@ -1041,6 +1065,10 @@ source: crates/cli/tests/mcp.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "message": {
             "description": "Message token. The original main or sub-channel stream is inferred.",
             "type": "string"
@@ -1058,6 +1086,113 @@ source: crates/cli/tests/mcp.rs
         "type": "object"
       },
       "name": "message_context"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Adds or removes a private ignore for the acting identity. Set active to true to hide chat or false to restore it. Scope is a message with its channel, an identity with an optional channel, or a stable owner. No entry is written.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "Whether to keep this ignore.",
+            "type": "boolean"
+          },
+          "scope": {
+            "description": "What to ignore or restore.",
+            "oneOf": [
+              {
+                "description": "A message and its thread.",
+                "properties": {
+                  "channel": {
+                    "description": "Channel token.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "message",
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "Message token.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "channel",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An identity and its helpers in one channel or across channels.",
+                "properties": {
+                  "channel": {
+                    "description": "Restrict the ignore to this channel and its sub-channels.",
+                    "type": "string"
+                  },
+                  "identity": {
+                    "description": "Identity token.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "identity",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "identity"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Chat attributed to a stable owner across key rotations.",
+                "properties": {
+                  "kind": {
+                    "const": "owner",
+                    "type": "string"
+                  },
+                  "owner": {
+                    "description": "Owner token.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "owner"
+                ],
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "active"
+        ],
+        "type": "object"
+      },
+      "name": "set_ignore"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the acting identity's private chat ignores.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "ignores"
     },
     {
       "annotations": {

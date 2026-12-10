@@ -356,6 +356,41 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         }
         ui.separator();
     }
+    if offer.unread
+        && !message.ignored
+        && matches!(
+            message.kind,
+            airc_api::api::MessageKind::Chat | airc_api::api::MessageKind::Forward
+        )
+    {
+        ui.menu_button("Ignore…", |ui| {
+            if ui.button("This thread").clicked() {
+                choose(
+                    ui,
+                    Action::Ignore {
+                        id: message.id.clone(),
+                        identity: None,
+                        everywhere: false,
+                    },
+                );
+            }
+            for (label, everywhere) in [
+                ("Author in this channel", false),
+                ("Author in all channels", true),
+            ] {
+                if ui.button(label).clicked() {
+                    choose(
+                        ui,
+                        Action::Ignore {
+                            id: message.id.clone(),
+                            identity: Some(message.author.clone()),
+                            everywhere,
+                        },
+                    );
+                }
+            }
+        });
+    }
     let revise = offer.revise;
     if revise.edit && Icon::Compose.menu_item(ui, "Edit message").clicked() {
         choose(ui, Action::Edit(message.id.clone()));

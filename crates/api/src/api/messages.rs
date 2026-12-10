@@ -5,6 +5,39 @@ use serde::{Deserialize, Serialize};
 
 use super::ChannelKind;
 
+/// The chat entries hidden by one local ignore.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IgnoreScope {
+    /// A message and its thread.
+    Message {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+    },
+    /// An identity and its helpers in one channel or across channels.
+    Identity {
+        /// Identity token.
+        identity: String,
+        /// Restrict the ignore to this channel and its sub-channels.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<String>,
+    },
+    /// Chat attributed to a stable owner across key rotations.
+    Owner {
+        /// Owner token.
+        owner: String,
+    },
+}
+
+/// The acting identity's private ignores.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Ignores {
+    /// Active ignores.
+    pub items: Vec<IgnoreScope>,
+}
+
 /// An entry this daemon wrote.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Written {
@@ -19,6 +52,9 @@ pub struct Written {
 pub struct Messages {
     /// The entries, in read-position order.
     pub items: Vec<Message>,
+    /// Ignored entries omitted from the portion read by this request.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub omitted: usize,
     /// The read cursor after this request.
     pub cursor: u64,
     /// Position to pass as `after` to continue behind these entries.
@@ -37,6 +73,9 @@ pub struct Messages {
 pub struct HistoryPage {
     /// Entries in increasing read-position order.
     pub items: Vec<Message>,
+    /// Ignored entries omitted from this page.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub omitted: usize,
     /// The current read cursor.
     pub cursor: u64,
     /// Whether valid entries precede the first returned entry.
@@ -102,6 +141,9 @@ pub struct ThreadPage {
     pub root: Message,
     /// Replies in read-position order.
     pub replies: Vec<Message>,
+    /// Ignored replies or thread root omitted from this page.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub omitted: usize,
     /// Whether earlier replies exist.
     pub older: bool,
     /// Whether newer replies exist.
@@ -280,6 +322,9 @@ pub struct MessageContext {
 pub struct SearchResults {
     /// Matches limited to the requested count.
     pub items: Vec<SearchHit>,
+    /// Ignored matches omitted by the search.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub omitted: usize,
     /// Whether additional matches exist.
     pub more: bool,
 }
@@ -305,6 +350,9 @@ pub struct MessageAt {
 /// A search match with the fields needed to preview and open it.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SearchHit {
+    /// Included explicitly despite an active ignore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
     /// Channel token.
     pub channel: String,
     /// Sub-channel announcement token, when tagged.
@@ -481,6 +529,9 @@ pub enum MessageKind {
 /// One entry. Text written by other parties is untrusted input.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Message {
+    /// The entry is ignored. Its content is present only on explicit inclusion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
     /// Read position: pass it as `after` or to `message_ack`.
     pub position: u64,
     /// Message token.

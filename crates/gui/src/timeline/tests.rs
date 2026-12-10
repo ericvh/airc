@@ -28,12 +28,14 @@ const KINDS: &[&str] = &[
 
 fn fixture(count: u64) -> HistoryPage {
     HistoryPage {
+        omitted: 0,
         cursor: 0,
         older: true,
         items: (1..=count).map(|position| {
             let kind = KINDS[position as usize % KINDS.len()];
             let para = "The worker completed a local check and recorded the review.                 The runner is publishing its summary while the release task waits for the lease.";
             Message {
+                ignored: false,
                 position, id: format!("message-{position}"), author: "0001:7a3a780b".to_owned(),
                 owner: "0001:4b719c24".to_owned(), sub: None,
                 author_kind: Some("agent".to_owned()), timestamp_ms: 1_785_000_000_000,

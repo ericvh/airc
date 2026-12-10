@@ -16,7 +16,8 @@ pub(crate) use activity::{ActivityArgs, ActivityCommand};
 pub(crate) use channels::{ChannelCommand, HistoryCommand, SubchannelCommand};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
-    AttachArgs, Batch, DownloadArgs, MessageCommand, TaskCommand, TaskStateArg,
+    AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, TaskCommand,
+    TaskStateArg,
 };
 pub(crate) use coordination::{
     BallotArg, ContractCommand, ElectorateArgs, LeaseAction, LeaseCommand, QuorumCommand,
@@ -192,6 +193,9 @@ pub(crate) enum Command {
     /// Send and read messages.
     #[command(subcommand)]
     Message(MessageCommand),
+    /// Manage ignored chat for the acting identity.
+    #[command(subcommand)]
+    Ignore(IgnoreCommand),
     /// List activity for the acting identity, and mark it as seen.
     ///
     /// Activity is direct messages, mentions, thread replies, tasks, and

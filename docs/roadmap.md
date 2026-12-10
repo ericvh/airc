@@ -4,13 +4,36 @@ This roadmap tracks delivery, sequencing, and outstanding verification.
 The [architecture decision records](adr/README.md) capture the decisions,
 their rationale, and the evidence behind them.
 
+## Recommended next work
+
+Verify upgrade and restore first because these paths can leave a user
+without access to protected keys or unable to sign. Checklist progress
+can proceed in parallel using the existing desktop renderer.
+
+| Order | Work | Completion evidence |
+|---|---|---|
+| 1 | **Packaged upgrade and restore.** Run the Homebrew formula and cask upgrade checks and rehearse a restore from an older copy onto another machine. [ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) · [ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification) | `launchd` restarts the installed daemon, protected keys open, and the daemon keeps its identity and history. The restored daemon holds signing until it has peer evidence of its latest position or the operator releases the hold. |
+| 2 | **Checklist progress.** Extend the desktop's existing checklist rendering. [ADR 0058](adr/0058-checklist-progress.md) | A read-only progress line counts each list's own items. Nested lists count separately, edits refresh the count, and copying preserves the source text. No state or wire format changes are needed. |
+| 3 | **Behaviour tests for changed paths.** Prioritize daemon read and wait behaviour, state upgrades, and restart persistence in [ADR 0043](adr/0043-daemon-behaviour-tests.md), [ADR 0044](adr/0044-state-behaviour-tests.md), and [ADR 0045](adr/0045-runtime-behaviour-tests.md). Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+
+Close out the implemented proposals during this work. Review
+[ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise
+its Node, relay, and CLI scenario selectors. In a packaged desktop session,
+check the command list and dispatch for [ADR 0065](adr/0065-composer-slash-commands.md#verification)
+and notification delivery and activation for [ADR 0066](adr/0066-countdown-messages.md#verification).
+
+**Candidate for a new stability decision.** Rehearse a mailbox on a volume
+that fills below its configured journal ceiling. A failed write currently
+stops the mailbox. Use the result to decide when to reserve free space and
+whether the mailbox can keep serving held entries and recover after space
+returns. [Mailbox storage ceiling](mailbox.md#storage-ceiling) · [ADR 0007](adr/0007-keyless-mailbox.md#verification)
+
 ## Requirements not yet met
 
-**A self-hosted relay between independent networks.** Peers on networks
-that do not route to each other exchanged signed messages with the default
-configuration and in public relay-only mode. Repeat the exchange through a
-self-hosted relay, then use the results to revisit the default relay
-policy.
+**Wide-area self-hosted relay verification.** The signed exchange passed
+with macOS and Debian peers and with peers on separate Docker bridge
+networks through the Debian LAN relay. A self-hosted Internet-facing relay
+with peers on separate Internet connections remains unverified.
 [Procedure and results](network-test.md#two-networks) · [Relay decision](adr/0011-relays-and-discovery.md)
 
 ## Architecture decision review
@@ -66,7 +89,7 @@ order.
 | 31 | A packaged macOS upgrade restarted by launchd opens protected keys | Verification | [ADR 0032](adr/0032-daemon-follows-installed-program.md) | Open; see [Updates](#updates) |
 | 32 | Helper isolation under a restricted OS account and on Windows | Verification | [ADR 0029](adr/0029-helper-process-isolation.md) | Open. `6164614` records the sibling work-directory check in Docker, macOS, and bubblewrap |
 | 33 | Independent verification of low-S composite signatures | Verification | [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md#verification) | Resolved: 256 low-S signatures verified by pyca/cryptography and the OpenSSL CLI (both components), CIRCL v1.6.5 (ML-DSA-65), and Go `crypto/ecdsa` (ECDSA), with the RFC 10073 message built independently (`scripts/composite-interop.py`). CIRCL has no composite scheme, so the combiner is checked against the RFC text only |
-| 34 | A self-hosted relay between independent networks | Verification | [ADR 0011](adr/0011-relays-and-discovery.md#verification) | Open; see [Requirements not yet met](#requirements-not-yet-met) |
+| 34 | A self-hosted relay between independent networks | Verification | [ADR 0011](adr/0011-relays-and-discovery.md#verification) | Passed across isolated Docker bridges and in a separate Mac-to-Debian LAN trial. An Internet-facing self-hosted relay remains unverified |
 | 35 | Catch-up that prioritizes content held by few peers (rarest-first) | New ADR | [protocol.md](protocol.md) | Option only |
 
 Resolved since `5659d84`:
@@ -108,19 +131,23 @@ on it, and the migrations below add their features through it.
 Accepted ADR 0041 moved the Store tests to features: 97 scenarios, with
 two tests retained in Rust. Proposed ADRs 0042–0046 and 0048–0053 cover
 Keys, Daemon, State, Runtime, Desktop, MCP, Mailbox, the command line,
-the local API, the network, and protocol and cryptography. Amended ADR 0039 classifies the
-retained Node tests again. Executable Gherkin is the default. Each ADR classifies every
-test in its crate and names the reason for each test that stays in
-Rust. The shared procedure records the decision rule, native baselines,
-test location, dependencies, and the scope of common test helpers.
+the local API, the network, and protocol and cryptography. ADR 0053 has a
+protocol runner and body scenarios. The existing Protocol and Crypto test
+migration is pending. Amended ADR 0039 classifies the retained Node tests
+again. Executable Gherkin is the default. Each ADR classifies every test in
+its crate and names the reason for each test that stays in Rust. The shared
+procedure records the decision rule, native baselines, test location,
+dependencies, and the scope of common test helpers.
 [Crate-local migration](crate-behaviour-migration.md)
 
 ### Integration behaviour tests
 
 Proposed ADR 0040 applies the same decision rule to MCP task exchange
-and desktop notifications. The initial native baselines pass. The MCP migration
-can start at once. The desktop migration follows the notification families
-of ADR 0046.
+and desktop notifications. The initial native baselines pass. The current
+proposal allows MCP migration immediately and puts desktop integration after
+the notification families of ADR 0046. The roadmap sequence puts both
+integration pilots after the crate-local work in ADRs 0041–0046. Reconcile
+the prerequisite in ADR 0040 when reviewing it for acceptance.
 [Proposed extension](adr/0040-integration-behaviour-tests.md) ·
 [Study](integration-behaviour-study.md)
 
@@ -133,12 +160,12 @@ on `airc/2`.
 
 | Work | State |
 |---|---|
-| Hybrid peer key exchange | Done. Independent-network and constrained-path checks remain open |
+| Hybrid peer key exchange | Done. Hybrid-only passed across isolated Docker bridges. The paced relay trial measured setup time and traffic |
 | Suite `0x0003` | Done: CFRG -04 and RFC 10073 vectors, low-S signing, non-contributory X25519 refused |
 | Peer authentication | Done: `airc/2` proofs, pins, `--require-peer-auth`, rotation |
-| Network test of peer authentication over relays and against an older build | Open |
-| Peer authentication key for the mailbox | Done: `peer-auth.key`, `airc mailbox status`; see [tier 3, row 12](#architecture-decision-review) |
-| Repeat the CIRCL and Go verification with low-S signatures | Open |
+| Network test of peer authentication | Older-build compatibility and refusal passed on loopback and through the Debian relay. A fresh relay connection refused an old pin after rotation and authenticated with the replacement |
+| Peer authentication key for the mailbox | Done through mailbox restart on loopback and through the Debian relay with a hybrid-suite group |
+| Independent low-S signature verification | Done: 256 signatures verified with CIRCL, Go, OpenSSL, and pyca/cryptography. See [row 33](#architecture-decision-review) for component coverage |
 | Migrate existing channels to `0x0003` | Done: step 7 of identity key rotation and recovery |
 
 ### Identity key rotation and recovery
@@ -195,15 +222,16 @@ shutdown and verifies the warning and committed checkpoint.
 
 ### Windows verification
 
-The owner-restricted named pipe is implemented. The workspace cross-checks
-for `x86_64-pc-windows-gnu`. Run the named-pipe process tests on native
-Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon reference](daemon.md#local-api)
+The owner-restricted named pipe is implemented. Recheck the current
+workspace for `x86_64-pc-windows-gnu` and run the named-pipe process tests
+on native Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon reference](daemon.md#local-api)
 
 ### Verification and diagnostics
 
 | Area | Remaining check |
 |---|---|
 | macOS menus | Complete the remaining packaged `AiRC.app` menu checks, including Emoji & Symbols insertion. A packaged run verified clipboard operations in the composer, search, and filter, plus workspace and conversation commands. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
+| Notification privacy | Check that the packaged app's generic notification shows no author, location, or text on the lock screen. [Desktop notification decision](adr/0034-desktop-notifications.md#verification) |
 | Forge bridge | Verify authenticated polling and configured actions on both providers. Anonymous live polling and local publication passed for GitHub and GitLab. [Bridge verification](adr/0023-forge-bridge.md#verification) |
 
 ### Library and performance review
@@ -220,8 +248,10 @@ Remaining:
 
 1. Measure datagram receive and tick latency in a running daemon with
    compaction on its own thread (D3).
-2. Measure memory and speed of the ACL graph with `roaring` at 10,000
-   operations (N2).
+2. Isolate ACL ancestry memory and the effect of `roaring` at 10,000
+   operations (N2). The sequential history benchmark in row 17 above
+   already measures operation and replay times. Concurrent ACL branches
+   and the hybrid suite remain unmeasured at that scale.
 3. Build the named-pipe changes for Windows (D1).
 
 ### Responsibility review
@@ -263,9 +293,11 @@ Implemented in every layer through the desktop in envelope 21, sync 9,
 journal 27, and replica checkpoint 10.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 
-1. Show that a peer on sync 8 receives the version notice from a build of
-   sync 9.
-2. Check the desktop on screen beyond the display-free tests.
+The sync 8 peer received the version notice and kept its channels through
+the loopback upgrade in [row 30](#architecture-decision-review). Check the
+desktop on screen beyond the display-free tests. The restart case for a
+voided retraction on an envelope before version 21 also remains open in
+[row 20](#architecture-decision-review).
 
 ### Advertised names
 
@@ -274,9 +306,8 @@ of version 3, and the opt-in name advertisement frame carry the profile
 name signed by the identity.
 [Advertised names](adr/0036-advertised-peer-names.md)
 
-1. Extend the two-build test of
-   [version notices](protocol.md#version-notices) to show that a previous
-   build ignores the name advertisement frame and keeps syncing.
+The two-build loopback test in [row 30](#architecture-decision-review)
+verified sync in both directions with a build that predates the name frame.
 
 ### Open design questions
 
@@ -332,3 +363,5 @@ the [update check](adr/0033-update-check-and-package-managers.md), and
 version 2, invitations of version 3, and `daemon.yaml` version 2.
 Envelope 21, sync 9, journal 27, and replica checkpoint 10 shipped
 [message edits and retraction](adr/0035-edit-and-retract-messages.md).
+Private [chat ignores](adr/0067-ignore-messages-and-participants.md) are
+shared by clients of the acting identity through `state.json` version 6.

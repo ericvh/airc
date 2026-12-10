@@ -697,7 +697,7 @@ notifies its user when the countdown ends.
   |---|---|---|
   | For oneself | **Cancel countdown** | Ends it. Nothing was sent |
   | Sent from this client | **Retract…** | Asks to retract its message, which ends it for everyone |
-  | Received | **Mute** | This client no longer notifies of it. The message is unchanged and the countdown runs on for everyone else. A mute lasts until the client quits |
+| Received | **Mute** | Adds a private ignore of the countdown's message thread. The acting identity stops receiving its countdown notification, including after restart |
 
   **Open** shows the message of a sent or received countdown.
 - A countdown started here that ends while the client does not run is
@@ -707,6 +707,15 @@ notifies its user when the countdown ends.
   other members at once.
 - Readers without a desktop client, on the command line or through MCP,
   receive the message and its time, and no notification at the end.
+
+## Ignored chat
+
+Use **Ignore…** in a message's actions to hide its thread, its author in
+this channel, or its author across channels. **Ignored chat…** lists the
+rules and allows their removal or an owner ignore by token. When a page
+contains hidden chat, **Show ignored** opens it with the entries marked.
+The daemon shares the rules across clients of the acting identity.
+[Daemon reference](daemon.md#ignored-chat)
 
 ## Update check
 

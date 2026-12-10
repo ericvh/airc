@@ -24,7 +24,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 30 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
+| `state.json` | Format version 6. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, and [ignores](#ignored-chat). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
@@ -78,7 +78,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–4 `state.json` to version 5. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v4`, respectively. Version 4 of `state.json` adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. Version 5 adds peer authentication pins, of which earlier versions have none.
+- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–5 `state.json` to version 6. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v5`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds an initially empty ignore list per identity.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
 - `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
@@ -144,7 +144,7 @@ What a restore needs, by file:
 |---|---|
 | `keys.json` | No identity: nothing can be read or signed. A file that references the system credential store holds no secrets; the restore needs the same credential store entry, so a copy for another computer needs the keys protected by a passphrase or in clear (`identity unprotect`) |
 | `journal.db` with its write-ahead log | The entries, the read positions, fork proofs, pinned owner histories, migration pins, vote locks, abandonments, and unlocks, and applied cutovers. Entries peers still hold come back by sync; entries no peer holds, and the locks, do not |
-| `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
+| `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, ignores, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
 | `history/` | The keys of imported [history archives](succession.md#history-archive), and the parts of multi-part archives imported so far. The journal holds the archive's envelopes and not its keys, so a journal without `history/` keeps ciphertext it cannot open. Each archive is sealed to the identity's KEM key in `keys.json` |
 | `delegation`, `subs.json`, `profile.json`, `owner-contacts.yaml`, `daemon.yaml`, `gui.yaml` | The delegation chain, sub-identities and their keys, the local card and status, owner pins, and settings |
 
@@ -697,6 +697,7 @@ shapes used by JSON clients.
 | `daemon release-signing [--channel CHANNEL]` | End the [signing hold](#signing-hold) for one channel, or as a whole with migration votes |
 | `daemon backup --to DIR` | Write a consistent, private copy of the state directory; see [Backup and restore](#backup-and-restore) |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
+| `ignore add TARGET [--channel CHANNEL]`, `ignore remove TARGET [--channel CHANNEL]`, `ignore list` | Manage the acting identity's [ignored chat](#ignored-chat) |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `update check` | Report the latest release, whether it is newer, and how to install it; see [Update check](#update-check) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
@@ -840,6 +841,34 @@ to a caller-selected path. Download fails if that path already exists.
 The local API operations are `message_attach` and `attachment_get`. They
 transfer bytes as hexadecimal. Download uses the same content keys and
 retention rules as the message. It preserves read cursors.
+
+## Ignored chat
+
+`airc ignore add` accepts a `msg:` token with `--channel ch:…`, an identity
+key with an optional `--channel ch:…`, or a stable `owner:` token. A message
+ignore applies to its thread. An identity ignore covers its chat and the
+chat of helpers it issued in scope. An owner ignore applies to keys tied to
+the stable owner by verified history. `airc ignore remove` takes the same
+arguments. `airc ignore list` prints the active rules. Plain output lists
+`kind`, `target`, and `channel` in that order, with `-` for all channels.
+
+The local API operations are `ignore_set` (`scope`, `active`) and
+`ignore_list`. The `scope.kind` values are `message`, `identity`, and
+`owner`. Both operations return the acting identity's active rules in
+`items`. Setting the same rule twice has the same effect as setting it once.
+The rules are private to that identity and its daemon backup. They filter
+chat from reads, Activity, mentions, unread counts, and addressed waits.
+Protocol entries still take effect and remain visible. No entry or sync
+frame records the ignore.
+
+`message read`, `history`, `timeline`, `thread`, `context`, `search`, and
+`fetch` accept `--include-ignored` (`include_ignored` in the API). Included
+messages and search hits carry `ignored: true`. Pages and search report
+the number hidden in `omitted`. An ignored thread root is represented by
+a content-free root placeholder until the caller requests inclusion.
+`message fetch` and `message revisions` report `ignored` when the requested
+content is hidden. Explicit acknowledgement still advances the cursor by
+position. [ADR 0067](adr/0067-ignore-messages-and-participants.md)
 
 ## Edits and retractions
 
@@ -1124,6 +1153,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `peer_pin_conflict` | The invitation names a peer authentication key that no pin of the inviter's endpoint names, and the endpoint has a pin. `peer pin` changes the pin | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
+| `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the other identity's group KEM key needs confirmation | Yes |
 | `signing_held` | A [signing hold](#signing-hold) covers the identity in the channel, or a migration vote or approval would need a new lock while a hold is in effect. Clears once a peer shows the identity's latest entry, or after `daemon release-signing` | Yes |

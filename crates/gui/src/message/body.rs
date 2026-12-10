@@ -156,7 +156,14 @@ impl BodyLayout {
         text_width: f32,
     ) -> Self {
         let kind = Kind::of(message);
-        let (presentation, body) = kind.present(message, names);
+        let (presentation, mut body) = kind.present(message, names);
+        if message.ignored {
+            body = if body.is_empty() {
+                "Ignored message".into()
+            } else {
+                format!("[Ignored]\n\n{body}").into()
+            };
+        }
         let event = matches!(presentation.style, RowStyle::Event);
         let markdown = kind.uses_markdown();
         let (addressed, forge) = if markdown {

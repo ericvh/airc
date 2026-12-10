@@ -78,6 +78,7 @@ impl Shared {
                 };
                 Ok(api::MentionHit {
                     target: api::SearchHit {
+                        ignored: false,
                         channel: addressed.channel,
                         sub,
                         sub_path,
@@ -119,12 +120,15 @@ impl Shared {
         let mentioned = node
             .read_in(&self.me, &channel, None, position - 1, 1)
             .map_err(super::node_error)?
-            .first()
-            .is_some_and(|item| item.id == notice && item.addressed);
+            .into_iter()
+            .next()
+            .is_some_and(|item| {
+                item.id == notice && item.addressed && !self.ignores_item(&mut core, &item)
+            });
         if !mentioned {
             return Err(not_found());
         }
-        if position > node.cursor(&self.me, &channel) {
+        if position > core.node.cursor(&self.me, &channel) {
             let acting = self.sub_token();
             core.try_update_saved(&self.paths, |saved| {
                 saved

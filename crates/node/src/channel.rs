@@ -334,6 +334,16 @@ impl Channel {
         Some(principal_in(&mut self.acl, &self.direct, envelope, id))
     }
 
+    /// Issuer of a channel helper under the membership cited by its entry.
+    pub(crate) fn entry_issuer(&mut self, envelope: &Envelope) -> Option<PublicKey> {
+        self.acl
+            .state_at(&envelope.auth)
+            .members
+            .get(&envelope.author)?
+            .issuer
+            .clone()
+    }
+
     /// The item of entry `id` with `envelope` and its decrypted `body`, at
     /// position 0, with the envelope's hops and no revision: the caller
     /// replaces what its read knows better. `addressed` is whether the

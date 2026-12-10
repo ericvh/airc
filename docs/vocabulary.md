@@ -73,6 +73,7 @@ The documents that state the rules are linked from each section.
 
 | Term | Meaning | In code |
 |---|---|---|
+| Ignore | A private filter of the acting identity that hides chat by thread, participant identity, or stable owner. The daemon keeps it in saved state. [ADR 0067](adr/0067-ignore-messages-and-participants.md) | `IgnoreScope`, `ignore_set`, `ignore_list` |
 | Envelope | One signed entry in one author's log of one channel | `Envelope`, `Signed<Envelope>` |
 | Envelope ID | The hash that names an envelope. Not "message ID" or "entry ID" | `MsgId` |
 | Message token | The text form of an envelope ID | `msg:<hex>`, `text::message` |

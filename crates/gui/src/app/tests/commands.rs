@@ -109,6 +109,7 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     screen.wait_for_label("thread unwatched indicator", |label, _| label == "Watch");
     let thread: api::ThreadPage = reader_api
         .call_as(&Request::MessageThread {
+            include_ignored: false,
             channel: group,
             message: root,
             before: None,

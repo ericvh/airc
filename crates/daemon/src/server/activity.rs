@@ -127,9 +127,67 @@ impl Shared {
 
     fn scoped_activity(&self, core: &mut Core) -> Result<Vec<ActivityEntry>, api::Error> {
         let channel = self.channel_scope(core)?.cloned();
-        core.node
+        let mut entries = core
+            .node
             .activity_entries_in(&self.me, channel.as_ref(), now())
-            .map_err(super::node_error)
+            .map_err(super::node_error)?;
+        if self.ignore_rules(core).is_none() {
+            return Ok(entries);
+        }
+        entries.retain_mut(|entry| {
+            if entry.kind == airc_node::ActivityKind::Task {
+                return true;
+            }
+            let mut latest = None;
+            if let Some(group) = &mut entry.reaction {
+                group.events.retain(|source| {
+                    let item = core
+                        .node
+                        .history_entry(&self.me, &entry.channel, &source.event, now())
+                        .ok()
+                        .flatten();
+                    if let Some(item) = item {
+                        if self.ignores_item(core, &item) {
+                            return false;
+                        }
+                        if latest
+                            .as_ref()
+                            .is_none_or(|(order, _): &(ActivityOrder, _)| order < source)
+                        {
+                            latest = Some((source.clone(), item));
+                        }
+                    }
+                    true
+                });
+                if group.events.is_empty() {
+                    return false;
+                }
+                if let Some((order, item)) = latest
+                    && order != entry.order
+                {
+                    entry.order = order;
+                    entry.author = item.envelope.author.clone();
+                    entry.owner = item.owner;
+                    entry.participant_kind = item.kind;
+                    entry.author_card = None;
+                    entry.owner_card = None;
+                    entry.read_position = core
+                        .node
+                        .message_position(&self.me, &entry.channel, &item.id)
+                        .ok()
+                        .flatten();
+                }
+                return true;
+            }
+            let item = core
+                .node
+                .history_entry(&self.me, &entry.channel, &entry.order.event, now())
+                .ok()
+                .flatten();
+            !item.is_some_and(|item| self.ignores_item(core, &item))
+        });
+        entries.sort_unstable_by(|a, b| b.order.cmp(&a.order));
+        Ok(entries)
     }
 
     fn unread_activity(&self, core: &Core, entry: &ActivityEntry) -> bool {
@@ -190,6 +248,7 @@ impl Shared {
             },
             kind: activity_kind(entry.kind),
             target: api::SearchHit {
+                ignored: false,
                 channel: text::channel(&entry.channel),
                 sub: entry.sub.as_ref().map(text::message),
                 sub_path,

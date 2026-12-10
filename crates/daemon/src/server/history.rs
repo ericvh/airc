@@ -15,6 +15,7 @@ impl Shared {
         channel: &ChannelId,
         target: &MsgId,
         radius: Option<usize>,
+        include_ignored: bool,
     ) -> Result<api::MessageContext, api::Error> {
         let radius = radius.unwrap_or(20);
         if radius > 49 {
@@ -42,18 +43,20 @@ impl Shared {
             .map_err(super::node_error)?;
         let newer = after.len() > radius + 1;
         after.truncate(radius + 1);
-        let activity = self.activity(node, channel, stream, before.iter().chain(&after))?;
+        let cursor = node.cursor_in(&self.me, channel, stream);
+        let (items, omitted) = self.visible_messages(
+            &mut core,
+            before.into_iter().rev().chain(after),
+            include_ignored,
+        );
+        let activity = self.visible_activity(&mut core, channel, stream, &items)?;
         Ok(api::MessageContext {
             sub: stream.map(super::text::message),
             activity,
             page: api::HistoryPage {
-                items: before
-                    .iter()
-                    .rev()
-                    .chain(&after)
-                    .map(|item| self.message_out(node, item))
-                    .collect(),
-                cursor: node.cursor_in(&self.me, channel, stream),
+                items,
+                omitted,
+                cursor,
                 older,
             },
             newer,
@@ -65,6 +68,7 @@ impl Shared {
         channel: &ChannelId,
         message: &MsgId,
         wait_ms: u64,
+        include_ignored: bool,
     ) -> Result<Value, api::Error> {
         let deadline = Instant::now() + Duration::from_millis(wait_ms).min(MAX_WAIT);
         loop {
@@ -76,7 +80,14 @@ impl Shared {
                     .history_entry(&self.me, channel, message, now)
                     .map_err(super::node_error)?
                 {
-                    return result(self.message_out(&mut core.node, &item));
+                    let ignored = self.ignores_item(&mut core, &item);
+                    if ignored && !include_ignored {
+                        return Err(api::Error::new("ignored", "message is ignored"));
+                    }
+                    let mut message = self.message_out(&mut core.node, &item);
+                    message.ignored = ignored;
+                    message.addressed &= !ignored;
+                    return result(message);
                 }
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);

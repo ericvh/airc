@@ -110,6 +110,7 @@ impl Chat {
                 Watch::Page(PageKey {
                     stream,
                     anchor: self.app.anchor.clone(),
+                    include_ignored: self.app.include_ignored,
                 })
             }),
             PAGE_REFRESH,
@@ -497,6 +498,9 @@ impl Chat {
                         .map_or(&[][..], |workspace| workspace.channels.as_slice()),
                     &self.app.dm_labels,
                 );
+            }
+            Event::Ignores(result) => {
+                self.app.ignores = Some(result.map_err(|error| error_text(&error)));
             }
             Event::Alerts(result) => {
                 self.alerts_poll.busy = false;

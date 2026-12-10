@@ -84,15 +84,18 @@ pub(super) fn execute(
             idem: idem.idem,
         })?),
         MessageCommand::Fetch {
+            include_ignored,
             channel,
             message,
             wait,
         } => fetch(call(Request::MessageFetch {
+            include_ignored,
             channel,
             message,
             wait_ms: Some(wait.saturating_mul(1000)),
         })?),
         MessageCommand::Read {
+            include_ignored,
             channel,
             sub,
             after,
@@ -108,10 +111,12 @@ pub(super) fn execute(
                 after,
                 limit,
                 ack,
+                include_ignored,
                 mode,
             );
         }
         MessageCommand::Read {
+            include_ignored,
             channel,
             sub,
             after,
@@ -131,25 +136,30 @@ pub(super) fn execute(
             ack,
             max_bytes,
             predecessor,
+            include_ignored,
         ),
         MessageCommand::History {
+            include_ignored,
             channel,
             sub,
             before,
             limit,
         } => history(call(Request::MessageHistory {
+            include_ignored,
             channel,
             sub,
             before,
             limit: Some(limit),
         })?),
         MessageCommand::Timeline {
+            include_ignored,
             channel,
             sub,
             before,
             after,
             limit,
         } => timeline(call(Request::MessageTimeline {
+            include_ignored,
             channel,
             sub,
             before,
@@ -157,12 +167,14 @@ pub(super) fn execute(
             limit: Some(limit),
         })?),
         MessageCommand::Thread {
+            include_ignored,
             channel,
             message,
             before,
             after,
             limit,
         } => thread(call(Request::MessageThread {
+            include_ignored,
             channel,
             message,
             before,
@@ -235,15 +247,22 @@ pub(super) fn execute(
         MessageCommand::Revisions { channel, message } => {
             revisions(call(Request::MessageRevisions { channel, message })?)
         }
-        MessageCommand::Search { query, limit } => search(call(Request::MessageSearch {
+        MessageCommand::Search {
+            query,
+            limit,
+            include_ignored,
+        } => search(call(Request::MessageSearch {
+            include_ignored,
             query,
             limit: Some(limit),
         })?),
         MessageCommand::Context {
+            include_ignored,
             channel,
             message,
             radius,
         } => context(call(Request::MessageContext {
+            include_ignored,
             channel,
             message,
             radius: Some(radius),
@@ -393,6 +412,7 @@ fn read(
     ack: bool,
     max_bytes: Option<u64>,
     predecessor: bool,
+    include_ignored: bool,
 ) -> Result<Output, Failure> {
     let call = |request| session.call(request);
     // The predecessor's entries inside the boundary are the latest
@@ -405,6 +425,7 @@ fn read(
         match status.predecessor {
             Some(source) => {
                 let page: api::HistoryPage = typed(&call(Request::MessageHistory {
+                    include_ignored,
                     channel: source.clone(),
                     sub: None,
                     before: None,
@@ -418,6 +439,7 @@ fn read(
         None
     };
     let mut value = call(Request::MessageRead {
+        include_ignored,
         channel,
         sub,
         after,
@@ -449,19 +471,22 @@ fn read(
         }
         output.text = lines.join("\n");
     }
-    Ok(output)
+    Ok(with_omitted(output, messages.omitted))
 }
 
 /// `message history`: the daemon's answer `value`.
 fn history(value: Value) -> Result<Output, Failure> {
     let page: api::HistoryPage = typed(&value)?;
-    Ok(message_page(value, &page.items))
+    Ok(with_omitted(message_page(value, &page.items), page.omitted))
 }
 
 /// `message timeline`: the daemon's answer `value`.
 fn timeline(value: Value) -> Result<Output, Failure> {
     let timeline: api::TimelinePage = typed(&value)?;
-    Ok(message_page(value, &timeline.page.items))
+    Ok(with_omitted(
+        message_page(value, &timeline.page.items),
+        timeline.page.omitted,
+    ))
 }
 
 /// `message thread`: the daemon's answer `value`, root first.
@@ -470,7 +495,7 @@ fn thread(value: Value) -> Result<Output, Failure> {
     let items = std::iter::once(thread.root)
         .chain(thread.replies)
         .collect::<Vec<_>>();
-    Ok(message_page(value, &items))
+    Ok(with_omitted(message_page(value, &items), thread.omitted))
 }
 
 /// `message watch`: the daemon's answer `value`.
@@ -545,26 +570,40 @@ fn revisions(value: Value) -> Result<Output, Failure> {
 /// `message search`: the daemon's answer `value`.
 fn search(value: Value) -> Result<Output, Failure> {
     let found: api::SearchResults = typed(&value)?;
-    Ok(Output::listing(
-        value,
-        &found.items,
-        |hit| {
-            vec![
-                hit.channel.clone(),
-                hit.sub.clone().unwrap_or_default(),
-                hit.message.clone(),
-                field(&hit.preview),
-            ]
-        },
-        |hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)),
-        None,
+    Ok(with_omitted(
+        Output::listing(
+            value,
+            &found.items,
+            |hit| {
+                vec![
+                    hit.channel.clone(),
+                    hit.sub.clone().unwrap_or_default(),
+                    hit.message.clone(),
+                    field(&hit.preview),
+                ]
+            },
+            |hit| {
+                format!(
+                    "{}  {}  {}{}",
+                    hit.channel,
+                    hit.message,
+                    ignored_marker(hit.ignored),
+                    label(&hit.preview)
+                )
+            },
+            None,
+        ),
+        found.omitted,
     ))
 }
 
 /// `message context`: the daemon's answer `value`.
 fn context(value: Value) -> Result<Output, Failure> {
     let page: api::MessageContext = typed(&value)?;
-    Ok(message_page(value, &page.page.items))
+    Ok(with_omitted(
+        message_page(value, &page.page.items),
+        page.page.omitted,
+    ))
 }
 
 /// `message at`: the daemon's answer `value`.
@@ -718,6 +757,26 @@ fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
     Output::listing(value, messages, message_fields, message_line, None)
 }
 
+fn with_omitted(mut output: Output, omitted: usize) -> Output {
+    if omitted != 0 {
+        if !output.text.is_empty() {
+            output.text.push('\n');
+        }
+        output
+            .text
+            .push_str(&format!("{omitted} ignored entries omitted"));
+    }
+    output
+}
+
+fn ignored_marker(ignored: bool) -> &'static str {
+    if ignored { "[ignored] " } else { "" }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one parameter for each option of the command"
+)]
 fn follow(
     client: &mut Client,
     channel: String,
@@ -725,11 +784,13 @@ fn follow(
     mut after: Option<u64>,
     limit: usize,
     ack: bool,
+    include_ignored: bool,
     mode: Mode,
 ) -> Result<CommandOutput, Failure> {
     let mut out = std::io::stdout().lock();
     loop {
         let messages: api::Messages = client.call_as(&Request::MessageRead {
+            include_ignored,
             channel: channel.clone(),
             sub: sub.clone(),
             after,
@@ -804,10 +865,11 @@ fn message_line(message: &api::Message) -> String {
         (kind, None) => format!("[{}] {}", api::name(&kind), printable(&message.text)),
     };
     let mut line = format!(
-        "{:>5}  {}  {}{marker}  {text}",
+        "{:>5}  {}  {}{marker}  {}{text}",
         message.position,
         utc(message.timestamp_ms),
         short(&message.author),
+        ignored_marker(message.ignored),
     );
     if message.edited.is_some() {
         // At the end of the first line, before any continuation.

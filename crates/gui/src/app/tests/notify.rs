@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use airc_api::api::Request;
+use airc_api::api::{self, Request};
 use airc_daemon::state::Keys;
 use egui::RawInput;
 
@@ -202,6 +202,7 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     let message = author.wait_for("kept countdown", |_| kept().pop()?.message);
     let sent: airc_api::api::Message = owner_api
         .call_as(&Request::MessageFetch {
+            include_ignored: false,
             channel: shared.clone(),
             message: message.clone(),
             wait_ms: None,
@@ -258,7 +259,7 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     });
     owner_api
         .call(&Request::MessageRetract {
-            channel: shared,
+            channel: shared.clone(),
             message: retracted,
             visibility: airc_api::api::Visibility::default(),
             reason: None,
@@ -286,12 +287,11 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
         );
     }
 
-    // A reader mutes a countdown of another member: the reader's client
-    // does not notify, and the author's does.
+    // The reader's ignore outlives a desktop restart.
     author.click("Message #Shared");
-    author.input("/countdown 5s @channel pie");
+    author.input("/countdown 8s @channel pie");
     author.key(egui::Key::Enter, egui::Modifiers::NONE);
-    author.wait_for("kept countdown", |_| kept().pop()?.message);
+    let ignored = author.wait_for("kept countdown", |_| kept().pop()?.message);
     let end_ms = kept()[0].at_ms;
     reader.wait_for("counted countdown", |screen| {
         screen.chat.countdowns.next_ms()
@@ -304,7 +304,17 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     });
     reader.click("Mute");
     reader.until("No countdown is running.");
-    reader.click("Done");
+    let ignores: api::Ignores = friend_api.call_as(&Request::IgnoreList).unwrap();
+    assert_eq!(
+        ignores.items,
+        [api::IgnoreScope::Message {
+            channel: shared.clone(),
+            message: ignored
+        }]
+    );
+    drop(reader);
+    let mut reader = Screen::new(&friend);
+    reader.until("Connected");
     let notice = countdown_notice(&mut author);
     assert_eq!(notice.body, "@channel pie");
     reader.wait_for("end of the muted countdown", |screen| {

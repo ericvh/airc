@@ -177,9 +177,7 @@ pub(crate) fn line(ctx: &egui::Context, at_ms: u64, now_ms: u64) -> String {
 /// The countdown a message carries now: when it ends and its text. A
 /// retracted message carries none.
 fn carried(message: &Message) -> Option<(u64, &str)> {
-    message
-        .retraction
-        .is_none()
+    (!message.ignored && message.retraction.is_none())
         .then(|| read(&message.text))
         .flatten()
 }
@@ -193,9 +191,6 @@ pub(crate) struct Watch {
     counted: Vec<(Countdown, bool)>,
     /// Countdowns that ended and whose message is being read again.
     ending: Vec<(Countdown, bool)>,
-    /// Messages of other participants whose countdown the user muted in
-    /// this run.
-    muted: std::collections::HashSet<String>,
 }
 
 impl Watch {
@@ -235,14 +230,6 @@ impl Watch {
         self.counted.retain(|(counted, _)| counted != countdown);
     }
 
-    /// Stops counting the countdown of another participant's message, and
-    /// does not count that message again in this run. The message is
-    /// unchanged, and its countdown runs on for everyone else.
-    pub(crate) fn mute(&mut self, countdown: &Countdown) {
-        self.cancel(countdown);
-        self.muted.extend(countdown.message.clone());
-    }
-
     /// The channel and message of each countdown started here that has a
     /// message.
     pub(crate) fn sent(&self) -> Vec<(String, String)> {
@@ -268,7 +255,6 @@ impl Watch {
                 .iter()
                 .chain(&self.ending)
                 .any(|(known, _)| known.message.as_ref() == Some(&item.target.message));
-            let known = known || self.muted.contains(&item.target.message);
             let received = self.counted.iter().filter(|(_, kept)| !kept).count();
             if at_ms > now_ms && !known && received < RECEIVED {
                 self.counted.push((

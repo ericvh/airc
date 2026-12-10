@@ -188,6 +188,7 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     );
 
     let history = |channel: String| Request::MessageHistory {
+        include_ignored: false,
         channel,
         sub: None,
         before: None,
@@ -333,6 +334,7 @@ exit 1
     });
     let history: api::HistoryPage = remote_api
         .call_as(&Request::MessageHistory {
+            include_ignored: false,
             channel,
 
             sub: None,

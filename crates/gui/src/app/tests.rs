@@ -204,6 +204,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api
         .call_as(&Request::MessageHistory {
+            include_ignored: false,
             channel: channel.clone(),
             sub: None,
             before: None,
@@ -244,6 +245,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     });
     let nested: api::HistoryPage = owner_api
         .call_as(&Request::MessageHistory {
+            include_ignored: false,
             channel: channel.clone(),
             sub: Some(sub.clone()),
             before: None,
@@ -338,6 +340,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     );
     let thread: api::ThreadPage = owner_api
         .call_as(&Request::MessageThread {
+            include_ignored: false,
             channel: channel.clone(),
             message: nested.items[0].id.clone(),
             before: None,
@@ -379,6 +382,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.wait_for("only the thumbs-up reaction remains", |_| {
         let page: api::TimelinePage = owner_api
             .call_as(&Request::MessageTimeline {
+                include_ignored: false,
                 channel: channel.clone(),
                 sub: Some(sub.clone()),
                 before: None,
@@ -477,6 +481,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert_eq!(
         observer_api
             .call(&Request::MessageRead {
+                include_ignored: false,
                 channel: channel.clone(),
                 sub: Some(sub.clone()),
                 after: None,
@@ -649,6 +654,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     wait_api(
         &agent_api,
         Request::MessageHistory {
+            include_ignored: false,
             channel: direct.clone(),
             sub: None,
             before: None,

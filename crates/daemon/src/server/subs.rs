@@ -234,6 +234,7 @@ impl Shared {
             core.node.remove_identity(identity);
             core.saved.subs.remove(token);
             core.saved.activity_reads.remove(token);
+            core.saved.ignores.remove(token);
         }
         self.invalidate_streams(|stream| gone.contains(&stream.reader));
         if let Err(error) = core

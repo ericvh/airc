@@ -23,6 +23,8 @@ pub(super) enum PendingWrite {
     Unread,
     /// A message saved for later, or taken off the list.
     Later,
+    /// A local ignore changed, optionally from the received countdown list.
+    Ignore(Option<crate::countdown::Countdown>),
     Dialog,
     RequestKeys,
     Subchannel(String),
@@ -123,6 +125,31 @@ impl Chat {
             }
             return;
         }
+        if let PendingWrite::Ignore(countdown) = target {
+            match result {
+                Ok(WriteResult::Ignores(ignores)) => {
+                    self.app.ignores = Some(Ok(ignores));
+                    self.page_poll.invalidate();
+                    self.thread_poll.invalidate();
+                    self.workspace_poll.invalidate();
+                    self.activity_poll.invalidate();
+                    self.alerts_poll.invalidate();
+                    self.later_poll.invalidate();
+                    if let Some(countdown) = countdown {
+                        self.countdowns.cancel(&countdown);
+                        self.list_countdowns();
+                    }
+                }
+                Err(error) => self.app.note = Some((error_text(&error), true)),
+                Ok(_) => {
+                    self.app.note = Some((
+                        "The daemon returned an unexpected ignore result".into(),
+                        true,
+                    ))
+                }
+            }
+            return;
+        }
         if matches!(
             target,
             PendingWrite::Reaction
@@ -207,7 +234,7 @@ impl Chat {
                 }
                 _ => {}
             },
-            WriteResult::Profile(_) | WriteResult::Updated => {}
+            WriteResult::Profile(_) | WriteResult::Ignores(_) | WriteResult::Updated => {}
         }
         self.workspace_poll.invalidate();
         self.page_poll.invalidate();

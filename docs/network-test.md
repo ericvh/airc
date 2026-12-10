@@ -66,7 +66,41 @@ iroh-relay --dev    # plain HTTP on port 3340
 
 A public relay takes a configuration file with a certificate. Pass the relay's URL to the daemon with `--relay`.
 
+### LAN relay on Linux
+
+Run the relay as a service on an address reachable by the members and the
+mailbox. This Docker example pins iroh-relay 1.6.0, the version AiRC uses,
+and publishes its HTTP listener only on the chosen LAN interface. Set
+`RELAY_LAN_IP` to that interface's address.
+
+```sh
+docker run -d --name airc-relay --restart unless-stopped \
+  --publish "${RELAY_LAN_IP}:3340:3340/tcp" \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --log-opt max-size=10m --log-opt max-file=3 \
+  n0computer/iroh-relay@sha256:2afcc01c0176e61667f31e9f7e9f4bee6b9255132001e5f267ec2d78e409b8a8 \
+  --dev
+```
+
+Use `--relay "http://${RELAY_LAN_IP}:3340" --relay-only --require-hybrid`
+on each daemon and on the Linux mailbox. For required peer authentication,
+pin the mailbox key on each daemon as described in
+[Members that require peer authentication](mailbox.md#members-that-require-peer-authentication).
+The relay forwards packets. The separate mailbox process needs a group
+channel token and authorization to hold that group's encrypted entries.
+The LAN HTTP listener does not authenticate access to the relay itself.
+Member QUIC and peer authentication run end to end. The default public
+relay configuration still applies to daemons with no custom relay.
+
 The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-process relay with direct paths disabled.
+The authenticated offline-delivery rehearsal can also run against an
+existing relay:
+
+```sh
+AIRC_TEST_RELAY="http://${RELAY_LAN_IP}:3340" \
+  cargo test --locked -p airc-cli --test cli \
+  mailbox_delivers_hybrid_history_through_a_self_hosted_relay -- --ignored
+```
 
 ## Results
 
@@ -88,4 +122,6 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-07 | One macOS host, public relay only, `--require-hybrid` on both daemons | The signed receipt chain passed via `euc1-1.relay.n0.iroh.link`. Both daemons reported `X25519MLKEM768` |
 | 2026-12-08 | Two networks without a direct route between peers, default daemon settings | Pass, run manually by two participants |
 | 2026-12-08 | Two networks without a direct route between peers, `--relay-only` on both sides | Pass, run manually by two participants through the public relays |
-| | Two networks without a direct route between peers, self-hosted relay (`--relay URL`) | Not run |
+| 2026-12-10 | macOS and Debian x86-64, Debian-hosted iroh-relay 1.6.0, `--relay-only --require-hybrid` | Both hosts passed the signed receipt chain and reported `X25519MLKEM768`. The Linux build was `a8b0489` |
+| 2026-12-10 | Two isolated Docker bridge networks on Debian, the same self-hosted relay, `--relay-only --require-hybrid` | Both peers passed the signed receipt chain and reported `X25519MLKEM768` |
+| 2026-12-10 | Hybrid-suite group and keyless mailbox on Debian, through the same relay, `--relay-only --require-hybrid` and both members in required peer authentication mode | The members pinned the same mailbox key, were never online together, and each recovered the other's message. The mailbox restarted between deliveries and kept its key |

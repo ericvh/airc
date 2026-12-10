@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed on 2026-12-10. Not implemented. The scope of threads, of owners
-and their identities, of protocol entries, and of moderators was agreed on
-2026-12-10.
+Accepted on 2026-12-10. Implemented through the daemon, local API, CLI,
+MCP, and desktop. The rules are kept in `state.json` version 6. A message
+ignore names the readable thread root. `ignore_set` and `ignore_list`
+manage the rules, and message pages report omitted entries.
 
 ## Context
 
@@ -14,7 +15,7 @@ retraction needs authority over the entry
 ([ADR 0035](0035-edit-and-retract-messages.md)). It may not want to ask a
 moderator. Leaving the channel gives up everything else in it.
 
-What a member can do today is local to one desktop client: mute a
+Before this decision, a member could mute a
 conversation's notifications in `gui.yaml`
 ([ADR 0034](0034-desktop-notifications.md)), and mute a received countdown
 in memory until the client quits
@@ -116,8 +117,15 @@ peers that ask this daemon for them, and could not be taken back.
 
 ## Verification
 
-Checks still required, as behaviour scenarios where the suite has them
-([ADR 0043](0043-daemon-behaviour-tests.md)):
+Process regressions in
+[`crates/cli/tests/cli/ignores.rs`](../../crates/cli/tests/cli/ignores.rs)
+exercise filtered reads, Activity, mentions, waits, unread counts, a task
+request, signed history at another peer, restoration from backup, and an
+owner ignore across verified rotation to a fresh signing key.
+The daemon tests the upgrade from saved-state version 5. The desktop
+countdown test recreates the reader's client after setting an ignore.
+
+Behaviour to preserve in regression coverage:
 
 - Each scope hides the entries it names from every read path, and no
   others; the include option returns them marked.

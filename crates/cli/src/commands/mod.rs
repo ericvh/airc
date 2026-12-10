@@ -14,6 +14,7 @@ mod batch;
 mod channels;
 mod daemon;
 mod identity;
+mod ignores;
 mod leases;
 mod mailbox;
 mod message;
@@ -160,6 +161,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),
         Command::Message(command) => return message::execute(command, &session, mode),
+        Command::Ignore(command) => ignores::execute(command, &session),
         Command::Activity(command) => activity::execute(command, &session),
         Command::Task(command) => return task::execute(command, &session, mode),
         Command::Contract(command) => leases::contract(command, &session),

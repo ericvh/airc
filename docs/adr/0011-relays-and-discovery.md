@@ -2,8 +2,7 @@
 
 ## Status
 
-Accepted. Implemented. Revisit the relay default after the
-[independent-network rehearsal](../roadmap.md#requirements-not-yet-met).
+Accepted. Implemented. The self-hosted relay rehearsal is recorded below.
 
 ## Context
 
@@ -29,6 +28,11 @@ A three-daemon test learns a third direct address and delivers after the
 bootstrap daemon stops. Signed receipt chains have passed on loopback,
 a LAN, routed VPN networks, and in relay-only mode. Peers on independent
 networks without a direct route exchanged messages with the default
-configuration and with public relays only. A self-hosted relay between
-independent networks has not been run.
+configuration and with public relays only. On 2026-12-10, macOS and Debian
+peers passed the receipt chain through iroh-relay 1.6.0 bound to the
+Debian LAN address. The chain also passed between two separate Docker
+bridge networks with direct paths disabled. A hybrid group exchanged
+offline messages through a restarted Linux mailbox on that relay. The
+public relay default covers peers outside the LAN, and an operator can
+select a self-hosted relay with `--relay`.
 [Transport](../architecture.md#iroh-transport) · [Discovery process tests](../../crates/cli/tests/cli/discovery.rs) · [Network results](../network-test.md#results)

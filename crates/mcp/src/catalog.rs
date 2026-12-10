@@ -9,6 +9,8 @@ pub(super) enum Effect {
     Reads,
     /// Moves this identity's read cursor.
     Cursor,
+    /// Changes a private setting of this identity.
+    Local,
     /// Writes an entry.
     Writes,
     /// Writes an entry that changes who can read or write.
@@ -115,6 +117,10 @@ tools! {
         "Finds locally readable message text across channels, sub-channels and direct messages. The query is case-insensitive literal text.";
     "message_context" => MessageContext [Reads, peer_text]
         "Reads a message and its neighbors in its original stream without moving the read cursor.";
+    "set_ignore" => IgnoreSet [Local]
+        "Adds or removes a private ignore for the acting identity. Set active to true to hide chat or false to restore it. Scope is a message with its channel, an identity with an optional channel, or a stable owner. No entry is written.";
+    "ignores" => IgnoreList [Reads]
+        "Lists the acting identity's private chat ignores.";
     "message_at" => MessageAt [Reads, peer_text]
         "Finds the readable timeline entry at a date or at the beginning without moving the read cursor.";
     "ack" => MessageAck [Cursor]

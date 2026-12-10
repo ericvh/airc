@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-/// Version 5 adds the peer authentication pins.
-const VERSION: u32 = 5;
+/// Version 6 adds the local ignores of each acting identity.
+const VERSION: u32 = 6;
 
 fn legacy_version() -> u32 {
     1
@@ -93,6 +93,9 @@ pub struct Saved {
     /// Seen activity source tokens by acting identity token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub activity_reads: BTreeMap<String, BTreeSet<String>>,
+    /// Private chat filters, by acting identity token.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ignores: BTreeMap<String, BTreeSet<airc_api::api::IgnoreScope>>,
     /// What the daemon saw of each peer added by address, by endpoint ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peer_history: BTreeMap<String, PeerHistory>,
@@ -473,20 +476,38 @@ mod tests {
             assert_eq!(fs::read_to_string(paths.saved()).unwrap(), wrong);
             assert!(!paths.dir.join("state.json.v1").exists());
         }
-        let newer = r#"{"version": 6, "cursors": ["changed representation"]}"#;
-        fs::write(paths.saved(), newer).unwrap();
+        let newer = format!(
+            r#"{{"version": {}, "cursors": ["changed representation"]}}"#,
+            VERSION + 1
+        );
+        fs::write(paths.saved(), &newer).unwrap();
         for result in [Saved::load(&paths), upgrade(&paths)] {
             assert!(matches!(
                 result,
                 Err(Error::NewerVersion {
                     path,
-                    found: 6,
+                    found,
                     supported: VERSION,
-                }) if path == paths.saved()
+                }) if path == paths.saved() && found == VERSION + 1
             ));
         }
         assert_eq!(fs::read_to_string(paths.saved()).unwrap(), newer);
         assert!(!paths.dir.join("state.json.v1").exists());
+    }
+
+    #[test]
+    fn v5_pins_and_cursors_survive_adding_ignores() {
+        let (_temp, paths) = scratch("saved-v5-ignores");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let original =
+            br#"{"version":5,"peer_pins":{"endpoint":"0003:key"},"cursors":{"ch:team":9}}"#;
+        fs::write(paths.saved(), original).unwrap();
+        let saved = upgrade(&paths).unwrap();
+        assert_eq!(saved.peer_pins["endpoint"], "0003:key");
+        assert_eq!(saved.cursors["ch:team"], 9);
+        assert!(saved.ignores.is_empty());
+        assert_eq!(fs::read(paths.dir.join("state.json.v5")).unwrap(), original);
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
     }
 
     #[test]
@@ -550,7 +571,7 @@ mod tests {
         assert_eq!(Saved::load(&paths).unwrap(), saved);
         let json: serde_json::Value =
             serde_json::from_slice(&fs::read(paths.saved()).unwrap()).unwrap();
-        assert_eq!(json["version"], 5);
+        assert_eq!(json["version"], VERSION);
         assert_eq!(json["peer_pins"]["ab"], "0003:cd");
     }
 }

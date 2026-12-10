@@ -40,6 +40,8 @@ source: crates/cli/tests/cli/output.rs
     "identity_adopt": "Status",
     "identity_reload": "Status",
     "identity_rotation_proof": "RotationOffer",
+    "ignore_list": "Ignores",
+    "ignore_set": "Ignores",
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
@@ -235,6 +237,77 @@ source: crates/cli/tests/cli/output.rs
             "const": "full",
             "description": "Everything.",
             "type": "string"
+          }
+        ]
+      },
+      "IgnoreScope": {
+        "description": "The chat entries hidden by one local ignore.",
+        "oneOf": [
+          {
+            "description": "A message and its thread.",
+            "properties": {
+              "channel": {
+                "description": "Channel token.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "message",
+                "type": "string"
+              },
+              "message": {
+                "description": "Message token.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "channel",
+              "message"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An identity and its helpers in one channel or across channels.",
+            "properties": {
+              "channel": {
+                "description": "Restrict the ignore to this channel and its sub-channels.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "identity": {
+                "description": "Identity token.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "identity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "identity"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Chat attributed to a stable owner across key rotations.",
+            "properties": {
+              "kind": {
+                "const": "owner",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Owner token.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "owner"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2134,6 +2207,10 @@ source: crates/cli/tests/cli/output.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "message": {
             "description": "Message token.",
             "type": "string"
@@ -2161,6 +2238,42 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Adds or removes one private ignore. Result: [`Ignores`].",
+        "properties": {
+          "active": {
+            "description": "Whether to keep this ignore.",
+            "type": "boolean"
+          },
+          "op": {
+            "const": "ignore_set",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/$defs/IgnoreScope",
+            "description": "What to ignore or restore."
+          }
+        },
+        "required": [
+          "op",
+          "scope",
+          "active"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the private ignores of the acting identity. Result: [`Ignores`].",
+        "properties": {
+          "op": {
+            "const": "ignore_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Reads entries of a channel in read-position order. Result:\n[`Messages`].",
         "properties": {
           "ack": {
@@ -2181,6 +2294,10 @@ source: crates/cli/tests/cli/output.rs
           "channel": {
             "description": "The channel.",
             "type": "string"
+          },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
           },
           "limit": {
             "default": null,
@@ -2244,6 +2361,10 @@ source: crates/cli/tests/cli/output.rs
             "description": "Channel token.",
             "type": "string"
           },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "default": null,
             "description": "Number of entries to return, from 1 through 100. Defaults to 100.",
@@ -2298,6 +2419,10 @@ source: crates/cli/tests/cli/output.rs
           "channel": {
             "description": "Channel token.",
             "type": "string"
+          },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
           },
           "limit": {
             "default": null,
@@ -2354,6 +2479,10 @@ source: crates/cli/tests/cli/output.rs
           "channel": {
             "description": "Channel token.",
             "type": "string"
+          },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
           },
           "limit": {
             "default": null,
@@ -2640,6 +2769,10 @@ source: crates/cli/tests/cli/output.rs
       {
         "description": "Searches locally readable message text in all streams. Result: [`SearchResults`].",
         "properties": {
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
+          },
           "limit": {
             "default": null,
             "description": "Number of matches to return, from 1 through 100. Defaults to 100.",
@@ -2707,6 +2840,10 @@ source: crates/cli/tests/cli/output.rs
           "channel": {
             "description": "Channel token.",
             "type": "string"
+          },
+          "include_ignored": {
+            "description": "Include ignored chat, marked as ignored.",
+            "type": "boolean"
           },
           "message": {
             "description": "Message token. The original main or sub-channel stream is inferred.",
@@ -4536,6 +4673,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Channel token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "Included explicitly despite an active ignore.",
+              "type": "boolean"
+            },
             "message": {
               "description": "Matched message token.",
               "type": "string"
@@ -4782,6 +4923,10 @@ source: crates/cli/tests/cli/output.rs
             "id": {
               "description": "Message token.",
               "type": "string"
+            },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
@@ -6050,6 +6195,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Message token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
+            },
             "kind": {
               "$ref": "#/$defs/MessageKind",
               "description": "What the entry is."
@@ -6366,6 +6515,12 @@ source: crates/cli/tests/cli/output.rs
         "older": {
           "description": "Whether valid entries precede the first returned entry.",
           "type": "boolean"
+        },
+        "omitted": {
+          "description": "Ignored entries omitted from this page.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -6374,6 +6529,97 @@ source: crates/cli/tests/cli/output.rs
         "older"
       ],
       "title": "HistoryPage",
+      "type": "object"
+    },
+    "Ignores": {
+      "$defs": {
+        "IgnoreScope": {
+          "description": "The chat entries hidden by one local ignore.",
+          "oneOf": [
+            {
+              "description": "A message and its thread.",
+              "properties": {
+                "channel": {
+                  "description": "Channel token.",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "message",
+                  "type": "string"
+                },
+                "message": {
+                  "description": "Message token.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "channel",
+                "message"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An identity and its helpers in one channel or across channels.",
+              "properties": {
+                "channel": {
+                  "description": "Restrict the ignore to this channel and its sub-channels.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "identity": {
+                  "description": "Identity token.",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "identity",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "identity"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Chat attributed to a stable owner across key rotations.",
+              "properties": {
+                "kind": {
+                  "const": "owner",
+                  "type": "string"
+                },
+                "owner": {
+                  "description": "Owner token.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "owner"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The acting identity's private ignores.",
+      "properties": {
+        "items": {
+          "description": "Active ignores.",
+          "items": {
+            "$ref": "#/$defs/IgnoreScope"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "Ignores",
       "type": "object"
     },
     "Invite": {
@@ -6550,6 +6796,10 @@ source: crates/cli/tests/cli/output.rs
             "id": {
               "description": "Message token.",
               "type": "string"
+            },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
@@ -7089,6 +7339,10 @@ source: crates/cli/tests/cli/output.rs
             "id": {
               "description": "Message token.",
               "type": "string"
+            },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
@@ -7636,6 +7890,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Channel token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "Included explicitly despite an active ignore.",
+              "type": "boolean"
+            },
             "message": {
               "description": "Matched message token.",
               "type": "string"
@@ -8046,6 +8304,10 @@ source: crates/cli/tests/cli/output.rs
           "description": "Message token.",
           "type": "string"
         },
+        "ignored": {
+          "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+          "type": "boolean"
+        },
         "kind": {
           "$ref": "#/$defs/MessageKind",
           "description": "What the entry is."
@@ -8314,6 +8576,12 @@ source: crates/cli/tests/cli/output.rs
             "older": {
               "description": "Whether valid entries precede the first returned entry.",
               "type": "boolean"
+            },
+            "omitted": {
+              "description": "Ignored entries omitted from this page.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -8384,6 +8652,10 @@ source: crates/cli/tests/cli/output.rs
             "id": {
               "description": "Message token.",
               "type": "string"
+            },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
@@ -8915,6 +9187,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Message token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
+            },
             "kind": {
               "$ref": "#/$defs/MessageKind",
               "description": "What the entry is."
@@ -9277,6 +9553,12 @@ source: crates/cli/tests/cli/output.rs
         "next": {
           "description": "Position to pass as `after` to continue behind these entries.",
           "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "omitted": {
+          "description": "Ignored entries omitted from the portion read by this request.",
+          "format": "uint",
           "minimum": 0,
           "type": "integer"
         }
@@ -11398,6 +11680,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Channel token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "Included explicitly despite an active ignore.",
+              "type": "boolean"
+            },
             "message": {
               "description": "Matched message token.",
               "type": "string"
@@ -11450,6 +11736,12 @@ source: crates/cli/tests/cli/output.rs
         "more": {
           "description": "Whether additional matches exist.",
           "type": "boolean"
+        },
+        "omitted": {
+          "description": "Ignored matches omitted by the search.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -12245,6 +12537,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Message token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
+            },
             "kind": {
               "$ref": "#/$defs/MessageKind",
               "description": "What the entry is."
@@ -12807,6 +13103,10 @@ source: crates/cli/tests/cli/output.rs
               "description": "Message token.",
               "type": "string"
             },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
+            },
             "kind": {
               "$ref": "#/$defs/MessageKind",
               "description": "What the entry is."
@@ -13181,6 +13481,12 @@ source: crates/cli/tests/cli/output.rs
           "description": "Whether earlier replies exist.",
           "type": "boolean"
         },
+        "omitted": {
+          "description": "Ignored replies or thread root omitted from this page.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "replies": {
           "description": "Replies in read-position order.",
           "items": {
@@ -13372,6 +13678,12 @@ source: crates/cli/tests/cli/output.rs
             "older": {
               "description": "Whether valid entries precede the first returned entry.",
               "type": "boolean"
+            },
+            "omitted": {
+              "description": "Ignored entries omitted from this page.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
@@ -13442,6 +13754,10 @@ source: crates/cli/tests/cli/output.rs
             "id": {
               "description": "Message token.",
               "type": "string"
+            },
+            "ignored": {
+              "description": "The entry is ignored. Its content is present only on explicit inclusion.",
+              "type": "boolean"
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",

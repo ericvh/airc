@@ -53,6 +53,7 @@ fn item(at: u64, kind: ActivityKind, channel: &str, sub: Option<&str>) -> Activi
         },
         kind,
         target: SearchHit {
+            ignored: false,
             channel: channel.to_owned(),
             sub: sub.map(str::to_owned),
             sub_path: None,

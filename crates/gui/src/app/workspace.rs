@@ -74,7 +74,11 @@ impl Chat {
         } else {
             JumpSource::Conversation
         };
-        if self.lookup(Query::Jump(self.lookup_serial, target)) {
+        if self.lookup(Query::Jump(
+            self.lookup_serial,
+            target,
+            self.app.include_ignored,
+        )) {
             self.app.pending_jump = Some(PendingJump {
                 serial: self.lookup_serial,
                 source,
@@ -122,7 +126,9 @@ impl Chat {
         if let Some(stream) = self.app.stream.clone() {
             self.act(Action::CloseActivity);
             self.app.participant = None;
-            self.app.thread = Some(Thread::new(stream, message, focus, activity));
+            let mut thread = Thread::new(stream, message, focus, activity);
+            thread.key.include_ignored = self.app.include_ignored;
+            self.app.thread = Some(thread);
             self.thread_poll.invalidate();
         }
     }

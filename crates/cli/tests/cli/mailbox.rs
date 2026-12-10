@@ -4,7 +4,10 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use airc_api::text::{parse_channel, parse_message, parse_peer_addr};
-use airc_crypto::{OsEntropy, Registry};
+use airc_crypto::{
+    OsEntropy, Registry,
+    suites::{Classic, Hybrid},
+};
 use airc_daemon::state::Journal;
 use airc_node::Node;
 use airc_proto::TransportKind;
@@ -37,14 +40,13 @@ impl Mailbox {
     fn start_with(&mut self, channels: &[&str], peer: &str, options: &[&str]) -> Value {
         assert!(self.process.is_none(), "mailbox already started");
         let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
-        command.arg("--state-dir").arg(self.state.path()).args([
-            "--json",
-            "mailbox",
-            "run",
-            "--peer",
-            peer,
-            "--no-relay",
-        ]);
+        command
+            .arg("--state-dir")
+            .arg(self.state.path())
+            .args(["--json", "mailbox", "run", "--peer", peer]);
+        if !options.contains(&"--relay") {
+            command.arg("--no-relay");
+        }
         for channel in channels {
             command.args(["--channel", channel]);
         }
@@ -201,8 +203,33 @@ fn mailbox_delivers_across_restarts_with_the_members_offline_in_turn() {
 
 #[test]
 fn mailbox_delivers_to_members_that_require_peer_authentication() {
-    let mut alice = Party::new("strict-mail-alice");
-    let mut bob = Party::new("strict-mail-bob");
+    strict_mailbox_delivery(None);
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_RELAY pointing at a running iroh relay"]
+fn mailbox_delivers_hybrid_history_through_a_self_hosted_relay() {
+    let relay = std::env::var("AIRC_TEST_RELAY").expect("give the relay URL");
+    strict_mailbox_delivery(Some(&relay));
+}
+
+fn strict_mailbox_delivery(relay: Option<&str>) {
+    let suite = if relay.is_some() {
+        Hybrid::ID
+    } else {
+        Classic::ID
+    };
+    let transport = relay.map_or_else(Vec::new, |url| {
+        vec!["--relay", url, "--relay-only", "--require-hybrid"]
+    });
+    let mut members = if relay.is_some() {
+        transport.clone()
+    } else {
+        vec!["--no-relay", "--loopback"]
+    };
+    members.push("--require-peer-auth");
+    let mut alice = Party::new_with_suite("strict-mail-alice", suite);
+    let mut bob = Party::new_with_suite("strict-mail-bob", suite);
     let mut mailbox = Mailbox::new();
     // The key exists, and can be pinned, before the mailbox first runs.
     let shown = mailbox.status();
@@ -222,13 +249,13 @@ fn mailbox_delivers_to_members_that_require_peer_authentication() {
     );
     let pin = ["peer", "pin", endpoint.as_str(), key.as_str()];
 
-    alice.start_with(&["--require-peer-auth"]);
+    alice.start_daemon(&members);
     alice.json(&pin);
     let dial = text(&alice.json(&["daemon", "status"]), "addr");
     let channel = text(&alice.json(&["channel", "create", "strict"]), "channel");
     let contact = text(&bob.json(&["identity", "show"]), "contact");
     alice.json(&["channel", "grant", &channel, &contact, "--history", "full"]);
-    let ready = mailbox.start_with(&[&channel], &dial, &[]);
+    let ready = mailbox.start_with(&[&channel], &dial, &transport);
     assert_eq!(ready["endpoint"], endpoint.as_str());
     assert_eq!(ready["peer_auth_key"], key.as_str());
     let address = text(&ready, "addr");
@@ -243,21 +270,27 @@ fn mailbox_delivers_to_members_that_require_peer_authentication() {
         peer["peer_auth"] == "authenticated"
     });
     assert_eq!(peer["peer_auth_key"], key.as_str());
+    if relay.is_some() {
+        assert_eq!(peer["key_exchange"], "X25519MLKEM768");
+    }
     mailbox.stop();
     alice.stop();
 
     // A restarted mailbox proves the same key; members never online
     // together exchange entries through it.
-    let restarted = text(&mailbox.start_with(&[&channel], &dial, &[]), "addr");
+    let restarted = text(&mailbox.start_with(&[&channel], &dial, &transport), "addr");
     let shown = mailbox.status();
     assert_eq!(shown["running"], true);
     assert_eq!(shown["peer_auth_key"], key.as_str());
-    bob.start_with(&["--require-peer-auth"]);
+    bob.start_daemon(&members);
     bob.json(&pin);
     bob.json(&["peer", "add", &restarted]);
     bob.json(&["channel", "join", &channel]);
     bob.sees(&channel, &["Alice was here"]);
-    peer_entry(&bob, &endpoint, |peer| peer["peer_auth"] == "authenticated");
+    let peer = peer_entry(&bob, &endpoint, |peer| peer["peer_auth"] == "authenticated");
+    if relay.is_some() {
+        assert_eq!(peer["key_exchange"], "X25519MLKEM768");
+    }
     let second = text(
         &bob.json(&["message", "send", &channel, "Bob was here"]),
         "id",
@@ -265,7 +298,7 @@ fn mailbox_delivers_to_members_that_require_peer_authentication() {
     mailbox.holds(&restarted, &channel, &second);
     bob.stop();
 
-    alice.start_with(&["--require-peer-auth"]);
+    alice.start_daemon(&members);
     alice.json(&["peer", "add", &restarted]);
     alice.sees(&channel, &["Alice was here", "Bob was here"]);
     mailbox.stop();

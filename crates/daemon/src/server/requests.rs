@@ -142,6 +142,8 @@ requests! {
     AttachmentGet { channel } => [Channel(channel)] handle_attachment.await;
 
     MessageSend { channel } => [Channel(channel)] handle_message.await;
+    IgnoreSet => [Identity, local] handle_ignore;
+    IgnoreList => [Identity] handle_ignore;
     MessageForward { channel, from } => [Forward { channel, from }] handle_message.await;
     MessageDm => [Daemon] handle_message.await;
     MessagePending { channel } => [Channel(channel)] handle_message.await;

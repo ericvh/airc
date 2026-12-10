@@ -209,8 +209,8 @@ fn listed() -> &'static Listed {
                     "annotations": {
                         "readOnlyHint": tool.effect == Effect::Reads,
                         "destructiveHint": tool.effect == Effect::Membership,
-                        "idempotentHint": tool.effect == Effect::Cursor,
-                        "openWorldHint": true,
+                        "idempotentHint": matches!(tool.effect, Effect::Cursor | Effect::Local),
+                        "openWorldHint": tool.effect != Effect::Local,
                     },
                 })
             })

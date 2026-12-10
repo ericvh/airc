@@ -13,6 +13,7 @@ impl Shared {
         &self,
         query: &str,
         limit: Option<usize>,
+        include_ignored: bool,
     ) -> Result<Value, api::Error> {
         const CHUNK: usize = 48;
         let query = query.trim();
@@ -24,6 +25,7 @@ impl Shared {
         let channels = self.scoped_channels(&self.core())?;
         let mut matches = BTreeMap::new();
         let mut more = false;
+        let mut omitted = 0;
         for channel in channels {
             let subs = self
                 .core()
@@ -38,44 +40,53 @@ impl Shared {
                 let sub_path = stream.map(|sub| sub.path.as_ref().unwrap_or(&sub.name));
                 let mut before = None;
                 loop {
-                    let page = self
-                        .core()
-                        .node
-                        .search_before(&self.me, &channel, sub, query, before, CHUNK)
-                        .map_err(super::node_error)?;
-                    before = page.last;
-                    for SearchMatch { item, offset } in page.matches {
-                        let Some(content) = item.body.content() else {
-                            continue;
-                        };
-                        let time = item.envelope.timestamp_ms;
-                        let key = (time, text::message(&item.id));
-                        if matches.len() == limit
-                            && matches
-                                .first_key_value()
-                                .is_some_and(|(min, _)| key <= *min)
-                        {
-                            more = true;
-                            continue;
+                    let scanned = {
+                        let mut core = self.core();
+                        let page = core
+                            .node
+                            .search_before(&self.me, &channel, sub, query, before, CHUNK)
+                            .map_err(super::node_error)?;
+                        before = page.last;
+                        for SearchMatch { item, offset } in page.matches {
+                            let ignored = self.ignores_item(&mut core, &item);
+                            if ignored && !include_ignored {
+                                omitted += 1;
+                                continue;
+                            }
+                            let Some(content) = item.body.content() else {
+                                continue;
+                            };
+                            let time = item.envelope.timestamp_ms;
+                            let key = (time, text::message(&item.id));
+                            if matches.len() == limit
+                                && matches
+                                    .first_key_value()
+                                    .is_some_and(|(min, _)| key <= *min)
+                            {
+                                more = true;
+                                continue;
+                            }
+                            matches.insert(
+                                key,
+                                api::SearchHit {
+                                    ignored,
+                                    channel: channel_token.clone(),
+                                    sub: sub_token.clone(),
+                                    sub_path: sub_path.cloned(),
+                                    message: text::message(&item.id),
+                                    author: text::identity(&item.envelope.author),
+                                    timestamp_ms: time,
+                                    preview: excerpt(&content.text, offset),
+                                },
+                            );
+                            if matches.len() > limit {
+                                more = true;
+                                matches.pop_first();
+                            }
                         }
-                        matches.insert(
-                            key,
-                            api::SearchHit {
-                                channel: channel_token.clone(),
-                                sub: sub_token.clone(),
-                                sub_path: sub_path.cloned(),
-                                message: text::message(&item.id),
-                                author: text::identity(&item.envelope.author),
-                                timestamp_ms: time,
-                                preview: excerpt(&content.text, offset),
-                            },
-                        );
-                        if matches.len() > limit {
-                            more = true;
-                            matches.pop_first();
-                        }
-                    }
-                    if page.scanned < CHUNK {
+                        page.scanned
+                    };
+                    if scanned < CHUNK {
                         break;
                     }
                     tokio::task::yield_now().await;
@@ -85,6 +96,7 @@ impl Shared {
         result(api::SearchResults {
             items: matches.into_values().rev().collect(),
             more,
+            omitted,
         })
     }
 }

@@ -8,8 +8,8 @@ are implemented. Migration of existing group and direct channels to `0x0003`
 is implemented, including suite notices from peers whose build lacks the
 successor suite. The mailbox's persistent peer authentication key is
 implemented (amended 2026-12-09, [ADR 0007](0007-keyless-mailbox.md#amendments)).
-Network tests of peer authentication over relays and against older builds
-remain open.
+Self-hosted relay, legacy peer, authenticated offline delivery, and
+constrained-path results are recorded under Verification.
 [Roadmap](../roadmap.md#hybrid-post-quantum-cryptography)
 
 ## Context
@@ -198,7 +198,35 @@ required mode, and the `keys.json` 2→3, `state.json` 4→5, and
 between two members in required mode that pinned the mailbox's key and are
 never online together, across a mailbox restart
 ([mailbox tests](../../crates/cli/tests/cli/mailbox.rs)). Relayed paths
-remain to be run.
+were rehearsed on 2026-12-10 through Debian-hosted iroh-relay 1.6.0.
+Mac and Linux peers and peers on separate Docker bridge networks completed
+the signed receipt chain with `--relay-only --require-hybrid`. Both endpoints
+reported `X25519MLKEM768`. A Linux mailbox restarted between authenticated
+deliveries in a hybrid-suite group. The two members were never online
+together and each recovered the other's message. Both pinned the mailbox
+key and reported `authenticated` and `X25519MLKEM768`.
+[Network results](../network-test.md#results)
+
+Through the same relay, `bf40301` negotiated `X25519MLKEM768` and was
+reported `absent` in compatibility mode. Required authentication refused
+it. A Linux AiRC 0.1.0 client negotiated `secp384r1` in compatibility
+mode. Both `--require-hybrid` and `--require-peer-auth` refused it. A fresh
+connection after key rotation refused the old pin and authenticated after
+the replacement pin was installed.
+
+The instrumented trial on Debian x86-64 measured three connections per
+condition, from `peer add` until both daemons reported authentication. A
+TCP proxy to the LAN relay added 60 ms per read of up to 4 KiB and paced
+each direction at 64 KiB/s. Both endpoints reported `X25519MLKEM768` in
+every trial.
+
+| Proxy | Median setup | TCP bytes toward relay, median | TCP bytes from relay, median |
+|---|---:|---:|---:|
+| Unshaped | 624 ms | 33,733 | 33,488 |
+| Delayed and paced | 2,123 ms | 30,298 | 30,138 |
+
+The byte counts include relayed TCP payload during the measurement window,
+including peer authentication and any initial sync traffic.
 
 On 2026-12-10, 256 low-S composite signatures from four keys, with payloads
 of 0 to 441 bytes, were verified outside AiRC

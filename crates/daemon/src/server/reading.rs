@@ -16,6 +16,7 @@ pub(super) struct ReadOptions {
     pub(super) wait_ms: u64,
     pub(super) ack: bool,
     pub(super) max_bytes: Option<u64>,
+    pub(super) include_ignored: bool,
 }
 
 impl Shared {
@@ -31,6 +32,7 @@ impl Shared {
             wait_ms,
             ack,
             max_bytes,
+            include_ignored,
         } = options;
         let me = &self.me;
         if limit == Some(0) {
@@ -49,69 +51,67 @@ impl Shared {
                 .node
                 .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))
                 .map_err(super::node_error)?;
-            let mut items: Vec<_> = read
-                .iter()
-                .map(|item| self.message_out(&mut core.node, item))
-                .collect();
-            // Edits and retractions inside the range revise messages read
-            // before: their targets come in `changes`.
-            let scanned = |items: &[api::Message], core: &mut Core| match items.last() {
-                Some(last) => Ok(last.position),
-                None => core.node.stream_len(me, id, sub).map_err(super::node_error),
-            };
-            if items.is_empty() {
-                let through = scanned(&items, &mut core)?;
-                let revised = core
+            let scanned = match read.last() {
+                Some(last) => last.position,
+                None => core
                     .node
-                    .revised_in(me, id, sub, from, through)
-                    .map_err(super::node_error)?;
-                if revised.is_empty() && Instant::now() < deadline {
-                    return Ok(Wait::Until(deadline));
+                    .stream_len(me, id, sub)
+                    .map_err(super::node_error)?,
+            };
+            let mut through = scanned;
+            let mut items = Vec::new();
+            let mut omitted = 0;
+            let mut used = 0u64;
+            for entry in read {
+                let ignored = self.ignores_item(&mut core, &entry);
+                if ignored && !include_ignored {
+                    omitted += 1;
+                    continue;
                 }
-            }
-            if let Some(budget) = max_bytes {
-                // The first entry is returned whatever its size so that
-                // a reader always advances.
-                let mut used = 0u64;
-                let mut keep = 0;
-                for item in &items {
-                    used = used.saturating_add(item.text.len() as u64);
-                    if keep > 0 && used > budget {
-                        break;
-                    }
-                    keep += 1;
+                let mut message = self.message_out(&mut core.node, &entry);
+                used = used.saturating_add(message.text.len() as u64);
+                // The first visible entry is returned whatever its size.
+                if !items.is_empty() && max_bytes.is_some_and(|budget| used > budget) {
+                    through = entry.position - 1;
+                    break;
                 }
-                items.truncate(keep);
+                message.ignored = ignored;
+                message.addressed &= !ignored;
+                items.push(message);
             }
-            let through = scanned(&items, &mut core)?;
             let revised = core
                 .node
                 .revised_in(me, id, sub, from, through)
                 .map_err(super::node_error)?;
             // A returned entry carries its own revision. A target may be
             // in another stream, so it is matched by its token.
-            let changes = revised
+            let changes: Vec<_> = revised
                 .iter()
+                .filter(|item| include_ignored || !self.ignores_item(&mut core, item))
                 .filter_map(super::presentation::revision_out)
                 .filter(|change| !items.iter().any(|item| item.id == change.message))
                 .collect();
-            let next = match items.last() {
-                Some(last) => last.position,
-                None if !revised.is_empty() => through,
-                None => from,
+            let more = !core
+                .node
+                .read_in(me, id, sub, through.max(from), 1)
+                .map_err(super::node_error)?
+                .is_empty();
+            if items.is_empty() && changes.is_empty() && !more && Instant::now() < deadline {
+                return Ok(Wait::Until(deadline));
+            }
+            let next = if !items.is_empty() || !changes.is_empty() || omitted != 0 {
+                through.max(from)
+            } else {
+                from
             };
             let cursor = if ack && next > from {
                 self.ack(&mut core, id, sub, next)?
             } else {
                 core.node.cursor_in(me, id, sub)
             };
-            let more = !core
-                .node
-                .read_in(me, id, sub, next, 1)
-                .map_err(super::node_error)?
-                .is_empty();
             encoded(&api::Messages {
                 items,
+                omitted,
                 cursor,
                 next,
                 more,
@@ -128,6 +128,7 @@ impl Shared {
         sub: Option<&MsgId>,
         before: Option<u64>,
         limit: Option<usize>,
+        include_ignored: bool,
     ) -> Result<Answer, api::Error> {
         let limit = page_limit(limit)?;
         let mut core = self.core();
@@ -137,12 +138,11 @@ impl Shared {
             .map_err(super::node_error)?;
         let older = items.len() > limit;
         items.truncate(limit);
+        let (items, omitted) =
+            self.visible_messages(&mut core, items.into_iter().rev(), include_ignored);
         encoded(&api::HistoryPage {
-            items: items
-                .iter()
-                .rev()
-                .map(|item| self.message_out(&mut core.node, item))
-                .collect(),
+            items,
+            omitted,
             cursor: core.node.cursor_in(&self.me, id, sub),
             older,
         })
@@ -246,6 +246,9 @@ impl Shared {
                 };
                 after = last.position;
                 for item in items.iter().filter(|item| item.addressed) {
+                    if self.ignores_item(core, item) {
+                        continue;
+                    }
                     if mentions_only && !self.unread_mention(core, id, &channel, item) {
                         continue;
                     }

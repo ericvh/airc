@@ -349,6 +349,7 @@ impl Party {
 
     pub fn sees(&self, channel: &str, expected: &[&str]) {
         let request = Request::MessageRead {
+            include_ignored: false,
             channel: channel.to_owned(),
             sub: None,
             after: Some(0),

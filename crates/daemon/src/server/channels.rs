@@ -452,6 +452,7 @@ impl Shared {
 
     pub(super) fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
         let name = self.channel_name(core, id);
+        let unread = self.visible_unread(core, id);
         let node = &mut core.node;
         let peer = node.direct_peer(&self.me, id);
         let cursor = node.cursor(&self.me, id);
@@ -479,7 +480,7 @@ impl Shared {
             },
             peer: peer.as_ref().map(text::identity),
             cursor,
-            unread: node.unread(&self.me, id),
+            unread,
             successor: succession
                 .as_ref()
                 .filter(|succession| !succession.disputed)

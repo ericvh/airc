@@ -103,6 +103,7 @@ impl Permissions {
 #[cfg(test)]
 pub(crate) fn chat_message(id: &str, author: &str) -> Message {
     Message {
+        ignored: false,
         position: 1,
         id: id.into(),
         sub: None,
@@ -188,6 +189,12 @@ pub(crate) enum Action {
     },
     Reply(String),
     Inspect(String),
+    /// Hides this thread or the author's chat in the selected scope.
+    Ignore {
+        id: String,
+        identity: Option<String>,
+        everywhere: bool,
+    },
     /// Move the read cursor back to just before a message.
     Unread(String),
     /// Forward a message to another conversation.

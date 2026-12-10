@@ -67,7 +67,9 @@ pub use quorum::QuorumLeaseRequest;
 pub use reading::{SearchMatch, SearchPage};
 pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
 pub use signing_hold::{HoldReason, SigningHold};
-pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
+pub use social::{
+    Activity, ForwardMessage, Reaction, ReactionUpdate, SocialActor, Thread, ThreadWatch,
+};
 pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};

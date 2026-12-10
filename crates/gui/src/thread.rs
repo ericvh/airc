@@ -50,6 +50,7 @@ impl Thread {
                 message,
                 before: None,
                 after: None,
+                include_ignored: false,
             },
             root: None,
             timeline: Timeline::default(),
@@ -83,6 +84,7 @@ impl Thread {
         self.timeline.accept_with_activity(
             HistoryPage {
                 items: std::iter::once(page.root).chain(page.replies).collect(),
+                omitted: page.omitted,
                 cursor: 0,
                 older: page.older,
             },

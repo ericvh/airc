@@ -578,6 +578,7 @@ mod tests {
         .unwrap();
         same(&api::Messages {
             items: items.clone(),
+            omitted: 2,
             cursor: 7,
             next: 23,
             more: true,
@@ -585,12 +586,14 @@ mod tests {
         });
         let page = api::HistoryPage {
             items,
+            omitted: 0,
             cursor: 0,
             older: false,
         };
         same(&page);
         same(&api::HistoryPage {
             items: Vec::new(),
+            omitted: 4,
             cursor: 0,
             older: true,
         });

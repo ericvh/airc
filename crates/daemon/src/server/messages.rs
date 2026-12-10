@@ -24,6 +24,7 @@ impl Shared {
                 wait_ms,
                 ack,
                 max_bytes,
+                include_ignored,
             } => {
                 let id = channel(&token)?;
                 let sub = optional_message(sub.as_deref())?;
@@ -33,6 +34,7 @@ impl Shared {
                     wait_ms,
                     ack,
                     max_bytes,
+                    include_ignored,
                 };
                 self.read_messages(&id, sub.as_ref(), options).await
             }
@@ -41,10 +43,11 @@ impl Shared {
                 sub,
                 before,
                 limit,
+                include_ignored,
             } => {
                 let id = channel(&token)?;
                 let sub = optional_message(sub.as_deref())?;
-                self.message_history(&id, sub.as_ref(), before, limit)
+                self.message_history(&id, sub.as_ref(), before, limit, include_ignored)
             }
             Request::MessageTimeline {
                 channel: token,
@@ -52,9 +55,17 @@ impl Shared {
                 before,
                 after,
                 limit,
+                include_ignored,
             } => {
                 let sub = optional_message(sub.as_deref())?;
-                self.timeline(&channel(&token)?, sub.as_ref(), before, after, limit)
+                self.timeline(
+                    &channel(&token)?,
+                    sub.as_ref(),
+                    before,
+                    after,
+                    limit,
+                    include_ignored,
+                )
             }
             _ => unreachable!("not a page request"),
         }
@@ -115,11 +126,13 @@ impl Shared {
                 channel: token,
                 message: target,
                 wait_ms,
+                include_ignored,
             } => {
                 self.fetch_history(
                     &channel(&token)?,
                     &message(&target)?,
                     wait_ms.unwrap_or(api::DEFAULT_FETCH_WAIT_MS),
+                    include_ignored,
                 )
                 .await
             }
@@ -129,7 +142,15 @@ impl Shared {
                 before,
                 after,
                 limit,
-            } => self.thread(&channel(&token)?, &message(&target)?, before, after, limit),
+                include_ignored,
+            } => self.thread(
+                &channel(&token)?,
+                &message(&target)?,
+                before,
+                after,
+                limit,
+                include_ignored,
+            ),
             Request::MessageWatch {
                 channel: token,
                 message: target,
@@ -168,7 +189,11 @@ impl Shared {
                 operator_retraction,
                 idem,
             } => self.set_channel_policy(&channel, edits, operator_retraction, idem.as_deref()),
-            Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
+            Request::MessageSearch {
+                query,
+                limit,
+                include_ignored,
+            } => self.search_messages(&query, limit, include_ignored).await,
             Request::MessageAt {
                 channel,
                 sub,
@@ -178,7 +203,13 @@ impl Shared {
                 channel: token,
                 message: target,
                 radius,
-            } => result(self.message_context(&channel(&token)?, &message(&target)?, radius)?),
+                include_ignored,
+            } => result(self.message_context(
+                &channel(&token)?,
+                &message(&target)?,
+                radius,
+                include_ignored,
+            )?),
             Request::MessageMentions { limit } => self.mentions(limit),
             Request::MessageMentionRead { channel, notice } => self.mention_read(&channel, &notice),
             Request::MessageWait { wait_ms, limit } => self.wait_messages(wait_ms, limit).await,
@@ -353,8 +384,17 @@ impl Shared {
         id: &airc_proto::ChannelId,
         target: &airc_proto::MsgId,
     ) -> Result<Value, api::Error> {
-        let revisions = self
-            .core()
+        let mut core = self.core();
+        if self.ignore_rules(&core).is_some()
+            && let Some(item) = core
+                .node
+                .history_entry(&self.me, id, target, now())
+                .map_err(super::node_error)?
+            && self.ignores_item(&mut core, &item)
+        {
+            return Err(api::Error::new("ignored", "message is ignored"));
+        }
+        let revisions = core
             .node
             .revisions(&self.me, id, target)
             .map_err(super::node_error)?

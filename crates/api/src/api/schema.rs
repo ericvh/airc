@@ -131,6 +131,8 @@ operation_results! {
     MessageResend = "message_resend" => Written,
     MessageFetch = "message_fetch" => Message,
     MessageRead = "message_read" => Messages,
+    IgnoreSet = "ignore_set" => Ignores,
+    IgnoreList = "ignore_list" => Ignores,
     MessageHistory = "message_history" => HistoryPage,
     MessageTimeline = "message_timeline" => TimelinePage,
     MessageThread = "message_thread" => ThreadPage,

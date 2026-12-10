@@ -30,6 +30,7 @@ mod connection;
 mod cursors;
 mod history;
 mod identity;
+mod ignores;
 mod later;
 mod leases;
 mod mentions;

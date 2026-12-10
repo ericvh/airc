@@ -35,6 +35,9 @@ pub(super) enum Action {
     Thread(thread::Action),
     Participant(ParticipantAction),
     OpenSearch,
+    OpenIgnores,
+    ShowIgnored,
+    SetIgnore(airc_api::api::IgnoreScope, bool),
     CloseActivity,
     OpenActivity(Target),
     Finder(FinderAction),
@@ -163,8 +166,17 @@ impl Chat {
                 self.list_countdowns();
             }
             Action::DialogAction(DialogAction::Countdown(ListAction::Mute(countdown))) => {
-                self.countdowns.mute(&countdown);
-                self.list_countdowns();
+                if let Some((channel, message)) =
+                    countdown.channel.clone().zip(countdown.message.clone())
+                {
+                    self.begin_write(
+                        Request::IgnoreSet {
+                            scope: airc_api::api::IgnoreScope::Message { channel, message },
+                            active: true,
+                        },
+                        PendingWrite::Ignore(Some(countdown)),
+                    );
+                }
             }
             Action::DialogAction(DialogAction::Countdown(ListAction::Retract(
                 channel,
@@ -341,6 +353,43 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
+            Action::Message(message::Action::Ignore {
+                id,
+                identity,
+                everywhere,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    let channel = stream.channel.clone();
+                    let scope = match identity {
+                        Some(identity) => airc_api::api::IgnoreScope::Identity {
+                            identity,
+                            channel: (!everywhere).then_some(channel),
+                        },
+                        None => airc_api::api::IgnoreScope::Message {
+                            channel,
+                            message: id,
+                        },
+                    };
+                    self.act(Action::SetIgnore(scope, true));
+                }
+            }
+            Action::OpenIgnores => {
+                self.app.ignores_open = true;
+                self.app.ignores = None;
+                self.lookup(Query::Ignores);
+            }
+            Action::ShowIgnored => {
+                self.app.include_ignored = !self.app.include_ignored;
+                if let Some(thread) = &mut self.app.thread {
+                    thread.key.include_ignored = self.app.include_ignored;
+                }
+                self.page_poll.invalidate();
+                self.thread_poll.invalidate();
+            }
+            Action::SetIgnore(scope, active) => self.begin_write(
+                Request::IgnoreSet { scope, active },
+                PendingWrite::Ignore(None),
+            ),
             Action::Message(message::Action::Edit(id)) => {
                 let item = self.app.item(&id).cloned();
                 if let (Some(item), Some(stream)) = (item, &self.app.stream) {
@@ -518,9 +567,19 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;
                 let serial = self.lookup_serial;
-                if self.lookup(Query::Search(serial, query.clone())) {
+                if self.lookup(Query::Search(
+                    serial,
+                    query.clone(),
+                    self.app.include_ignored,
+                )) {
                     self.app.finder.begin(serial, query);
                 }
+            }
+            Action::Finder(FinderAction::RevealIgnored(query)) => {
+                if !self.app.include_ignored {
+                    self.act(Action::ShowIgnored);
+                }
+                self.act(Action::Finder(FinderAction::Search(query)));
             }
             Action::Composer(destination, action) => self.compose(destination, action),
             Action::Ack(position) => {

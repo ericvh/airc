@@ -63,11 +63,11 @@ pub use coordination::{
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,
-    LaterItem, LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity,
-    MessageAnchor, MessageAt, MessageChange, MessageContext, MessageKind, Messages,
-    ModerationNotice, NoticeState, Reason, Retracted, Retraction, RetractionKind, Revision,
-    Revisions, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch, TimelinePage,
-    Visibility, Written,
+    IgnoreScope, Ignores, LaterItem, LaterList, LaterState, MentionHit, MentionResults, Message,
+    MessageActivity, MessageAnchor, MessageAt, MessageChange, MessageContext, MessageKind,
+    Messages, ModerationNotice, NoticeState, Reason, Retracted, Retraction, RetractionKind,
+    Revision, Revisions, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch,
+    TimelinePage, Visibility, Written,
 };
 pub use migration::{
     MigrationActivation, MigrationApprovals, MigrationCertificate, MigrationPolicy,
@@ -88,6 +88,10 @@ pub use runtime::{
     SigningHold, SigningRelease, Status, Sub, SuiteNotice, VersionLayer,
 };
 pub use schema::{Operation, RESULTS, schema};
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
 
 /// The name a unit enum variant of the API has in JSON, such as `"writer"`
 /// for [`Role::Writer`]. Text output uses it so that it names a value as

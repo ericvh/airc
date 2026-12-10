@@ -43,6 +43,16 @@ pub struct Reaction {
     pub mine: bool,
 }
 
+/// Verified attribution of a reply or reaction.
+pub struct SocialActor<'a> {
+    /// Signing identity.
+    pub author: &'a PublicKey,
+    /// Key accountable for the author.
+    pub owner: &'a PublicKey,
+    /// Issuer of a helper identity in the channel.
+    pub issuer: Option<&'a PublicKey>,
+}
+
 /// Whether a local identity is addressed by the replies of a thread.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ThreadWatch {
@@ -90,6 +100,27 @@ pub struct ForwardMessage<'a> {
 }
 
 impl Node {
+    /// Root of the readable thread containing `message`, in its stream.
+    pub fn thread_root(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+    ) -> crate::Result<Option<MsgId>> {
+        let Some((sub, _)) = self.message_position(me, channel, message)? else {
+            return Ok(None);
+        };
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(Some(replica.root(&reader, sub.as_ref(), message, registry)))
+    }
+
+    /// Issuer of the helper that authored this readable entry, if any.
+    pub fn entry_issuer(&mut self, item: &super::Item) -> Option<PublicKey> {
+        self.channels
+            .get_mut(&item.envelope.channel)?
+            .entry_issuer(&item.envelope)
+    }
+
     /// Reads timeline roots in one stream, preserving the positions of ordinary reads.
     pub fn timeline(
         &mut self,
@@ -112,6 +143,18 @@ impl Node {
         sub: Option<&MsgId>,
         messages: &[MsgId],
     ) -> crate::Result<Vec<Activity>> {
+        self.activity_with(me, channel, sub, messages, None)
+    }
+
+    /// Summarizes only replies and reactions whose attribution passes `include`.
+    pub fn activity_with(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        messages: &[MsgId],
+        mut include: Option<&mut dyn FnMut(SocialActor<'_>) -> bool>,
+    ) -> crate::Result<Vec<Activity>> {
         if let Some(sub) = sub {
             self.subchannel(me, channel, sub)?;
         }
@@ -119,7 +162,7 @@ impl Node {
         let mut out = Vec::new();
         for id in messages {
             if replica.visible_parent(&reader, sub, id, registry) {
-                out.push(replica.activity(&reader, sub, id, registry));
+                out.push(replica.activity(&reader, sub, id, registry, &mut include));
             }
         }
         Ok(out)

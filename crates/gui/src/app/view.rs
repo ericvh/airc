@@ -110,6 +110,7 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
+        self.ignores_window(ctx, &mut actions);
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
@@ -325,6 +326,14 @@ impl Chat {
         let people = self.app.people();
         let revise = self.app.revise_permissions();
         if let Some(thread) = &mut self.app.thread {
+            if let Some(page) = &thread.timeline.page
+                && page.omitted != 0
+                && ui
+                    .link(format!("Show {} ignored in this thread", page.omitted))
+                    .clicked()
+            {
+                actions.push(Action::ShowIgnored);
+            }
             thread.revise = revise;
             let draft = thread.root.as_ref().map(|root| {
                 self.app
@@ -524,6 +533,29 @@ impl Chat {
             format!("Message {destination}")
         };
         self.header(ui, &stream, &heading, role, actions);
+        let omitted = self
+            .app
+            .timeline
+            .page
+            .as_ref()
+            .map_or(0, |page| page.omitted);
+        if self.app.online {
+            ui.horizontal(|ui| {
+                if ui.link("Ignored chat…").clicked() {
+                    actions.push(Action::OpenIgnores);
+                }
+                let label = if self.app.include_ignored {
+                    "Hide ignored chat".into()
+                } else if omitted > 0 {
+                    format!("Show {omitted} ignored on this page")
+                } else {
+                    "Show ignored chat".into()
+                };
+                if ui.link(label).clicked() {
+                    actions.push(Action::ShowIgnored);
+                }
+            });
+        }
 
         Panel::bottom("compose")
             .show_separator_line(false)
@@ -723,6 +755,80 @@ impl Chat {
                         });
                     }
                 }
+            });
+    }
+
+    fn ignores_window(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
+        use airc_api::api::IgnoreScope;
+        if !self.app.ignores_open {
+            return;
+        }
+        let enabled = self.app.online && self.app.pending_write.is_none();
+        let ignores = self.app.ignores.as_ref();
+        let owner = &mut self.app.ignore_owner;
+        egui::Window::new("Ignored chat")
+            .open(&mut self.app.ignores_open)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                match ignores {
+                    None => {
+                        ui.label("Loading ignores…");
+                    }
+                    Some(Err(error)) => {
+                        ui.label(error);
+                    }
+                    Some(Ok(ignores)) if ignores.items.is_empty() => {
+                        ui.label("No active ignores");
+                    }
+                    Some(Ok(ignores)) => {
+                        egui::ScrollArea::vertical()
+                            .max_height(300.0)
+                            .show(ui, |ui| {
+                                for scope in &ignores.items {
+                                    ui.horizontal(|ui| {
+                                        let label = match scope {
+                                            IgnoreScope::Message { message, .. } => {
+                                                format!("Thread {}", airc_api::text::short(message))
+                                            }
+                                            IgnoreScope::Identity { identity, channel } => format!(
+                                                "{} · {}",
+                                                airc_api::text::short(identity),
+                                                channel
+                                                    .as_deref()
+                                                    .map_or("all channels", airc_api::text::short)
+                                            ),
+                                            IgnoreScope::Owner { owner } => {
+                                                format!("Owner {}", airc_api::text::short(owner))
+                                            }
+                                        };
+                                        ui.label(label);
+                                        if ui
+                                            .add_enabled(enabled, egui::Button::new("Remove"))
+                                            .clicked()
+                                        {
+                                            actions.push(Action::SetIgnore(scope.clone(), false));
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(owner).hint_text("Owner token"));
+                    let valid = airc_api::text::parse_owner(owner.trim()).is_some();
+                    if ui
+                        .add_enabled(enabled && valid, egui::Button::new("Ignore owner"))
+                        .clicked()
+                    {
+                        actions.push(Action::SetIgnore(
+                            IgnoreScope::Owner {
+                                owner: owner.trim().to_owned(),
+                            },
+                            true,
+                        ));
+                    }
+                });
             });
     }
 

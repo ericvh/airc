@@ -201,6 +201,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `revisions` | `message_revisions` | the original and every edit of a chat message |
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
+| `set_ignore` | `ignore_set` | add or remove a private ignore for this identity |
+| `ignores` | `ignore_list` | list the private ignores of this identity |
 | `message_at` | `message_at` | find a timeline entry by date or at the beginning |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
@@ -276,6 +278,11 @@ the exact argument contract, and `airc schema` describes the underlying API.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - `activity` returns tasks, leases, votes, and grouped reactions in addition to activity from addressed messages. It runs as the requested identity. Read state changes only through the usual stream cursor or an explicit seen operation.
+
+The history and search tools can include hidden chat using
+`include_ignored`. The result marks included messages and search hits
+`ignored: true`. `set_ignore` takes `active` and a typed `scope` for a message
+thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 
 ## Results
 

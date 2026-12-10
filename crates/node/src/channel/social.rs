@@ -226,13 +226,17 @@ impl Channel {
         sub: Option<&MsgId>,
         message: &MsgId,
         registry: &Registry,
+        include: &mut Option<&mut dyn FnMut(crate::SocialActor<'_>) -> bool>,
     ) -> Activity {
         let root = self.root(reader, sub, message, registry);
-        let positions = if root == *message {
+        let mut positions = if root == *message {
             self.reply_positions(reader, sub, message, registry)
         } else {
             Vec::new()
         };
+        if let Some(include) = include.as_deref_mut() {
+            positions.retain(|(_, id)| self.include_actor(id, include));
+        }
         let mut last_reply_ms = None;
         let mut seen = BTreeSet::new();
         let mut participants = Vec::new();
@@ -260,6 +264,11 @@ impl Channel {
             .unwrap_or_default();
         let mut latest = ReactionFold::new();
         for id in ids {
+            if let Some(include) = include.as_deref_mut()
+                && !self.include_actor(&id, include)
+            {
+                continue;
+            }
             let Some(Body::Reaction { emoji, active, .. }) =
                 self.social_body(reader, sub, &id, registry)
             else {
@@ -295,6 +304,26 @@ impl Channel {
             participants,
             reactions: reactions.into_values().collect(),
         }
+    }
+
+    fn include_actor(
+        &mut self,
+        id: &MsgId,
+        include: &mut dyn FnMut(crate::SocialActor<'_>) -> bool,
+    ) -> bool {
+        let Some(entry) = self.entry(id) else {
+            return false;
+        };
+        let envelope = std::sync::Arc::clone(&entry.envelope);
+        let Some((owner, _)) = self.principal(id) else {
+            return false;
+        };
+        let issuer = self.entry_issuer(&envelope);
+        include(crate::SocialActor {
+            author: &envelope.author,
+            owner: &owner,
+            issuer: issuer.as_ref(),
+        })
     }
 
     /// Whether the reply `id` addresses the reader through its thread: the

@@ -67,6 +67,7 @@ fn message_out(
         _ => None,
     };
     api::Message {
+        ignored: false,
         position: item.position,
         id: text::message(&item.id),
         sub: body

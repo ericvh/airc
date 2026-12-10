@@ -25,12 +25,14 @@ pub(crate) struct Finder {
 pub(crate) enum FinderAction {
     Close,
     Search(String),
+    RevealIgnored(String),
     Open(Target),
 }
 
 struct Matches {
     rows: Vec<ResultRow>,
     more: bool,
+    omitted: usize,
 }
 
 struct ResultRow {
@@ -73,6 +75,7 @@ impl Finder {
         self.results = Some(result.map(|results| {
             Matches {
                 more: results.more,
+                omitted: results.omitted,
                 rows: results
                     .items
                     .iter()
@@ -146,6 +149,14 @@ impl Finder {
                 ui.label(caption("Searching local history…"));
             });
         }
+        if let Some(Ok(found)) = &self.results
+            && found.omitted != 0
+            && ui
+                .link(format!("Show {} ignored matches", found.omitted))
+                .clicked()
+        {
+            return Some(FinderAction::RevealIgnored(self.submitted.clone()));
+        }
         match &self.results {
             Some(Ok(found)) if found.rows.is_empty() => {
                 ui.label(caption("No matching messages in local history."));
@@ -190,7 +201,11 @@ impl ResultRow {
                 fetch: false,
                 activity: None,
             },
-            preview: literal(&hit.preview, false),
+            preview: if hit.ignored {
+                format!("[Ignored] {}", literal(&hit.preview, false))
+            } else {
+                literal(&hit.preview, false)
+            },
         }
     }
 }

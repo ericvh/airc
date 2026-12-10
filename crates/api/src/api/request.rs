@@ -679,6 +679,9 @@ pub enum Request {
     },
     /// Reads an entry by ID, fetching it if needed. Result: [`Message`].
     MessageFetch {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Channel token.
         channel: String,
         /// Message token.
@@ -687,9 +690,21 @@ pub enum Request {
         #[serde(default)]
         wait_ms: Option<u64>,
     },
+    /// Adds or removes one private ignore. Result: [`Ignores`].
+    IgnoreSet {
+        /// What to ignore or restore.
+        scope: super::IgnoreScope,
+        /// Whether to keep this ignore.
+        active: bool,
+    },
+    /// Lists the private ignores of the acting identity. Result: [`Ignores`].
+    IgnoreList,
     /// Reads entries of a channel in read-position order. Result:
     /// [`Messages`].
     MessageRead {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// The channel.
         channel: String,
         /// Sub-channel announcement token. Absent for the main channel.
@@ -715,6 +730,9 @@ pub enum Request {
     /// Reads the newest entries before a position without moving the read cursor.
     /// Result: [`HistoryPage`].
     MessageHistory {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Channel token.
         channel: String,
         /// Sub-channel announcement token. Absent for the main channel.
@@ -729,6 +747,9 @@ pub enum Request {
     },
     /// Reads top-level messages and their summaries. Result: [`TimelinePage`].
     MessageTimeline {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Channel token.
         channel: String,
         /// Optional sub-channel token.
@@ -746,6 +767,9 @@ pub enum Request {
     },
     /// Reads the thread containing a message. Result: [`ThreadPage`].
     MessageThread {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Channel token.
         channel: String,
         /// Root or reply token.
@@ -872,6 +896,9 @@ pub enum Request {
     },
     /// Searches locally readable message text in all streams. Result: [`SearchResults`].
     MessageSearch {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Trimmed, case-insensitive literal text to find.
         query: String,
         /// Number of matches to return, from 1 through 100. Defaults to 100.
@@ -892,6 +919,9 @@ pub enum Request {
     },
     /// Reads an exact entry and its neighbors without moving a cursor. Result: [`MessageContext`].
     MessageContext {
+        /// Include ignored chat, marked as ignored.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_ignored: bool,
         /// Channel token.
         channel: String,
         /// Message token. The original main or sub-channel stream is inferred.

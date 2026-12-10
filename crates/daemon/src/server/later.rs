@@ -130,7 +130,7 @@ impl Shared {
             .collect();
         let mut items: Vec<api::LaterItem> = saved
             .into_iter()
-            .map(|(channel, message, entry)| {
+            .filter_map(|(channel, message, entry)| {
                 let held = super::channel(&channel)
                     .ok()
                     .zip(super::message(&message).ok())
@@ -140,7 +140,13 @@ impl Shared {
                             .ok()
                             .flatten()
                     });
-                api::LaterItem {
+                if held
+                    .as_ref()
+                    .is_some_and(|item| self.ignores_item(core, item))
+                {
+                    return None;
+                }
+                Some(api::LaterItem {
                     due: entry.remind_ms.is_some_and(|at| at <= now_ms),
                     entry: held
                         .as_ref()
@@ -149,7 +155,7 @@ impl Shared {
                     message,
                     saved_ms: entry.saved_ms,
                     remind_ms: entry.remind_ms,
-                }
+                })
             })
             .collect();
         // Due reminders, then reminders to come, by time; then the rest,
