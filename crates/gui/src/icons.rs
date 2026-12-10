@@ -3,7 +3,7 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
-use crate::theme::{ACCENT, BORDER, HOVER, MUTED, ON_ACCENT, RAIL, SELECTED, SURFACE, TEXT};
+use crate::theme::{BORDER, HOVER, MUTED, RAIL, SURFACE, TEXT, accent, on_selected, selected_fill};
 
 /// Strength of the accent in the body of an idle or hovered two-tone glyph.
 const DUOTONE_FILL: f32 = 0.4;
@@ -25,10 +25,30 @@ pub(crate) struct Duotone {
 impl Duotone {
     /// Details in `primary` over a body of the accent laid on `background`
     /// at `strength`.
+    /// The tones of a selected rail destination. For a light accent the body
+    /// rises to [`DUOTONE_LIFT`] of the accent over the selection pill and
+    /// the details are white. A dark accent fills the pill itself, so the
+    /// body sinks below the pill and the details stay white: they keep the
+    /// contrast text keeps on the pill, also where they leave the body.
+    pub(crate) fn selected() -> Self {
+        let palette = crate::theme::palette();
+        if palette.light {
+            Self::accent(TEXT, palette.selected, DUOTONE_LIFT)
+        } else {
+            Self {
+                primary: palette.on_selected,
+                secondary: palette
+                    .selected
+                    .lerp_to_gamma(crate::theme::BACKGROUND, 0.55),
+                background: palette.selected,
+            }
+        }
+    }
+
     pub(crate) fn accent(primary: Color32, background: Color32, strength: f32) -> Self {
         Self {
             primary,
-            secondary: background.lerp_to_gamma(ACCENT, strength),
+            secondary: background.lerp_to_gamma(accent(), strength),
             background,
         }
     }
@@ -695,7 +715,7 @@ impl Icon {
         );
         if selected || response.hovered() {
             ui.painter()
-                .rect_filled(icon, 8.0, if selected { SELECTED } else { SURFACE });
+                .rect_filled(icon, 8.0, if selected { selected_fill() } else { SURFACE });
         }
         if response.has_focus() {
             ui.painter()
@@ -704,7 +724,7 @@ impl Icon {
         let color = if !enabled {
             MUTED.gamma_multiply(0.45)
         } else if selected {
-            ACCENT
+            accent()
         } else if response.hovered() {
             TEXT
         } else {
@@ -716,7 +736,7 @@ impl Icon {
         let tones = if !enabled {
             None
         } else if selected {
-            Some(Duotone::accent(TEXT, SELECTED, DUOTONE_LIFT))
+            Some(Duotone::selected())
         } else if response.hovered() {
             Some(Duotone::accent(TEXT, SURFACE, DUOTONE_FILL))
         } else {
@@ -748,8 +768,9 @@ impl Icon {
 /// Height of a count badge, in points; also its least width.
 const BADGE_HEIGHT: f32 = 16.0;
 
-/// Paints a count badge centred near `center`: a pill of the accent with the
-/// count in bold in the dark tone on the accent, as wide as the count needs,
+/// Paints a count badge centred near `center`: a pill in the strong fill of
+/// the palette ([`crate::theme::strong`]) with the count in bold in the
+/// colour for text on it, as wide as the count needs,
 /// in a ring of the rail's colour that separates it from the glyph under it.
 /// The pill is placed on whole pixels so its edges and the digits stay sharp.
 fn paint_badge(ui: &Ui, center: Pos2, text: String) {
@@ -758,16 +779,17 @@ fn paint_badge(ui: &Ui, center: Pos2, text: String) {
     let galley = painter.layout_no_wrap(
         text,
         FontId::new(10.0, crate::theme::bold_family()),
-        ON_ACCENT,
+        crate::theme::strong().1,
     );
     let width = (galley.size().x + 8.0).max(BADGE_HEIGHT);
     let pill = Rect::from_center_size(center, vec2(width, BADGE_HEIGHT))
         .round_to_pixels(ui.pixels_per_point());
     let ring = pill.expand(1.5);
     painter.rect_filled(ring, ring.height() / 2.0, RAIL);
-    painter.rect_filled(pill, pill.height() / 2.0, ACCENT);
+    let (fill, on) = crate::theme::strong();
+    painter.rect_filled(pill, pill.height() / 2.0, fill);
     let at = (pill.center() - galley.size() / 2.0).round_to_pixels(ui.pixels_per_point());
-    painter.galley(at, galley, ON_ACCENT);
+    painter.galley(at, galley, on);
 }
 
 /// Stroke width in pixels from which open strokes end in disc caps. A
@@ -1177,15 +1199,24 @@ pub(crate) fn control(
     });
     if exposed {
         if style.selected || response.hovered() || focused {
-            let fill = if style.selected { SELECTED } else { HOVER };
+            let fill = if style.selected {
+                selected_fill()
+            } else {
+                HOVER
+            };
             ui.painter().rect_filled(rect, 6.0, fill);
         }
+        let on_fill = if style.selected {
+            on_selected()
+        } else {
+            accent()
+        };
         if focused {
             ui.painter()
-                .rect_stroke(rect, 6.0, Stroke::new(1.0_f32, ACCENT), StrokeKind::Inside);
+                .rect_stroke(rect, 6.0, Stroke::new(1.0_f32, on_fill), StrokeKind::Inside);
         }
         let color = if style.selected {
-            ACCENT
+            on_fill
         } else if ui.is_enabled() {
             TEXT
         } else {

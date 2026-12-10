@@ -9,7 +9,7 @@ use egui::{Align2, Color32, Context, FontId, Id, LayerId, Order, Pos2, Rect, Str
 
 use crate::attachment::Destination;
 use crate::composer;
-use crate::theme::{ACCENT, SURFACE, WARNING};
+use crate::theme::{SURFACE, WARNING, accent};
 
 use super::Chat;
 
@@ -139,7 +139,7 @@ fn paint(ctx: &Context, target: &Target) {
                 area,
                 10.0,
                 SURFACE.gamma_multiply(0.92),
-                Stroke::new(2.0, ACCENT),
+                Stroke::new(2.0, accent()),
                 StrokeKind::Outside,
             );
             painter.text(
@@ -147,7 +147,7 @@ fn paint(ctx: &Context, target: &Target) {
                 Align2::CENTER_CENTER,
                 DROP_HERE,
                 font,
-                ACCENT,
+                accent(),
             );
         }
         Target::Refused(reason) => {

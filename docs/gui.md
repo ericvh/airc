@@ -26,7 +26,7 @@ with a message on stderr; a file of another version is handled as
 the file when **Preferences** change.
 
 ```yaml
-version: 9
+version: 10
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -38,11 +38,11 @@ preferences:
   do_not_disturb: false          # true shows no desktop notifications
   notification_content: full     # or generic: "New message", no author, conversation, or text
   update_check: true             # check for new releases daily; absent until asked
+  accent: mint                   # blue, purple, pink, red, orange, yellow, green, graphite, system, or "#rrggbb"
 typography:
   font: lato          # or ubuntu, egui's own face
   size: 15.0          # message text in points, 10 to 28
   line_height: 1.45   # baseline distance as a multiple of the size, 1 to 2
-  measure: 90         # longest line in average characters, 40 to 200
   paragraph_gap: 0.5  # space between paragraphs, in lines, 0 to 2
   message_gap: 8.0    # points between messages of one author, 0 to 32
   group_gap: 14.0     # points above an author's first message, 0 to 48
@@ -66,10 +66,11 @@ update_checked_ms: 1785000000000  # when the update check last answered; omitted
   `crates/gui/assets/fonts`. Glyphs it lacks, such as emoji and some symbols,
   come from egui's fonts. Code, keys, and hashes stay in egui's monospaced
   face.
-- A line of message text holds at most `measure` characters of average
-  width, measured on English prose in the chosen font and size. Every row
-  of a conversation wraps at that width, or at the space left of the hover
-  actions when the window is narrower.
+- Every row of a conversation wraps at 90% of its usable width: the pane
+  less the avatar column, the insets, and, for a card, the card's padding.
+  The remaining 10% stays clear at the right. The hover actions straddle
+  the row's top edge; on a row without an author line they can cover the
+  end of its first line.
 - The sizes of names, times, headings, code, and the text of controls are
   fixed multiples of `size`. The multiples are the constants of
   `typography.rs`.
@@ -88,6 +89,9 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 10 added `preferences.accent`, `mint` by default, and removed
+  `typography.measure`: rows wrap at a share of the pane's width. The
+  upgrade from version 9 drops the key and keeps the file as `gui.yaml.v9`.
 - Version 9 added `preferences.notification_content`, `full` by default.
   Version 8 is upgraded without key changes and kept as `gui.yaml.v8`.
 - Version 8 added `preferences.update_check`, absent until the question
@@ -278,8 +282,9 @@ identity from the credential store. This is not verified.
     downloaded, up to three quick reactions (👀 and 👍 by default), and
     **Do not disturb** and what a notification shows (see
     [Notifications](#notifications)), and **Check
-    for new releases daily** (see [Update check](#update-check)). They are
-    kept in `gui.yaml` and are not published.
+    for new releases daily** (see [Update check](#update-check)), and the
+    **Accent colour** (see [Accent colour](#accent-colour)). They are kept in
+    `gui.yaml` and are not published.
   - **Identity** copies the contact token another participant needs to
     designate an observer or open a direct message, and the identity and
     owner keys.
@@ -844,6 +849,41 @@ across sections. Long lists and settings scroll inside the window.
 - Outside macOS there is no service: the window shows information, creates
   the identity, and edits the settings. The daemon is started with
   `airc daemon run`.
+
+## Accent colour
+
+The interface is tinted with one accent colour: selection fills and marks,
+links, toggles, badges, the primary button, the rail's two-tone glyphs, and
+the brand mark at the top of the rail. **Accent colour** in **Preferences**
+offers nine named accents, **System** on macOS, and any colour from a
+picker; `preferences.accent` in `gui.yaml` keeps the choice. The default,
+`mint`, is the green of earlier versions. The Dock and bundle icon stay
+green.
+
+- `theme::Palette` derives the colours from the chosen one, by its relative
+  luminance. A light choice (0.35 or more: mint, yellow, orange, green) keeps
+  the arrangement of mint: a pastel accent, marks in the accent on a dark
+  tinted selection fill, and dark text on accent fills. Each colour takes the
+  chosen hue and the brightness of its mint counterpart; its saturation
+  follows the chosen colour's, up to 1.6 times mint's. A dark choice (blue,
+  purple, pink, red, graphite) turns the contrast round: the selection fill
+  is the chosen colour, darkened until white text on it reaches 4.5:1, and
+  text and marks on it are white. The accent itself, for marks and links on
+  the surfaces, is the chosen colour lightened only as far as 4.5:1 against
+  them. Badges and the primary button take the accent with dark text for a
+  light choice, and the selection fill with white text for a dark one. A
+  test keeps each of these at 4.5:1 for every named accent and several
+  custom ones.
+- A selected rail destination keeps the Lift tones for a light accent. For a
+  dark accent its body sinks below the pill and its details stay white.
+- **System** reads `NSColor.controlAccentColor` at launch and whenever the
+  window gains focus, so a change in **System Settings > Appearance** shows
+  when the window is next focused. Other platforms show mint for it.
+- Changing the accent restyles at once. The timeline lays out its rows again
+  and code is highlighted again in the new palette.
+- The tabs and segmented choices that `logicraft-ui` draws take the same
+  colours through its `set_accent`: the colour for marks on a selection as
+  the tint, the selection fill as the fill. Mint keeps the library's own.
 
 ## Glyphs
 

@@ -593,14 +593,14 @@ impl Layout {
                     response
                         .widget_info(|| WidgetInfo::labeled(Role::Button, true, "Preview patch"));
                     if slot.patch_width == COMPACT_PATCH_BUTTON_WIDTH {
-                        Icon::Expand.paint(ui.painter(), button.center(), 15.0, theme::ACCENT);
+                        Icon::Expand.paint(ui.painter(), button.center(), 15.0, theme::accent());
                     } else {
                         ui.painter().text(
                             button.center(),
                             Align2::CENTER_CENTER,
                             "Patch…",
                             FontId::proportional(12.0),
-                            theme::ACCENT,
+                            theme::accent(),
                         );
                     }
                     if response
@@ -672,7 +672,7 @@ impl Item {
                 ui.painter().rect_stroke(
                     target,
                     5.0,
-                    Stroke::new(1.0, theme::ACCENT),
+                    Stroke::new(1.0, theme::accent()),
                     StrokeKind::Inside,
                 );
             }

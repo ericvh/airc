@@ -70,7 +70,7 @@ pub(super) fn show(ui: &mut Ui, collapsed: bool, filtering: bool, online: bool) 
         ui.painter().rect_stroke(
             label_rect,
             5.0,
-            egui::Stroke::new(1.0, crate::theme::ACCENT),
+            egui::Stroke::new(1.0, crate::theme::accent()),
             egui::StrokeKind::Inside,
         );
     }

@@ -9,7 +9,7 @@ use egui::{
 };
 
 use crate::icons::Icon;
-use crate::theme::{ACCENT, BORDER, HOVER, SURFACE, TEXT};
+use crate::theme::{BORDER, HOVER, SURFACE, TEXT, accent};
 pub(crate) use picker::show as picker;
 
 const ICON_SIZE: f32 = 17.0;
@@ -115,7 +115,7 @@ fn paint_pill(ui: &Ui, response: &Response, selected: bool) -> egui::Color32 {
         SURFACE
     };
     let outline = if response.has_focus() {
-        Stroke::new(1.0_f32, ACCENT)
+        Stroke::new(1.0_f32, accent())
     } else if selected {
         Stroke::new(1.0_f32, BORDER.gamma_multiply(1.45))
     } else {

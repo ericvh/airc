@@ -25,8 +25,8 @@ use egui::{
 
 use super::{FormatIcon, Icon};
 use crate::theme::{
-    ACCENT, ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, PLACEHOLDER, RAIL, SELECTED,
-    SIDEBAR, SURFACE, TEXT, TOOLBAR,
+    ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, PLACEHOLDER, RAIL, SIDEBAR, SURFACE, TEXT,
+    TOOLBAR, accent, selected_fill,
 };
 
 const PIXELS_PER_POINT: f32 = 2.0;
@@ -131,7 +131,7 @@ fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {
     // (17), and a rail destination (21).
     let row = grid.bottom() + 20.0;
     let at = |dx: f32| pos2(inner.center().x + dx, row);
-    icon.paint(painter, at(-38.0), 13.0, ACCENT);
+    icon.paint(painter, at(-38.0), 13.0, accent());
     let toolbar = Rect::from_center_size(at(-6.0), vec2(30.0, 28.0));
     painter.rect_filled(toolbar, 6.0, TOOLBAR);
     icon.paint(painter, toolbar.center(), 17.0, TEXT);
@@ -200,7 +200,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
         (Icon::Direct, 0, "Ada, Grace", false, 1),
     ] {
         if active {
-            ui.painter().rect_filled(row, 6.0, SELECTED);
+            ui.painter().rect_filled(row, 6.0, selected_fill());
         }
         let color = if active || unread > 0 { TEXT } else { MUTED };
         let x = row.left() + 10.0 + depth as f32 * 12.0;
@@ -214,14 +214,17 @@ fn in_context(ui: &mut Ui, context: Rect) {
         );
         if unread > 0 {
             let at = pos2(row.right() - 16.0, row.center().y);
-            ui.painter()
-                .rect_filled(Rect::from_center_size(at, vec2(24.0, 17.0)), 8.0, SELECTED);
+            ui.painter().rect_filled(
+                Rect::from_center_size(at, vec2(24.0, 17.0)),
+                8.0,
+                selected_fill(),
+            );
             ui.painter().text(
                 at,
                 Align2::CENTER_CENTER,
                 unread.to_string(),
                 FontId::proportional(11.0),
-                ACCENT,
+                accent(),
             );
         }
         row = row.translate(vec2(0.0, 29.0));

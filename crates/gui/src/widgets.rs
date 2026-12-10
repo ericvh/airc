@@ -7,7 +7,7 @@ use egui::{
 
 use crate::icons::Icon;
 use crate::theme::{
-    self, ACCENT, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, literal,
+    self, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, accent, literal,
 };
 
 /// How a daemon, a peer, or a setting stands, as its dot shows it.
@@ -26,7 +26,7 @@ pub(crate) enum Health {
 impl Health {
     pub(crate) fn color(self) -> Color32 {
         match self {
-            Self::Good => ACCENT,
+            Self::Good => accent(),
             Self::Waiting => WARNING,
             Self::Failed => ERROR,
             Self::Off => PLACEHOLDER,
@@ -80,7 +80,7 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response 
             }
         };
         let painter = ui.painter();
-        painter.rect_filled(track, radius, fade(off.lerp_to_gamma(ACCENT, how_on)));
+        painter.rect_filled(track, radius, fade(off.lerp_to_gamma(accent(), how_on)));
         let knob = egui::pos2(
             egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
             track.center().y,
@@ -90,7 +90,7 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response 
             painter.rect_stroke(
                 track.expand(2.0),
                 radius + 2.0,
-                Stroke::new(1.5, ACCENT),
+                Stroke::new(1.5, accent()),
                 egui::StrokeKind::Outside,
             );
         }
@@ -139,7 +139,7 @@ pub(crate) enum Tone {
 /// the action that resolves it.
 pub(crate) fn banner<R>(ui: &mut Ui, tone: Tone, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, outline) = match tone {
-        Tone::Info => (theme::INFO, theme::INFO_BORDER),
+        Tone::Info => (theme::info_fill(), theme::info_border()),
         Tone::Warning => (
             Color32::from_rgb(56, 45, 31),
             Color32::from_rgb(130, 104, 72),
@@ -195,7 +195,7 @@ pub(crate) fn copy_at_end(ui: &mut Ui, id: impl FnOnce(&Ui) -> Id, action: &str,
 /// A short state word on a tinted pill.
 pub(crate) fn tag(ui: &mut Ui, text: &str, health: Health) {
     let (fill, color) = match health {
-        Health::Good => (theme::SELECTED, ACCENT),
+        Health::Good => (theme::selected_fill(), theme::on_selected()),
         Health::Waiting => (Color32::from_rgb(64, 50, 33), WARNING),
         Health::Failed => (Color32::from_rgb(64, 36, 41), ERROR),
         Health::Off => (HOVER, MUTED),

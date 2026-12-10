@@ -9,7 +9,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use crate::emoji;
 use crate::icons::Icon;
 use crate::preferences::Preferences;
-use crate::theme::{self, ACCENT, BORDER, MUTED, TOOLBAR, short};
+use crate::theme::{self, BORDER, MUTED, TOOLBAR, accent, short};
 
 use super::Action;
 
@@ -151,7 +151,7 @@ impl Activity {
         };
         let count =
             ui.painter()
-                .layout_no_wrap(label, FontId::new(13.5, theme::bold_family()), ACCENT);
+                .layout_no_wrap(label, FontId::new(13.5, theme::bold_family()), accent());
         let bounds = Rect::from_min_max(
             pos2(position.x - PAD, position.y),
             pos2(right, position.y + REPLY_HEIGHT - 2.0),
@@ -201,7 +201,7 @@ impl Activity {
         painter.galley(
             pos2(x, center - count.size().y / 2.0),
             count.clone(),
-            ACCENT,
+            accent(),
         );
         let last_reply_x = x + count.size().x + 8.0;
         if reveal

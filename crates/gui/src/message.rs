@@ -27,8 +27,8 @@ use crate::typography::Typography;
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
-    self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SURFACE, TEXT,
-    WARNING, caption, short,
+    self, BORDER, MESSAGE_HOVER, MESSAGE_TARGET, MUTED, SURFACE, TEXT, WARNING, accent, caption,
+    message_mark, short,
 };
 #[cfg(test)]
 pub(crate) use activity::reaction_probe;
@@ -37,7 +37,6 @@ pub(crate) use kind::{REASONS, reason_label};
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 66.0;
-const ACTION_GUTTER: f32 = 96.0;
 /// A card: where its label and its text start below the top of its frame,
 /// the space kept below the frame, and the height all of it adds to a row.
 const CARD_LABEL: f32 = 9.0;
@@ -51,11 +50,18 @@ const EDITED_HEIGHT: f32 = 18.0;
 /// The height of the line that links an entry to the one it refers to.
 const REFERENCE_HEIGHT: f32 = 22.0;
 
-/// The space kept clear at the right of a row's text. A wide row keeps
-/// its text out from under the actions that appear on hover; a narrow one,
-/// as in a thread pane, gives the width to the text.
-fn gutter(width: f32) -> f32 {
-    if width < 520.0 { 0.0 } else { ACTION_GUTTER }
+/// The space between a card's frame and its text, left and right together.
+const CARD_PADDING: f32 = 24.0;
+
+/// Share of a row's usable width that its text fills.
+const TEXT_SHARE: f32 = 0.9;
+
+/// Width at which the text of a row `width` points wide wraps: 90% of what
+/// is left beside the avatar and inside the insets, and inside the frame of
+/// a card. The other 10% stays clear at the right.
+pub(crate) fn text_width(width: f32, card: bool) -> f32 {
+    let usable = width - TEXT_LEFT - INSET - if card { CARD_PADDING } else { 0.0 };
+    (usable * TEXT_SHARE).max(40.0)
 }
 const AVATAR_OVERSHOOT: f32 = 1.0;
 /// Cap height of the author font as a fraction of its size.
@@ -364,9 +370,9 @@ fn saved_layout(
                         .to_string()
                 })
             ),
-            ACCENT,
+            accent(),
         ),
-        None => ("Saved for later".to_owned(), ACCENT),
+        None => ("Saved for later".to_owned(), accent()),
     };
     let galley =
         ui.painter()
@@ -426,7 +432,7 @@ impl Row {
                     pos2(track.left(), track.top() + 4.0),
                     vec2(2.0, (track.height() - 8.0).max(3.0)),
                 );
-                ui.painter().rect_filled(marker, 1.0, MESSAGE_MARK);
+                ui.painter().rect_filled(marker, 1.0, message_mark());
             }
         }
         // Over the background: a saved message says so on a line of its own, above its author.
@@ -523,7 +529,8 @@ impl Row {
         };
 
         let y = top + header;
-        let body_right = rect.right() - INSET - gutter(rect.width());
+        let body_right =
+            left + text_width(rect.width(), card) + if card { CARD_PADDING } else { 0.0 };
         if card {
             let frame =
                 Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - CARD_BELOW));
@@ -590,7 +597,7 @@ impl Row {
             if inline_link(
                 ui,
                 target_rect,
-                RichText::new(label).small().color(ACCENT),
+                RichText::new(label).small().color(accent()),
                 None,
             )
             .clicked()

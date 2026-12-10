@@ -13,8 +13,8 @@ use super::body::BodyLayout;
 use super::kind::{Kind, RowStyle};
 use super::quote::Quote;
 use super::{
-    CARD_HEIGHT, EDITED_HEIGHT, INSET, REFERENCE_HEIGHT, Row, SAVED_HEIGHT, TEXT_LEFT, details,
-    gutter, header_layout, saved_layout,
+    CARD_HEIGHT, CARD_PADDING, EDITED_HEIGHT, INSET, REFERENCE_HEIGHT, Row, SAVED_HEIGHT,
+    TEXT_LEFT, details, header_layout, saved_layout, text_width,
 };
 use crate::previews;
 use crate::typography::Typography;
@@ -67,7 +67,7 @@ impl Row {
             - TEXT_LEFT
             - INSET
             - if matches!(style, RowStyle::Card) {
-                24.0
+                CARD_PADDING
             } else {
                 0.0
             }
@@ -106,16 +106,7 @@ impl Row {
         let reference = (message.refers_to.is_some() || message.notice.is_some())
             .then(|| kind.reference_label());
         let card = matches!(presentation.style, RowStyle::Card);
-        // Prose wraps at the measure or the width available beside the toolbar.
-        let text_width = typography.column(
-            ui,
-            (layout.width
-                - TEXT_LEFT
-                - INSET
-                - gutter(layout.width)
-                - if card { 24.0 } else { 0.0 })
-            .max(40.0),
-        );
+        let text_width = text_width(layout.width, card);
         let body = BodyLayout::new(ui, message, names, &typography, layout, text_width);
         let attachments = previews::Layout::new(
             ui,

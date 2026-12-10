@@ -18,6 +18,157 @@ pub enum Clock {
     Twelve,
 }
 
+/// The colour the interface is tinted with: one of a set, the system's
+/// accent, or any colour. Written as its name, `system`, or `#rrggbb`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Accent {
+    /// The client's own green.
+    #[default]
+    Mint,
+    /// Blue.
+    Blue,
+    /// Purple.
+    Purple,
+    /// Pink.
+    Pink,
+    /// Red.
+    Red,
+    /// Orange.
+    Orange,
+    /// Yellow.
+    Yellow,
+    /// Green.
+    Green,
+    /// Grey.
+    Graphite,
+    /// The accent the operating system is set to, on macOS; elsewhere, mint.
+    System,
+    /// Any colour, as red, green, and blue.
+    Custom([u8; 3]),
+}
+
+impl Accent {
+    /// The named accents, in the order a picker offers them.
+    pub const NAMED: [Self; 9] = [
+        Self::Mint,
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Graphite,
+    ];
+
+    /// The name written in `gui.yaml` for a named accent or `system`.
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Mint => "mint",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Graphite => "graphite",
+            Self::System => "system",
+            Self::Custom(_) => return None,
+        })
+    }
+
+    /// The name shown in the picker.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mint => "Mint",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+            Self::Pink => "Pink",
+            Self::Red => "Red",
+            Self::Orange => "Orange",
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Graphite => "Graphite",
+            Self::System => "System",
+            Self::Custom(_) => "Custom",
+        }
+    }
+
+    /// The colour the palette derives from, red, green, and blue; `None`
+    /// for the system's accent, which only the platform knows.
+    pub fn colour(self) -> Option<[u8; 3]> {
+        Some(match self {
+            Self::Mint => [151, 219, 195],
+            Self::Blue => [10, 132, 255],
+            Self::Purple => [191, 90, 242],
+            Self::Pink => [255, 55, 95],
+            Self::Red => [255, 69, 58],
+            Self::Orange => [255, 159, 10],
+            Self::Yellow => [255, 214, 10],
+            Self::Green => [48, 209, 88],
+            Self::Graphite => [142, 142, 147],
+            Self::Custom(rgb) => rgb,
+            Self::System => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for Accent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.name(), self) {
+            (Some(name), _) => f.write_str(name),
+            (None, Self::Custom([r, g, b])) => write!(f, "#{r:02x}{g:02x}{b:02x}"),
+            (None, _) => unreachable!("only a custom accent has no name"),
+        }
+    }
+}
+
+impl std::str::FromStr for Accent {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if let Some(named) = Self::NAMED
+            .into_iter()
+            .chain([Self::System])
+            .find(|accent| accent.name() == Some(text))
+        {
+            return Ok(named);
+        }
+        let channel = |at: usize| {
+            text.get(at..at + 2)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        };
+        match (
+            text.len(),
+            text.strip_prefix('#'),
+            channel(1),
+            channel(3),
+            channel(5),
+        ) {
+            (7, Some(_), Some(r), Some(g), Some(b)) => Ok(Self::Custom([r, g, b])),
+            _ => Err(format!(
+                "unknown accent {text:?}: expected system, #rrggbb, or one of {}",
+                Self::NAMED.map(|accent| accent.to_string()).join(", ")
+            )),
+        }
+    }
+}
+
+impl Serialize for Accent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// Which key sends a message from the composer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -129,6 +280,8 @@ pub struct Preferences {
     /// the user answers the question; off until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_check: Option<bool>,
+    /// The colour the interface is tinted with.
+    pub accent: Accent,
 }
 
 impl Default for Preferences {
@@ -141,6 +294,7 @@ impl Default for Preferences {
             do_not_disturb: false,
             notification_content: NotificationContent::default(),
             update_check: None,
+            accent: Accent::default(),
         }
     }
 }

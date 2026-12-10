@@ -8,7 +8,7 @@ use egui::{
 };
 
 use crate::icons::{Control, Icon};
-use crate::theme::{self, ACCENT, BACKGROUND, BORDER, ERROR, MUTED, SIDEBAR, TEXT, TOOLBAR};
+use crate::theme::{self, BACKGROUND, BORDER, ERROR, MUTED, SIDEBAR, TEXT, TOOLBAR, accent};
 
 use super::parse::{File, Line};
 use super::{Diff, Kind, LineNumbers, color, display, path};
@@ -233,7 +233,7 @@ fn file_button(ui: &mut Ui, title: &str, width: f32, selected: bool) -> bool {
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     if selected || response.hovered() || response.has_focus() {
         let fill = if selected {
-            theme::SELECTED
+            theme::selected_fill()
         } else {
             theme::HOVER
         };
@@ -241,7 +241,8 @@ fn file_button(ui: &mut Ui, title: &str, width: f32, selected: bool) -> bool {
     }
     if selected {
         let indicator = Rect::from_min_size(rect.left_top() + vec2(0.0, 6.0), vec2(2.0, 18.0));
-        ui.painter().rect_filled(indicator, 1.0, ACCENT);
+        ui.painter()
+            .rect_filled(indicator, 1.0, theme::on_selected());
     }
     let label = theme::single_line(ui, title, FontId::monospace(12.0), TEXT, width - 22.0);
     ui.painter().galley(
@@ -296,7 +297,7 @@ fn file_header(ui: &mut Ui, file: &File, width: f32) {
     ui.painter().rect_filled(rect, radius, TOOLBAR);
     let middle = rect.center().y;
     let mut right = rect.right() - 12.0;
-    for (count, sign, color) in [(file.removed, '−', ERROR), (file.added, '+', ACCENT)] {
+    for (count, sign, color) in [(file.removed, '−', ERROR), (file.added, '+', accent())] {
         let label =
             ui.painter()
                 .layout_no_wrap(format!("{sign}{count}"), FontId::monospace(12.0), color);

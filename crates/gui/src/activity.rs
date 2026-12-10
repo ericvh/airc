@@ -12,7 +12,7 @@ use crate::{
     emoji,
     finder::location,
     people,
-    theme::{self, ACCENT, ERROR, HOVER, MUTED, SELECTED, TEXT, caption, literal, short},
+    theme::{self, ERROR, HOVER, MUTED, TEXT, accent, caption, literal, selected_fill, short},
     widgets,
 };
 
@@ -427,7 +427,7 @@ impl Row {
             )
         });
         if response.has_focus() {
-            ui.painter().rect_filled(rect, 6.0, SELECTED);
+            ui.painter().rect_filled(rect, 6.0, selected_fill());
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 6.0, HOVER);
         }
@@ -465,7 +465,7 @@ impl Row {
         ui.painter().galley(pos2(time_left, top + 1.0), time, MUTED);
         let name_end = if self.item.unread {
             ui.painter()
-                .circle_filled(pos2(time_left - 7.0, top + 7.0), 2.5, ACCENT);
+                .circle_filled(pos2(time_left - 7.0, top + 7.0), 2.5, accent());
             time_left - 15.0
         } else if self.time.is_empty() {
             right

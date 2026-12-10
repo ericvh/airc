@@ -7,7 +7,7 @@ use crate::daemon::Stream;
 use crate::daemon_label::Presence;
 use crate::icons::Icon;
 use crate::identifiers;
-use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, caption};
+use crate::theme::{self, HOVER, MUTED, TEXT, accent, caption, on_selected, selected_fill};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
@@ -170,27 +170,37 @@ pub(crate) fn rail(
     action
 }
 
-/// Paints the bubble of the application's icon over `badge`.
-/// `airc-bubble.png` is the bubble cut out of `airc-512.png`, without the
-/// dark square behind it.
+/// Paints the bubble of the application's icon over `badge`, in the
+/// accent. `airc-bubble.png` is the bubble cut out of `airc-512.png`,
+/// without the dark square behind it; its mint pixels are moved to the
+/// accent with [`crate::theme::retint`], once per palette generation.
 fn brand(ui: &Ui, badge: Rect) {
     let id = Id::unique("application-icon");
+    let generation = crate::theme::generation();
     let texture = ui
-        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+        .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id))
+        .filter(|(made, _)| *made == generation)
+        .map(|(_, texture)| texture)
         .or_else(|| {
             let bytes = include_bytes!("../assets/icon/airc-bubble.png");
-            let image = crate::imaging::bundled_png(bytes)?;
+            let mut image = crate::imaging::bundled_png(bytes)?;
+            let source = crate::theme::palette().source;
+            if source != crate::theme::Palette::MINT.source {
+                for pixel in image.pixels_mut() {
+                    *pixel = crate::theme::retint(*pixel, source);
+                }
+            }
             let texture =
                 ui.ctx()
                     .load_texture("application icon", image, egui::TextureOptions::LINEAR);
-            ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+            ui.data_mut(|data| data.insert_temp(id, (generation, texture.clone())));
             Some(texture)
         });
     match texture {
         Some(texture) => egui::Image::new((texture.id(), badge.size())).paint_at(ui, badge),
         None => {
-            ui.painter().rect_filled(badge, 9.0, SELECTED);
-            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, ACCENT);
+            ui.painter().rect_filled(badge, 9.0, selected_fill());
+            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, on_selected());
         }
     }
 }
@@ -218,7 +228,7 @@ fn identity_button(ui: &mut Ui, me: Option<(&str, Option<&str>)>) -> egui::Respo
         ui.painter().rect_stroke(
             rect.shrink(1.0),
             9.0,
-            egui::Stroke::new(1.5_f32, ACCENT),
+            egui::Stroke::new(1.5_f32, accent()),
             egui::StrokeKind::Inside,
         );
     }
@@ -372,7 +382,7 @@ impl Sidebar {
                                 ui.painter().rect_filled(
                                     rect,
                                     6.0,
-                                    if active { SELECTED } else { HOVER },
+                                    if active { selected_fill() } else { HOVER },
                                 );
                             }
                             let color = if active || (unread && !*muted) {
@@ -402,14 +412,14 @@ impl Sidebar {
                                 ui.painter().rect_filled(
                                     capsule,
                                     8.0,
-                                    if active { HOVER } else { SELECTED },
+                                    if active { HOVER } else { selected_fill() },
                                 );
                                 ui.painter().text(
                                     at,
                                     Align2::CENTER_CENTER,
                                     count,
                                     FontId::proportional(10.0),
-                                    ACCENT,
+                                    if active { accent() } else { on_selected() },
                                 );
                                 33.0
                             } else {

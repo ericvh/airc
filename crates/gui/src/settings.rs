@@ -157,12 +157,23 @@ impl Window {
 /// Each addition from version 1 on has a default, so no key changes.
 const KEEP: Upgrade = |_| {};
 
+/// Version 10: rows wrap at a share of the pane's width, so the measure,
+/// `typography.measure`, is gone.
+const DROP_MEASURE: Upgrade = |settings| {
+    if let Some(typography) = settings
+        .get_mut("typography")
+        .and_then(|value| value.as_mapping_mut())
+    {
+        typography.remove("measure");
+    }
+};
+
 impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    const VERSION: u32 = 9;
+    const VERSION: u32 = 10;
 
     /// One step per earlier version, from 1 on.
-    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP];
+    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, DROP_MEASURE];
 
     fn path(paths: &Paths) -> PathBuf {
         paths.gui_settings()
@@ -193,7 +204,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
             format!(
-                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
+                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\n  accent: mint\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
                 Settings::VERSION
             )
         );
@@ -302,6 +313,7 @@ mod tests {
         let fifth = third.replacen("version: 3", "version: 5", 1);
         let sixth = third.replacen("version: 3", "version: 6", 1);
         let seventh = "version: 7\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
+        let ninth = "version: 9\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\n  notification_content: full\ntypography:\n  size: 19.0\n  measure: 72\n";
         let eighth = "version: 8\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
         for (version, text, pictures) in [
             (1, first, true),
@@ -312,6 +324,7 @@ mod tests {
             (6, sixth.as_str(), false),
             (7, seventh, false),
             (8, eighth, false),
+            (9, ninth, false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -325,6 +338,11 @@ mod tests {
             // Version 8: the update check is not asked yet, and off.
             assert_eq!(settings.preferences.update_check, None);
             assert_eq!(settings.update_checked_ms, None);
+            // Version 10: the accent stays the green of earlier versions.
+            assert_eq!(
+                settings.preferences.accent,
+                crate::preferences::Accent::Mint
+            );
             // Version 9: notifications keep the content they showed.
             assert_eq!(
                 settings.preferences.notification_content,

@@ -1037,7 +1037,7 @@ fn a_profile_rename_refreshes_its_header_and_mentions_without_rebuilding_unrelat
     assert!(Arc::ptr_eq(&code, timeline.rows[&1].body_galley()));
     let updated = timeline.rows[&2].body_galley();
     assert!(updated.job.sections.iter().any(|section| {
-        section.format.background == theme::SELECTED
+        section.format.background == theme::selected_fill()
             && &updated.text()[section.byte_range.start.0..section.byte_range.end.0] == "@Ally"
     }));
     assert_ne!(mention.job.sections, updated.job.sections);

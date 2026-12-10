@@ -9,7 +9,7 @@ use egui::{
 use crate::daemon::Target;
 use crate::icons::Icon;
 use crate::{panels, theme};
-use theme::{BORDER, ERROR, HOVER, MUTED, SELECTED, SURFACE, TEXT, caption, literal, short};
+use theme::{BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, selected_fill, short};
 
 #[derive(Default)]
 pub(crate) struct Finder {
@@ -211,7 +211,7 @@ fn show_rows(
                 );
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.location));
                 if response.hovered() || response.has_focus() {
-                    ui.painter().rect_filled(rect, 6.0, SELECTED);
+                    ui.painter().rect_filled(rect, 6.0, selected_fill());
                 }
                 let inner = rect.shrink2(vec2(8.0, 5.0));
                 paint_line(

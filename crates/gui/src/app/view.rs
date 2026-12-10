@@ -15,7 +15,7 @@ use crate::participant;
 use crate::previews;
 use crate::service::{Choices, PaneAction};
 use crate::theme::{
-    self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
+    self, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, accent, caption, literal,
 };
 use airc_api::connection::Target;
 
@@ -478,7 +478,11 @@ impl Chat {
                 if let Some((note, error)) = &self.app.note {
                     ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new(note).color(if *error { WARNING } else { ACCENT }));
+                        ui.label(RichText::new(note).color(if *error {
+                            WARNING
+                        } else {
+                            accent()
+                        }));
                     });
                 }
             } else {
@@ -591,7 +595,7 @@ impl Chat {
         if let Some((note, error)) = &self.app.note
             && ui
                 .horizontal(|ui| {
-                    ui.label(RichText::new(note).color(if *error { WARNING } else { ACCENT }));
+                    ui.label(RichText::new(note).color(if *error { WARNING } else { accent() }));
                     ui.button("Dismiss").clicked()
                 })
                 .inner
@@ -685,7 +689,7 @@ impl Chat {
             return;
         };
         let color = if boundary.accepts_messages() {
-            ACCENT
+            accent()
         } else {
             WARNING
         };

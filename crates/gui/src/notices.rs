@@ -13,7 +13,7 @@ use egui::{
 };
 
 use crate::icons::{Control, Icon};
-use crate::theme::{self, ACCENT, BORDER, TEXT, TOOLBAR, WARNING, caption, literal};
+use crate::theme::{self, BORDER, TEXT, TOOLBAR, WARNING, accent, caption, literal};
 use crate::update_check::Release;
 
 /// The toolbar button that opens the list.
@@ -257,7 +257,7 @@ impl Notices {
                 ui.spacing_mut().item_spacing = vec2(9.0, 3.0);
                 let (dot, _) = ui.allocate_exact_size(vec2(7.0, 18.0), egui::Sense::hover());
                 let color = match notice.level {
-                    Level::Info => ACCENT,
+                    Level::Info => accent(),
                     Level::Warning => WARNING,
                 };
                 ui.painter().circle_filled(dot.center(), 3.5, color);

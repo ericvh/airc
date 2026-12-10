@@ -34,6 +34,8 @@ pub(crate) struct Timeline {
     fence_width: f32,
     max_fence_height: f32,
     scale: f32,
+    /// The palette generation the cached layouts were coloured with.
+    palette: u64,
     next_offset: Option<f32>,
     state: Option<egui::scroll_area::State>,
     pub at_end: bool,
@@ -92,6 +94,7 @@ impl Default for Timeline {
             fence_width: 0.0,
             max_fence_height: 0.0,
             scale: 0.0,
+            palette: crate::theme::generation(),
             next_offset: None,
             state: None,
             at_end: true,
@@ -477,10 +480,16 @@ impl Timeline {
         let width = pane_width.floor().max(160.0);
         let fence_width = Row::fence_width(pane_width, composer_inset);
         let scale = ui.ctx().pixels_per_point();
-        if self.width != width || self.fence_width != fence_width || self.scale != scale {
+        let palette = crate::theme::generation();
+        if self.width != width
+            || self.fence_width != fence_width
+            || self.scale != scale
+            || self.palette != palette
+        {
             self.width = width;
             self.fence_width = fence_width;
             self.scale = scale;
+            self.palette = palette;
             self.invalidate_layout();
         }
         let viewport_height = ui.available_height();

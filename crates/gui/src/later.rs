@@ -12,7 +12,7 @@ use egui::{
 
 use crate::daemon::Target;
 use crate::icons::{Control, Icon};
-use crate::theme::{self, ACCENT, ERROR, HOVER, MUTED, TEXT, WARNING, caption, literal};
+use crate::theme::{self, ERROR, HOVER, MUTED, TEXT, WARNING, accent, caption, literal};
 
 /// Whether a message is saved for later, and its reminder, as the last
 /// answer of the daemon told.
@@ -279,7 +279,7 @@ fn row(ui: &mut Ui, item: &LaterItem, labels: &Labels<'_>) -> Option<LaterAction
 fn status(item: &LaterItem) -> (String, Color32) {
     match item.remind_ms {
         Some(_) if item.due => ("Reminder due".to_owned(), WARNING),
-        Some(at) => (format!("Remind {}", local_time(at)), ACCENT),
+        Some(at) => (format!("Remind {}", local_time(at)), accent()),
         None => (format!("Saved {}", local_time(item.saved_ms)), MUTED),
     }
 }

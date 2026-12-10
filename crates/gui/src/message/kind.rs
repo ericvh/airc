@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use airc_api::api::{Message, MessageKind, Reason, RetractionKind};
 use egui::Color32;
 
-use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal, literal_text};
+use crate::theme::{MUTED, TEXT, WARNING, accent, literal, literal_text};
 
 use super::details;
 
@@ -67,7 +67,7 @@ impl Kind {
                 fallback: "Forwarded a message",
                 ..Presentation::chat()
             },
-            Self::Request => Presentation::card("Task request", ACCENT, "New task request"),
+            Self::Request => Presentation::card("Task request", accent(), "New task request"),
             Self::Progress => Presentation::card("Task progress", MUTED, "Progress reported"),
             Self::Result => Presentation::card("Task result", TEXT, "Result reported"),
             Self::Cancel => Presentation::card(
@@ -78,12 +78,12 @@ impl Kind {
             Self::Card => Presentation::event("Card", "Updated card"),
             Self::Joined => Presentation::event("Joined", "Joined the channel"),
             Self::Membership => Presentation::event("Membership", "Changed membership"),
-            Self::Contract => Presentation::card("Lease activity", ACCENT, "Contract updated"),
-            Self::Quorum => Presentation::card("Quorum activity", ACCENT, "Quorum state updated"),
+            Self::Contract => Presentation::card("Lease activity", accent(), "Contract updated"),
+            Self::Quorum => Presentation::card("Quorum activity", accent(), "Quorum state updated"),
             Self::Subchannel => Presentation::event("Sub-channel", "Updated a sub-channel"),
             Self::Mention => Presentation::card(
                 "Sub-channel mention",
-                ACCENT,
+                accent(),
                 "Open the source message in its sub-channel.",
             ),
             Self::Sealed => {

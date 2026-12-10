@@ -6,7 +6,7 @@ use egui::{
 };
 
 use crate::icons::Icon;
-use crate::theme::{self, ACCENT, BORDER, HOVER, MUTED, TEXT, literal};
+use crate::theme::{self, BORDER, HOVER, MUTED, TEXT, accent, literal};
 use crate::widgets::Health;
 
 /// Width of the names in a list of facts.
@@ -161,7 +161,7 @@ pub(super) fn menu_row(
             painter,
             pos2(rect.right() - 14.0, rect.center().y),
             14.0,
-            ACCENT,
+            accent(),
         );
     }
     response.clicked()

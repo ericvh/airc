@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, TextFormat, Ui};
+use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, TextFormat};
 use serde::{Deserialize, Serialize};
 
 /// The typeface of proportional text.
@@ -29,9 +29,6 @@ pub struct Typography {
     pub size: f32,
     /// Distance between baselines as a multiple of the size, 1 to 2.
     pub line_height: f32,
-    /// Longest line of message text in characters of average width, 40
-    /// to 200. A narrower window wraps sooner.
-    pub measure: u16,
     /// Space between paragraphs of one message as a multiple of the line
     /// height, 0 to 2.
     pub paragraph_gap: f32,
@@ -48,7 +45,6 @@ impl Default for Typography {
             font: Face::default(),
             size: 15.0,
             line_height: 1.45,
-            measure: 90,
             paragraph_gap: 0.5,
             message_gap: 8.0,
             group_gap: 14.0,
@@ -75,11 +71,6 @@ mod scale {
     /// Share of the gap between messages that lies below the text.
     pub(super) const GAP_BELOW: f32 = 0.6;
 }
-
-/// Text whose average advance stands for a character of the measure:
-/// English prose with its spaces.
-const SAMPLE: &str =
-    "the quick brown fox jumps over the lazy dog while agents review release notes";
 
 const LATO: &[u8] = include_bytes!("../assets/fonts/Lato-Regular.ttf");
 const LATO_BOLD: &[u8] = include_bytes!("../assets/fonts/Lato-Bold.ttf");
@@ -126,7 +117,6 @@ impl Typography {
             font: self.font,
             size: within(self.size, default.size, 10.0, 28.0),
             line_height: within(self.line_height, default.line_height, 1.0, 2.0),
-            measure: self.measure.clamp(40, 200),
             paragraph_gap: within(self.paragraph_gap, default.paragraph_gap, 0.0, 2.0),
             message_gap: within(self.message_gap, default.message_gap, 0.0, 32.0),
             group_gap: within(self.group_gap, default.group_gap, 0.0, 48.0),
@@ -275,44 +265,12 @@ impl Typography {
         [scale::INTERFACE, scale::BUTTON, scale::SMALL, scale::TITLE]
             .map(|ratio| (self.size * ratio).round())
     }
-
-    /// Width of a column of message text in a space `available` points
-    /// wide: the measure, or the space if that is narrower.
-    pub(crate) fn column(&self, ui: &Ui, available: f32) -> f32 {
-        available.min((f32::from(self.measure) * self.advance(ui)).ceil())
-    }
-
-    /// Average advance of the characters of [`SAMPLE`]. The layout of each
-    /// row asks for it, and each glyph width resolves the font anew, so it
-    /// is kept in the context for the face, size, and scale it was
-    /// measured at.
-    fn advance(&self, ui: &Ui) -> f32 {
-        let ctx = ui.ctx();
-        let id = Id::unique((
-            "typography advance",
-            self.font,
-            self.size.to_bits(),
-            ctx.pixels_per_point().to_bits(),
-        ));
-        if let Some(advance) = ctx.data(|data| data.get_temp::<f32>(id)) {
-            return advance;
-        }
-        let font = FontId::proportional(self.size);
-        let width: f32 = ui.fonts_mut(|fonts| {
-            SAMPLE
-                .chars()
-                .map(|letter| fonts.glyph_width(&font, letter))
-                .sum()
-        });
-        let advance = width / SAMPLE.chars().count() as f32;
-        ctx.data_mut(|data| data.insert_temp(id, advance));
-        advance
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Ui;
 
     fn with_ui<T>(typography: Typography, run: impl FnOnce(&Ui) -> T) -> T {
         let ctx = Context::default();
@@ -359,44 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn a_column_holds_the_measure_or_the_space() {
-        let typography = Typography::default();
-        let (wide, narrow, lines) = with_ui(typography, |ui| {
-            let wide = typography.column(ui, 4000.0);
-            let text = SAMPLE.repeat(8);
-            let job = crate::markdown::layout(&text, wide, &typography);
-            let galley = ui.painter().layout_job(job);
-            let lines: Vec<usize> = galley.rows.iter().map(|row| row.glyphs.len()).collect();
-            (wide, typography.column(ui, 200.0), lines)
-        });
-        assert_eq!(narrow, 200.0);
-        assert!(wide < 4000.0);
-        // Every full line holds about the measure.
-        let full = &lines[..lines.len() - 1];
-        assert!(full.len() >= 5, "{lines:?}");
-        for count in full {
-            assert!((80..=100).contains(count), "{lines:?}");
-        }
-    }
-
-    #[test]
-    fn the_measure_and_the_size_change_the_column() {
-        let column =
-            |typography: Typography| with_ui(typography, |ui| typography.column(ui, 4000.0));
-        let default = column(Typography::default());
-        let short = column(Typography {
-            measure: 60,
-            ..Typography::default()
-        });
-        let large = column(Typography {
-            size: 20.0,
-            ..Typography::default()
-        });
-        assert!((short / default - 60.0 / 90.0).abs() < 0.01);
-        assert!(large > default * 1.25);
-    }
-
-    #[test]
     fn lines_and_paragraphs_follow_the_spacing() {
         let typography = Typography::default();
         let height = |text: &'static str| {
@@ -419,7 +339,6 @@ mod tests {
         let wild = Typography {
             size: 400.0,
             line_height: f32::NAN,
-            measure: 3,
             paragraph_gap: -1.0,
             message_gap: f32::INFINITY,
             group_gap: 1e9,
@@ -428,7 +347,6 @@ mod tests {
         .clamped();
         assert_eq!(wild.size, 28.0);
         assert_eq!(wild.line_height, 1.45);
-        assert_eq!(wild.measure, 40);
         assert_eq!(wild.paragraph_gap, 0.0);
         assert_eq!(wild.message_gap, 8.0);
         assert_eq!(wild.group_gap, 48.0);

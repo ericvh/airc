@@ -32,7 +32,9 @@ const WARMUP_IDLE: Duration = Duration::from_millis(25);
 const STARTUP_RULES: &[&str] = &["Rust", "Python", "JavaScript", "JSON"];
 const WARMUP_LINE: &str = "sample = \"text\"; // comment\n";
 
-type Key = (String, String);
+/// Language token, code text, and the palette generation the colours
+/// belong to.
+type Key = (String, String, u64);
 type Cached = Option<Arc<[Span]>>;
 
 pub(crate) struct Span {
@@ -91,7 +93,11 @@ impl Worker {
         if language.is_empty() || language.len() > 32 || !fits(text) {
             return None;
         }
-        let key = Arc::new((language_token(language), text.to_owned()));
+        let key = Arc::new((
+            language_token(language),
+            text.to_owned(),
+            theme::generation(),
+        ));
         let mut cache = self.cache.lock().expect("syntax cache");
         if let Some(ticket) = cache.to_back(&key) {
             return Some(ticket.clone());
@@ -122,7 +128,8 @@ impl Worker {
 
 fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>, first_use_budget: Duration) {
     let syntaxes = SyntaxSet::load_defaults_newlines();
-    let palette = palette();
+    let mut palette = palette();
+    let mut generation = theme::generation();
     let common = STARTUP_RULES
         .iter()
         .filter_map(|name| syntaxes.find_syntax_by_name(name))
@@ -157,6 +164,11 @@ fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>, first_use_budget: Duration) {
             };
             job
         };
+        // The accent may have changed since the palette was built.
+        if key.2 != generation {
+            palette = self::palette();
+            generation = key.2;
+        }
         let result = syntaxes
             .find_syntax_by_token(&key.0)
             .and_then(|syntax| {
@@ -279,7 +291,7 @@ fn palette() -> Theme {
     }
     let mut palette = Theme::default();
     palette.settings.foreground = Some(rgb(theme::TEXT));
-    palette.scopes = theme::SYNTAX
+    palette.scopes = theme::syntax()
         .iter()
         .map(|(scope, color)| ThemeItem {
             scope: scope.parse().expect("static syntax scope"),
@@ -367,8 +379,8 @@ mod tests {
             }
             ticket
         };
-        let key = |index: usize| ("rust".to_owned(), index.to_string());
-        let pending = ("rust".to_owned(), "pending".to_owned());
+        let key = |index: usize| ("rust".to_owned(), index.to_string(), 0);
+        let pending = ("rust".to_owned(), "pending".to_owned(), 0);
         let mut cache = Cache::default();
         cache.insert(Arc::new(pending.clone()), ticket(false));
         for index in 0..CACHE_ENTRIES {

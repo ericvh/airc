@@ -1,6 +1,11 @@
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock};
 
-use egui::{Color32 as Color, Context, FontId, Frame, Margin, RichText, Stroke, TextStyle, vec2};
+use egui::{
+    Color32 as Color, Context, FontId, Frame, Margin, RichText, Stroke, TextStyle,
+    ecolor::HsvaGamma, vec2,
+};
 
 pub(crate) const BACKGROUND: Color = Color::from_rgb(21, 21, 24);
 pub(crate) const RAIL: Color = Color::from_rgb(23, 23, 27);
@@ -9,37 +14,226 @@ pub(crate) const TOOLBAR: Color = Color::from_rgb(34, 34, 39);
 /// The strip of actions over a message: a warm grey, and its outline.
 pub(crate) const ACTIONS: Color = Color::from_rgb(41, 39, 37);
 pub(crate) const ACTIONS_BORDER: Color = Color::from_rgb(66, 62, 58);
-/// An informational banner: the toolbar grey with a tint of the accent, and
-/// its outline.
-pub(crate) const INFO: Color = Color::from_rgb(31, 42, 39);
-pub(crate) const INFO_BORDER: Color = Color::from_rgb(52, 72, 66);
 pub(crate) const SURFACE: Color = Color::from_rgb(37, 37, 43);
 pub(crate) const HOVER: Color = Color::from_rgb(47, 47, 54);
 pub(crate) const MESSAGE_HOVER: Color = Color::from_rgb(26, 26, 30);
 pub(crate) const MESSAGE_TARGET: Color = Color::from_rgb(31, 31, 36);
-pub(crate) const MESSAGE_MARK: Color = Color::from_rgb(78, 94, 91);
 pub(crate) const BORDER: Color = Color::from_rgb(58, 58, 66);
 pub(crate) const TEXT: Color = Color::from_rgb(237, 237, 241);
 pub(crate) const MUTED: Color = Color::from_rgb(174, 174, 185);
 /// Text that stands in for content, such as the hint of an empty field.
 pub(crate) const PLACEHOLDER: Color = Color::from_rgb(122, 122, 134);
-pub(crate) const ACCENT: Color = Color::from_rgb(151, 219, 195);
-pub(crate) const ON_ACCENT: Color = Color::from_rgb(18, 36, 31);
-pub(crate) const SELECTED: Color = Color::from_rgb(39, 61, 56);
 /// The line above the first message not read yet.
 pub(crate) const NEW: Color = Color::from_rgb(201, 117, 86);
 pub(crate) const WARNING: Color = Color::from_rgb(240, 192, 134);
 pub(crate) const ERROR: Color = Color::from_rgb(245, 157, 166);
 
-pub(crate) const SYNTAX: &[(&str, Color)] = &[
-    ("comment", MUTED),
-    ("string", ACCENT),
-    ("keyword, storage", Color::from_rgb(215, 182, 245)),
-    ("constant, invalid", WARNING),
-    ("entity.name, support", Color::from_rgb(153, 203, 250)),
-    ("variable.parameter, markup.deleted", ERROR),
-    ("markup.inserted", ACCENT),
-];
+/// Colours of code by TextMate scope. Strings and insertions take the
+/// accent.
+pub(crate) fn syntax() -> [(&'static str, Color); 7] {
+    [
+        ("comment", MUTED),
+        ("string", accent()),
+        ("keyword, storage", Color::from_rgb(215, 182, 245)),
+        ("constant, invalid", WARNING),
+        ("entity.name, support", Color::from_rgb(153, 203, 250)),
+        ("variable.parameter, markup.deleted", ERROR),
+        ("markup.inserted", accent()),
+    ]
+}
+
+/// The colours that follow the accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Palette {
+    /// The colour the palette derives from.
+    pub source: Color,
+    /// The accent: selection marks, links, the primary button.
+    pub accent: Color,
+    /// Text and marks drawn on the accent.
+    pub on_accent: Color,
+    /// The fill of a selected row or control.
+    pub selected: Color,
+    /// Text and marks drawn on [`Palette::selected`].
+    pub on_selected: Color,
+    /// Whether the accent is light: marks in the accent sit on a dark tinted
+    /// fill. A dark accent turns this round: the fill is the accent and the
+    /// marks on it are light.
+    pub light: bool,
+    /// An informational banner.
+    pub info: Color,
+    /// The outline of an informational banner.
+    pub info_border: Color,
+    /// The mark beside a saved message.
+    pub message_mark: Color,
+}
+
+/// How much more saturated than the mint accent a derived accent may be: a
+/// vivid choice becomes a pastel that stays legible on the dark surfaces.
+const SATURATION_GAIN: f32 = 1.6;
+
+impl Palette {
+    /// The palette of the default accent.
+    pub(crate) const MINT: Self = Self {
+        source: Color::from_rgb(151, 219, 195),
+        accent: Color::from_rgb(151, 219, 195),
+        on_accent: Color::from_rgb(18, 36, 31),
+        selected: Color::from_rgb(39, 61, 56),
+        on_selected: Color::from_rgb(151, 219, 195),
+        light: true,
+        info: Color::from_rgb(31, 42, 39),
+        info_border: Color::from_rgb(52, 72, 66),
+        message_mark: Color::from_rgb(78, 94, 91),
+    };
+
+    /// The palette of an accent chosen as `source`.
+    ///
+    /// A light `source` (relative luminance at least [`LIGHT_ACCENT`]) gives
+    /// the colours of [`Palette::MINT`] passed through [`retint`]: a pastel
+    /// accent whose marks sit on a dark tinted fill. A dark `source` turns
+    /// the contrast round. The accent is `source`, lightened only as far as
+    /// [`TEXT_CONTRAST`] against [`SURFACE`] needs; the fill of a selection is
+    /// `source` darkened until [`TEXT`] on it reaches [`TEXT_CONTRAST`], and
+    /// marks on that fill, and on the accent, are [`TEXT`].
+    pub(crate) fn from_accent(source: Color) -> Self {
+        if source == Self::MINT.source {
+            return Self::MINT;
+        }
+        let mint = Self::MINT;
+        let tints = |selected, accent, on_accent, on_selected, light| Self {
+            source,
+            accent,
+            on_accent,
+            selected,
+            on_selected,
+            light,
+            info: retint(mint.info, source),
+            info_border: retint(mint.info_border, source),
+            message_mark: retint(mint.message_mark, source),
+        };
+        if luminance(source) >= LIGHT_ACCENT {
+            let accent = retint(mint.accent, source);
+            return tints(
+                retint(mint.selected, source),
+                accent,
+                retint(mint.on_accent, source),
+                accent,
+                true,
+            );
+        }
+        let towards = |target: Color, done: &dyn Fn(Color) -> bool| {
+            (0..=50)
+                .map(|step| source.lerp_to_gamma(target, step as f32 / 50.0))
+                .find(|colour| done(*colour))
+                .unwrap_or(target)
+        };
+        let accent = towards(Color::WHITE, &|c| contrast(c, SURFACE) >= TEXT_CONTRAST);
+        let selected = towards(BACKGROUND, &|c| contrast(TEXT, c) >= TEXT_CONTRAST);
+        tints(selected, accent, TEXT, TEXT, false)
+    }
+}
+
+/// Relative luminance from which an accent counts as light.
+const LIGHT_ACCENT: f32 = 0.35;
+
+/// Contrast a dark accent keeps with the surfaces, and text keeps with the
+/// fill of a selection in a dark accent.
+const TEXT_CONTRAST: f32 = 4.5;
+
+/// Relative luminance of an sRGB colour, as WCAG 2 defines it.
+pub(crate) fn luminance(colour: Color) -> f32 {
+    let [r, g, b, _] = colour.to_array();
+    let linear = |channel: u8| {
+        let c = f32::from(channel) / 255.0;
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// WCAG 2 contrast ratio between two colours, from 1 to 21.
+pub(crate) fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// A colour of the mint family moved to the accent `source`: it takes the
+/// hue of `source` and keeps its own brightness and alpha; its saturation is
+/// scaled by how saturated `source` is next to the mint accent, up to
+/// [`SATURATION_GAIN`]. A grey `source` gives greys.
+pub(crate) fn retint(mint: Color, source: Color) -> Color {
+    let source = HsvaGamma::from(source);
+    let gain = (source.s / HsvaGamma::from(Palette::MINT.source).s).min(SATURATION_GAIN);
+    let [r, g, b, a] = mint.to_srgba_unmultiplied();
+    let colour = HsvaGamma::from(Color::from_rgb(r, g, b));
+    let [r, g, b, _] = Color::from(HsvaGamma {
+        h: source.h,
+        s: (colour.s * gain).min(1.0),
+        v: colour.v,
+        a: 1.0,
+    })
+    .to_array();
+    Color::from_rgba_unmultiplied(r, g, b, a)
+}
+
+static PALETTE: RwLock<Palette> = RwLock::new(Palette::MINT);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The palette in use.
+pub(crate) fn palette() -> Palette {
+    *PALETTE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Uses `palette` from now on. Returns whether it differs from the palette
+/// in use; when it does, [`generation`] advances.
+pub(crate) fn set_palette(palette: Palette) -> bool {
+    let mut current = PALETTE.write().unwrap_or_else(PoisonError::into_inner);
+    if *current == palette {
+        return false;
+    }
+    *current = palette;
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// A number that changes whenever the palette does: layouts that hold
+/// colours of the palette are kept for one generation.
+pub(crate) fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+/// The accent.
+pub(crate) fn accent() -> Color {
+    palette().accent
+}
+
+/// The fill of a selected row or control.
+pub(crate) fn selected_fill() -> Color {
+    palette().selected
+}
+
+/// Text and marks drawn on [`selected_fill`]: the accent for a light accent,
+/// light text for a dark one.
+pub(crate) fn on_selected() -> Color {
+    palette().on_selected
+}
+
+/// An informational banner: the toolbar grey with a tint of the accent.
+pub(crate) fn info_fill() -> Color {
+    palette().info
+}
+
+/// The outline of an informational banner.
+pub(crate) fn info_border() -> Color {
+    palette().info_border
+}
+
+/// The mark beside a saved message.
+pub(crate) fn message_mark() -> Color {
+    palette().message_mark
+}
 
 pub(crate) use crate::typography::bold_family;
 
@@ -74,9 +268,9 @@ pub(crate) fn install(ctx: &Context) {
     visuals.faint_bg_color = SURFACE;
     visuals.extreme_bg_color = BACKGROUND;
     visuals.text_edit_bg_color = Some(BACKGROUND);
-    visuals.selection.bg_fill = SELECTED;
-    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
-    visuals.hyperlink_color = ACCENT;
+    visuals.selection.bg_fill = selected_fill();
+    visuals.selection.stroke = Stroke::new(1.0_f32, accent());
+    visuals.hyperlink_color = accent();
     visuals.warn_fg_color = WARNING;
     // Buttons and other clickable controls show the pointing hand.
     visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
@@ -84,7 +278,7 @@ pub(crate) fn install(ctx: &Context) {
     for (widget, background, border) in [
         (&mut visuals.widgets.inactive, SURFACE, BORDER),
         (&mut visuals.widgets.hovered, HOVER, MUTED),
-        (&mut visuals.widgets.active, SELECTED, ACCENT),
+        (&mut visuals.widgets.active, selected_fill(), on_selected()),
         (&mut visuals.widgets.open, HOVER, BORDER),
     ] {
         widget.bg_fill = background;
@@ -128,9 +322,23 @@ pub(crate) fn caption(text: impl Into<String>) -> RichText {
 }
 
 pub(crate) fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).strong().color(ON_ACCENT))
-        .fill(ACCENT)
+    let (fill, on) = strong();
+    egui::Button::new(RichText::new(text).strong().color(on))
+        .fill(fill)
         .stroke(Stroke::NONE)
+}
+
+/// The fill of an element that must stand out, such as the primary button
+/// or a count badge, and the colour of text on it: the accent with dark
+/// text for a light accent; for a dark accent, whose light text would be
+/// faint on it, the fill of a selection with light text.
+pub(crate) fn strong() -> (Color, Color) {
+    let palette = palette();
+    if palette.light {
+        (palette.accent, palette.on_accent)
+    } else {
+        (palette.selected, palette.on_selected)
+    }
 }
 
 /// A button of an action that stops or removes something: the tint and

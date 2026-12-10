@@ -5,7 +5,7 @@ use std::sync::Arc;
 use egui::{FontId, Galley, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use jiff::tz::TimeZone;
 
-use crate::theme::{self, ACCENT, BORDER, MUTED, SURFACE, TEXT, literal};
+use crate::theme::{self, BORDER, MUTED, SURFACE, TEXT, accent, literal};
 use crate::typography::Typography;
 
 use super::Action;
@@ -147,7 +147,7 @@ impl Quote {
                 sw: 6,
                 ..Default::default()
             },
-            ACCENT,
+            accent(),
         );
         let text = frame.min + vec2(Self::PAD + 3.0, Self::PAD);
         ui.painter().galley(text, self.heading.clone(), TEXT);

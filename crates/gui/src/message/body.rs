@@ -398,7 +398,7 @@ impl Text {
             let room = area.with_max_x(area.right() - 2.0);
             let size = (area.height() * 0.68).min(room.width());
             let center = room.center() - egui::vec2(1.0, 0.0);
-            icon.paint(ui.painter(), center, size, theme::ACCENT);
+            icon.paint(ui.painter(), center, size, theme::accent());
         }
         for (index, (area, link)) in self.links.iter().enumerate() {
             let response = ui.interact(
@@ -819,7 +819,7 @@ mod tests {
                     .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2());
                 let centre = (sum / path.points.len() as f32).to_pos2();
                 space.contains(centre)
-                    && path.stroke.color == egui::epaint::ColorMode::Solid(theme::ACCENT)
+                    && path.stroke.color == egui::epaint::ColorMode::Solid(theme::accent())
             }
             _ => false,
         });

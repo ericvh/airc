@@ -13,7 +13,7 @@ use egui::{
 
 use crate::icons::Icon;
 use crate::people::People;
-use crate::theme::{self, ACCENT, MUTED, WARNING, caption, literal, short};
+use crate::theme::{self, MUTED, WARNING, accent, caption, literal, short};
 use crate::widgets;
 
 mod model;
@@ -338,7 +338,7 @@ fn chip(ui: &mut Ui, text: &str) {
 /// A participant's name that opens its profile. True when clicked.
 fn link(ui: &mut Ui, link: &Link) -> bool {
     let text = theme::display_name(link.name.as_deref(), &link.identity);
-    ui.add(egui::Link::new(RichText::new(text).color(ACCENT)))
+    ui.add(egui::Link::new(RichText::new(text).color(accent())))
         .on_hover_text("Show participant")
         .clicked()
 }

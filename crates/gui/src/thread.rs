@@ -128,7 +128,7 @@ impl Thread {
                     let watched = watched?;
                     let (label, hint) = if watched {
                         (
-                            RichText::new("Watching").color(theme::ACCENT),
+                            RichText::new("Watching").color(theme::accent()),
                             "Replies in this thread notify you. Click to stop.",
                         )
                     } else {

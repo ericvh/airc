@@ -1,0 +1,174 @@
+//! Follows the accent preference: picks the colour the palette derives
+//! from, and restyles the interface when the palette changes.
+
+use egui::{Color32, Context, Id};
+
+use crate::preferences::Preferences;
+use crate::theme::{self, Palette};
+
+/// What is known of the system's accent: the colour last read, and whether
+/// the window had focus then. It is read again when the window gains focus,
+/// since the setting changes in another application.
+#[derive(Clone, Copy, Default)]
+struct SystemAccent {
+    colour: Option<Color32>,
+    focused: Option<bool>,
+}
+
+/// Applies the accent of the stored preferences. Call once per frame: it
+/// restyles only when the palette changes.
+pub(crate) fn follow(ctx: &Context) {
+    let accent = Preferences::get(ctx).accent;
+    let source = match accent.colour() {
+        Some([r, g, b]) => Color32::from_rgb(r, g, b),
+        None => system(ctx).unwrap_or(Palette::MINT.accent),
+    };
+    let palette = Palette::from_accent(source);
+    if theme::set_palette(palette) {
+        theme::install(ctx);
+        logicraft_ui::set_accent(controls(palette));
+        ctx.request_repaint();
+    }
+}
+
+/// The accent of the controls `logicraft-ui` draws: marks in the colour
+/// that sits on a selection over the selection fill, so the library's
+/// selected segments and tabs match the rest of the interface. Mint keeps
+/// the library's default.
+fn controls(palette: Palette) -> logicraft_ui::Accent {
+    if palette == Palette::MINT {
+        return logicraft_ui::Accent::MINT;
+    }
+    logicraft_ui::Accent {
+        tint: palette.on_selected,
+        fill: palette.selected,
+    }
+}
+
+/// The system's accent, read when first asked and whenever the window gains
+/// focus. `None` where the platform has none to offer.
+fn system(ctx: &Context) -> Option<Color32> {
+    let id = Id::unique("system-accent");
+    let focused = ctx.input(|input| input.viewport().focused);
+    let known = ctx.data(|data| data.get_temp::<SystemAccent>(id));
+    let stale = match known {
+        None => true,
+        Some(known) => focused == Some(true) && known.focused != Some(true),
+    };
+    if !stale {
+        return known.and_then(|known| known.colour);
+    }
+    let colour = platform_accent();
+    ctx.data_mut(|data| data.insert_temp(id, SystemAccent { colour, focused }));
+    colour
+}
+
+/// The accent colour macOS is set to, in sRGB.
+#[cfg(all(target_os = "macos", feature = "native"))]
+fn platform_accent() -> Option<Color32> {
+    use objc2_app_kit::{NSColor, NSColorSpace};
+
+    let colour =
+        NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    let channel = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Some(Color32::from_rgb(
+        channel(colour.redComponent()),
+        channel(colour.greenComponent()),
+        channel(colour.blueComponent()),
+    ))
+}
+
+/// Other platforms offer no accent here; the system choice shows mint.
+#[cfg(not(all(target_os = "macos", feature = "native")))]
+fn platform_accent() -> Option<Color32> {
+    None
+}
+
+/// Whether this platform reads a system accent, so a picker can offer it.
+pub(crate) const SYSTEM_AVAILABLE: bool = cfg!(all(target_os = "macos", feature = "native"));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preferences::Accent;
+
+    #[test]
+    fn named_and_custom_accents_read_back_as_written() {
+        for accent in Accent::NAMED
+            .into_iter()
+            .chain([Accent::System, Accent::Custom([1, 162, 255])])
+        {
+            let text = accent.to_string();
+            assert_eq!(text.parse::<Accent>(), Ok(accent), "{text}");
+        }
+        assert_eq!(Accent::Custom([1, 162, 255]).to_string(), "#01a2ff");
+        for bad in ["", "teal", "#12345", "#1234567", "#gg0000", "01a2ff"] {
+            assert!(bad.parse::<Accent>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn mint_keeps_the_palette_of_earlier_versions_and_grey_gives_greys() {
+        assert_eq!(Palette::from_accent(Palette::MINT.accent), Palette::MINT);
+        let grey = Palette::from_accent(Color32::from_rgb(128, 128, 128));
+        for colour in [grey.accent, grey.selected, grey.info] {
+            let [r, g, b, _] = colour.to_array();
+            assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{colour:?}");
+        }
+    }
+
+    #[test]
+    fn every_accent_keeps_text_readable_on_its_fills() {
+        use crate::theme::{SURFACE, contrast};
+        let custom = [
+            [0, 0, 128],
+            [128, 0, 64],
+            [200, 200, 0],
+            [240, 240, 240],
+            [60, 60, 60],
+        ];
+        let sources = Accent::NAMED
+            .into_iter()
+            .filter_map(Accent::colour)
+            .chain(custom);
+        for [r, g, b] in sources {
+            let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
+            let at_least = |ratio: f32, what: &str| {
+                assert!(ratio >= 4.5, "{what} of #{r:02x}{g:02x}{b:02x}: {ratio:.2}");
+            };
+            at_least(
+                contrast(palette.on_selected, palette.selected),
+                "marks on a selection",
+            );
+            at_least(contrast(palette.accent, SURFACE), "the accent on a surface");
+            let (fill, on) = if palette.light {
+                (palette.accent, palette.on_accent)
+            } else {
+                (palette.selected, palette.on_selected)
+            };
+            at_least(contrast(on, fill), "text on a strong fill");
+        }
+    }
+
+    #[test]
+    fn dark_accents_turn_the_selection_round() {
+        for accent in [
+            Accent::Blue,
+            Accent::Purple,
+            Accent::Pink,
+            Accent::Red,
+            Accent::Graphite,
+        ] {
+            let [r, g, b] = accent.colour().unwrap();
+            let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
+            assert!(!palette.light, "{accent}");
+            assert_eq!(palette.on_selected, crate::theme::TEXT, "{accent}");
+        }
+        for accent in [Accent::Mint, Accent::Yellow, Accent::Orange, Accent::Green] {
+            let [r, g, b] = accent.colour().unwrap();
+            let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
+            assert!(palette.light, "{accent}");
+            assert_eq!(palette.on_selected, palette.accent, "{accent}");
+        }
+    }
+}

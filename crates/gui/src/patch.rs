@@ -8,9 +8,9 @@ pub(crate) use pane::Pane;
 pub(crate) use parse::{Diff, Kind, MAX_BYTES, parse};
 
 pub(crate) fn color(kind: Kind) -> Color32 {
-    use crate::theme::{ACCENT, ERROR, MUTED, TEXT, WARNING};
+    use crate::theme::{ERROR, MUTED, TEXT, WARNING, accent};
     match kind {
-        Kind::Add => ACCENT,
+        Kind::Add => accent(),
         Kind::Remove => ERROR,
         Kind::Hunk => WARNING,
         Kind::Context => TEXT,

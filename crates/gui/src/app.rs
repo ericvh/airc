@@ -274,6 +274,7 @@ impl Chat {
     /// Draws the workspace and applies completed daemon requests.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = &ui.ctx().clone();
+        crate::accent::follow(ctx);
         self.focused = ui.input(|input| input.focused);
         self.logic();
         self.poll_ssh_connection();

@@ -6,7 +6,7 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Par
 
 use crate::typography::Typography;
 use crate::{identifiers, syntax, theme};
-use theme::{ACCENT, MUTED, SURFACE, TEXT};
+use theme::{MUTED, SURFACE, TEXT, accent};
 
 /// The label of a link in the text of a laid-out message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -588,7 +588,7 @@ impl<'a> Renderer<'a> {
                 self.write(
                     FORGE_ICON_SPACE,
                     TextFormat {
-                        color: ACCENT,
+                        color: accent(),
                         extra_letter_spacing: style.font_id.size * 0.3,
                         ..style.clone()
                     },
@@ -596,8 +596,8 @@ impl<'a> Renderer<'a> {
             }
             let label = &text[range.clone()];
             let format = TextFormat {
-                color: ACCENT,
-                underline: Stroke::new(1.0, ACCENT),
+                color: accent(),
+                underline: Stroke::new(1.0, accent()),
                 ..style.clone()
             };
             if forge.is_some() && label.contains('/') {
@@ -630,8 +630,8 @@ impl<'a> Renderer<'a> {
             self.write(
                 &text[found.clone()],
                 TextFormat {
-                    color: ACCENT,
-                    background: theme::SELECTED,
+                    color: theme::on_selected(),
+                    background: theme::selected_fill(),
                     ..style.clone()
                 },
             );
@@ -660,8 +660,8 @@ impl<'a> Renderer<'a> {
             style.strikethrough = Stroke::new(1.0_f32, style.color);
         }
         if !self.links.is_empty() {
-            style.color = ACCENT;
-            style.underline = Stroke::new(1.0_f32, ACCENT);
+            style.color = accent();
+            style.underline = Stroke::new(1.0_f32, accent());
         }
         style
     }
@@ -855,7 +855,7 @@ mod tests {
             .iter()
             .find(|section| section.byte_range.start == egui::text::ByteIndex(links[0].label.start))
             .unwrap();
-        assert_eq!(section.format.color, ACCENT);
+        assert_eq!(section.format.color, accent());
         assert_eq!(address("see http://a.test."), Some(4..17));
         assert_eq!(address("http://"), None);
         let found = |text: &'static str| address(text).map(|range| &text[range]);
@@ -888,7 +888,7 @@ mod tests {
         let marked: Vec<_> = job
             .sections
             .iter()
-            .filter(|section| section.format.background == theme::SELECTED)
+            .filter(|section| section.format.background == theme::selected_fill())
             .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
             .collect();
         assert_eq!(marked, ["@Ann Lee", "@Ann"]);
@@ -910,7 +910,7 @@ mod tests {
         assert!(
             job.sections
                 .iter()
-                .any(|section| section.format.underline.color == ACCENT)
+                .any(|section| section.format.underline.color == accent())
         );
         assert!(
             job.sections

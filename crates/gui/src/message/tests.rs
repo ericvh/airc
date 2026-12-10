@@ -245,3 +245,22 @@ fn revising_follows_the_channel_kind_policy_and_role() {
         );
     }
 }
+
+#[test]
+fn a_row_wraps_at_ninety_percent_of_the_width_beside_the_avatar() {
+    use super::{CARD_PADDING, INSET, TEXT_LEFT, text_width};
+    for width in [400.0, 880.0, 1600.0] {
+        let usable = width - TEXT_LEFT - INSET;
+        assert!(
+            (text_width(width, false) - usable * 0.9).abs() < 0.01,
+            "{width}"
+        );
+        let card = usable - CARD_PADDING;
+        assert!(
+            (text_width(width, true) - card * 0.9).abs() < 0.01,
+            "{width}"
+        );
+    }
+    // A pane too narrow for the avatar still gives the text some width.
+    assert_eq!(text_width(60.0, false), 40.0);
+}

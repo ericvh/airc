@@ -10,9 +10,11 @@ use egui::{
 use crate::daemon::Workspace;
 use crate::icons::Icon;
 use crate::people;
-use crate::preferences::{Clock, NotificationContent, Preferences, QuickReactions, SendKey};
+use crate::preferences::{
+    Accent, Clock, NotificationContent, Preferences, QuickReactions, SendKey,
+};
 use crate::theme::{
-    self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
+    self, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, accent, caption, literal, primary, short,
 };
 use crate::widgets::{self, done};
 
@@ -61,7 +63,7 @@ impl ProfilePane {
                         ui.label(RichText::new(error).color(ERROR));
                         ui.add_space(6.0);
                     } else if let Some(notice) = &self.notice {
-                        ui.label(RichText::new(notice).color(ACCENT));
+                        ui.label(RichText::new(notice).color(accent()));
                         ui.add_space(6.0);
                     }
                     let section = match self.tab {
@@ -444,6 +446,64 @@ fn label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
+/// The accent choices: a swatch for each named accent in the colour it
+/// gives, the system's accent where the platform has one, and any colour.
+fn accent_picker(ui: &mut Ui, accent: &mut Accent) {
+    ui.horizontal(|ui| {
+        ui.label("Accent colour");
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for named in Accent::NAMED {
+            let [r, g, b] = named.colour().expect("a named accent has a colour");
+            let colour =
+                crate::theme::Palette::from_accent(egui::Color32::from_rgb(r, g, b)).accent;
+            if accent_swatch(ui, colour, *accent == named, named.label()).clicked() {
+                *accent = named;
+            }
+        }
+        if crate::accent::SYSTEM_AVAILABLE
+            && ui
+                .selectable_label(*accent == Accent::System, "System")
+                .clicked()
+        {
+            *accent = Accent::System;
+        }
+        let mut rgb = match *accent {
+            Accent::Custom(rgb) => rgb,
+            other => other.colour().unwrap_or([10, 132, 255]),
+        };
+        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+            .on_hover_text("Any colour")
+            .changed()
+        {
+            *accent = Accent::Custom(rgb);
+        }
+    });
+}
+
+/// A round swatch of `colour`, ringed when `selected`.
+fn accent_swatch(
+    ui: &mut Ui,
+    colour: egui::Color32,
+    selected: bool,
+    label: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, label)
+    });
+    let painter = ui.painter();
+    if selected || response.hovered() {
+        let ring = if selected { TEXT } else { MUTED };
+        painter.circle_stroke(rect.center(), 10.0, egui::Stroke::new(1.5, ring));
+    }
+    painter.circle_filled(rect.center(), 7.0, colour);
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileAction> {
     let mut next = current.clone();
     // Titled rows on the window's own background, like the other tabs.
@@ -461,6 +521,13 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
         widgets::toggle(ui, &mut next.pictures, "Pictures")
             .on_hover_text("When off, initials are shown and no pictures are downloaded.");
     });
+    ui.add_space(4.0);
+    accent_picker(ui, &mut next.accent);
+    if crate::accent::SYSTEM_AVAILABLE {
+        ui.label(caption(
+            "System follows the accent colour set in System Settings > Appearance.",
+        ));
+    }
     ui.add_space(10.0);
     label(ui, "Notifications");
     widgets::toggle(ui, &mut next.do_not_disturb, "Do not disturb").on_hover_text(

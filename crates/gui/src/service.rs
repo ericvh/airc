@@ -16,7 +16,7 @@ use airc_state::settings::{Daemon, SettingsFile};
 use egui::{Context, Frame, Id, Margin, Modal, RichText, ScrollArea, Ui};
 
 use crate::daemon_label::Presence;
-use crate::theme::{self, ACCENT, BORDER, MUTED};
+use crate::theme::{self, BORDER, MUTED, accent};
 use crate::widgets;
 
 mod command;
@@ -424,7 +424,7 @@ impl DaemonPane {
         if let Some(error) = &self.error {
             widgets::failure(ui, &error.title, &error.detail);
         } else if let Some(notice) = self.busy.or(self.notice.as_deref()) {
-            ui.label(RichText::new(notice).color(ACCENT));
+            ui.label(RichText::new(notice).color(accent()));
         }
         match self.tab {
             Tab::Status => self.status(ui, status),

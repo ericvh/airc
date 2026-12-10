@@ -26,7 +26,7 @@ use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos
 use super::inspector::render;
 use super::{DUOTONE_FILL, DUOTONE_LIFT, Duotone, Icon, Pen, arc, fillet};
 use crate::theme::{
-    ACCENT, BORDER, MUTED, ON_ACCENT, RAIL, SELECTED, SIDEBAR, SURFACE, TEXT, TOOLBAR,
+    BORDER, MUTED, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR, accent, contrast, selected_fill,
 };
 
 /// How a glyph is drawn.
@@ -356,26 +356,6 @@ impl Subject {
     }
 }
 
-/// Relative luminance of an sRGB colour, as WCAG 2 defines it.
-fn luminance(color: Color32) -> f32 {
-    let [r, g, b, _] = color.to_array();
-    let linear = |channel: u8| {
-        let c = f32::from(channel) / 255.0;
-        if c <= 0.040_45 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-}
-
-/// WCAG 2 contrast ratio between two colours, from 1 to 21.
-fn contrast(a: Color32, b: Color32) -> f32 {
-    let (la, lb) = (luminance(a), luminance(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-}
-
 /// A state of a rail destination.
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -473,29 +453,31 @@ impl Strategy {
             (_, State::Idle) | (Self::Bare, State::Selected) => None,
             (_, State::Hover) => Some(SURFACE),
             (Self::GreyPill, State::Selected) => Some(SURFACE),
-            (_, State::Selected) => Some(SELECTED),
+            (_, State::Selected) => Some(selected_fill()),
         }
     }
 
     /// The tones of a glyph in `state`.
     fn tones(self, state: State) -> Duotone {
         let background = self.pill(state).unwrap_or(RAIL);
-        let accent = |t| background.lerp_to_gamma(ACCENT, t);
+        let shade = |t| background.lerp_to_gamma(accent(), t);
         let (primary, secondary) = match (self, state) {
             (Self::Colourise, State::Idle) => (MUTED, background.lerp_to_gamma(MUTED, 0.35)),
             (Self::Colourise, State::Hover) => (TEXT, background.lerp_to_gamma(TEXT, 0.3)),
-            (_, State::Idle) => (MUTED, accent(DUOTONE_FILL)),
-            (_, State::Hover) => (TEXT, accent(DUOTONE_FILL)),
-            (Self::Outline | Self::Same, State::Selected) => (ACCENT, accent(DUOTONE_FILL)),
-            (Self::Deepen, State::Selected) => (ACCENT, SELECTED.lerp_to_gamma(RAIL, 0.7)),
-            (Self::Invert, State::Selected) => (ON_ACCENT, ACCENT),
-            (Self::Neutral, State::Selected) => (ACCENT, background.lerp_to_gamma(TEXT, 0.3)),
-            (Self::Colourise, State::Selected) => (TEXT, accent(0.7)),
-            (Self::Bare, State::Selected) => (ACCENT, accent(0.55)),
-            (Self::GreyPill, State::Selected) => (ACCENT, accent(0.5)),
-            (Self::Lift, State::Selected) => (TEXT, accent(DUOTONE_LIFT)),
-            (Self::OutlineOnSelect, State::Selected) => (ACCENT, SELECTED.lerp_to_gamma(RAIL, 0.6)),
-            (Self::TintOnSelect, State::Selected) => (ACCENT, accent(0.18)),
+            (_, State::Idle) => (MUTED, shade(DUOTONE_FILL)),
+            (_, State::Hover) => (TEXT, shade(DUOTONE_FILL)),
+            (Self::Outline | Self::Same, State::Selected) => (accent(), shade(DUOTONE_FILL)),
+            (Self::Deepen, State::Selected) => (accent(), selected_fill().lerp_to_gamma(RAIL, 0.7)),
+            (Self::Invert, State::Selected) => (crate::theme::palette().on_accent, accent()),
+            (Self::Neutral, State::Selected) => (accent(), background.lerp_to_gamma(TEXT, 0.3)),
+            (Self::Colourise, State::Selected) => (TEXT, shade(0.7)),
+            (Self::Bare, State::Selected) => (accent(), shade(0.55)),
+            (Self::GreyPill, State::Selected) => (accent(), shade(0.5)),
+            (Self::Lift, State::Selected) => (TEXT, shade(DUOTONE_LIFT)),
+            (Self::OutlineOnSelect, State::Selected) => {
+                (accent(), selected_fill().lerp_to_gamma(RAIL, 0.6))
+            }
+            (Self::TintOnSelect, State::Selected) => (accent(), shade(0.18)),
         };
         Duotone {
             primary,
@@ -509,7 +491,7 @@ impl Strategy {
         match state {
             State::Idle => MUTED,
             State::Hover => TEXT,
-            State::Selected => ACCENT,
+            State::Selected => accent(),
         }
     }
 }
@@ -576,7 +558,7 @@ fn duotone_shades() {
     let states = [
         ("idle", RAIL, MUTED),
         ("hover", SURFACE, TEXT),
-        ("selected", SELECTED, ACCENT),
+        ("selected", selected_fill(), accent()),
     ];
     let strengths = [0.2, 0.35, 0.55];
     let subjects = [
@@ -684,12 +666,12 @@ fn duotone_context() {
                 let cy = rail.top() + 26.0 + 56.0 * k as f32;
                 let icon = Rect::from_center_size(pos2(rail.center().x, cy), vec2(33.0, 30.0));
                 let (background, primary) = if k == 0 {
-                    (SELECTED, ACCENT)
+                    (selected_fill(), accent())
                 } else {
                     (RAIL, MUTED)
                 };
                 if k == 0 {
-                    p.rect_filled(icon, 8.0, SELECTED);
+                    p.rect_filled(icon, 8.0, selected_fill());
                 }
                 subject.paint(
                     p,
@@ -948,7 +930,7 @@ fn duotone_contrast() {
 fn rail_bodies_stand_out_from_what_they_sit_on() {
     let idle = Duotone::accent(MUTED, RAIL, DUOTONE_FILL);
     let hover = Duotone::accent(TEXT, SURFACE, DUOTONE_FILL);
-    let selected = Duotone::accent(TEXT, SELECTED, DUOTONE_LIFT);
+    let selected = Duotone::accent(TEXT, selected_fill(), DUOTONE_LIFT);
     for (state, tones, least) in [
         ("idle", idle, 2.5),
         ("hover", hover, 2.0),

@@ -3,7 +3,7 @@ use egui::{Align, Frame, Id, Label, Layout, Margin, RichText, Stroke, Ui, text::
 
 use super::Kind;
 use crate::icons::Icon;
-use crate::theme::{self, ACCENT, BACKGROUND, BORDER, TEXT, caption, literal};
+use crate::theme::{self, BACKGROUND, BORDER, TEXT, accent, caption, literal};
 
 #[derive(Default)]
 pub(crate) struct Details {
@@ -82,7 +82,7 @@ impl Details {
                     "Show full IDs"
                 };
                 if ui
-                    .button(RichText::new(label).small().color(ACCENT))
+                    .button(RichText::new(label).small().color(accent()))
                     .clicked()
                 {
                     self.full_ids = !self.full_ids;

@@ -8,7 +8,9 @@ use egui::{
 };
 
 use crate::icons::{Control, Icon};
-use crate::theme::{ACCENT, BACKGROUND, BORDER, HOVER, MUTED, SELECTED, TEXT, caption};
+use crate::theme::{
+    BACKGROUND, BORDER, HOVER, MUTED, TEXT, accent, caption, on_selected, selected_fill,
+};
 
 /// The newest emoji version offered. Later emoji may lack a glyph in the
 /// system emoji font.
@@ -332,7 +334,7 @@ pub(crate) fn contents(ui: &mut Ui, id: Id, opening: bool) -> Option<String> {
 fn search_field(ui: &mut Ui, id: Id, query: &mut String, opening: bool) -> (bool, bool) {
     let input_id = id.with("emoji-search");
     let focus = opening || ui.memory(|memory| memory.has_focus(input_id));
-    let stroke = Stroke::new(1.0_f32, if focus { ACCENT } else { BORDER });
+    let stroke = Stroke::new(1.0_f32, if focus { accent() } else { BORDER });
     Frame::new()
         .fill(BACKGROUND)
         .stroke(stroke)
@@ -398,7 +400,7 @@ fn category_button(
         ui.painter().rect_stroke(
             response.rect,
             6,
-            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55)),
+            Stroke::new(1.0_f32, accent().gamma_multiply(0.55)),
             StrokeKind::Inside,
         );
     }
@@ -406,7 +408,7 @@ fn category_button(
     if let Some(icon) = icon {
         paint_emoji(ui, response.rect, icon, 16.0);
     } else {
-        let color = if selected { ACCENT } else { MUTED };
+        let color = if selected { accent() } else { MUTED };
         for row in [-4.0, 0.0, 4.0] {
             for col in [-4.0, 0.0, 4.0] {
                 ui.painter()
@@ -422,14 +424,19 @@ fn tile(ui: &mut Ui, id: Id, size: egui::Vec2, name: &str, selected: bool) -> Re
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
     let fill = if selected || response.is_pointer_button_down_on() {
-        SELECTED
+        selected_fill()
     } else if response.hovered() || response.has_focus() {
         HOVER
     } else {
         Color32::TRANSPARENT
     };
     let stroke = if response.has_focus() {
-        Stroke::new(1.0_f32, ACCENT)
+        let ring = if fill == selected_fill() {
+            on_selected()
+        } else {
+            accent()
+        };
+        Stroke::new(1.0_f32, ring)
     } else {
         Stroke::NONE
     };

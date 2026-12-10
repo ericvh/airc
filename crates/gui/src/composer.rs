@@ -283,7 +283,11 @@ pub(crate) fn show(
                                         )
                                     });
                                     if index == chosen || row.hovered() {
-                                        ui.painter().rect_filled(rect, 6.0, crate::theme::SELECTED);
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            6.0,
+                                            crate::theme::selected_fill(),
+                                        );
                                     }
                                     let face = egui::Rect::from_min_size(
                                         rect.left_top() + vec2(5.0, 4.0),
