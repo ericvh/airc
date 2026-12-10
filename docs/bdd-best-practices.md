@@ -5,8 +5,13 @@ observe. Write it so that a reviewer can decide whether the rule is correct
 before opening the Rust code. Use the singular `.feature` extension.
 Store simulator features in `crates/node/tests/features/sim/<subject>/`,
 real relay features in `crates/node/tests/features/relay/`, and CLI
-features in `crates/cli/tests/features/<subject>/`. Keep bindings and
-fixtures in the owning test target.
+features in `crates/cli/tests/features/<subject>/`. Other crates use
+`crates/<crate>/tests/features/<subject>/`. Keep bindings and fixtures
+in the owning test target: an integration target when the public
+interface is sufficient, or the crate's own test module when the rule
+needs crate-internal access. A runner in the crate's test module reads
+the same feature directory.
+[Crate-local test location](crate-behaviour-migration.md#test-location-and-dependencies)
 [Node migration decision](adr/0039-node-behaviour-tests.md) ·
 [Executable features](../crates/node/tests/features)
 
@@ -273,8 +278,8 @@ relying on arrival order. Use the same history step for a named channel
 or sub-channel. Name that scope before the message list. A test of paging
 or addressed-read order needs the sequence. Give Activity content and chronology separate scenarios.
 For arrival order, make the send order differ from the arrival order.
-Assert the exact sequence the reader sees. Keep composite sort-key
-checks in Rust.
+Assert the exact sequence the reader sees, including the order that a
+composite sort key produces.
 [Activity arrival order](../crates/node/tests/features/sim/activity/arrival-order.feature) ·
 [Sub-channel history](../crates/node/tests/features/sim/subchannels/subscriptions.feature)
 Validate table headers and required cells in Rust. Preserve

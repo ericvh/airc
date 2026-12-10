@@ -19,7 +19,7 @@ Cargo discovers both targets normally. [Node scenarios](../crates/node/tests/fea
 | `a_writer_admits_a_sub_identity_that_reads_from_its_admission_on` | `helper_history` | Helper key and expiration returned by admission, role and history at both replicas, issuer, owner, participant kind, and exact channel history visible to each identity. |
 | `an_operator_cannot_grant_its_helper_full_history_or_an_elevated_role` | `helper_grant` | Both grant attempts use the signed chain and return the role error, neither emits a stored record, and the helper still has no readable history. |
 | `a_member_removes_its_own_sub_identity_and_leaving_removes_them_all` | `helper_revocation`, `helper_removal` | The non-issuer receives the role error, the issuer can remove its helper, leaving removes the issuer and its helper, earlier history remains, and the replicas agree on the valid entry set. |
-| `a_sub_identity_is_removed_when_its_sub_delegation_ends_unless_renewed` | `helper_expiry`, `helper_unrenewed_expiry`, `helper_grace_period`, and the native expiry tests | The renewal returns the new expiration and the same grant on retry. The non-issuer receives the sub-identity limit error. The issuer removes an unrenewed helper at its deadline. A renewed helper can write at 61 minutes after admission, past its original deadline. The admin can remove an expired helper after the grace period. The native expiry tests check the millisecond boundary and retained history. [Expiry tests](../crates/node/tests/sim/subs.rs) |
+| `a_sub_identity_is_removed_when_its_sub_delegation_ends_unless_renewed` | `helper_expiry`, `helper_unrenewed_expiry`, `helper_grace_period`, and the native expiry tests | The issuer removes an unrenewed helper at its deadline. A renewed helper can write at 61 minutes after admission, past its original deadline. The admin can remove an expired helper after the grace period. The native expiry tests check the millisecond boundary and retained history. The same grant on retry and the non-issuer refusal are checked only by `helper_renewal_checks_issuer_and_retry_key`; no scenario asserts them. [Expiry tests](../crates/node/tests/sim/subs.rs) |
 | `replies_address_the_identities_that_watch_their_thread` | `thread_default_watch`, `thread_start_watch`, `thread_watch`, and the native watch choice test | Exact addressed message IDs, equality of indexed and scanned addressed reads, root resolution from a nested reply, implicit and explicit watch states, mention after opting out, Activity flags, and resetting to the default. [Watch choice test](../crates/node/tests/sim/social.rs) |
 | `a_hidden_retraction_shows_a_placeholder_only_for_a_thread_head` | `thread_placeholder` | A standalone hidden message disappears, a hidden thread root has a placeholder without content, and the thread still has the same root ID and one reply. |
 | `activity_groups_other_reactors_and_keeps_mentions_and_watched_replies` | `activity_reactions`, `activity_addresses`, `activity_order` | The examples check grouped reactions, exact event membership, and the named order of entries delivered at different times. The native Activity test checks descending composite keys. |
@@ -50,6 +50,10 @@ reported the actor and target.
 
 ## Dispositions by Node test family
 
+The retained column below records the disposition before ADR 0039 was
+amended. [Classification under the decision rule](#classification-under-the-decision-rule)
+replaces it.
+
 | Owning tests | Executable behaviour | Specialised Rust coverage retained |
 |---|---|---|
 | `sim.rs` | Member grants, revocation, permanent observers, privacy, history visibility, direct messages, quota, participant ownership and reply limits | Simulated loss, duplication and partition convergence, signature and malformed packet inputs, exact retries, suite parity and sealed bodies |
@@ -65,6 +69,84 @@ reported the actor and target.
 
 The [workspace assessment](workspace-behaviour-assessment.md) records the
 CLI pilot and separate decisions for other boundaries.
+
+## Classification under the decision rule
+
+The amended [ADR 0039](adr/0039-node-behaviour-tests.md) retains a Rust
+test only for a reason the
+[decision rule](crate-behaviour-migration.md#decision-rule) names. Every
+remaining Node Rust test was classified again; the two Cucumber runners
+are excluded.
+
+| Result | Tests |
+|---|---:|
+| Migrate to scenarios; about 60 extend an existing scenario | 168 |
+| Split into a scenario and a retained check, or between two scenarios | 19 |
+| Retain in Rust | 20 |
+| Remove: an existing scenario already covers it | 3 |
+| Total | 210 |
+
+Retained tests:
+
+| Reason | Tests |
+|---|---|
+| Generated cases | `acl::ancestry::derived_ancestry_matches_arrival` and `acl::tests::extension::extending_the_kept_pass_matches_a_full_resolution` (proptest); `channel::replication` `normalized_ranges_contain_the_positions_the_reported_ones_do`, `normalized_ranges_hold_any_reported_position`, `sparse_sync_windows_cover_gaps_and_keep_the_correct_heads`, and `sync_windows_page_bare_positions_with_the_held_ones` (loops over every position or proptest); `contract::properties` `leases_respect_the_contract` and `leases_do_not_depend_on_arrival_order` (proptest); `sim::replicas_converge_after_loss_duplication_and_reordering` (25 seeds with random loss and duplication) |
+| Non-linear control | `sim/bare_headers.rs` `a_long_run_of_retracted_headers_does_not_stall_catch_up`, `a_restarted_member_keeps_syncing_past_retracted_headers`, `attachment_pieces_of_retracted_messages_do_not_stall_catch_up`, and `a_sync_9_peer_is_not_sent_bare_headers_in_a_log_walk`, which repeat sync until caught up and fail after 20 idle rounds |
+| Internal calculation with no reader and no variants | `channel::replication::a_stored_entry_updates_the_summary_as_a_rebuild_would` (cache against rebuild); `node::sync::signatures_fit_the_framing_bound` (every suite against a constant) |
+| Measurement | `benchmark_membership_history`, `benchmark_delivery_and_catch_up`, `benchmark_read_pages`, `benchmark_retractions`, and `benchmark_history_archive` |
+
+The retained parts of splits are generated cases in
+`subchannel::paths_and_field_revisions_converge_in_different_arrival_orders`
+(every rotation), `node::names::invalid_frames_are_checked_once_per_interval_per_endpoint`
+(computed check times), `sim/contracts.rs`
+`an_arbiter_reassigns_an_expired_lease_and_readers_converge` (lossy
+rounds), and `owner_history.rs`
+`recovery_supersedes_competing_rotations` (six computed orders);
+non-linear control in `sync_9_and_sync_10_peers_converge_past_retracted_headers`;
+and the incremental-equals-full checkpoint check in `sim/checkpoints.rs`.
+
+Already covered and removed: `sim::entries_written_after_a_revoke_are_void`
+(`late_write_after_revocation`), and `sim/revisions.rs`
+`a_hidden_placeholder_kept_by_a_forward_survives_a_restart`
+(`forward_placeholder_restart`) and
+`a_retraction_voided_by_a_concurrent_removal_gives_the_body_back`
+(`restored_retraction`).
+
+The earlier retained column cited exact retries, signed and malformed
+inputs, suite parity, sealed bodies, signed recipients, expiry
+boundaries, tagged replay, exact IDs, arrival and author times, cursor
+positions, journal and checkpoint bytes and versions, mailbox
+ciphertext, proof and frontier verification, journal ordering, old
+encodings, signed historical fixtures, and roster and proof
+construction. Each is a step or an Examples row under the decision
+rule. The fixed ACL graphs, contract resolutions, lease receipts, and
+replication range tables in the unit tests become outlines with bindings
+in the crate's own test modules. `node::names` and `node::versions`,
+which the earlier record did not list, become `network/names.feature`
+and `network/versions.feature`.
+
+Laid out as Examples rows, the tests show these gaps:
+
+- Arrival-order tests cover 3 of 24 orders, and five sub-identity refusal
+  rules share one assertion.
+- `grants_raise_and_never_lower` and `non_admins_cannot_grant` test one
+  role each.
+- Direct privacy, mailbox delivery, and suite migration lack suite rows;
+  no row substitutes a hybrid suite for a hybrid suite or migrates a
+  post-quantum direct channel.
+- Boundaries one millisecond before the helper and backup-admin
+  deadlines, the edit window plus one millisecond, and reaction targets
+  have no scenario row.
+- Checkpoint versions 3, 8, 9, 11, and 13 and the restore path for
+  arrival times have no row.
+- Retraction authority covers delegation depth 1 only and has no
+  permanent-observer row; invalid task updates, refused forwards, and
+  date anchors have no row.
+- The contract resolver's `margin_ms` and release by the arbiter have no
+  case; the incomplete lease view has no complete-view row.
+- Owner history has no row for too few endorsements, a non-canonical KEM
+  key, or watch expiry; owner migration has no three-claimant row and no
+  archive part from another source.
 
 ## Step consolidation
 

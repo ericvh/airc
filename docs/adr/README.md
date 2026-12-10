@@ -55,3 +55,17 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0037](0037-resume-signing-after-restoring-state.md) | Resume signing after restoring state | Accepted |
 | [0038](0038-bound-node-wide-ingress-and-verification-work.md) | Bound node-wide ingress and verification work | Accepted |
 | [0039](0039-node-behaviour-tests.md) | Migrate node behaviour tests to executable Gherkin, then assess other suites | Accepted |
+| [0040](0040-integration-behaviour-tests.md) | Extend executable behaviour tests to selected integration suites | Proposed |
+| [0041](0041-store-behaviour-tests.md) | Migrate store behaviour tests to executable Gherkin | Proposed |
+| [0042](0042-keys-behaviour-tests.md) | Migrate key storage behaviour tests to executable Gherkin | Proposed |
+| [0043](0043-daemon-behaviour-tests.md) | Migrate daemon behaviour tests to executable Gherkin | Proposed |
+| [0044](0044-state-behaviour-tests.md) | Migrate state-directory behaviour tests to executable Gherkin | Proposed |
+| [0045](0045-runtime-behaviour-tests.md) | Migrate runtime behaviour tests to executable Gherkin | Proposed |
+| [0046](0046-gui-behaviour-tests.md) | Migrate desktop behaviour tests to executable Gherkin | Proposed |
+| [0047](0047-shared-behaviour-test-crate.md) | Run executable behaviour tests through a shared airc-testing crate | Proposed |
+| [0048](0048-mcp-behaviour-tests.md) | Migrate MCP behaviour tests to executable Gherkin | Proposed |
+| [0049](0049-mailbox-behaviour-tests.md) | Migrate mailbox behaviour tests to executable Gherkin | Proposed |
+| [0050](0050-cli-behaviour-tests.md) | Migrate command-line behaviour tests to executable Gherkin | Proposed |
+| [0051](0051-api-behaviour-tests.md) | Migrate local API behaviour tests to executable Gherkin | Proposed |
+| [0052](0052-net-behaviour-tests.md) | Migrate network behaviour tests to executable Gherkin | Proposed |
+| [0053](0053-proto-and-crypto-behaviour-tests.md) | Migrate protocol and cryptography behaviour tests to executable Gherkin | Proposed |

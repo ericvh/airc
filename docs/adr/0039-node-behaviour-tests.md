@@ -8,6 +8,12 @@ a measured CLI migration and dispositions for each remaining boundary.
 [Implementation record](../node-behaviour-migration.md) ·
 [Workspace assessment](../workspace-behaviour-assessment.md)
 
+Amended on 2026-12-10. The criteria for retaining a Rust test follow the
+[decision rule](../crate-behaviour-migration.md#decision-rule): exact
+bytes and historical fixtures are no longer reasons by themselves, and
+source size and run time decide nothing short of an extreme ratio. The
+retained Node tests are classified again under that rule.
+
 ## Context
 
 A reviewer of a node rule needs to see who acted, which replica observed the
@@ -56,10 +62,14 @@ Migrate one behaviour family at a time:
    history access, then thread watching and Activity. Review the remaining
    node test targets by the rule each test establishes, including owner
    history, migration, and transport-backed behaviour.
-3. Preserve specialised Rust tests for generated properties, permutation
-   and convergence checks, exact bytes and historical fixtures, and
-   benchmarks. A mixed test can contribute an acceptance scenario while
-   retaining a Rust check for its underlying invariant. For example, keep
+3. Retain a Rust test only for a reason the
+   [decision rule](../crate-behaviour-migration.md#decision-rule) names:
+   generated cases, including generated permutation and convergence
+   checks; non-linear control; an internal calculation with no reader
+   and no variants; measurement; or an extreme size ratio. A step can
+   establish a historical fixture and compare exact bytes. A mixed test
+   can contribute an acceptance scenario while retaining a Rust check
+   for its underlying invariant. For example, keep
    the generated lease histories that check fencing across arrival orders.
    [Node testing guide](../../crates/node/AGENTS.md) ·
    [Lease resolver properties](../../crates/node/src/contract.rs)
@@ -88,11 +98,11 @@ fail the run. Native Rust retains its compile-time checks.
 
 The pilot demonstrates reuse in two adjacent node operation families. It
 does not measure human authoring time, clean-build cost, or savings across
-the workspace. For later assessments, count feature text, bindings, runner,
-and shared fixtures separately. Compare against factored Rust, try adding
-a second example, and inspect a deliberately wrong expectation. Record
-locality of failure, ability to run a single case, and execution cost on
-matched workloads alongside source size.
+the workspace. Later migrations classify every test by the decision rule,
+add a second example from existing steps, and inspect a deliberately
+wrong expectation. They record locality of failure and the ability to
+run a single case. Source size and execution cost are recorded to detect
+an extreme ratio and do not otherwise decide a migration.
 
 ## Verification
 

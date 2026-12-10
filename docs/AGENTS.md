@@ -25,6 +25,8 @@
 | Writing executable BDD examples in Simplified Technical English | [bdd-best-practices.md](bdd-best-practices.md) |
 | Node scenario coverage and retained checks | [node-behaviour-migration.md](node-behaviour-migration.md) |
 | CLI pilot and dispositions for workspace test families | [workspace-behaviour-assessment.md](workspace-behaviour-assessment.md) |
+| MCP and desktop integration behaviour study | [integration-behaviour-study.md](integration-behaviour-study.md) |
+| Behaviour test decision rule, migration procedure, and test helpers | [crate-behaviour-migration.md](crate-behaviour-migration.md) |
 | Test legibility, measured Rust and Gherkin comparison, and proposed adoption | [test-legibility-review.md](test-legibility-review.md) |
 | Responsibility review: misplaced and repeated code, proposed crate splits | [responsibility-review.md](responsibility-review.md) |
 | Procedure and results of testing across networks; running a relay | [network-test.md](network-test.md) |

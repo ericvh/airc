@@ -77,3 +77,28 @@ AIRC_CLI_SCENARIO=watch_explicitly cargo test --locked -p airc-cli --test cli ca
 | Local API | Retain encoding, release and discovery, SSH forwarding, presentation, bounded input and socket or pipe checks. Their cases pin exact types, forms, endpoints and limits. [API](../crates/api/src) |
 | Network | Retain deterministic simulator, pacing, ingress and real iroh transport tests. Transport tests assert negotiated groups, actual addresses and datagrams. Keep the performance target and its measurements in Rust. [Network integration](../crates/net/tests) |
 | Protocol and crypto | Retain wire and historical fixtures, exact digests and signatures, format validation, hybrid vectors, generated checks and microbenchmarks. Keep fuzz targets at the decoder boundary. [Protocol targets](../crates/proto/tests) · [Crypto targets](../crates/crypto/tests) · [Fuzz targets](../fuzz/AGENTS.md) |
+
+Proposed ADRs 0040–0053 replace these dispositions, except the Node
+row, which amended ADR 0039 covers. They make
+executable Gherkin the default and retain a Rust test only for generated
+cases, non-linear control, an internal calculation with no reader and
+no variants, measurement, or an extreme size ratio. Exact bytes, on-disk
+contents, historical fixtures, and staged replay, the basis of several
+rows above, are not reasons under that rule. Each ADR classifies every
+test in its crate:
+[store](adr/0041-store-behaviour-tests.md),
+[keys](adr/0042-keys-behaviour-tests.md),
+[daemon](adr/0043-daemon-behaviour-tests.md),
+[state](adr/0044-state-behaviour-tests.md),
+[runtime](adr/0045-runtime-behaviour-tests.md),
+[desktop](adr/0046-gui-behaviour-tests.md),
+[MCP](adr/0048-mcp-behaviour-tests.md),
+[mailbox](adr/0049-mailbox-behaviour-tests.md),
+[command line](adr/0050-cli-behaviour-tests.md),
+[local API](adr/0051-api-behaviour-tests.md),
+[network](adr/0052-net-behaviour-tests.md),
+[protocol and cryptography](adr/0053-proto-and-crypto-behaviour-tests.md),
+and the first integration journeys ([ADR 0040](adr/0040-integration-behaviour-tests.md)).
+The retained Node tests are classified again in the
+[Node migration record](node-behaviour-migration.md).
+[Decision rule](crate-behaviour-migration.md#decision-rule)
