@@ -126,10 +126,20 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     };
     let first_draft = screen.chat.app.drafts.entry(destination(&first_channel));
     first_draft.or_default().text = "Draft for the first identity".into();
-    let discovered = airc_api::discovery::running().unwrap();
-    assert!(discovered.iter().any(|daemon| {
-        daemon.directory == second.dir && daemon.identity == second_status.identity
-    }));
+    // Discovery leaves out a daemon that answers its status probe after
+    // 450 ms, which a loaded test machine can exceed: probe until found.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !airc_api::discovery::running()
+        .unwrap()
+        .iter()
+        .any(|daemon| daemon.directory == second.dir && daemon.identity == second_status.identity)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "discovery should find the second daemon"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
     open_daemon_menu(&mut screen);
     screen.click("Open state folder…");
