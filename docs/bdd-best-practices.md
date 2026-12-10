@@ -29,9 +29,9 @@ also enter addressed reads. [Explicit mentions](../crates/node/tests/features/si
 Use a `Rule` heading when one feature covers several distinct policies.
 The authority feature groups scenarios under operator policy, self
 retraction through delegation or seat transfer, and admin moderation.
-Its background gives those scenarios a common roster and an initial
-synchronization. Each scenario supplies the messages and authority change
-needed for its own example. [Retraction authority](../crates/node/tests/features/sim/retraction/authority.feature)
+The feature background creates a channel. The operator rule has a background
+for its common roster and initial synchronization. Each other scenario names
+the participants it needs. [Retraction authority](../crates/node/tests/features/sim/retraction/authority.feature)
 
 ## Find the rule before writing the steps
 
@@ -67,10 +67,17 @@ selection and check that the reader receives no notice.
 [Recovered history](../crates/node/tests/features/sim/recovery/history.feature) ·
 [Sub-channel mentions](../crates/node/tests/features/sim/subchannels/subscriptions.feature)
 
-Use `Given` for the state that makes the example possible, `When` for the
-event under study, and `Then` for its observable result. Use `And` to continue
-the same phase. If an event depends on an earlier result, start another
-`When` and `Then` pair.
+Choose the keyword by the step's purpose in the example. Use `Given` to
+establish the starting state, `When` for the action whose effect the
+example tests, and `Then` for the observable result. Setup can change
+state. Use `Given Ben joins as a reader` if the example tests what Ben
+reads after Alice posts. Use `When Ben joins as a reader` if the example
+tests which earlier messages Ben can read after joining.
+
+Register the same Rust binding for both keywords when the operation is
+identical. Use `And` to continue the same phase. If an event depends on an
+earlier result, start another `When` and `Then` pair.
+
 Split cases that can each start with a smaller fixture and prove a separate
 rule. The authority examples give operator policy, admin moderation,
 delegation, and seat succession their own scenarios. [Retraction authority](../crates/node/tests/features/sim/retraction/authority.feature)
@@ -197,8 +204,7 @@ separate bindings when the distinction matters: the visible text in a
 reader's timeline and the presence of an exported message body are separate
 claims. CLI, MCP, and GUI fixtures must still drive their own interfaces.
 
-Use `When` for an action that changes node state. Describe the action in
-the step text so readers can see when state changes. A cutover example
+Name the action under test so readers can see when state changes. A cutover example
 names when the node applies the certificate and when replicas learn the
 result. Certificate assembly and signing can stay in the fixture. A
 restart example observes the state before and after the restart when the
@@ -263,16 +269,22 @@ the varying messages and mentions in the table.
 
 Specify order in the step when order is part of the assertion. A test for
 which messages a reader can see can compare the full collection without
-relying on arrival order. A test of paging or addressed-read order needs
-the sequence. Give Activity content and chronology separate scenarios.
+relying on arrival order. Use the same history step for a named channel
+or sub-channel. Name that scope before the message list. A test of paging
+or addressed-read order needs the sequence. Give Activity content and chronology separate scenarios.
 For arrival order, make the send order differ from the arrival order.
 Assert the exact sequence the reader sees. Keep composite sort-key
 checks in Rust.
-[Activity arrival order](../crates/node/tests/features/sim/activity/arrival-order.feature)
+[Activity arrival order](../crates/node/tests/features/sim/activity/arrival-order.feature) ·
+[Sub-channel history](../crates/node/tests/features/sim/subchannels/subscriptions.feature)
 Validate table headers and required cells in Rust. Preserve
 exact values, including punctuation in message text. Include the actual
 values in the failure. [History examples](../crates/node/tests/features/sim/membership/history.feature) ·
 [Addressed-read sequence](../crates/node/tests/features/sim/threads/watching.feature)
+
+Give readers one message table when each reader expects the same result.
+Use separate observations when access or order differs.
+[Relay history](../crates/node/tests/features/relay/messaging.feature)
 
 Keep related tables easy to compare. Reuse the same column names and order.
 The authority feature uses `Participant | Message` for sends and begins

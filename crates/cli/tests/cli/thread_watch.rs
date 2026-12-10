@@ -81,17 +81,27 @@ impl Channel {
         self.parties[participant].json(&args)
     }
 
-    fn check_watch_result(&self, result: &Value, root: &str, watched: bool, choice: Option<bool>) {
-        assert_eq!(
-            result["root"], self.messages[root],
-            "watch result: {result}"
-        );
-        assert_eq!(result["watched"], watched, "watch result: {result}");
+    fn check_watch_result(
+        &self,
+        participant: &str,
+        result: &Value,
+        root: &str,
+        watched: bool,
+        choice: Option<bool>,
+    ) {
         // The default choice may be absent in JSON.
         assert_eq!(
-            result["choice"],
-            Value::from(choice),
-            "watch result: {result}"
+            (
+                result["root"].as_str(),
+                result["watched"].as_bool(),
+                &result["choice"],
+            ),
+            (
+                Some(self.messages[root].as_str()),
+                Some(watched),
+                &Value::from(choice),
+            ),
+            "{participant}: watch result for {root:?}: {result}"
         );
     }
 

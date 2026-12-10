@@ -58,7 +58,7 @@ fn pending(s: &mut Scenario, message: String, actor: String) {
     );
 }
 
-#[when(regex = r#"^(\w+) resends "([^"]+)" twice$"#)]
+#[when(regex = r#"^(\w+) resends "([^"]+)" and retries the request$"#)]
 fn resend(s: &mut Scenario, actor: String, message: String) {
     let successor = s.channels["successor"].clone();
     let c = s.channel();
@@ -67,9 +67,13 @@ fn resend(s: &mut Scenario, actor: String, message: String) {
     let now = c.world.now_ms;
     let node = c.world.node(peer);
     let result = node.resend(key, &c.id, original, now).unwrap();
-    assert_eq!(node.resend(key, &c.id, original, now).unwrap(), result);
-    assert_eq!(result.0, successor);
-    assert_ne!(&result.1, original);
+    assert_eq!(
+        node.resend(key, &c.id, original, now).unwrap(),
+        result,
+        "{actor} retries the resend of {message:?}"
+    );
+    assert_eq!(result.0, successor, "successor for {message:?}");
+    assert_ne!(&result.1, original, "new ID for {message:?}");
     assert!(s.resent.insert(message, result.1).is_none());
 }
 
@@ -79,19 +83,12 @@ fn reads_resent(s: &mut Scenario, reader: String, message: String) {
     let id = s.resent[&message].clone();
     let c = s.channel();
     let (peer, key) = &c.participants[&reader];
-    let entries = c
-        .world
-        .node(peer)
-        .read(key, &successor, 0, usize::MAX)
-        .unwrap();
+    let entries = super::recovery::chat_entries(c.world.node(peer), key, &successor);
     let messages: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| match &entry.body {
-            Body::Chat { content, .. } if content.text == message => Some(&entry.id),
-            _ => None,
-        })
+        .into_iter()
+        .filter_map(|(id, text)| (text == message).then_some(id))
         .collect();
-    assert_eq!(messages, [&id], "resend visible to {reader}");
+    assert_eq!(messages, [id], "{reader} reading the resent {message:?}");
 }
 
 #[then(regex = r#"^(\w+) opens "([^"]+)" from the resent "([^"]+)" and reads "([^"]+)"$"#)]

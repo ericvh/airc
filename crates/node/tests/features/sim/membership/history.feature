@@ -5,10 +5,12 @@ Feature: Access to channel history
   A helper can read messages from the time of admission.
   An operator cannot give its helper full history or the operator role.
 
+  Background:
+    Given Alice creates a channel
+
   @history_access
   Scenario: Ben can read earlier messages after Alice grants full history
-    Given Alice creates a channel
-    And Alice sends "Earlier message"
+    Given Alice sends "Earlier message"
     And Ben joins as a writer with access to new messages
     When Alice sends "New message"
     And the replicas synchronize
@@ -23,13 +25,13 @@ Feature: Access to channel history
 
   @helper_history
   Scenario: A helper can read messages from the time of its admission
-    Given Alice creates a channel
-    And Ben joins as a writer
+    Given Ben joins as a writer
     And Alice sends "before"
     And the replicas synchronize
     And Ben adds Kit as a helper
     And the replicas synchronize
     Then the replicas for Alice and Ben show Kit as a helper of Ben
+
     When Kit sends "from the helper"
     And the replicas synchronize
     And Alice sends "after"
@@ -46,21 +48,19 @@ Feature: Access to channel history
 
   @helper_grant
   Scenario: An operator cannot give its helper the operator role or full history
-    Given Alice creates a channel
-    And Ben joins as an operator
+    Given Ben joins as an operator
     And Alice sends "existing history"
     And the replicas synchronize
     And Ben adds Kit as a helper
-    When Ben tries to give helper Kit the operator role
-    Then the node rejects the grant because of the role and stores no entry
-    When Ben tries to give helper Kit full history
-    Then the node rejects the grant because of the role and stores no entry
-    And Kit reads no messages
+    When Ben requests these grants for helper Kit with these results:
+      | Grant         | Result                       | Stored entry |
+      | Operator role | Rejected because of the role | None         |
+      | Full history  | Rejected because of the role | None         |
+    Then Kit reads no messages
 
   @shared_node_history
   Scenario: Two identities on the same node can read different histories
-    Given Alice creates a channel
-    And Alice sends "Earlier message"
+    Given Alice sends "Earlier message"
     And Alice adds Kit as a helper
     When Alice sends "New message"
     Then Alice reads these messages:
@@ -71,8 +71,7 @@ Feature: Access to channel history
 
   @history_across_epochs
   Scenario: A full history grant includes messages from earlier membership periods
-    Given Alice creates a channel
-    And Cara joins as a writer
+    Given Cara joins as a writer
     And the replicas synchronize
     And Alice sends "First report"
     When Alice revokes the access of Cara

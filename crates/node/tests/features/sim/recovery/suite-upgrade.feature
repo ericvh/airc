@@ -11,9 +11,9 @@ Feature: A successor that requires a newer suite
     Then the older replica reports that the successor requires Hybrid
 
     When the creator sends "Successor report" in the Hybrid successor
-    And the older replica upgrades to support Hybrid
+    And the older replica restarts with Hybrid support
     And the upgrade replicas synchronize
-    Then the upgraded replica discovers the Hybrid successor
+    Then the upgraded replica learns the cutover to the Hybrid successor
 
     When the upgraded replica follows the Hybrid successor
     And the upgrade replicas synchronize

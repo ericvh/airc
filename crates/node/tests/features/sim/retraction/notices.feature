@@ -1,7 +1,8 @@
 Feature: Moderation notices to authors and issuers
 
-  A moderation retraction sends a notice to the message author or the issuer of its helper.
-  The notice waits if the moderator cannot write the direct channel.
+  The node sends a notice to the message author after moderation.
+  If a helper wrote the message, the notice goes to its issuer.
+  The notice waits if the moderator cannot write in the direct channel.
 
   Background:
     Given Alice creates a channel
@@ -31,7 +32,7 @@ Feature: Moderation notices to authors and issuers
     And the replica for Alice holds only the header of "Helper report"
 
   @pending_moderation_notice
-  Scenario: A notice reaches the former member after they rejoin
+  Scenario: Ben receives the pending notice after he rejoins
     Given Ben sends "Old report"
     And the replicas synchronize
     When Alice revokes the access of Ben

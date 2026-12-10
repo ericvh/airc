@@ -9,12 +9,12 @@ Feature: Limits on message delivery
     And Ben joins as a reader
     And the replicas synchronize
     And Ben accepts 2 messages immediately and 1 per second from each owner
-    And these participants send messages:
-      | Participant | Message      |
-      | Alice       | First report |
-      | Alice       | Second report |
-      | Alice       | Third report |
-      | Alice       | Fourth report |
+    And Alice sends these messages:
+      | Message       |
+      | First report  |
+      | Second report |
+      | Third report  |
+      | Fourth report |
     When the replicas synchronize
     Then Ben reads 2 messages
 

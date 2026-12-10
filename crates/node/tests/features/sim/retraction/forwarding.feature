@@ -1,11 +1,11 @@
 Feature: Forwarded messages
 
   A forward refers to an original message in its source channel.
-  It does not give the recipient access to the source.
+  Access to the original depends on the recipient's access to the source.
   A forward can retain a placeholder for a hidden original.
 
   @forward_access
-  Scenario: A recipient can read the forward and cannot open the private original
+  Scenario: Ben reads a forward without access to the source channel
     Given Alice creates a channel
     And Ben joins as a reader
     And Alice creates a private channel "plans"

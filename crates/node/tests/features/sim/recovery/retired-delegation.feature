@@ -1,10 +1,11 @@
 Feature: Delegation after owner recovery
 
   Recovery retires the former owner key.
-  Existing channel history stays readable, but the retired key cannot authorize new grants.
+  Existing channel history stays readable.
+  The retired key cannot authorize new grants.
 
   @retired_delegation
-  Scenario: The node refuses a new grant from a retired key and preserves earlier history
+  Scenario: A grant from the retired key fails and the earlier message stays readable
     Given a delegate belongs to a channel under the original owner key
     And the delegate sends "Earlier report" before recovery
     When the owner recovers to a new key

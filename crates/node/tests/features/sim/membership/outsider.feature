@@ -9,4 +9,5 @@ Feature: Access without a channel grant
     And Alice sends "Private report"
     When Eve follows the channel without a grant
     And the replicas synchronize
-    Then the replica for Eve holds no channel entries
+    Then Alice reads these messages: "Private report"
+    And the replica for Eve holds no channel entries

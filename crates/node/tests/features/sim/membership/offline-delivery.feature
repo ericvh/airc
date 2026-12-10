@@ -12,7 +12,9 @@ Feature: Delivery through a mailbox
     When Ben goes offline
     And Alice sends "Shift report"
     And the replicas synchronize
-    And Alice goes offline
+    Then the mailbox holds the header and body of "Shift report"
+
+    When Alice goes offline
     And Ben comes online
     And the replicas synchronize
     Then Ben reads these messages: "Shift report"

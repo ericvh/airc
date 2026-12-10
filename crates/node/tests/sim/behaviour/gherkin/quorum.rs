@@ -6,24 +6,29 @@ use airc_proto::{Consistency, Electorate, QuorumDeclaration, QuorumKind, Thresho
 )]
 fn declare(s: &mut Scenario, actor: String, name: String, duration: u64) {
     let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
+    let kind = QuorumKind::Vote {
+        deadline_ms: c.world.now_ms + duration,
+    };
+    let vote = open_quorum(c, &actor, &name, kind);
+    assert!(s.votes.insert(name, vote).is_none());
+}
+
+/// Opens a strict quorum of writers with a two-thirds approval threshold.
+pub(super) fn open_quorum(c: &mut Channel, actor: &str, name: &str, kind: QuorumKind) -> MsgId {
+    let (peer, key) = &c.participants[actor];
     let declaration = QuorumDeclaration {
-        name: name.clone(),
+        name: name.into(),
         electorate: Electorate::Role(Role::Writer),
         threshold: Threshold::TwoThirds,
         consistency: Consistency::Strict,
-        kind: QuorumKind::Vote {
-            deadline_ms: c.world.now_ms + duration,
-        },
+        kind,
     };
     let retry = c.world.fresh();
     let now = c.world.now_ms;
-    let vote = c
-        .world
+    c.world
         .node(peer)
         .declare_quorum(key, &c.id, declaration, retry, now)
-        .unwrap();
-    assert!(s.votes.insert(name, vote).is_none());
+        .unwrap()
 }
 
 #[when(regex = r#"^(\w+) votes (yes|no) on "([^"]+)"$"#)]
@@ -39,7 +44,7 @@ fn ballot(s: &mut Scenario, actor: String, decision: String, name: String) {
         .unwrap();
 }
 
-#[when(regex = r"^the replicas process (?:votes|quorum leases) at (\d+) milliseconds after setup$")]
+#[when(regex = r"^the replicas process quorum decisions at (\d+) milliseconds after setup$")]
 fn process_quorum(s: &mut Scenario, elapsed: u64) {
     let c = s.channel();
     let parties: Vec<_> = c.participants.values().cloned().collect();
@@ -49,7 +54,7 @@ fn process_quorum(s: &mut Scenario, elapsed: u64) {
 }
 
 #[then(
-    regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open|is rejected|is approved)(?: with (\d+) yes votes?)?$"#
+    regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open with (\d+) yes votes?|is rejected|is approved)$"#
 )]
 fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String, yes: String) {
     let id = s.votes[&vote].clone();

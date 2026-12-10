@@ -1,7 +1,9 @@
 Feature: Thread watching and addressed reads
 
-  A reply addresses the participants who watch its thread, except the author of that reply.
-  The default watch covers the author of the root, participants mentioned in the root, and participants who have replied.
+  A reply addresses the participants who watch its thread.
+  A reply does not address its author.
+  The author of the root watches the thread by default.
+  Participants mentioned in the root and participants who reply also watch by default.
   A participant can start or stop watching the thread, or restore the default watch.
   An explicit mention in a reply can still address a participant who stopped watching.
 
@@ -18,25 +20,19 @@ Feature: Thread watching and addressed reads
     And the replicas synchronize
     When Cara sends "First reply" to thread 1
     And the replicas synchronize
-    Then the addressed read for Alice returns only "First reply"
-    And the addressed read for Ben returns these messages in order:
-      | Message               |
-      | @Ben, review the plan |
-      | First reply           |
+    Then the addressed read for Alice returns "First reply"
+    And the addressed read for Ben returns "@Ben, review the plan", "First reply" in order
     And the addressed read for Cara returns no messages
 
     When Ben sends "Second reply" as a reply to "First reply"
     And the replicas synchronize
-    Then the addressed read for Cara returns only "Second reply"
-    And the addressed read for Ben returns these messages in order:
-      | Message               |
-      | @Ben, review the plan |
-      | First reply           |
+    Then the addressed read for Cara returns "Second reply"
+    And the addressed read for Ben returns "@Ben, review the plan", "First reply" in order
 
     When Ben sends "Standalone report"
     And the replicas synchronize
     Then Cara reads "Standalone report" in "Standalone report"
-    And the addressed read for Cara returns only "Second reply"
+    And the addressed read for Cara returns "Second reply"
 
   @thread_start_watch
   Scenario: Starting a watch from a reply includes earlier replies
@@ -53,10 +49,7 @@ Feature: Thread watching and addressed reads
 
     When Dan starts watching the thread at "Second reply"
     Then the watch for Dan at "Second reply" has root "@Ben, review the plan" and uses an explicit watch
-    And the addressed read for Dan returns these messages in order:
-      | Message      |
-      | First reply  |
-      | Second reply |
+    And the addressed read for Dan returns "First reply", "Second reply" in order
 
   @thread_watch
   Scenario: Ben still receives an explicit mention after he stops watching
@@ -76,11 +69,5 @@ Feature: Thread watching and addressed reads
       | Cara's reply           |
       | The plan is ready       |
       | @Ben, the plan is ready |
-    And the addressed read for Ben returns these messages:
-      | Message                 |
-      | @Ben, review the plan   |
-      | @Ben, the plan is ready |
-    And the addressed read for Cara returns these messages:
-      | Message                 |
-      | The plan is ready       |
-      | @Ben, the plan is ready |
+    And the addressed read for Ben returns "@Ben, review the plan", "@Ben, the plan is ready"
+    And the addressed read for Cara returns "The plan is ready", "@Ben, the plan is ready"

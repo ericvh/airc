@@ -6,6 +6,7 @@
 
 pub mod bench;
 pub mod direct_recovery;
+pub mod gherkin;
 pub mod served_source;
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId, suites};

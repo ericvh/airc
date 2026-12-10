@@ -39,11 +39,14 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
     s.direct = Some(channel);
 }
 
-#[then(regex = r"^(\w+) reads these direct messages:$")]
-fn read_direct(s: &mut Scenario, reader: String, #[step] step: &cucumber::gherkin::Step) {
+#[then(regex = r"^(.+) reads? these direct messages:$")]
+fn read_direct(s: &mut Scenario, readers: String, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.direct.clone().expect("send a direct message first");
-    s.channel()
-        .check_history(&reader, &channel, &expected_messages(step, ""), true);
+    let expected = expected_messages(step, "");
+    for reader in names(&readers) {
+        s.channel()
+            .check_history(reader, Some(&channel), None, 0, &expected, true);
+    }
 }
 
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]
@@ -97,6 +100,7 @@ fn restart(s: &mut Scenario, actor: String) {
 }
 
 #[given(regex = r#"^(\w+) creates a private channel "([^"]+)"$"#)]
+#[when(regex = r#"^(\w+) creates a private channel "([^"]+)"$"#)]
 fn private_channel(s: &mut Scenario, actor: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
@@ -108,16 +112,6 @@ fn private_channel(s: &mut Scenario, actor: String, name: String) {
         .create_channel(key, &name, &[], retry, now)
         .unwrap();
     assert!(s.channels.insert(name, id).is_none());
-}
-
-#[given(regex = r#"^(\w+) sends "([^"]+)" in channel "([^"]+)"$"#)]
-#[when(regex = r#"^(\w+) sends "([^"]+)" in channel "([^"]+)"$"#)]
-fn send_in_channel(s: &mut Scenario, actor: String, text: String, channel: String) {
-    let channel = s.channels[&channel].clone();
-    let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    let id = c.world.say(peer, key, &channel, &text);
-    assert!(c.messages.insert(text, id).is_none());
 }
 
 #[when(

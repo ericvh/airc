@@ -11,6 +11,11 @@ Feature: Channel history after a restart
     And Alice sends "Earlier report"
     And Ben sends "Reply"
     And the replicas synchronize
+    Then Ben reads these messages:
+      | Message        |
+      | Earlier report |
+      | Reply          |
+
     When Ben restarts from the journal
     Then Ben reads these messages:
       | Message        |

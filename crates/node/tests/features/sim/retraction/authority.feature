@@ -1,23 +1,24 @@
 Feature: Authority to retract a channel message
 
-  When a replica applies a retraction, it removes the message body.
-  An author, a delegation issuer, and a seat successor can make self retractions for eligible messages.
-  Admins can moderate eligible messages. The channel policy controls operator moderation.
+  A replica removes the message body when it applies a retraction.
+  A participant's authority can come from their role, the author, or a seat transfer.
+  The channel policy controls operator moderation.
 
   Background:
     Given Alice creates a channel
-    And these participants join the channel:
-      | Participant | Role     |
-      | Ben         | writer   |
-      | Opal        | operator |
-      | Dana        | admin    |
-      | Lee         | writer   |
-    And the replicas synchronize
 
-  Rule: Operator moderation requires permission from the channel policy
+  Rule: The channel policy controls operator moderation
+
+    Background:
+      Given these participants join the channel:
+        | Participant | Role     |
+        | Ben         | writer   |
+        | Opal        | operator |
+        | Dana        | admin    |
+      And the replicas synchronize
 
     @enable
-    Scenario: Enabling operator retraction lets Opal retract a writer message
+    Scenario: Opal can retract a writer message when the policy permits it
       Given these participants send messages:
         | Participant | Message       |
         | Ben         | Writer report |
@@ -40,7 +41,7 @@ Feature: Authority to retract a channel message
         | Alice   | Admin report  | Header and body |
 
     @disable
-    Scenario: Disabling operator retraction keeps the earlier moderation in effect
+    Scenario: An earlier moderation stays in effect after Alice disables operator retraction
       Given Ben gives Kit authority to act as an agent
       And the replicas synchronize
       And these participants send messages:
@@ -61,9 +62,14 @@ Feature: Authority to retract a channel message
         | Dana    | Agent report  | Header only     |
         | Dana    | Writer report | Header and body |
 
+  Rule: Self retraction can use the authority of the author
+
     @author_retraction
     Scenario: Ben can retract his own message after Alice disables operator moderation
-      Given Ben sends "Writer report"
+      Given Ben joins as a writer
+      And Dana joins as an admin
+      And the replicas synchronize
+      And Ben sends "Writer report"
       When Alice enables operator retraction
       And Alice disables operator retraction
       And the replicas synchronize
@@ -72,11 +78,11 @@ Feature: Authority to retract a channel message
       When the replicas synchronize
       Then the replica for Dana holds only the header of "Writer report"
 
-  Rule: Delegation and seat transfer can give self retraction authority
-
     @delegation
     Scenario: Ben can retract a message from his agent
-      Given Ben gives Kit authority to act as an agent
+      Given Ben joins as a writer
+      And Dana joins as an admin
+      And Ben gives Kit authority to act as an agent
       And the replicas synchronize
       And these participants send messages:
         | Participant | Message       |
@@ -97,7 +103,10 @@ Feature: Authority to retract a channel message
 
     @seat_successor
     Scenario: Kim can retract a message that Lee sent before the seat transfer
-      Given Lee sends "Handover"
+      Given Lee joins as a writer
+      And Dana joins as an admin
+      And the replicas synchronize
+      And Lee sends "Handover"
       And Lee transfers the seat to Kim
       And the replicas synchronize
       When Kim asks the node to retract "Handover"
@@ -112,7 +121,10 @@ Feature: Authority to retract a channel message
 
     @admin_moderation
     Scenario: Alice can hide Opal's message but cannot retract Dana's message
-      Given these participants send messages:
+      Given Opal joins as an operator
+      And Dana joins as an admin
+      And the replicas synchronize
+      And these participants send messages:
         | Participant | Message         |
         | Opal        | Operator report |
         | Dana        | Admin report    |

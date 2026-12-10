@@ -1,10 +1,10 @@
-Feature: Return of a message body after moderation loses effect
+Feature: Message recovery after invalid moderation
 
   A replica removes a message body when it applies moderation.
   The replica can get the body again if a revocation invalidates the moderation.
 
   @restored_retraction
-  Scenario: A replica recovers the body when a concurrent revocation invalidates the moderation
+  Scenario: Walt recovers the body after the replica receives the concurrent revocation
     Given Alice creates a channel
     And these participants join the channel:
       | Participant | Role   |

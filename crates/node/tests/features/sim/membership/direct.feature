@@ -1,14 +1,14 @@
 Feature: Direct channels
 
   A direct channel has two members.
-  A member needs a confirmed key for the other participant when opening a direct channel from a shared channel.
+  A node can use a confirmed key from a group to open a direct channel.
 
   Background:
     Given Alice creates a channel
     And Ben joins as a writer
 
   @direct_confirmed_key
-  Scenario: A group member can open a direct channel after the recipient confirms its key
+  Scenario: Ben's message supplies the confirmation that Alice needs to open a direct channel
     Given the replicas synchronize
     When Alice tries to open a direct channel with Ben
     Then the node cannot confirm the recipient's key
@@ -26,11 +26,7 @@ Feature: Direct channels
     And the replicas synchronize
     And Ben sends "Received" directly to Alice
     And the replicas synchronize
-    Then Alice reads these direct messages:
-      | Message        |
-      | Private report |
-      | Received       |
-    And Ben reads these direct messages:
+    Then Alice and Ben read these direct messages:
       | Message        |
       | Private report |
       | Received       |

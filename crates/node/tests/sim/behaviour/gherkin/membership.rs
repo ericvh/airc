@@ -51,38 +51,16 @@ fn helper_record(s: &mut Scenario, replicas: String, helper: String, issuer: Str
     }
 }
 
-#[then(regex = r"^(\w+) reads (no messages|these messages(?: in order)?)(?::(?: (.+))?)?$")]
-fn chat_history(
+#[when(regex = r"^(\w+) requests these grants for helper (\w+) with these results:$")]
+fn helper_grants(
     s: &mut Scenario,
-    reader: String,
-    mode: String,
-    inline: String,
+    operator: String,
+    helper: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let labels = if mode == "no messages" {
-        assert!(
-            step.table.is_none() && inline.is_empty(),
-            "leave the expected history empty"
-        );
-        Vec::new()
-    } else {
-        expected_messages(step, &inline)
-    };
-    let c = s.channel();
-    let id = c.id.clone();
-    c.check_history(&reader, &id, &labels, mode == "these messages in order");
-}
-
-#[when(regex = r"^(\w+) tries to give helper (\w+) (the operator role|full history)$")]
-fn helper_grant(s: &mut Scenario, operator: String, helper: String, change: String) {
     let c = s.channel();
     let (peer, issuer) = &c.participants[&operator];
     let (_, subject) = &c.participants[&helper];
-    let (role, history) = if change == "the operator role" {
-        (Role::Operator, HistoryAccess::FromGrant)
-    } else {
-        (Role::Writer, HistoryAccess::Full)
-    };
     let chain = subs::sub_chain(
         &operator,
         subject,
@@ -92,30 +70,40 @@ fn helper_grant(s: &mut Scenario, operator: String, helper: String, change: Stri
     );
     let kem = c.world.kems[subject].clone();
     let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let node = c.world.node(peer);
-    node.take_stored();
-    let result = node.grant(
-        issuer,
-        &c.id,
-        MemberAdmission {
-            subject,
-            kem_key: &kem,
-            chain: &chain,
-            role,
-            history,
-        },
-        retry,
-        now,
-    );
-    s.grant = Some((result, node.take_stored().is_empty()));
-}
-
-#[then("the node rejects the grant because of the role and stores no entry")]
-fn rejected_grant(s: &mut Scenario) {
-    let (result, no_entry) = s.grant.take().expect("try a grant first");
-    assert_eq!(result, Err(Error::Rejected(Reject::Role)));
-    assert!(no_entry, "the refused grant changed stored entries");
+    for [grant, expected, journal] in table_rows(step, ["Grant", "Result", "Stored entry"]) {
+        let (role, history) = match grant.as_str() {
+            "Operator role" => (Role::Operator, HistoryAccess::FromGrant),
+            "Full history" => (Role::Writer, HistoryAccess::Full),
+            _ => panic!("unknown grant {grant:?}"),
+        };
+        assert_eq!(expected, "Rejected because of the role");
+        assert_eq!(journal, "None");
+        let retry = c.world.fresh();
+        let node = c.world.node(peer);
+        node.take_stored();
+        let result = node.grant(
+            issuer,
+            &c.id,
+            MemberAdmission {
+                subject,
+                kem_key: &kem,
+                chain: &chain,
+                role,
+                history,
+            },
+            retry,
+            now,
+        );
+        assert_eq!(
+            result,
+            Err(Error::Rejected(Reject::Role)),
+            "{operator}: {grant} for {helper}"
+        );
+        assert!(
+            node.take_stored().is_empty(),
+            "{operator}: refused {grant} for {helper} stored an entry"
+        );
+    }
 }
 
 #[given(regex = r"^(\w+) creates a channel with (\w+) as a permanent observer$")]
@@ -202,12 +190,6 @@ fn permanent_reader(s: &mut Scenario, first: String, second: String, observer: S
         assert!(member.permanent, "{replica}");
         assert_eq!(member.role, Role::Reader, "{replica}");
     }
-}
-
-#[when(regex = r#"^(\w+) tries to send "([^"]+)"$"#)]
-fn try_send(s: &mut Scenario, sender: String, message: String) {
-    let result = s.channel().send(&sender, &message, None, None);
-    s.last_request = Some((Request::Send, result));
 }
 
 #[then("the node rejects the send request because there is no usable key")]

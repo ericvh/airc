@@ -15,6 +15,13 @@ struct Channel {
     helper_admissions: BTreeMap<String, u64>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum EntryParts {
+    Absent,
+    HeaderOnly,
+    HeaderAndBody,
+}
+
 impl Channel {
     fn new(creator: &str, terms: airc_node::ChannelTerms) -> Self {
         let mut world = World::new(3507);
@@ -117,7 +124,7 @@ impl Channel {
         mention: Option<&str>,
         reply_to: Option<&str>,
     ) -> Result<MsgId, Error> {
-        self.send_in(author, text, mention, reply_to, None)
+        self.send_in(author, text, mention, reply_to, None, None)
     }
 
     fn send_in(
@@ -126,6 +133,7 @@ impl Channel {
         text: &str,
         mention: Option<&str>,
         reply_to: Option<&str>,
+        channel: Option<&ChannelId>,
         sub: Option<&MsgId>,
     ) -> Result<MsgId, Error> {
         assert!(
@@ -145,7 +153,7 @@ impl Channel {
         let now_ms = self.world.now_ms;
         let id = self.world.node(peer).author_in(
             key,
-            &self.id,
+            channel.unwrap_or(&self.id),
             sub,
             Body::Chat {
                 content,
@@ -159,7 +167,15 @@ impl Channel {
     }
 
     #[track_caller]
-    fn check_history(&mut self, reader: &str, id: &ChannelId, labels: &[&str], ordered: bool) {
+    fn check_history(
+        &mut self,
+        reader: &str,
+        channel: Option<&ChannelId>,
+        sub: Option<&MsgId>,
+        after: u64,
+        labels: &[&str],
+        ordered: bool,
+    ) {
         let mut expected: Vec<_> = labels
             .iter()
             .map(|&label| (&self.messages[label], label))
@@ -168,7 +184,13 @@ impl Channel {
         let entries = self
             .world
             .node(peer)
-            .read(identity, id, 0, usize::MAX)
+            .read_in(
+                identity,
+                channel.unwrap_or(&self.id),
+                sub,
+                after,
+                usize::MAX,
+            )
             .unwrap();
         let mut actual: Vec<_> = entries
             .iter()
@@ -232,19 +254,19 @@ impl Channel {
             .rotate_identity(old_key, &self.id, proof, retry, now)
     }
 
-    fn operator_retraction(&mut self, actor: &str, enabled: bool) {
+    fn change_policy(
+        &mut self,
+        actor: &str,
+        change: impl FnOnce(&mut Policy),
+    ) -> Result<MsgId, Error> {
         let (peer, key) = &self.participants[actor];
-        set_policy(
-            &mut self.world,
-            peer,
-            key,
-            &self.id,
-            Policy {
-                edits: true,
-                operator_retraction: enabled,
-            },
-        )
-        .unwrap();
+        let mut policy = self
+            .world
+            .node(peer)
+            .channel_policy(&self.id)?
+            .unwrap_or_default();
+        change(&mut policy);
+        set_policy(&mut self.world, peer, key, &self.id, policy)
     }
 
     fn edit_message(&mut self, author: &str, message: &str, text: &str) -> Result<MsgId, Error> {
@@ -288,22 +310,27 @@ impl Channel {
     }
 
     #[track_caller]
-    fn check_entry_parts(&mut self, peer: &PeerId, replica: &str, message: &str, body: bool) {
-        let entry = self
-            .world
-            .node(peer)
-            .export(&self.id, &self.messages[message])
-            .unwrap_or_else(|| panic!("{replica} has no header for {message:?}"));
-        let verified = Envelope::open(&entry, &self.world.registry).unwrap();
-        assert_eq!(
-            verified.id, self.messages[message],
-            "{replica}: ID for {message:?}"
-        );
-        assert_eq!(
-            verified.envelope.has_body(),
-            body,
-            "{replica}: body for {message:?}"
-        );
+    fn check_entry_parts(
+        &mut self,
+        peer: &PeerId,
+        replica: &str,
+        message: &str,
+        expected: EntryParts,
+    ) {
+        let id = &self.messages[message];
+        let actual = match self.world.node(peer).export(&self.id, id) {
+            None => EntryParts::Absent,
+            Some(entry) => {
+                let verified = Envelope::open(&entry, &self.world.registry).unwrap();
+                assert_eq!(&verified.id, id, "{replica}: ID for {message:?}");
+                if verified.envelope.has_body() {
+                    EntryParts::HeaderAndBody
+                } else {
+                    EntryParts::HeaderOnly
+                }
+            }
+        };
+        assert_eq!(actual, expected, "{replica}: parts of {message:?}");
     }
 }
 

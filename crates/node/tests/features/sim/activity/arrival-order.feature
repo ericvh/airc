@@ -1,9 +1,9 @@
 Feature: Arrival order in Activity
 
-  Activity shows the most recent local arrival first.
+  Activity shows messages from the most recent arrival at the replica to the earliest arrival.
 
   @activity_order
-  Scenario: Activity shows the latest arrival first
+  Scenario: The message that arrives last appears first in Activity
     Given Alice creates a channel
     And these participants join the channel:
       | Participant | Role   |

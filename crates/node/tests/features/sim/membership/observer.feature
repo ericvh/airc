@@ -1,7 +1,7 @@
 Feature: Access for permanent observers
 
-  A channel can have a permanent observer.
-  An observer can read the channel history. Revocation does not remove that read access.
+  A permanent observer can read the channel history.
+  A permanent observer keeps read access after a revocation request.
   An admin can give the observer a writer role so that the observer can send messages.
 
   Background:

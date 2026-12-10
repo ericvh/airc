@@ -6,7 +6,7 @@ Feature: Message edits before and after retraction
   The author cannot restore that body with another edit.
 
   @edit_then_retract
-  Scenario: A reader sees the correction, then retraction prevents another edit
+  Scenario: Rue reads the correction before retraction prevents another edit
     Given Mara creates a channel
     And these participants join the channel:
       | Participant | Role   |

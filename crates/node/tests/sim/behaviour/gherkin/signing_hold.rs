@@ -2,7 +2,7 @@ use super::*;
 use crate::signing_hold::restored;
 use airc_node::HoldReason;
 
-#[given(regex = r"^(\w+) copies the journal$")]
+#[given(regex = r"^(\w+) saves a copy of the journal$")]
 fn copy_journal(s: &mut Scenario, actor: String) {
     let c = s.channel();
     let (peer, _) = &c.participants[&actor];
@@ -14,7 +14,7 @@ fn copy_journal(s: &mut Scenario, actor: String) {
     );
 }
 
-#[when(regex = r"^(\w+) restores the older journal$")]
+#[when(regex = r"^(\w+) restarts from the older journal$")]
 fn restore_older_journal(s: &mut Scenario, actor: String) {
     let backup = s
         .signing_backups

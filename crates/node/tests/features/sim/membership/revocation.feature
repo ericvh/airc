@@ -17,13 +17,17 @@ Feature: Changes to channel membership
     And Alice revokes the access of Ben
     And Ben sends "Late report"
     And the replicas synchronize
-    Then Ben reads these messages: "Earlier report", "Late report"
+    Then Ben reads these messages:
+      | Message        |
+      | Earlier report |
+      | Late report    |
     And Alice reads these messages: "Earlier report"
 
     When the network reconnects
     And the replicas synchronize
     Then Alice reads these messages: "Earlier report"
     And the replica for Ben shows Ben as removed
+
     When Ben tries to send "Another report"
     Then the node rejects the send request because there is no usable key
 
@@ -46,10 +50,10 @@ Feature: Changes to channel membership
     And the replicas synchronize
     When Alice demotes Ben to a reader
     And the replicas synchronize
-    Then Ben reads these messages: "Helper report"
-    And Kit reads these messages: "Helper report"
+    Then Ben and Kit read these messages: "Helper report"
 
     When Ben tries to send "Writer report"
     Then the node rejects the send request because of the role
+
     When Kit tries to send "Another helper report"
     Then the node rejects the send request because of the role

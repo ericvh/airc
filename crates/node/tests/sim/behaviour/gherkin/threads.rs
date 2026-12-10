@@ -13,23 +13,28 @@ fn define_thread(s: &mut Scenario, message: String, thread: u64) {
 }
 
 #[then(
-    regex = r"^the addressed read for (\w+) returns (no messages|only|these messages(?: in order)?:)(?: (.+))?$"
+    regex = r#"^the addressed read for (\w+) returns (no messages|these messages(?: in order)?:|"[^"]+"(?:, "[^"]+")*(?: in order)?)$"#
 )]
 fn addressed(
     s: &mut Scenario,
     reader: String,
-    mode: String,
-    inline: String,
+    expectation: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let messages = if mode == "no messages" {
-        assert!(
-            step.table.is_none() && inline.is_empty(),
-            "leave the expected addressed read empty"
-        );
-        Vec::new()
-    } else {
-        expected_messages(step, &inline)
+    let (messages, ordered) = match expectation.as_str() {
+        "no messages" => {
+            assert!(
+                step.table.is_none(),
+                "leave the expected addressed read empty"
+            );
+            (Vec::new(), false)
+        }
+        "these messages:" => (expected_messages(step, ""), false),
+        "these messages in order:" => (expected_messages(step, ""), true),
+        inline => match inline.strip_suffix(" in order") {
+            Some(list) => (expected_messages(step, list), true),
+            None => (expected_messages(step, inline), false),
+        },
     };
     let c = s.channel();
     let mut expected: Vec<_> = messages
@@ -37,7 +42,7 @@ fn addressed(
         .map(|text| c.messages[text].clone())
         .collect();
     let mut actual = c.addressed(&reader);
-    if mode == "these messages:" {
+    if !ordered {
         actual.sort_unstable();
         expected.sort_unstable();
     }
@@ -83,23 +88,24 @@ fn watch_state(s: &mut Scenario, reader: String, message: String, root: String, 
     assert_eq!(watch.choice, (mode == "an explicit watch").then_some(true));
 }
 
-#[then(regex = r#"^(\w+) does not read "([^"]+)"$"#)]
-fn missing_message(s: &mut Scenario, reader: String, message: String) {
+#[then(regex = r#"^(\w+) (does not read|sees a placeholder for) "([^"]+)"$"#)]
+fn retracted_message(s: &mut Scenario, reader: String, visibility: String, message: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&reader];
-    assert!(item(&mut c.world, peer, key, &c.id, &c.messages[&message]).is_none());
-}
-
-#[then(regex = r#"^(\w+) sees a placeholder for "([^"]+)"$"#)]
-fn placeholder(s: &mut Scenario, reader: String, message: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    let entry =
-        item(&mut c.world, peer, key, &c.id, &c.messages[&message]).expect("placeholder missing");
-    assert!(
-        entry.body.content().is_none(),
-        "placeholder for {message} has content"
-    );
+    let entry = item(&mut c.world, peer, key, &c.id, &c.messages[&message]);
+    if visibility == "does not read" {
+        assert!(
+            entry.is_none(),
+            "{reader} reads a hidden message {message:?}"
+        );
+    } else {
+        let placeholder =
+            entry.unwrap_or_else(|| panic!("{reader}: missing placeholder for {message:?}"));
+        assert!(
+            placeholder.body.content().is_none(),
+            "{reader}: placeholder for {message:?} has content"
+        );
+    }
 }
 
 #[then(regex = r#"^the thread for (\w+) at "([^"]+)" keeps its root and one reply$"#)]

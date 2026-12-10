@@ -4,10 +4,12 @@ Feature: Retraction updates in message streams
   This includes hidden messages that disappear from the channel history.
 
   @hidden_retraction_update
-  Scenario: A reader receives a change for a hidden message they previously read
+  Scenario: Cara receives a retraction update after the message disappears
     Given Alice creates a channel
-    And Ben joins as a writer
-    And Cara joins as a reader
+    And these participants join the channel:
+      | Participant | Role   |
+      | Ben         | writer |
+      | Cara        | reader |
     And the replicas synchronize
     And Ben sends "Old report"
     And the replicas synchronize

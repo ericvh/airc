@@ -19,17 +19,17 @@ Feature: Sub-channel subscriptions and mentions
     And the replicas synchronize
     When Alice sends "Build ready" in sub-channel "project.build"
     And the replicas synchronize
-    Then Ben reads "Build ready" in sub-channel "project.build"
-    And the replica for Cara has no copy of "Build ready"
+    Then Ben reads these messages in sub-channel "project.build": "Build ready"
+    And the replica for Cara does not hold "Build ready"
 
     When Cara subscribes to "project.build"
     And the replicas synchronize
-    Then Cara reads "Build ready" in sub-channel "project.build"
+    Then Cara reads these messages in sub-channel "project.build": "Build ready"
 
   @subscription_mention
   Scenario: A mentioned reader without a subscription receives a notice
     When Alice sends "@Ben, the build is ready" in sub-channel "project.build" with a mention of Ben
     And the replicas synchronize
     Then Ben receives an addressed sub-channel notice for "@Ben, the build is ready"
-    And the replica for Ben has no copy of "@Ben, the build is ready"
+    And the replica for Ben does not hold "@Ben, the build is ready"
     And the addressed read for Cara returns no messages

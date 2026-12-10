@@ -1,4 +1,5 @@
 Feature: New channel keys from a backup admin
+
   When a member leaves, the remaining members need new channel keys.
   A backup admin can supply those keys after a delay.
 
@@ -12,6 +13,7 @@ Feature: New channel keys from a backup admin
       | Pat         | reader |
     And the replicas synchronize
     And Ben is the backup admin for Alice
+
     When Alice goes offline
     And Cara leaves the channel
     And the replicas synchronize

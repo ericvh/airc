@@ -19,4 +19,4 @@ Feature: Writing after a channel cutover
     And the replicas synchronize
     And Ben sends "New report" in channel "successor"
     And the replicas synchronize
-    Then Alice reads "New report" in channel "successor"
+    Then Alice reads these messages in channel "successor": "New report"

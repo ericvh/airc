@@ -20,6 +20,9 @@ use cucumber::{StatsWriter as _, World as _, given, then, when};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
+mod common;
+use common::gherkin::{names, table_rows};
+
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -143,17 +146,16 @@ impl Peer {
         Ok(chats)
     }
 
-    async fn sees(&self, channel: &ChannelId, mut expected: Vec<(MsgId, String)>) {
-        expected.sort_unstable();
+    async fn sees(&self, reader: &str, channel: &ChannelId, expected: &[(MsgId, String)]) {
         let deadline = Instant::now() + WAIT;
         loop {
             let actual = self.chats(channel);
-            if actual.as_ref().is_ok_and(|chats| chats == &expected) {
+            if actual.as_ref().is_ok_and(|chats| chats == expected) {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "expected {expected:?} in {channel:?}, read {actual:?}"
+                "{reader}: expected {expected:?} in {channel:?}, read {actual:?}"
             );
             sleep(POLL).await;
         }
@@ -230,12 +232,8 @@ impl RelayScenario {
     }
 }
 
-#[given(regex = r"^(\w+) uses the relay$")]
-async fn use_relay(s: &mut RelayScenario, name: String) {
-    assert!(
-        !s.peers.contains_key(&name),
-        "{name} already uses the relay"
-    );
+#[given(regex = r"^(.+) uses? the relay$")]
+async fn use_relay(s: &mut RelayScenario, participants: String) {
     if s.relay.is_none() {
         s.relay = Some(
             timeout(WAIT, Relay::spawn())
@@ -243,13 +241,19 @@ async fn use_relay(s: &mut RelayScenario, name: String) {
                 .expect("start the relay"),
         );
     }
-    let peer = Peer::start(&name, s.relay.as_ref().unwrap()).await;
-    s.peers.insert(name, peer);
+    for name in names(&participants) {
+        assert!(!s.peers.contains_key(name), "{name} already uses the relay");
+        let peer = Peer::start(name, s.relay.as_ref().unwrap()).await;
+        s.peers.insert(name.to_owned(), peer);
+    }
 }
 
-#[given(regex = r"^(\w+) knows the relay address for (\w+)$")]
-fn knows_address(s: &mut RelayScenario, contact: String, provider: String) {
-    s.peer(&contact).knows(&s.peer(&provider).transport.addr());
+#[given(regex = r"^(.+) knows? (\w+)'s relay address$")]
+fn knows_address(s: &mut RelayScenario, contacts: String, provider: String) {
+    let address = s.peer(&provider).transport.addr();
+    for contact in names(&contacts) {
+        s.peer(contact).knows(&address);
+    }
 }
 
 #[given(regex = r"^(\w+) creates a channel with (\w+) as an observer$")]
@@ -317,31 +321,26 @@ fn admit(s: &mut RelayScenario, creator: String, writer: String) {
         .unwrap();
 }
 
-#[when(regex = r"^(\w+) follows the channel$")]
-fn follow(s: &mut RelayScenario, actor: String) {
-    s.peer(&actor).node().join(s.channel());
+#[when(regex = r"^(.+) follows? the channel$")]
+fn follow(s: &mut RelayScenario, participants: String) {
+    for participant in names(&participants) {
+        s.peer(participant).node().join(s.channel());
+    }
 }
 
-#[then(regex = r"^(\w+) reads these messages:$")]
+#[then(regex = r"^(.+) reads? these messages:$")]
 async fn read_channel(
     s: &mut RelayScenario,
-    reader: String,
+    readers: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let table = step.table.as_ref().expect("include a message table");
-    let (header, rows) = table.rows.split_first().expect("include a table header");
-    assert_eq!(header.as_slice(), ["Message"]);
-    assert!(!rows.is_empty(), "include at least one message");
-    let expected = rows
-        .iter()
-        .map(|row| {
-            let [text] = row.as_slice() else {
-                panic!("expected one message, got {row:?}");
-            };
-            s.message(text)
-        })
+    let mut expected: Vec<_> = table_rows(step, ["Message"])
+        .map(|[text]| s.message(text))
         .collect();
-    s.peer(&reader).sees(s.channel(), expected).await;
+    expected.sort_unstable();
+    for reader in names(&readers) {
+        s.peer(reader).sees(reader, s.channel(), &expected).await;
+    }
 }
 
 #[when(regex = r#"^(\w+) sends "([^"]+)" directly to (\w+)$"#)]
@@ -373,7 +372,7 @@ fn send_direct(s: &mut RelayScenario, sender: String, text: String, recipient: S
 #[then(regex = r#"^(\w+) reads "([^"]+)" in the direct channel$"#)]
 async fn read_direct(s: &mut RelayScenario, reader: String, text: String) {
     s.peer(&reader)
-        .sees(s.direct(), vec![s.message(&text)])
+        .sees(&reader, s.direct(), &[s.message(&text)])
         .await;
 }
 
@@ -463,7 +462,7 @@ fn sees_original(s: &mut RelayScenario, contact: String) {
     assert_eq!(actual.as_ref(), Some(&recovery.original));
 }
 
-#[when(regex = r"^(\w+) watches the owner at the endpoint for (\w+)$")]
+#[when(regex = r"^(\w+) watches the owner's history at (\w+)'s endpoint$")]
 fn watch_history(s: &mut RelayScenario, contact: String, provider: String) {
     let recovery = s.recovery.as_ref().expect("load a recovered owner first");
     let contact = s.peer(&contact);
@@ -494,10 +493,10 @@ async fn sees_recovery(s: &mut RelayScenario, contact: String) {
     }
 }
 
-#[then(regex = r"^the replicas for (\w+) and (\w+) have no channels$")]
-fn no_channels(s: &mut RelayScenario, first: String, second: String) {
-    for name in [first, second] {
-        let node = s.peer(&name).node();
+#[then(regex = r"^the replicas for (.+) have no channels$")]
+fn no_channels(s: &mut RelayScenario, participants: String) {
+    for name in names(&participants) {
+        let node = s.peer(name).node();
         assert!(node.channels().next().is_none(), "{name} has a channel");
         assert!(
             node.checkpoint().unwrap().rows.is_empty(),

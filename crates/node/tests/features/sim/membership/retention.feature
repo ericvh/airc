@@ -1,5 +1,6 @@
 Feature: Reading messages before the history cutoff
-  The replica keeps recent channel history.
+
+  The cutoff is the start of the latest key epoch at or before the requested time.
   The participant can fetch one older message without adding it to that history.
 
   @fetch_older_history

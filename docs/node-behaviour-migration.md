@@ -237,7 +237,8 @@ and helper lifetimes are relative to the named helper's admission.
 The revocation scenario synchronizes during the partition and checks the
 removed writer's refusal after reconnection.
 
-The simulator ran 80 scenarios and 913 steps across 44 feature files.
+At this migration checkpoint the simulator ran 80 scenarios and 913
+steps across 44 feature files.
 All 78 tags selected passing examples. Empty, unknown, and invalid
 UTF-8 selections failed.
 
@@ -267,3 +268,26 @@ cargo test --locked -p airc-node --test iroh
 AIRC_NODE_RELAY_SCENARIO=relay_owner_recovery cargo test --locked -p airc-node --test iroh scenarios -- --exact
 AIRC_NODE_RELAY_SCENARIO=relay_messages cargo test --locked -p airc-node --test iroh scenarios -- --exact
 ```
+
+## Step and feature review
+
+Shared simulator bindings send and read in named channels and sub-channels,
+check replica message parts, and compare policy and lease results. The
+relay target shares Node table validation and participant lists. Each
+target drives its own boundary.
+
+The feature review groups identical observations for several readers,
+keeps independent permission decisions in labelled table rows, and gives
+each scenario the participants it needs. Read order, sync boundaries,
+and exact refusal reasons stay explicit when they determine the result.
+
+| Target | Matcher registrations before → after | Executed steps before → after | Scenarios |
+|---|---:|---:|---:|
+| Simulator | 188 → 167 | 913 → 902 | 80 |
+| Relay | 18 → 18 | 28 → 22 | 2 |
+| CLI thread watch | 10 → 10 | 31 → 32 | 2 |
+
+The same 78 simulator tags selected passing examples. Temporary changes
+to a sub-channel history expectation, a retraction body expectation, and
+an edit result failed at their feature lines. An undefined step and empty,
+unknown, and invalid UTF-8 selections also failed.

@@ -1,4 +1,5 @@
 Feature: Resending a message after cutover
+
   A message outside the cutover boundary can wait for a resend.
   A resend copies the message and its attachments to the successor channel.
 
@@ -18,11 +19,10 @@ Feature: Resending a message after cutover
     And only "Updated report" is pending for Ben to resend
 
     When Alice starts the successor channel
-    And Ben follows the successor channel
-    And Cara follows the successor channel
+    And Ben and Cara follow the successor channel
     And the replicas synchronize
     And Cara goes offline
-    And Ben resends "Updated report" twice
+    And Ben resends "Updated report" and retries the request
     And the replicas synchronize
     And Ben goes offline
     And Cara comes online

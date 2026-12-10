@@ -10,15 +10,13 @@ Feature: Unread counts and the read cursor
     Given Alice creates a channel
     And Ben joins as a writer
     And the replicas synchronize
-    And Alice records the unread count
-    And Ben records the unread count
+    And Alice and Ben record the unread count
     When Alice sends "Mine"
-    Then the unread count for Alice stays the same
+    Then the unread count stays the same for Alice
 
     When Ben sends "Theirs"
     And the replicas synchronize
-    Then the unread count for Alice increases by 1
-    And the unread count for Ben increases by 1
+    Then the unread count increases by 1 for Alice and Ben
 
   @read_cursor
   Scenario: Marking a message as unread can move the read cursor back
@@ -41,7 +39,8 @@ Feature: Unread counts and the read cursor
       | three   |
     When Ben marks "three" as unread
     Then the read cursor for Ben is just before "two"
-    When Ben sends "other" in a different channel
+    When Ben creates a private channel "other"
+    And Ben sends "other" in channel "other"
     And Ben marks "other" as unread
     Then the node does not move the read cursor for a message in a different channel
     And the read cursor for Ben is just before "two"

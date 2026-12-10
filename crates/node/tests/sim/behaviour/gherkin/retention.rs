@@ -14,18 +14,6 @@ fn cutoff(s: &mut Scenario, actor: String, seconds: u64) {
     assert_eq!(retention.since_ms, Some(since));
 }
 
-#[then(regex = r#"^the replica for (\w+) does not hold "([^"]+)"$"#)]
-fn not_held(s: &mut Scenario, actor: String, message: String) {
-    let c = s.channel();
-    let (peer, _) = &c.participants[&actor];
-    assert!(
-        c.world
-            .node(peer)
-            .export(&c.id, &c.messages[&message])
-            .is_none()
-    );
-}
-
 #[when(regex = r#"^(\w+) requests "([^"]+)" from (\w+)$"#)]
 fn fetch(s: &mut Scenario, actor: String, message: String, source: String) {
     let c = s.channel();

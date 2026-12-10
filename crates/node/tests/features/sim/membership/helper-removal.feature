@@ -1,7 +1,7 @@
 Feature: Removal of helpers from a channel
 
-  A member can remove a helper that it issued.
-  When a member leaves the channel, its remaining helpers also lose membership.
+  An issuer can remove its helper from the channel.
+  When a member leaves the channel, the node also removes that member's helpers.
   Messages that other members could read before the removal stay in their channel history.
 
   Background:
@@ -18,6 +18,7 @@ Feature: Removal of helpers from a channel
     Given the replicas synchronize
     When Cara tries to revoke the access of Kit
     Then the node rejects the revocation because of the role
+
     When Ben revokes the access of Kit
     And the replicas synchronize
     Then the replica for Alice shows Kit as removed

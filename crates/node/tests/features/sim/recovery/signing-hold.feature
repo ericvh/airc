@@ -10,13 +10,13 @@ Feature: Signing hold after a journal restore
     And the replicas synchronize
     And Ben sends "First report"
     And the replicas synchronize
-    And Ben copies the journal
+    And Ben saves a copy of the journal
 
   @signing_hold_peer_release
-  Scenario: A peer supplies the missing entries and the node can sign again
+  Scenario: The node can sign after it receives the missing entry
     Given Ben sends "Second report"
     And the replicas synchronize
-    When Ben restores the older journal
+    When Ben restarts from the older journal
     And Ben tries to send "Third report"
     Then the node rejects the send request because signing is on hold
     When the replicas synchronize
@@ -26,11 +26,11 @@ Feature: Signing hold after a journal restore
     Then Alice reads these messages: "First report", "Second report", "Third report"
 
   @signing_hold_owner_release
-  Scenario: The owner releases the hold when the peer has no copy of the missing entry
+  Scenario: The owner releases the hold when the missing entry is unavailable
     When Alice goes offline
     And Ben sends "Lost report"
     And the replicas synchronize
-    And Ben restores the older journal
+    And Ben restarts from the older journal
     And Alice comes online
     And the replicas synchronize
     And Ben tries to send "New report"

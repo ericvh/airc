@@ -10,22 +10,22 @@ Feature: Direct channels after owner recovery
     When Alice recovers to a new owner key
     And Alice and Ben certify and apply the direct channel cutover
     And Ben tries to send "Too late" in the direct source
-    Then the source directs Ben to the direct successor
+    Then the node directs the sender to the successor channel
 
     When Alice sends "After the recovery" with the recovered key
     And the direct replicas synchronize
     And Ben sends "Welcome back" in the direct successor
     And the direct replicas synchronize
-    Then Alice and Ben read the direct successor messages in this order:
+    Then Alice and Ben read these messages in order in the direct successor:
       | Message            |
       | After the recovery |
       | Welcome back       |
-    And the original key for Alice reads no messages in the direct successor
-    And the recovered key for Alice reads no messages in the direct source
+    And Alice reads no messages in the direct successor with her original key
+    And Alice reads no messages in the direct source with her recovered key
 
     When Ben delivers the source history keys to Alice's recovered key
     And the direct replicas synchronize
-    Then Alice's recovered key reads the direct source messages in this order:
+    Then Alice reads these messages in order in the direct source with her recovered key:
       | Message             |
       | Before the recovery |
       | Reply               |

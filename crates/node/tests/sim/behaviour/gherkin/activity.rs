@@ -1,24 +1,30 @@
 use super::*;
 
-#[given(regex = r"^(\w+) records the unread count$")]
-fn record_unread(s: &mut Scenario, reader: String) {
+fn unread_count(s: &mut Scenario, reader: &str) -> usize {
     let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    let count = c.world.node(peer).unread(key, &c.id);
-    s.unread.insert(reader, count);
+    let (peer, key) = &c.participants[reader];
+    c.world.node(peer).unread(key, &c.id)
 }
 
-#[then(regex = r"^the unread count for (\w+) (?:stays the same|increases by (\d+))$")]
-fn unread_change(s: &mut Scenario, reader: String, increase: String) {
+#[given(regex = r"^(.+) records? the unread count$")]
+fn record_unread(s: &mut Scenario, readers: String) {
+    for reader in names(&readers) {
+        let count = unread_count(s, reader);
+        s.unread.insert(reader.into(), count);
+    }
+}
+
+#[then(regex = r"^the unread count (?:stays the same|increases by (\d+)) for (.+)$")]
+fn unread_change(s: &mut Scenario, increase: String, readers: String) {
     let increase = if increase.is_empty() {
         0
     } else {
         increase.parse::<usize>().unwrap()
     };
-    let expected = s.unread[&reader] + increase;
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    assert_eq!(c.world.node(peer).unread(key, &c.id), expected);
+    for reader in names(&readers) {
+        let expected = s.unread[reader] + increase;
+        assert_eq!(unread_count(s, reader), expected, "{reader}: unread count");
+    }
 }
 
 #[when(regex = r"^(\w+) marks all entries as read$")]
@@ -37,59 +43,60 @@ fn mark_read(s: &mut Scenario, reader: String) {
 
 #[then(regex = r"^(\w+) has no unread entries$")]
 fn no_unread(s: &mut Scenario, reader: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    assert_eq!(c.world.node(peer).unread(key, &c.id), 0);
+    assert_eq!(unread_count(s, &reader), 0, "{reader}: unread count");
 }
 
-#[when(regex = r#"^(\w+) (adds|removes) the reaction "([^"]+)" on "([^"]+)"$"#)]
-fn react(s: &mut Scenario, actor: String, action: String, emoji: String, message: String) {
+#[when(regex = r#"^(.+) (adds?|removes?) the reaction "([^"]+)" (?:to|from) "([^"]+)"$"#)]
+fn react(s: &mut Scenario, actors: String, action: String, emoji: String, message: String) {
     let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    let update = ReactionUpdate {
-        target: c.messages[&message].clone(),
-        emoji,
-        active: action == "adds",
-    };
     let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    c.world
-        .node(peer)
-        .react(key, &c.id, update, retry, now)
-        .unwrap();
+    for actor in names(&actors) {
+        let (peer, key) = &c.participants[actor];
+        let update = ReactionUpdate {
+            target: c.messages[&message].clone(),
+            emoji: emoji.clone(),
+            active: action.starts_with("add"),
+        };
+        let retry = c.world.fresh();
+        c.world
+            .node(peer)
+            .react(key, &c.id, update, retry, now)
+            .unwrap_or_else(|error| panic!("{actor}: reaction to {message:?}: {error}"));
+    }
 }
 
-#[given(regex = r"^Activity for (\w+) has no entries$")]
-fn empty_activity(s: &mut Scenario, reader: String) {
-    assert!(s.channel().activity(&reader).is_empty());
-}
-
-#[then(regex = r"^Activity for (\w+) shows these entries( in order)?:$")]
+#[given(regex = r"^Activity for (\w+) shows (no entries)$")]
+#[then(regex = r"^Activity for (\w+) shows (no entries|these entries(?: in order)?:)$")]
 fn activity_entries(
     s: &mut Scenario,
     reader: String,
-    order: String,
+    mode: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
     use airc_node::ActivityKind;
     let c = s.channel();
-    let expected: Vec<_> = table_rows(step, ["Message", "Type"])
-        .map(|[message, kind]| {
-            let kind = match kind.as_str() {
-                "Reply" => ActivityKind::Thread,
-                "Mention" => ActivityKind::Mention,
-                "Reaction" => ActivityKind::Reaction,
-                _ => panic!("unknown Activity entry type {kind:?}"),
-            };
-            (c.messages[message].clone(), kind)
-        })
-        .collect();
+    let expected: Vec<_> = if mode == "no entries" {
+        assert!(step.table.is_none(), "leave the expected Activity empty");
+        Vec::new()
+    } else {
+        table_rows(step, ["Message", "Type"])
+            .map(|[message, kind]| {
+                let kind = match kind.as_str() {
+                    "Reply" => ActivityKind::Thread,
+                    "Mention" => ActivityKind::Mention,
+                    "Reaction" => ActivityKind::Reaction,
+                    _ => panic!("unknown Activity entry type {kind:?}"),
+                };
+                (c.messages[message].clone(), kind)
+            })
+            .collect()
+    };
     let mut actual: Vec<_> = c
         .activity(&reader)
         .into_iter()
         .map(|row| (row.target, row.kind))
         .collect();
-    if !order.is_empty() {
+    if mode == "these entries in order:" {
         assert_eq!(actual, expected, "Activity entries for {reader}");
         return;
     }
@@ -106,36 +113,57 @@ fn activity_entries(
     );
 }
 
-#[then(regex = r#"^Activity for (\w+) groups (\d+) reactions to "([^"]+)"$"#)]
-fn group(s: &mut Scenario, reader: String, count: usize, message: String) {
+#[then(regex = r#"^Activity for (\w+) groups the "([^"]+)" reactions? from (.+) on "([^"]+)"$"#)]
+fn reaction_group(
+    s: &mut Scenario,
+    reader: String,
+    emoji: String,
+    actors: String,
+    message: String,
+) {
     let c = s.channel();
     let rows = c.activity(&reader);
     let groups: Vec<_> = rows
         .iter()
-        .filter_map(|row| Some((&row.target, row.reaction.as_ref()?.events.len())))
+        .filter_map(|row| Some((&row.target, &row.author, row.reaction.as_ref()?)))
         .collect();
-    assert_eq!(groups, [(&c.messages[&message], count)]);
-}
-
-#[then(regex = r#"^Activity for (\w+) shows only the reaction from (\w+) on "([^"]+)"$"#)]
-fn remaining_reactor(s: &mut Scenario, reader: String, actor: String, message: String) {
-    let c = s.channel();
-    let rows = c.activity(&reader);
-    let group = rows.iter().find(|row| row.reaction.is_some()).unwrap();
-    let (peer, key) = &c.participants[&reader];
-    let actor = &c.participants[&actor].1;
+    let [(target, latest, group)] = groups.as_slice() else {
+        panic!("{reader}: expected one reaction group on {message:?}, got {groups:?}");
+    };
+    let mut expected: Vec<_> = names(&actors)
+        .into_iter()
+        .map(|actor| c.participants[actor].1.clone())
+        .collect();
+    expected.sort_unstable();
+    let message_id = &c.messages[&message];
     assert_eq!(
-        (&group.author, group.reaction.as_ref().unwrap().events.len()),
-        (actor, 1)
+        (*target, group.emoji.as_str(), group.events.len()),
+        (message_id, emoji.as_str(), expected.len()),
+        "{reader}: reaction group on {message:?}"
     );
-    let summary = c
+    assert!(
+        expected.contains(latest),
+        "{reader}: unexpected latest reactor {latest:?}"
+    );
+
+    let (peer, key) = &c.participants[&reader];
+    let summaries = c
         .world
         .node(peer)
-        .activity(key, &c.id, None, &[c.messages[&message].clone()])
+        .activity(key, &c.id, None, std::slice::from_ref(message_id))
         .unwrap();
+    let reactions: Vec<_> = summaries
+        .into_iter()
+        .flat_map(|summary| summary.reactions)
+        .map(|mut reaction| {
+            reaction.reactors.sort_unstable();
+            (reaction.emoji, reaction.count, reaction.reactors)
+        })
+        .collect();
     assert_eq!(
-        summary[0].reactions[0].reactors,
-        std::slice::from_ref(actor)
+        reactions,
+        [(emoji, expected.len(), expected)],
+        "{reader}: reaction summary for {message:?}"
     );
 }
 
@@ -149,21 +177,6 @@ fn mark_unread(s: &mut Scenario, reader: String, message: String) {
         .mark_unread(key, &c.id, &c.messages[&message])
         .unwrap();
     s.mark_unread = Some(result);
-}
-
-#[when(regex = r#"^(\w+) sends "([^"]+)" in a different channel$"#)]
-fn send_elsewhere(s: &mut Scenario, sender: String, text: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&sender];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let other = c
-        .world
-        .node(peer)
-        .create_channel(key, "other", &[], retry, now)
-        .unwrap();
-    let id = c.world.say(peer, key, &other, &text);
-    assert!(c.messages.insert(text, id).is_none());
 }
 
 #[then(regex = r#"^the read cursor for (\w+) is just before "([^"]+)"$"#)]
@@ -188,20 +201,8 @@ fn read_after_cursor(
     let expected = expected_messages(step, &messages);
     let c = s.channel();
     let (peer, key) = &c.participants[&reader];
-    let node = c.world.node(peer);
-    let after = node.cursor(key, &c.id);
-    let held: Vec<_> = node
-        .read(key, &c.id, after, usize::MAX)
-        .unwrap()
-        .into_iter()
-        .filter(|entry| c.messages.values().any(|id| id == &entry.id))
-        .map(|entry| entry.id)
-        .collect();
-    let ids: Vec<_> = expected
-        .iter()
-        .map(|text| c.messages[*text].clone())
-        .collect();
-    assert_eq!(held, ids, "{reader}: messages after cursor");
+    let after = c.world.node(peer).cursor(key, &c.id);
+    c.check_history(&reader, None, None, after, &expected, true);
 }
 
 #[then("the node does not move the read cursor for a message in a different channel")]
@@ -255,7 +256,7 @@ fn task_update(
     let now = NOW + seconds * 1_000;
     c.world.advance_to(now);
     let task = c.messages[&task].clone();
-    let content = Content::text(text);
+    let content = Content::text(&text);
     let body = if action == "updates" {
         Body::Progress { task, content }
     } else {
@@ -267,10 +268,15 @@ fn task_update(
     };
     let (peer, key) = &c.participants[&worker];
     let retry = c.world.fresh();
-    c.world
+    let id = c
+        .world
         .node(peer)
         .author(key, &c.id, body, Some(retry), now)
         .unwrap();
+    assert!(
+        c.messages.insert(text, id).is_none(),
+        "duplicate task update"
+    );
 }
 
 #[then(regex = r#"^Activity for (\w+) shows these updates for "([^"]+)":$"#)]
@@ -280,9 +286,12 @@ fn task_activity(
     task: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let mut expected = expected_messages(step, "");
-    expected.sort_unstable();
     let c = s.channel();
+    let mut expected: Vec<_> = expected_messages(step, "")
+        .into_iter()
+        .map(|text| (c.messages[text].clone(), text.to_owned()))
+        .collect();
+    expected.sort_unstable();
     let target = c.messages[&task].clone();
     let rows = c.activity(&reader);
     let (peer, key) = &c.participants[&reader];
@@ -295,7 +304,7 @@ fn task_activity(
                 return None;
             }
             match row.preview {
-                ActivityPreview::Text(text) => Some(text),
+                ActivityPreview::Text(text) => Some((row.order.event, text)),
                 other => panic!("unexpected task preview {other:?}"),
             }
         })

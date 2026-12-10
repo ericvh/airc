@@ -1,4 +1,5 @@
 use super::*;
+use common::gherkin::{names, table_rows};
 use cucumber::{StatsWriter as _, World as _, given, then, when};
 use std::fmt;
 
@@ -21,7 +22,6 @@ mod threads;
 enum Request {
     Send,
     Revoke,
-    ForgeLink,
     Policy,
     SeatTransfer,
     Reply,
@@ -45,14 +45,12 @@ struct Scenario {
     suite_upgrade: Option<Box<suite_migration::SuiteUpgrade>>,
     delegation: Option<Box<recovery::DelegationExample>>,
     retraction: Option<(String, Result<RetractionKind, Error>)>,
-    edit: Option<Result<MsgId, Error>>,
+    edit: Option<(String, Result<MsgId, Error>)>,
     unread: BTreeMap<String, usize>,
-    grant: Option<(Result<MsgId, Error>, bool)>,
     last_request: Option<(Request, Result<MsgId, Error>)>,
     mark_unread: Option<Option<(Option<MsgId>, u64)>>,
     votes: BTreeMap<String, MsgId>,
     contracts: BTreeMap<String, MsgId>,
-    quorum_deadline: Option<u64>,
     subchannels: BTreeMap<String, MsgId>,
     thread_roots: BTreeMap<u64, String>,
 }
@@ -82,12 +80,15 @@ impl Scenario {
             .unwrap_or_else(|| panic!("define the root of thread {number} first"))
             .clone()
     }
-}
 
-fn names(list: &str) -> Vec<&str> {
-    list.split(", ")
-        .flat_map(|part| part.split(" and "))
-        .collect()
+    fn stream(&self, scope: &str, name: &str) -> (Option<ChannelId>, Option<MsgId>) {
+        match scope {
+            "" => (None, None),
+            "channel" => (Some(self.channels[name].clone()), None),
+            "sub-channel" => (None, Some(self.subchannels[name].clone())),
+            _ => unreachable!("scope restricted by the step pattern"),
+        }
+    }
 }
 
 #[given(regex = r"^(\w+) creates a channel(?: with a reply limit of (\d+))?$")]
@@ -171,11 +172,6 @@ fn refused_transfer(s: &mut Scenario, reason: String) {
     );
 }
 
-#[when(regex = r"^(\w+) (enables|disables) operator retraction$")]
-fn policy(s: &mut Scenario, actor: String, action: String) {
-    s.channel().operator_retraction(&actor, action == "enables");
-}
-
 #[when(regex = r#"^(\w+) asks the node to (retract|hide) "([^"]+)"$"#)]
 fn request(s: &mut Scenario, actor: String, action: String, message: String) {
     let result = retract_message(s.channel(), &actor, &action, &message);
@@ -243,7 +239,7 @@ fn authorize_mailbox(s: &mut Scenario, actor: String) {
 }
 
 #[then(
-    regex = r#"^the (?:mailbox|replica for (\w+)) holds (the header and body|only the header) of "([^"]+)"$"#
+    regex = r#"^the (?:mailbox|replica for (\w+)) (?:holds (the header and body|only the header) of|does not hold) "([^"]+)"$"#
 )]
 fn entry_parts(s: &mut Scenario, replica: String, parts: String, message: String) {
     let (peer, replica) = if replica.is_empty() {
@@ -254,21 +250,27 @@ fn entry_parts(s: &mut Scenario, replica: String, parts: String, message: String
     } else {
         (s.channel().participants[&replica].0.clone(), replica)
     };
+    let expected = match parts.as_str() {
+        "" => EntryParts::Absent,
+        "only the header" => EntryParts::HeaderOnly,
+        "the header and body" => EntryParts::HeaderAndBody,
+        _ => unreachable!("parts restricted by the step pattern"),
+    };
     s.channel()
-        .check_entry_parts(&peer, &replica, &message, parts == "the header and body");
+        .check_entry_parts(&peer, &replica, &message, expected);
 }
 
 #[then("the replicas hold these parts of the messages:")]
 fn replica_entry_parts(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
     for [replica, message, parts] in table_rows(step, ["Replica", "Message", "Parts"]) {
-        let body = match parts.as_str() {
-            "Header and body" => true,
-            "Header only" => false,
+        let expected = match parts.as_str() {
+            "Header and body" => EntryParts::HeaderAndBody,
+            "Header only" => EntryParts::HeaderOnly,
             _ => panic!("unknown message parts {parts:?}"),
         };
         let peer = channel.participants[replica].0.clone();
-        channel.check_entry_parts(&peer, replica, message, body);
+        channel.check_entry_parts(&peer, replica, message, expected);
     }
 }
 
@@ -309,7 +311,8 @@ fn reconnect(s: &mut Scenario) {
 
 #[when(regex = r#"^(\w+) changes the text of "([^"]+)" to "([^"]*)"$"#)]
 fn edit_message(s: &mut Scenario, author: String, message: String, text: String) {
-    s.edit = Some(s.channel().edit_message(&author, &message, &text));
+    let result = s.channel().edit_message(&author, &message, &text);
+    s.edit = Some((format!("{author} edits {message:?} to {text:?}"), result));
 }
 
 #[then(regex = r#"^(\w+) reads "([^"]*)" in "([^"]+)"$"#)]
@@ -317,43 +320,37 @@ fn reads(s: &mut Scenario, reader: String, text: String, message: String) {
     s.channel().check_text(&reader, &message, &text);
 }
 
-#[then("the node accepts the edit")]
-fn edit_accepted(s: &mut Scenario) {
-    s.edit.take().expect("edit a message first").unwrap();
-}
-
 #[then(
-    regex = r"^the node rejects the edit because (of the retraction|only the author can edit|the channel policy disables edits)$"
+    regex = r"^the node (?:accepts the edit|rejects the edit because (of the retraction|only the author can edit|the channel policy disables edits))$"
 )]
-fn edit_refused(s: &mut Scenario, cause: String) {
-    let reason = match cause.as_str() {
-        "of the retraction" => "the message was retracted",
-        "only the author can edit" => "only the author can edit a message",
-        "the channel policy disables edits" => "the channel policy does not allow edits",
+fn edit_result(s: &mut Scenario, cause: String) {
+    let expected = match cause.as_str() {
+        "" => Ok(()),
+        "of the retraction" => Err(Error::NotEditable("the message was retracted")),
+        "only the author can edit" => Err(Error::NotEditable("only the author can edit a message")),
+        "the channel policy disables edits" => Err(Error::NotEditable(
+            "the channel policy does not allow edits",
+        )),
         _ => unreachable!("cause restricted by the step pattern"),
     };
-    assert_eq!(
-        s.edit.take().expect("edit a message first"),
-        Err(Error::NotEditable(reason))
-    );
+    let (request, result) = s.edit.take().expect("edit a message first");
+    assert_eq!(result.map(|_| ()), expected, "{request}");
 }
 
-#[when(regex = r"^(\w+) (disables|tries to disable) edits$")]
-fn disable_edits(s: &mut Scenario, actor: String, action: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    let mut policy = c
-        .world
-        .node(peer)
-        .channel_policy(&c.id)
-        .unwrap()
-        .unwrap_or_default();
-    policy.edits = false;
-    let result = set_policy(&mut c.world, peer, key, &c.id, policy);
-    if action == "disables" {
-        result.unwrap();
-    } else {
+#[when(regex = r"^(\w+) (enables|disables|tries to disable) (edits|operator retraction)$")]
+fn change_policy(s: &mut Scenario, actor: String, action: String, setting: String) {
+    let enabled = action == "enables";
+    let result = s
+        .channel()
+        .change_policy(&actor, |policy| match setting.as_str() {
+            "edits" => policy.edits = enabled,
+            "operator retraction" => policy.operator_retraction = enabled,
+            _ => unreachable!("setting restricted by the step pattern"),
+        });
+    if action == "tries to disable" {
         s.last_request = Some((Request::Policy, result));
+    } else {
+        result.unwrap();
     }
 }
 
@@ -389,10 +386,10 @@ async fn scenarios() {
 }
 
 #[given(
-    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+)| without a mention)?(?: (\d+) minutes after admission)?$"#
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$"#
 )]
 #[when(
-    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+)| without a mention)?(?: (\d+) minutes after admission)?$"#
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$"#
 )]
 fn send(
     s: &mut Scenario,
@@ -420,6 +417,33 @@ fn send(
         .unwrap();
 }
 
+#[given(
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+)]
+#[when(
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+)]
+fn send_in_stream(
+    s: &mut Scenario,
+    sender: String,
+    text: String,
+    scope: String,
+    stream: String,
+    target: String,
+) {
+    let (channel, sub) = s.stream(&scope, &stream);
+    s.channel()
+        .send_in(
+            &sender,
+            &text,
+            (!target.is_empty()).then_some(target.as_str()),
+            None,
+            channel.as_ref(),
+            sub.as_ref(),
+        )
+        .unwrap();
+}
+
 #[given("these participants send messages:")]
 fn send_from_roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
@@ -428,6 +452,7 @@ fn send_from_roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     }
 }
 
+#[given(regex = r"^(\w+) sends these messages(?: to thread (\d+))?:$")]
 #[when(regex = r"^(\w+) sends these messages(?: to thread (\d+))?:$")]
 fn send_messages(
     s: &mut Scenario,
@@ -438,41 +463,70 @@ fn send_messages(
     let parent = s.thread_root_label(String::new(), &thread);
     let reply_to = (!parent.is_empty()).then_some(parent.as_str());
     let channel = s.channel();
-    for [text, mention] in table_rows(step, ["Message", "Mention"]) {
-        let mention = (mention != "No mention").then_some(mention.as_str());
-        channel.send(&sender, text, mention, reply_to).unwrap();
+    let table = step.table.as_ref().expect("include a message table");
+    if table
+        .rows
+        .first()
+        .is_some_and(|columns| columns.as_slice() == ["Message"])
+    {
+        for [text] in table_rows(step, ["Message"]) {
+            channel.send(&sender, text, None, reply_to).unwrap();
+        }
+    } else {
+        for [text, mention] in table_rows(step, ["Message", "Mention"]) {
+            let mention = (mention != "No mention").then_some(mention.as_str());
+            channel.send(&sender, text, mention, reply_to).unwrap();
+        }
     }
 }
 
 #[then(
-    regex = r"^the node rejects the (send request|revocation|link change|policy change) because of the role$"
+    regex = r#"^(.+) reads? (no messages|these messages(?: in order)?)(?: in (channel|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$"#
+)]
+fn chat_history(
+    s: &mut Scenario,
+    readers: String,
+    mode: String,
+    scope: String,
+    stream: String,
+    inline: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    let labels = if mode == "no messages" {
+        assert!(
+            step.table.is_none() && inline.is_empty(),
+            "leave the expected history empty"
+        );
+        Vec::new()
+    } else {
+        expected_messages(step, &inline)
+    };
+    let (channel, sub) = s.stream(&scope, &stream);
+    for reader in names(&readers) {
+        s.channel().check_history(
+            reader,
+            channel.as_ref(),
+            sub.as_ref(),
+            0,
+            &labels,
+            mode == "these messages in order",
+        );
+    }
+}
+
+#[then(
+    regex = r"^the node rejects the (send request|revocation|policy change) because of the role$"
 )]
 fn rejected_role(s: &mut Scenario, expected: String) {
     let (operation, result) = s.last_request.take().expect("make the request first");
     let expected = match expected.as_str() {
         "send request" => Request::Send,
         "revocation" => Request::Revoke,
-        "link change" => Request::ForgeLink,
         "policy change" => Request::Policy,
         _ => unreachable!("operation restricted by the step pattern"),
     };
     assert_eq!(operation, expected);
     assert_eq!(result, Err(Error::Rejected(Reject::Role)), "{operation:?}");
-}
-
-fn table_rows<'a, const N: usize>(
-    step: &'a cucumber::gherkin::Step,
-    columns: [&str; N],
-) -> impl Iterator<Item = &'a [String; N]> {
-    let table = step.table.as_ref().expect("include a data table");
-    let (header, rows) = table.rows.split_first().expect("include a table header");
-    assert_eq!(header.as_slice(), columns);
-    assert!(!rows.is_empty(), "include at least one table row");
-    rows.iter().map(move |row| {
-        row.as_slice()
-            .try_into()
-            .unwrap_or_else(|_| panic!("expected columns {columns:?}, got {row:?}"))
-    })
 }
 
 fn expected_messages<'a>(step: &'a cucumber::gherkin::Step, inline: &'a str) -> Vec<&'a str> {
@@ -505,10 +559,16 @@ fn quoted_messages(list: &str) -> Vec<&str> {
         .collect()
 }
 
-#[when(regex = r#"^(\w+) tries to send "([^"]+)" as a reply to "([^"]+)"$"#)]
-fn try_reply(s: &mut Scenario, actor: String, message: String, parent: String) {
-    let result = s.channel().send(&actor, &message, None, Some(&parent));
-    s.last_request = Some((Request::Reply, result));
+#[when(regex = r#"^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$"#)]
+fn try_send(s: &mut Scenario, actor: String, message: String, parent: String) {
+    let reply = (!parent.is_empty()).then_some(parent.as_str());
+    let result = s.channel().send(&actor, &message, None, reply);
+    let request = if reply.is_some() {
+        Request::Reply
+    } else {
+        Request::Send
+    };
+    s.last_request = Some((request, result));
 }
 
 #[then("the node rejects the reply because the chain reached its limit")]

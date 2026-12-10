@@ -1,7 +1,7 @@
 Feature: Explicit mentions in addressed reads
 
-  A sender can explicitly mention another participant in a channel message.
-  If the participant can read the message, the mention adds it to the addressed read for that participant.
+  A sender can add a mention in a channel message.
+  A participant's addressed read shows readable messages that mention that participant.
   A name in the message text alone does not create a mention.
 
   @explicit_mentions
@@ -17,5 +17,5 @@ Feature: Explicit mentions in addressed reads
       | Message               |
       | @Ben, give the status |
       | @Ben, send the report |
-    And the addressed read for Ben returns only "@Ben, give the status"
+    And the addressed read for Ben returns "@Ben, give the status"
     And the addressed read for Alice returns no messages

@@ -2,6 +2,22 @@ use super::*;
 use airc_node::{HistoryExport, HistoryImport};
 use common::served_source::{ServedSource, new_key_device, served_source};
 
+/// Returns all chat entries in read order with their exact IDs and text.
+pub(super) fn chat_entries(
+    node: &mut Node,
+    key: &PublicKey,
+    channel: &ChannelId,
+) -> Vec<(MsgId, String)> {
+    node.read(key, channel, 0, usize::MAX)
+        .unwrap()
+        .into_iter()
+        .filter_map(|item| match item.body {
+            Body::Chat { content, .. } => Some((item.id, content.text)),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) struct HistoryExample {
     source: ServedSource,
     device: Node,
@@ -19,23 +35,14 @@ impl HistoryExample {
     }
 
     fn source_message_id(&mut self, message: &str) -> MsgId {
-        let items = self
-            .source
-            .holder
-            .read(
-                &self.source.observer_key,
-                &self.source.source,
-                0,
-                usize::MAX,
-            )
-            .unwrap();
-        let ids: Vec<_> = items
-            .into_iter()
-            .filter_map(|entry| match entry.body {
-                Body::Chat { content, .. } if content.text == message => Some(entry.id),
-                _ => None,
-            })
-            .collect();
+        let ids: Vec<_> = chat_entries(
+            &mut self.source.holder,
+            &self.source.observer_key,
+            &self.source.source,
+        )
+        .into_iter()
+        .filter_map(|(id, text)| (text == message).then_some(id))
+        .collect();
         let [id] = ids.try_into().unwrap_or_else(|ids: Vec<_>| {
             panic!("expected exactly one source message for {message:?}, found {ids:?}")
         });
@@ -55,14 +62,14 @@ fn recovered_key_device(source: &ServedSource) -> (Node, PublicKey) {
 }
 
 #[given(
-    regex = r"^a device has the recovered key for a channel with a certified cutover( and pinned owner history)?$"
+    regex = r"^a device holds the recovered key for a certified cutover (with|without) pinned owner history$"
 )]
 fn recovered_device(s: &mut Scenario, pinned: String) {
     let source = served_source();
-    let (device, key) = if pinned.is_empty() {
-        recovered_key_device(&source)
-    } else {
+    let (device, key) = if pinned == "with" {
         new_key_device(&source)
+    } else {
+        recovered_key_device(&source)
     };
     assert!(
         s.recovery
@@ -91,10 +98,8 @@ fn sync_recovery(s: &mut Scenario) {
     common::settle(&mut [&mut h.source.holder, &mut h.device], h.time);
 }
 
-#[then(
-    regex = r#"^the recovered device holds the encrypted body of "([^"]+)" and reads no source messages$"#
-)]
-fn held_without_key(s: &mut Scenario, message: String) {
+#[then(regex = r#"^the recovered device holds the encrypted body of "([^"]+)"$"#)]
+fn encrypted_body(s: &mut Scenario, message: String) {
     let h = s.recovery.as_mut().unwrap();
     let id = h.source_message_id(&message);
     let source = &h.source.source;
@@ -102,21 +107,15 @@ fn held_without_key(s: &mut Scenario, message: String) {
         .device
         .export(source, &id)
         .unwrap_or_else(|| panic!("device does not hold {message:?}"));
-    let envelope = Envelope::open(&held, &h.source.f.registry)
-        .unwrap()
-        .envelope;
+    let opened = Envelope::open(&held, &h.source.f.registry).unwrap();
+    assert_eq!(opened.id, id, "source message {message:?}");
     assert!(
-        envelope
+        opened
+            .envelope
             .body
             .sealed()
             .is_some_and(|sealed| !sealed.ciphertext.is_empty()),
         "device does not hold the encrypted body of {message:?}"
-    );
-    let items = h.device.read(&h.key, source, 0, usize::MAX).unwrap();
-    assert_eq!(
-        chat_texts(items),
-        Vec::<String>::new(),
-        "readable source history"
     );
 }
 
@@ -144,7 +143,7 @@ fn deliver_history(s: &mut Scenario) {
     assert!(!delivered.is_empty(), "the observer delivered no keys");
 }
 
-#[when(regex = r"^the observer creates a history archive for the recovered key( in parts)?$")]
+#[when(regex = r"^the observer creates a (multipart )?history archive for the recovered key$")]
 fn export_history(s: &mut Scenario, multipart: String) {
     let h = s.recovery.as_mut().unwrap();
     let part_bytes =
@@ -190,7 +189,7 @@ fn import_parts(s: &mut Scenario, selection: String) {
     h.record_import(imported);
 }
 
-#[then(regex = r"^the first archive part (adds entries|adds no entries)$")]
+#[then(regex = r"^the import of the first archive part (adds entries|adds no entries)$")]
 fn first_part_entries(s: &mut Scenario, state: String) {
     let h = s.recovery.as_ref().unwrap();
     let imported = h.imported.as_ref().expect("import the first part");
@@ -221,22 +220,19 @@ fn restart_recovered_device(s: &mut Scenario) {
     h.imported = None;
 }
 
-#[then(regex = r#"^the recovered device reads "([^"]+)" in the source history$"#)]
+#[then(regex = r#"^the recovered device reads (?:no messages|"([^"]+)") in the source history$"#)]
 fn read_source(s: &mut Scenario, message: String) {
     let h = s.recovery.as_mut().unwrap();
-    let id = h.source_message_id(&message);
-    let items = h
-        .device
-        .read(&h.key, &h.source.source, 0, usize::MAX)
-        .unwrap();
-    let chats: Vec<_> = items
-        .into_iter()
-        .filter_map(|entry| match entry.body {
-            Body::Chat { content, .. } => Some((entry.id, content.text)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(chats, [(id, message)]);
+    let expected = if message.is_empty() {
+        Vec::new()
+    } else {
+        vec![(h.source_message_id(&message), message)]
+    };
+    assert_eq!(
+        chat_entries(&mut h.device, &h.key, &h.source.source),
+        expected,
+        "source history for the recovered key"
+    );
 }
 
 pub(super) struct DelegationExample {
@@ -246,6 +242,7 @@ pub(super) struct DelegationExample {
     admin: Identity,
     delegate: Identity,
     replacement: Identity,
+    prior_message: Option<MsgId>,
 }
 
 #[given("a delegate belongs to a channel under the original owner key")]
@@ -285,13 +282,15 @@ fn delegation(s: &mut Scenario) {
         admin,
         delegate,
         replacement,
+        prior_message: None,
     }));
 }
 
 #[given(regex = r#"^the delegate sends "([^"]+)" before recovery$"#)]
 fn send_before_recovery(s: &mut Scenario, message: String) {
     let d = s.delegation.as_mut().unwrap();
-    d.node
+    let id = d
+        .node
         .send(
             &d.delegate.keys.signing,
             &d.channel,
@@ -301,6 +300,7 @@ fn send_before_recovery(s: &mut Scenario, message: String) {
             3,
         )
         .unwrap();
+    assert!(d.prior_message.replace(id).is_none());
 }
 
 #[when("the owner recovers to a new key")]
@@ -344,7 +344,12 @@ fn refused_retired_grant(s: &mut Scenario) {
 fn read_prior_grant(s: &mut Scenario, message: String) {
     let d = s.delegation.as_mut().unwrap();
     assert_eq!(
-        common::readable(&mut d.node, &d.admin.keys.signing, &d.channel),
-        [message]
+        chat_entries(&mut d.node, &d.admin.keys.signing, &d.channel),
+        [(
+            d.prior_message
+                .clone()
+                .expect("send the source message first"),
+            message
+        )]
     );
 }

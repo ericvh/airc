@@ -5,7 +5,7 @@ use serde_json::Value;
 #[derive(cucumber::World, Default)]
 struct Scenario {
     channel: Option<Channel>,
-    watch_result: Option<Value>,
+    watch_result: Option<(String, Value)>,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -37,53 +37,68 @@ fn send(s: &mut Scenario, sender: String, body: String, parent: String) {
 }
 
 #[given(regex = r#"^(\w+) receives "([^"]+)"$"#)]
-#[when(regex = r#"^(\w+) receives "([^"]+)"$"#)]
+#[then(regex = r#"^(\w+) receives "([^"]+)"$"#)]
 fn receive(s: &mut Scenario, participant: String, body: String) {
     s.channel().receive(&participant, &body);
 }
 
-#[then(regex = r#"^(\w+)'s wait returns (no messages|"[^"]+"(?:, "[^"]+")*)$"#)]
+#[then(
+    regex = r#"^(\w+)'s message wait returns (no messages|"[^"]+"|"[^"]+"(?:, "[^"]+")+ in order)$"#
+)]
 fn wait_result(s: &mut Scenario, participant: String, expected: String) {
     let labels = match expected.as_str() {
         "no messages" => Vec::new(),
-        quoted => quoted[1..quoted.len() - 1].split("\", \"").collect(),
+        quoted => {
+            let list = quoted.strip_suffix(" in order").unwrap_or(quoted);
+            list[1..list.len() - 1].split("\", \"").collect()
+        }
     };
     s.channel().check_wait(&participant, &labels);
 }
 
-#[then(regex = r#"^(\w+) (watches|does not watch) the thread of "([^"]+)"$"#)]
+#[then(regex = r#"^(\w+) (watches|does not watch) the thread at "([^"]+)"$"#)]
 fn watched(s: &mut Scenario, participant: String, state: String, root: String) {
     s.channel()
         .check_watched(&participant, &root, state == "watches");
 }
 
-#[when(regex = r#"^(\w+) (starts watching|stops watching|restores the default) with "([^"]+)"$"#)]
+#[when(
+    regex = r#"^(\w+) (starts watching|stops watching|restores the default watch for) the thread at "([^"]+)"$"#
+)]
 fn watch(s: &mut Scenario, participant: String, action: String, message: String) {
     let flag = match action.as_str() {
         "starts watching" => None,
         "stops watching" => Some("--off"),
-        "restores the default" => Some("--default"),
+        "restores the default watch for" => Some("--default"),
         _ => unreachable!("action restricted by the step pattern"),
     };
     assert!(
         s.watch_result.is_none(),
         "check the previous watch result first"
     );
-    s.watch_result = Some(s.channel().watch(&participant, &message, flag));
+    let result = s.channel().watch(&participant, &message, flag);
+    s.watch_result = Some((participant, result));
 }
 
 #[then(
-    regex = r#"^the command reports "([^"]+)" as (watched|unwatched) with (an explicit|the default) choice$"#
+    regex = r#"^the watch command for (\w+) reports "([^"]+)" as (watched|unwatched) with (an explicit|the default) choice$"#
 )]
-fn watch_result(s: &mut Scenario, root: String, state: String, choice: String) {
+fn watch_result(
+    s: &mut Scenario,
+    participant: String,
+    root: String,
+    state: String,
+    choice: String,
+) {
     let watched = state == "watched";
     let choice = (choice == "an explicit").then_some(watched);
-    let result = s
+    let (actor, result) = s
         .watch_result
         .take()
         .expect("change the watch choice first");
+    assert_eq!(actor, participant, "watch result for the wrong participant");
     s.channel()
-        .check_watch_result(&result, &root, watched, choice);
+        .check_watch_result(&participant, &result, &root, watched, choice);
 }
 
 #[when(regex = r"^(\w+) restarts the daemon$")]

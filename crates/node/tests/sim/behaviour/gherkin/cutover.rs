@@ -76,17 +76,13 @@ fn start_successor(s: &mut Scenario, actor: String) {
     );
 }
 
-#[when(regex = r"^(\w+) follows the successor channel$")]
-fn join_successor(s: &mut Scenario, actor: String) {
+#[when(regex = r"^(.+) follows? the successor channel$")]
+fn join_successor(s: &mut Scenario, actors: String) {
     let successor = s.channels["successor"].clone();
     let c = s.channel();
-    c.world.node(&c.participants[&actor].0).join(&successor);
-}
-
-#[then(regex = r#"^(\w+) reads "([^"]+)" in channel "([^"]+)"$"#)]
-fn read_other_channel(s: &mut Scenario, actor: String, message: String, channel: String) {
-    let id = s.channels[&channel].clone();
-    s.channel().check_history(&actor, &id, &[&message], true);
+    for actor in names(&actors) {
+        c.world.node(&c.participants[actor].0).join(&successor);
+    }
 }
 
 #[given("the source channel has a replica without Hybrid support")]
@@ -133,12 +129,12 @@ fn hybrid_send(s: &mut Scenario, message: String) {
         .write_in_successor(&s.channels["successor"], &message);
 }
 
-#[when("the older replica upgrades to support Hybrid")]
+#[when("the older replica restarts with Hybrid support")]
 fn upgrade_node(s: &mut Scenario) {
     s.suite_upgrade.as_mut().unwrap().upgrade();
 }
 
-#[then("the upgraded replica discovers the Hybrid successor")]
+#[then("the upgraded replica learns the cutover to the Hybrid successor")]
 fn discovers_hybrid(s: &mut Scenario) {
     let fixture = s.suite_upgrade.as_mut().unwrap();
     let source = fixture.source().clone();

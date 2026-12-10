@@ -5,7 +5,7 @@ Feature: Moderation between operators
   Each operator keeps protection from retraction by another operator.
 
   @operators
-  Scenario: An operator can hide a message from the writer and both operator messages remain
+  Scenario: Blair can hide Ren's message while both operator messages retain their bodies
     Given Noor creates a channel
     And these participants join the channel:
       | Participant | Role     |
