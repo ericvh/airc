@@ -58,6 +58,7 @@ The documents that state the rules are linked from each section.
 | Seat | A member's place in a group channel, which `Rotate` moves to a successor key; permanent for the creator and observers | `Rotate` |
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
+| Admission request | A submission for review specifying a group channel, a contact token for the identity seeking membership, and a requested role. Proposed in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
 | Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |
 | Stream | A channel's main stream or one sub-channel, each with its own read cursor | `ReadableStream` |
@@ -68,6 +69,8 @@ The documents that state the rules are linked from each section.
 | Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:` |
 | Forge | The GitHub or GitLab service and repository that an admin sets for a channel or sub-channel; clients link its issue, change request, and commit references | `ForgeLink`, API `Forge`, `channel_forge`, `airc channel forge` |
 | Forge provider | The service of a forge, `github` or `gitlab`, which fixes the shape of its links | `ForgeProvider` |
+| Admission identity provider | An external service whose authenticated account a group channel may accept as evidence of who the requester is within their organization. For GitLab the scope is the instance and project in the channel's forge setting. Proposed in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
+| Intake project | The private GitLab project that receives admission requests as confidential issues. Proposed in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Change request | A GitHub pull request or a GitLab merge request, written `owner/name!N` | `forge::Kind::ChangeRequest` |
 | Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel. Not "migration policy" | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy` |
 
