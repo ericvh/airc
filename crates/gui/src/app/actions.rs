@@ -13,8 +13,9 @@ use crate::message;
 use crate::panels::{self, InfoAction, NavAction, RailAction};
 use crate::participant::PaneAction as ParticipantAction;
 use crate::picker::Pending;
-use crate::profile::{self, ProfileAction, ProfilePane};
+use crate::profile::ProfileAction;
 use crate::service::DaemonPane;
+use crate::settings_window::{Pane, SettingsWindow};
 use crate::theme::short;
 use crate::thread;
 
@@ -52,7 +53,7 @@ pub(super) enum Action {
     /// Writes a pending entry of a source channel again in its successor:
     /// the source and the entry.
     Resend(String, String),
-    CloseDaemon,
+    CloseSettings,
 }
 
 impl Chat {
@@ -100,17 +101,12 @@ impl Chat {
             ),
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
-                    let tab = if workspace.profile.card.is_none() {
-                        profile::Tab::Profile
+                    let pane = if workspace.profile.card.is_none() {
+                        Pane::Profile
                     } else {
-                        profile::Tab::Status
+                        Pane::Status
                     };
-                    self.app.profile = Some(ProfilePane::new(workspace, tab));
-                }
-            }
-            Action::Profile(ProfileAction::Close) => {
-                if self.app.pending_write.is_none() {
-                    self.app.profile = None;
+                    self.open_settings(pane);
                 }
             }
             Action::Profile(ProfileAction::Submit(request)) => {
@@ -121,8 +117,9 @@ impl Chat {
                     && let Some(pending) = Pending::image(&self.ctx)
                 {
                     self.picking = Some((Picked::Picture, pending));
-                    if let Some(pane) = &mut self.app.profile {
-                        pane.preparing = true;
+                    if let Some(form) = self.app.settings.as_mut().and_then(SettingsWindow::account)
+                    {
+                        form.preparing = true;
                     }
                 }
             }
@@ -503,38 +500,46 @@ impl Chat {
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
-            action @ (Action::Daemon | Action::PeerVersions) => {
-                let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
-                let mut pane =
-                    DaemonPane::new(&self.ctx, &self.paths, self.connections.home(), remote);
-                if matches!(action, Action::PeerVersions) {
-                    pane.show_peers();
-                }
-                self.app.daemon = Some(pane);
-                self.workspace_poll.invalidate();
-            }
+            Action::Daemon => self.open_settings(Pane::Daemon),
+            Action::PeerVersions => self.open_settings(Pane::Peers),
             Action::SwitchDaemon(directory) => {
                 if let Err(error) = self.switch_daemon(&directory)
-                    && let Some(pane) = &mut self.app.daemon
+                    && let Some(window) = &mut self.app.settings
                 {
-                    pane.connection_error(&error);
+                    window.daemon().connection_error(&error);
                 }
             }
             Action::ConnectSsh(profile) => {
                 if let Err(error) = self.connect_ssh(profile)
-                    && let Some(pane) = &mut self.app.daemon
+                    && let Some(window) = &mut self.app.settings
                 {
-                    pane.connection_error(&error);
+                    window.daemon().connection_error(&error);
                 }
             }
             Action::AddDirectPeer(addr, retry) => {
                 self.begin_write(Request::PeerAdd { addr }, PendingWrite::DirectPeer(retry));
             }
-            Action::CloseDaemon => {
-                self.app.daemon = None;
+            Action::CloseSettings => {
+                self.app.settings = None;
                 self.connections.connecting = None;
             }
         }
+    }
+
+    /// Opens the settings window at `pane`, or turns the open one to it.
+    pub(super) fn open_settings(&mut self, pane: Pane) {
+        if let Some(window) = &mut self.app.settings {
+            window.show_pane(pane);
+            return;
+        }
+        let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
+        let daemon = DaemonPane::new(&self.ctx, &self.paths, self.connections.home(), remote);
+        self.app.settings = Some(SettingsWindow::new(
+            pane,
+            self.app.workspace.as_ref(),
+            daemon,
+        ));
+        self.workspace_poll.invalidate();
     }
 
     pub(super) fn mark_read(&mut self, position: u64) {

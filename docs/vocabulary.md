@@ -93,7 +93,7 @@ The documents that state the rules are linked from each section.
 | Signed name | An identity's signature over its advertised name and the card revision, and in the name advertisement frame also over the sender's endpoint key | `SignedName`, `airc/peer-name/v1` |
 | Name advertisement frame | The control frame, family `05`, in which a daemon sends its primary identity's signed name to connected endpoints | `NameAdvertisement` |
 | Name source | Where a shown name comes from: `card` (a card in a shared channel, or the daemon's own profile card), `advertised` (the name advertisement frame), or `token` (a contact token or an invitation) | API `name_source`, `NameSource`; a peer entry's name with its identity and source is `PeerName`, flattened into `Peer` |
-| Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's profile window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
+| Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's settings window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |

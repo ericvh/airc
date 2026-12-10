@@ -1,7 +1,5 @@
-//! Two-tone glyphs for the navigation of the settings mock
-//! (`profile::inspector`). They are studies: the application does not use
-//! them. A glyph that already has a two-tone form in [`Icon`] is painted
-//! with it.
+//! Two-tone glyphs for the navigation of the settings window. A glyph
+//! that already has a two-tone form in [`Icon`] is painted with it.
 
 use egui::{Painter, Pos2};
 

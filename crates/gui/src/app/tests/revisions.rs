@@ -366,7 +366,7 @@ fn the_update_question_is_asked_once_and_a_newer_release_shows_in_the_daemon_win
     assert!(saved.contains("  update_check: false\n"), "{saved}");
 
     // A newer release that a check found, and a restart that a foreground
-    // daemon needs, are shown in the daemon window.
+    // daemon needs, are shown in the settings window.
     crate::update_check::Release {
         latest: "9.9.9".into(),
         newer: true,

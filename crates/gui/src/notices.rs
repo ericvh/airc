@@ -27,9 +27,9 @@ const MAX_HEIGHT: f32 = 320.0;
 /// The view that resolves a notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Open {
-    /// The peers of the daemon window.
+    /// The peers of the settings window.
     Peers,
-    /// The daemon window.
+    /// The settings window.
     Daemon,
 }
 
@@ -130,7 +130,7 @@ pub(crate) fn current(status: Option<&api::Status>, release: Option<&Release>) -
             key: format!("release:{}", release.latest),
             level: Level::Info,
             title: format!("AiRC {} is available", literal(&release.latest, false)),
-            detail: "The daemon window shows how to install it.".to_owned(),
+            detail: "Daemon in the settings window shows how to install it.".to_owned(),
             open: Open::Daemon,
         });
     }

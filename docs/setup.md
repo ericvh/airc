@@ -232,7 +232,7 @@ For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mc
 | Symptom | Check |
 |---|---|
 | Status button reads **Stopped** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
-| The daemon window reports a failed check | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
+| The settings window reports a failed check under **Daemon** | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
 | Joining does not complete | The inviter's daemon must be running, and the invitation must be unexpired and unused. Ask for a new one. |
 | Peers on different networks never connect | With relays off, each daemon needs a direct address the other can reach. Keep relays on under **Network**, or use a shared LAN or VPN. |
 | The service does not start with protected keys | Give it a passphrase file or move the passphrase into the keychain: `airc identity protect --keyring`. |

@@ -7,7 +7,7 @@ use egui::{
 
 mod segments;
 
-pub(crate) use segments::{segments, segments_sized, titled_segments, vertical_segments};
+pub(crate) use segments::{segments, segments_sized};
 
 use crate::icons::Icon;
 use crate::theme::{
@@ -45,11 +45,13 @@ pub(crate) fn dot(ui: &mut Ui, health: Health) {
         .circle_filled(rect.center(), 4.0, health.color());
 }
 
+/// Size of the track of a switch.
+const TRACK: egui::Vec2 = vec2(30.0, 18.0);
+
 /// A switch followed by its label, for a setting or a filter that takes
 /// effect as it changes. Clicking the label also flips it. A choice that
 /// qualifies an action, or one item of a list to pick from, stays a checkbox.
 pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
-    const TRACK: egui::Vec2 = vec2(30.0, 18.0);
     const GAP: f32 = 8.0;
     let galley = egui::WidgetText::from(label).into_galley(
         ui,
@@ -69,46 +71,76 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response 
     let enabled = response.enabled();
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, label));
     if ui.is_rect_visible(rect) {
-        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
         let track = egui::Rect::from_min_size(
             egui::pos2(rect.left(), rect.center().y - TRACK.y / 2.0),
             TRACK,
         );
-        let radius = TRACK.y / 2.0;
-        let off = if response.hovered() { BORDER } else { HOVER };
-        let fade = |color: Color32| {
-            if enabled {
-                color
-            } else {
-                color.gamma_multiply(0.45)
-            }
-        };
-        let painter = ui.painter();
-        painter.rect_filled(
-            track,
-            radius,
-            fade(off.lerp_to_gamma(theme::accent_surface(), how_on)),
-        );
-        let knob = egui::pos2(
-            egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
-            track.center().y,
-        );
-        painter.circle_filled(knob, radius - 2.0, fade(Color32::WHITE));
-        if response.has_focus() {
-            painter.rect_stroke(
-                track.expand(2.0),
-                radius + 2.0,
-                Stroke::new(1.5, accent()),
-                egui::StrokeKind::Outside,
-            );
-        }
+        paint_switch(ui, &response, track, *on);
         let text = egui::pos2(track.right() + GAP, rect.center().y - galley.size().y / 2.0);
-        painter.galley(text, galley, fade(TEXT));
+        let colour = if enabled {
+            TEXT
+        } else {
+            TEXT.gamma_multiply(0.45)
+        };
+        ui.painter().galley(text, galley, colour);
     }
     if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
+    }
+}
+
+/// A switch alone, for a row that shows the name of its setting itself.
+/// `name` is what assistive technology reads.
+pub(crate) fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(TRACK, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, name));
+    if ui.is_rect_visible(rect) {
+        paint_switch(ui, &response, rect, *on);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// The track and knob of a switch in `track`.
+fn paint_switch(ui: &Ui, response: &egui::Response, track: egui::Rect, on: bool) {
+    let how_on = ui.ctx().animate_bool_responsive(response.id, on);
+    let radius = TRACK.y / 2.0;
+    let off = if response.hovered() { BORDER } else { HOVER };
+    let fade = |color: Color32| {
+        if response.enabled() {
+            color
+        } else {
+            color.gamma_multiply(0.45)
+        }
+    };
+    let painter = ui.painter();
+    painter.rect_filled(
+        track,
+        radius,
+        fade(off.lerp_to_gamma(theme::accent_surface(), how_on)),
+    );
+    let knob = egui::pos2(
+        egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
+        track.center().y,
+    );
+    painter.circle_filled(knob, radius - 2.0, fade(Color32::WHITE));
+    if response.has_focus() {
+        painter.rect_stroke(
+            track.expand(2.0),
+            radius + 2.0,
+            Stroke::new(1.5, accent()),
+            egui::StrokeKind::Outside,
+        );
     }
 }
 
@@ -236,22 +268,6 @@ pub(crate) fn end_buttons(ui: &mut Ui, cancel: &str, actions: impl FnOnce(&mut U
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         actions(ui);
         ui.button(cancel).clicked()
-    })
-    .inner
-}
-
-/// "Done" at the right end of a row of buttons, as tall as they are, with
-/// a spinner while `busy`. True when it was clicked.
-pub(crate) fn done(ui: &mut Ui, busy: bool) -> bool {
-    let height = ui.spacing().interact_size.y;
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let clicked = ui
-            .add_sized([72.0, height], egui::Button::new("Done"))
-            .clicked();
-        if busy {
-            ui.spinner();
-        }
-        clicked
     })
     .inner
 }

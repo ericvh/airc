@@ -1,4 +1,4 @@
-//! Locates, installs, and invokes the CLI used by the daemon window.
+//! Locates, installs, and invokes the CLI used by the settings window.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -527,7 +527,7 @@ mod tests {
         // installed file that reports none is replaced.
         assert!(!decide(named, true, None, Some("0.2.0")));
         assert!(decide(named, true, Some("0.3.0"), None));
-        // The daemon window's install follows the same rule.
+        // The settings window's install follows the same rule.
         assert!(!replaces(true, Some("0.1.0"), Some("0.2.0")));
         assert!(replaces(true, Some("0.2.0"), Some("0.2.0")));
     }

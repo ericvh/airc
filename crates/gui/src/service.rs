@@ -1,6 +1,7 @@
-//! The daemon window: which daemon the application is attached to, that
-//! daemon's state and login service, its peers, its network settings, and
-//! the first setup of a state directory without an identity.
+//! The connection panes of the settings window: the state and login
+//! service of the daemon the application is attached to, its peers, its
+//! network settings, the other daemons it can attach to, and the first
+//! setup of a state directory without an identity.
 //!
 //! The service and the setup are the `airc` command's own verbs, run as a
 //! child process. An application bundle holds the command only to install
@@ -13,42 +14,32 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use airc_api::api;
 use airc_state::Paths;
 use airc_state::settings::{Daemon, SettingsFile};
-use egui::{Context, Frame, Id, Margin, Modal, RichText, ScrollArea, Ui};
+use egui::{Context, RichText, Ui};
 
-use crate::daemon_label::Presence;
-use crate::theme::{self, BORDER, MUTED, accent};
+use crate::theme::accent;
 use crate::widgets;
 
 mod command;
 mod connections;
 mod job;
-mod look;
 mod network;
 mod peers;
 mod status;
 
 pub(crate) use connections::Choices;
-#[cfg(test)]
-pub(crate) use connections::PICKER;
 
 use command::tool;
 pub(crate) use command::{answer, install_at_launch, update_command};
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 
-const WIDTH: f32 = 760.0;
-const HEIGHT: f32 = 600.0;
-const WINDOW_MARGIN: f32 = 18.0;
-const TABS: f32 = 30.0;
-/// Height of the bar of buttons under each section.
-const FOOTER: f32 = 50.0;
 /// Width of a sheet over the window.
 const SHEET: f32 = 440.0;
 
 /// Whether the daemon can be run as a service of the login session.
 const SERVICE: bool = cfg!(target_os = "macos");
 
-/// What the window asks of the application.
+/// What a connection pane asks of the application.
 #[derive(Clone)]
 pub(crate) enum PaneAction {
     Close,
@@ -81,11 +72,17 @@ impl Leave {
     }
 }
 
+/// A connection pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Tab {
-    Status,
+pub(crate) enum Section {
+    /// The daemon's state, its service, and its facts.
+    Daemon,
+    /// The peers it keeps.
     Peers,
+    /// Its routing and discovery.
     Network,
+    /// The other daemons the application can attach to.
+    Daemons,
 }
 
 /// A sheet over the window.
@@ -109,14 +106,14 @@ fn settle<D>(decided: Option<Option<D>>, modal: &egui::ModalResponse<()>) -> Opt
     decided.or_else(|| modal.should_close().then_some(None))
 }
 
-/// The daemon window.
+/// The state of the connection panes.
 pub(crate) struct DaemonPane {
     paths: Paths,
     /// The launcher's own state directory.
     home: PathBuf,
     /// The `airc` command, when one was found.
     tool: Option<PathBuf>,
-    tab: Tab,
+    section: Section,
     peer_address: String,
     adding_peer: bool,
     peers: peers::Inventory,
@@ -168,7 +165,7 @@ impl DaemonPane {
             paths: paths.clone(),
             home: home.to_owned(),
             tool: remote.is_none().then(tool).flatten(),
-            tab: Tab::Status,
+            section: Section::Daemon,
             peer_address: String::new(),
             adding_peer: false,
             peers: peers::Inventory::default(),
@@ -204,15 +201,52 @@ impl DaemonPane {
 
     /// Opens directly to the peer inventory for a compatibility notice.
     pub fn show_peers(&mut self) {
-        self.tab = Tab::Peers;
+        self.section = Section::Peers;
         self.adding_peer = false;
+    }
+
+    /// The pane shown.
+    pub(crate) fn section(&self) -> Section {
+        self.section
+    }
+
+    /// Shows `section`. Leaving a pane forgets the result of its last
+    /// action, unless one is still running.
+    pub(crate) fn show_section(&mut self, section: Section) {
+        if self.section != section {
+            self.section = section;
+            self.adding_peer = false;
+            if self.busy.is_none() {
+                self.notice = None;
+                self.error = None;
+            }
+        }
+    }
+
+    /// Whether an action of these panes is running.
+    pub(crate) fn busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    /// Whether a sheet lies over the window.
+    pub(crate) fn sheet_open(&self) -> bool {
+        self.sheet.is_some()
+    }
+
+    /// Whether the network settings of the attached local daemon send the
+    /// profile name to endpoints that connect. None for an SSH daemon,
+    /// whose settings are not read here.
+    pub(crate) fn advertises_name(&self) -> Option<bool> {
+        self.remote
+            .is_none()
+            .then_some(self.saved.advertise_name || self.overrides.advertise_name)
     }
 
     /// The action of `leave`, or none while unsaved settings are asked
     /// about first.
     fn leave(&mut self, leave: Leave) -> Option<PaneAction> {
         if self.remote.is_none() && self.network != self.saved {
-            self.tab = Tab::Network;
+            self.section = Section::Network;
             self.sheet = Some(Sheet::Unsaved(leave));
             None
         } else {
@@ -220,202 +254,40 @@ impl DaemonPane {
         }
     }
 
-    pub fn show(
+    /// Closing the window: [`PaneAction::Close`], or none while unsaved
+    /// settings are asked about first.
+    pub(crate) fn close(&mut self) -> Option<PaneAction> {
+        self.leave(Leave::Close)
+    }
+
+    /// Takes what finished since the last frame and keeps the peer list
+    /// current while a pane that shows it is open. Returns
+    /// [`PaneAction::Reconnect`] when a finished action may have changed
+    /// whether the daemon answers. `status` is that of a daemon that
+    /// answers.
+    pub(crate) fn begin(
         &mut self,
         ctx: &Context,
         status: Option<&api::Status>,
-        online: bool,
-        choices: Choices<'_>,
+        choices: &Choices<'_>,
+        shown: bool,
     ) -> Option<PaneAction> {
-        let mut action = self.collect().then_some(PaneAction::Reconnect);
-        let status = status.filter(|_| online);
-        if status.is_some() {
-            self.peers.refresh(ctx, &choices.target);
-        } else {
+        let action = self.collect().then_some(PaneAction::Reconnect);
+        if let Some(error) = self.discovery.collect() {
+            self.connection_error(&format!(
+                "Could not read the local daemon registry: {error}"
+            ));
+        }
+        if status.is_none() {
             self.peers = peers::Inventory::default();
-        }
-        let busy = self.busy.is_some();
-        let size = (ctx.content_rect().size() - egui::Vec2::splat(2.0 * WINDOW_MARGIN))
-            .min(egui::vec2(WIDTH, HEIGHT))
-            .max(egui::Vec2::splat(1.0));
-        let id = Id::unique("daemon-window");
-        let modal = Modal::new(id)
-            .area(Modal::default_area(id).default_size(size))
-            .frame(
-                Frame::popup(&ctx.global_style())
-                    .inner_margin(Margin::same(0))
-                    .corner_radius(14),
-            );
-        let mut leave = None;
-        let result = modal.show(ctx, |ui| {
-            // Size the content before allocating any scroll area. The previous tab's
-            // measured height may still be in the Area state during a tab switch.
-            ui.set_min_size(size);
-            ui.set_max_size(size);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if let Some(chosen) = self.header(ui, status, &choices) {
-                leave = Some(Leave::Act(chosen));
-            }
-            self.tabs(ui);
-            let body = (ui.available_height() - FOOTER).max(1.0);
-            let width = ui.available_width();
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, body),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_min_height(body);
-                    Frame::new()
-                        .inner_margin(Margin::symmetric(20, 14))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ScrollArea::vertical()
-                                .id_salt(("daemon-body", self.tab, self.adding_peer))
-                                .max_height(ui.available_height())
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 10.0;
-                                    if let Some(section) = self.body(ui, status, &choices) {
-                                        action = Some(section);
-                                    }
-                                });
-                        });
-                },
-            );
-            if let Some(footer) = self.footer(ui, status, &choices) {
-                match footer {
-                    Leave::Act(next) => action = Some(next),
-                    Leave::Close => leave = Some(Leave::Close),
-                }
-            }
-        });
-        if let Some(sheet) = self.sheets(ctx, status, &choices) {
-            leave = Some(sheet);
-        }
-        let close = !busy
-            && self.sheet.is_none()
-            && result.is_top_modal
-            && !result.any_popup_open
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if close || result.backdrop_response.clicked() && !busy && self.sheet.is_none() {
-            leave = Some(Leave::Close);
-        }
-        if let Some(leave) = leave {
-            action = self.leave(leave).or(action);
+        } else if shown && matches!(self.section, Section::Daemon | Section::Peers) {
+            self.peers.refresh(ctx, &choices.target);
         }
         action
     }
 
-    /// The daemon menu and the state of the daemon. Returns the daemon
-    /// chosen in the menu.
-    fn header(
-        &mut self,
-        ui: &mut Ui,
-        status: Option<&api::Status>,
-        choices: &Choices<'_>,
-    ) -> Option<PaneAction> {
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .corner_radius(egui::CornerRadius {
-                nw: 14,
-                ne: 14,
-                sw: 0,
-                se: 0,
-            })
-            .inner_margin(Margin {
-                left: 18,
-                right: 18,
-                top: 12,
-                bottom: 8,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let chosen = self.picker(ui, status, choices);
-                    ui.add_space(6.0);
-                    let state = self.state_line(status, choices);
-                    ui.add(egui::Label::new(RichText::new(state).color(MUTED)).truncate());
-                    chosen
-                })
-                .inner
-            })
-            .inner
-    }
-
-    /// The state of the daemon in a few words.
-    fn state_line(&self, status: Option<&api::Status>, choices: &Choices<'_>) -> String {
-        let presence = Presence::of(status.is_some(), self.remote.is_some(), choices.connecting);
-        let Some(status) = status else {
-            return if presence == Presence::Stopped && !self.paths.keys().is_file() {
-                "No identity yet".to_owned()
-            } else {
-                presence.word().to_owned()
-            };
-        };
-        if self.restart_required(Some(status)) {
-            return "Running · restart required".to_owned();
-        }
-        format!("Running · {}", self.peer_count(status))
-    }
-
-    /// How many peers are connected, of how many saved when that is known.
-    fn peer_count(&self, status: &api::Status) -> String {
-        match self.peers.saved() {
-            Some(saved) => format!(
-                "{} of {saved} {} connected",
-                status.connected,
-                if saved == 1 { "peer" } else { "peers" }
-            ),
-            None => format!(
-                "{} {} connected",
-                status.connected,
-                if status.connected == 1 {
-                    "peer"
-                } else {
-                    "peers"
-                }
-            ),
-        }
-    }
-
-    fn tabs(&mut self, ui: &mut Ui) {
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .inner_margin(Margin {
-                left: 18,
-                right: 18,
-                top: 2,
-                bottom: 12,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let before = self.tab;
-                crate::widgets::segments_sized(
-                    ui,
-                    TABS,
-                    &mut self.tab,
-                    &[
-                        (Tab::Status, "Status", ""),
-                        (Tab::Peers, "Peers", ""),
-                        (Tab::Network, "Network", ""),
-                    ],
-                );
-                if self.tab != before {
-                    self.adding_peer = false;
-                    if self.busy.is_none() {
-                        self.notice = None;
-                        self.error = None;
-                    }
-                }
-            });
-        let rect = ui.min_rect();
-        ui.painter().hline(
-            rect.x_range(),
-            ui.cursor().top(),
-            egui::Stroke::new(1.0_f32, BORDER),
-        );
-    }
-
-    fn body(
+    /// The rows of the pane shown, under the result of its last action.
+    pub(crate) fn body(
         &mut self,
         ui: &mut Ui,
         status: Option<&api::Status>,
@@ -426,52 +298,52 @@ impl DaemonPane {
         } else if let Some(notice) = self.busy.or(self.notice.as_deref()) {
             ui.label(RichText::new(notice).color(accent()));
         }
-        match self.tab {
-            Tab::Status => self.status(ui, status),
-            Tab::Peers => self.peer_connections(ui, status, choices),
-            Tab::Network => {
+        match self.section {
+            Section::Daemon => self.status(ui, status, choices),
+            Section::Peers => self.peer_connections(ui, status, choices),
+            Section::Network => {
                 self.network(ui, status);
                 None
             }
+            Section::Daemons => self
+                .daemons(ui, status, choices)
+                .and_then(|chosen| self.leave(Leave::Act(chosen))),
         }
     }
 
-    /// The bar of buttons under the section.
-    fn footer(
+    /// Whether the pane shown keeps buttons in a bar under its rows.
+    pub(crate) fn has_footer(&self) -> bool {
+        match self.section {
+            Section::Network => self.remote.is_none(),
+            Section::Peers => self.adding_peer,
+            Section::Daemon | Section::Daemons => false,
+        }
+    }
+
+    /// The buttons under the pane shown, from the right.
+    pub(crate) fn footer(
         &mut self,
         ui: &mut Ui,
         status: Option<&api::Status>,
         choices: &Choices<'_>,
-    ) -> Option<Leave> {
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().hline(
-            rect.x_range(),
-            rect.top(),
-            egui::Stroke::new(1.0_f32, BORDER),
-        );
-        Frame::new()
-            .inner_margin(Margin::symmetric(18, 12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| match self.tab {
-                    Tab::Network => self.network_footer(ui, status),
-                    Tab::Peers if self.adding_peer => {
-                        self.pairing_footer(ui, status, choices).map(Leave::Act)
-                    }
-                    _ => widgets::done(ui, self.busy.is_some()).then_some(Leave::Close),
-                })
-                .inner
-            })
-            .inner
+    ) -> Option<PaneAction> {
+        match self.section {
+            Section::Network => {
+                self.network_footer(ui, status);
+                None
+            }
+            Section::Peers if self.adding_peer => self.pairing_footer(ui, status, choices),
+            _ => None,
+        }
     }
 
-    /// The sheet over the window, if any. Returns what leaves the window.
-    fn sheets(
+    /// The sheet over the window, if any. Returns what the sheet decided.
+    pub(crate) fn sheets(
         &mut self,
         ctx: &Context,
         status: Option<&api::Status>,
         choices: &Choices<'_>,
-    ) -> Option<Leave> {
+    ) -> Option<PaneAction> {
         let sheet = self.sheet.take()?;
         let (next, leave) = match sheet {
             Sheet::Stop { at_login } => self.stop_sheet(ctx, status, at_login),
@@ -487,6 +359,6 @@ impl DaemonPane {
         if self.sheet.is_none() {
             self.sheet = next;
         }
-        leave
+        leave.and_then(|leave| self.leave(leave))
     }
 }

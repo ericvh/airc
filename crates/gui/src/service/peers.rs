@@ -1,4 +1,4 @@
-//! The Peers section: the selected daemon's saved and connected peers, and
+//! The Peers pane: the selected daemon's saved and connected peers, and
 //! the exchange of pairing addresses.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -15,6 +15,7 @@ use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 use airc_api::connection::Target;
 
 use super::{Choices, DaemonPane, Failure, PaneAction};
+use crate::settings_window::rows::{group, rule};
 use crate::widgets::{self, Health};
 
 const REFRESH: Duration = Duration::from_secs(2);
@@ -103,16 +104,14 @@ impl DaemonPane {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(editable && status.is_some(), theme::primary("Add peer…"))
+                    .add_enabled(editable && status.is_some(), egui::Button::new("Add peer…"))
                     .clicked()
                 {
                     self.adding_peer = true;
                     self.notice = None;
                     self.error = None;
                 }
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    widgets::heading(ui, "Peers");
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some(Ok(list)) = &self.peers.result {
                         let connected = list.peers.iter().filter(|peer| peer.connected).count();
                         ui.label(caption(format!(
@@ -184,7 +183,7 @@ impl DaemonPane {
             }
         }
         if peers.is_empty() {
-            widgets::card(ui, |ui| {
+            group(ui, |ui| {
                 ui.label(caption(
                     "No peers yet. Add the pairing address of another daemon to start syncing.",
                 ));
@@ -200,12 +199,12 @@ impl DaemonPane {
                 .then_with(|| left.peer.cmp(&right.peer))
         });
         let now = now_ms();
-        widgets::card(ui, |ui| {
+        group(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let mut retry = None;
             for (index, peer) in peers.iter().enumerate() {
                 if index > 0 {
-                    ui.separator();
+                    rule(ui);
                 }
                 if let Some(addr) = peer_row(ui, peer, now, editable) {
                     retry = Some(PaneAction::RetryPeer(addr));
@@ -230,63 +229,58 @@ impl DaemonPane {
         });
         let own = status.and_then(|status| direct_address(&status.addr).ok());
         let problem = self.pairing_problem(status);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            ui.columns(2, |columns| {
-                widgets::card(&mut columns[0], |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    ui.label(
-                        RichText::new("This daemon's pairing address")
-                            .small()
-                            .color(MUTED),
-                    );
-                    match &own {
-                        Some(address) => {
-                            let token = text::peer_addr(address);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(literal(&token, false))
-                                        .monospace()
-                                        .color(TEXT),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(literal(&token, false));
-                        }
-                        None => {
-                            ui.label(caption("This daemon has not published a direct address."));
-                        }
-                    }
-                    if ui
-                        .add_enabled(own.is_some(), egui::Button::new("Copy address"))
-                        .clicked()
-                        && let Some(address) = &own
-                    {
-                        ui.ctx().copy_text(text::peer_addr(address));
-                        self.notice = Some("Pairing address copied.".into());
-                        self.error = None;
-                    }
-                });
-                widgets::card(&mut columns[1], |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    let label = ui.label(
-                        RichText::new("Other daemon's pairing address")
-                            .small()
-                            .color(MUTED),
-                    );
+        group(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(
+                RichText::new("This daemon's pairing address")
+                    .small()
+                    .color(MUTED),
+            );
+            match &own {
+                Some(address) => {
+                    let token = text::peer_addr(address);
                     ui.add(
-                        TextEdit::singleline(&mut self.peer_address)
-                            .id(Id::unique("direct-peer-address"))
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text("Paste pairing address")
-                            .desired_width(f32::INFINITY),
+                        egui::Label::new(
+                            RichText::new(literal(&token, false))
+                                .monospace()
+                                .color(TEXT),
+                        )
+                        .truncate(),
                     )
-                    .labelled_by(label.id);
-                    if let Some(problem) = problem {
-                        ui.label(RichText::new(problem).small().color(ERROR));
-                    }
-                });
-            });
+                    .on_hover_text(literal(&token, false));
+                }
+                None => {
+                    ui.label(caption("This daemon has not published a direct address."));
+                }
+            }
+            if ui
+                .add_enabled(own.is_some(), egui::Button::new("Copy address"))
+                .clicked()
+                && let Some(address) = &own
+            {
+                ui.ctx().copy_text(text::peer_addr(address));
+                self.notice = Some("Pairing address copied.".into());
+                self.error = None;
+            }
+        });
+        group(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let label = ui.label(
+                RichText::new("Other daemon's pairing address")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.add(
+                TextEdit::singleline(&mut self.peer_address)
+                    .id(Id::unique("direct-peer-address"))
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("Paste pairing address")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+            if let Some(problem) = problem {
+                ui.label(RichText::new(problem).small().color(ERROR));
+            }
         });
     }
 
@@ -313,7 +307,7 @@ impl DaemonPane {
         self.error = None;
     }
 
-    /// The buttons under the pairing form.
+    /// The buttons under the pairing form, from the right.
     pub(super) fn pairing_footer(
         &mut self,
         ui: &mut Ui,
@@ -324,37 +318,34 @@ impl DaemonPane {
         let ready = status.is_some()
             && !self.peer_address.trim().is_empty()
             && self.pairing_problem(status).is_none();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let add = if ready {
-                theme::primary("Add peer")
-            } else {
-                egui::Button::new("Add peer")
-            };
-            let add = ui.add_enabled(editable && ready, add).clicked();
-            let enter = ready
-                && editable
-                && ui.memory(|memory| memory.has_focus(Id::unique("direct-peer-address")))
-                && ui.input(|input| input.key_pressed(egui::Key::Enter));
-            if ui
-                .add_enabled(editable, egui::Button::new("Cancel"))
-                .clicked()
-            {
-                self.close_pairing();
-                return None;
-            }
-            if choices.pending_write {
-                ui.spinner();
-            }
-            (add || enter)
-                .then(|| direct_address(&self.peer_address).ok())
-                .flatten()
-                .map(|address| {
-                    self.error = None;
-                    self.notice = None;
-                    PaneAction::AddDirectPeer(text::peer_addr(&address))
-                })
-        })
-        .inner
+        let add = if ready {
+            theme::primary("Add peer")
+        } else {
+            egui::Button::new("Add peer")
+        };
+        let add = ui.add_enabled(editable && ready, add).clicked();
+        let enter = ready
+            && editable
+            && ui.memory(|memory| memory.has_focus(Id::unique("direct-peer-address")))
+            && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if ui
+            .add_enabled(editable, egui::Button::new("Cancel"))
+            .clicked()
+        {
+            self.close_pairing();
+            return None;
+        }
+        if choices.pending_write {
+            ui.spinner();
+        }
+        (add || enter)
+            .then(|| direct_address(&self.peer_address).ok())
+            .flatten()
+            .map(|address| {
+                self.error = None;
+                self.notice = None;
+                PaneAction::AddDirectPeer(text::peer_addr(&address))
+            })
     }
 
     /// Shows whether the daemon took a saved peer's address again.

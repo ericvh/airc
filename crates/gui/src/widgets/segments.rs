@@ -89,17 +89,6 @@ pub(crate) fn segments<T: Copy + PartialEq>(
     segments_sized(ui, HEIGHT, value, options)
 }
 
-/// [`segments`] as the control of a `logicraft-ui` property row: its title
-/// on the left, the segments on the right.
-pub(crate) fn titled_segments<T: Copy + PartialEq>(
-    property: logicraft_ui::Property<'_>,
-    ui: &mut Ui,
-    value: &mut T,
-    options: &[(T, &str, &str)],
-) -> bool {
-    property.show(ui, |ui| segments(ui, value, options))
-}
-
 /// [`segments`] in a control `height` points tall, for a row that leads a
 /// window, such as its tabs. The text keeps its size. Segments are equally
 /// wide when every title fits; otherwise each takes the width of its title.
@@ -144,31 +133,6 @@ pub(crate) fn segments_sized<T: Copy + PartialEq>(
         rect
     });
     choices(ui, id, value, options, rects, Align2::CENTER_CENTER)
-}
-
-/// Long choices stacked in one frame, each as wide as the frame, with its
-/// title at the left.
-pub(crate) fn vertical_segments<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    value: &mut T,
-    options: &[(T, &str, &str)],
-) -> bool {
-    const ROW_HEIGHT: f32 = 24.0;
-    const ROW_GAP: f32 = 2.0;
-    if options.is_empty() {
-        return false;
-    }
-    let inset = f32::from(INSET);
-    let height =
-        2.0 * inset + ROW_HEIGHT * options.len() as f32 + ROW_GAP * (options.len() - 1) as f32;
-    let Some((id, inner)) = strip(ui, height) else {
-        return false;
-    };
-    let rects = (0..options.len()).map(|index| {
-        let top = inner.top() + index as f32 * (ROW_HEIGHT + ROW_GAP);
-        Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), ROW_HEIGHT)).round_ui()
-    });
-    choices(ui, id, value, options, rects, Align2::LEFT_CENTER)
 }
 
 /// Senses and paints the segments at `rects`, one per option.

@@ -66,8 +66,7 @@ impl Chat {
             return Target::Refused("Open a conversation to attach an image.");
         };
         if self.app.modal.is_some()
-            || self.app.profile.is_some()
-            || self.app.daemon.is_some()
+            || self.app.settings.is_some()
             || self.app.patch.is_some()
             || self.app.reaction_menu.is_some()
         {

@@ -1,4 +1,4 @@
-//! Jobs the daemon window runs through the `airc` command, and what it
+//! Jobs the settings window runs through the `airc` command, and what it
 //! reads of the login service.
 
 use std::path::{Path, PathBuf};

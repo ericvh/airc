@@ -6,6 +6,7 @@ use airc_api::api::Request;
 use crate::attachment::Destination;
 use crate::daemon::{Anchor, Query, Stream, WriteResult};
 use crate::dialog::Content;
+use crate::settings_window::SettingsWindow;
 
 use super::{Chat, error_text};
 
@@ -59,7 +60,8 @@ impl Chat {
         }
         if let PendingWrite::DirectPeer(retry) = target {
             self.workspace_poll.invalidate();
-            if let Some(pane) = &mut self.app.daemon {
+            if let Some(window) = &mut self.app.settings {
+                let pane = window.daemon();
                 let result = result.map(|_| ()).map_err(|error| error_text(&error));
                 if retry {
                     pane.peer_retried(result);
@@ -74,8 +76,9 @@ impl Chat {
         if matches!(target, PendingWrite::Profile) {
             match result {
                 Ok(WriteResult::Profile(state)) => {
-                    if let Some(pane) = &mut self.app.profile {
-                        pane.saved(&state);
+                    if let Some(form) = self.app.settings.as_mut().and_then(SettingsWindow::account)
+                    {
+                        form.saved(&state);
                     }
                     if let Some(workspace) = &mut self.app.workspace {
                         workspace.profile = state;
@@ -86,8 +89,9 @@ impl Chat {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    if let Some(pane) = &mut self.app.profile {
-                        pane.error = Some(error_text(&error));
+                    if let Some(form) = self.app.settings.as_mut().and_then(SettingsWindow::account)
+                    {
+                        form.error = Some(error_text(&error));
                     }
                 }
             }

@@ -1,0 +1,293 @@
+//! The panes of the preferences this device keeps in `gui.yaml`:
+//! appearance, messages, notifications, privacy, and the keyboard
+//! shortcuts. Each edits a copy of the preferences; the window saves the
+//! copy when it differs.
+
+use egui::{Align, Layout, Ui};
+
+use super::rows::{group, keys, row, rule, switch_row, value, wide_row};
+use crate::commands::SPECS;
+use crate::preferences::{
+    Accent, Clock, NotificationContent, Preferences, QuickReactions, SendKey,
+};
+use crate::theme::{MUTED, TEXT, caption};
+use crate::widgets;
+
+/// Width the accent swatches take.
+const SWATCHES: f32 = 330.0;
+
+/// The name of the Command key, for which the fonts hold no glyph.
+const COMMAND: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+/// The name of the Option key.
+const OPTION: &str = if cfg!(target_os = "macos") {
+    "Option"
+} else {
+    "Alt"
+};
+
+/// The accent colour and the form of the time of day.
+pub(super) fn appearance(ui: &mut Ui, next: &mut Preferences) {
+    group(ui, |ui| {
+        let help = if crate::accent::SYSTEM_AVAILABLE {
+            "System follows System Settings > Appearance."
+        } else {
+            ""
+        };
+        wide_row(ui, "Accent colour", help, SWATCHES, |ui| {
+            accent(ui, &mut next.accent);
+        });
+    });
+    group(ui, |ui| {
+        row(ui, "Time of day", "", |ui| {
+            widgets::segments(
+                ui,
+                &mut next.clock,
+                &[
+                    (Clock::TwentyFour, "14:05", "24-hour"),
+                    (Clock::Twelve, "2:05 PM", "12-hour"),
+                ],
+            );
+        });
+    });
+}
+
+/// The named accents in one line, the system's where the platform has
+/// one, then any colour.
+fn accent(ui: &mut Ui, accent: &mut Accent) {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut rgb = match *accent {
+            Accent::Custom(rgb) => rgb,
+            other => other.colour().unwrap_or([52, 120, 246]),
+        };
+        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+            .on_hover_text("Any colour")
+            .changed()
+        {
+            *accent = Accent::Custom(rgb);
+        }
+        if crate::accent::SYSTEM_AVAILABLE
+            && ui
+                .selectable_label(*accent == Accent::System, "System")
+                .clicked()
+        {
+            *accent = Accent::System;
+        }
+        for named in Accent::NAMED.into_iter().rev() {
+            // The colour as chosen: the tones the interface draws it in
+            // differ in lightness and would not tell two accents apart as
+            // well.
+            let [r, g, b] = named.colour().expect("a named accent has a colour");
+            let colour = egui::Color32::from_rgb(r, g, b);
+            if swatch(ui, colour, *accent == named, named.label()).clicked() {
+                *accent = named;
+            }
+        }
+    });
+}
+
+/// A round swatch of `colour`, ringed when `selected`.
+pub(super) fn swatch(
+    ui: &mut Ui,
+    colour: egui::Color32,
+    selected: bool,
+    label: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, label)
+    });
+    let painter = ui.painter();
+    if selected || response.hovered() {
+        let ring = if selected { TEXT } else { MUTED };
+        painter.circle_stroke(rect.center(), 10.0, egui::Stroke::new(1.5, ring));
+    }
+    painter.circle_filled(rect.center(), 7.0, colour);
+    response
+        .on_hover_text(label)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The key that sends, and the quick reactions.
+pub(super) fn messages(ui: &mut Ui, current: &Preferences, next: &mut Preferences) {
+    group(ui, |ui| {
+        let other = match next.send {
+            SendKey::Enter => "Shift+Enter starts a new line.",
+            SendKey::CommandEnter => "Enter starts a new line.",
+        };
+        let command = format!("{COMMAND}+Enter");
+        row(ui, "Send with", other, |ui| {
+            widgets::segments(
+                ui,
+                &mut next.send,
+                &[
+                    (SendKey::Enter, "Enter", ""),
+                    (SendKey::CommandEnter, &command, ""),
+                ],
+            );
+        });
+    });
+    group(ui, |ui| {
+        let help = format!(
+            "Up to {} emoji that the toolbar of a message adds in one click.",
+            QuickReactions::MAX
+        );
+        row(ui, "Quick reactions", &help, |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let emoji = current.quick_reactions.emoji();
+                if emoji.len() < QuickReactions::MAX {
+                    let add = crate::emoji::add(
+                        ui,
+                        ui.make_persistent_id("add-quick-reaction"),
+                        "Add a quick reaction",
+                    );
+                    if let Some(emoji) = crate::emoji::picker(&add) {
+                        next.quick_reactions = next.quick_reactions.with(emoji);
+                    }
+                }
+                for (index, emoji) in emoji.iter().enumerate().rev() {
+                    let id = ui.make_persistent_id(("quick-reaction", index));
+                    if crate::emoji::removable(ui, id, emoji).clicked() {
+                        next.quick_reactions = next.quick_reactions.without(index);
+                    }
+                }
+            });
+        });
+    });
+}
+
+/// Do not disturb, and what raises a notification.
+pub(super) fn notifications(ui: &mut Ui, next: &mut Preferences) {
+    group(ui, |ui| {
+        switch_row(
+            ui,
+            "Do not disturb",
+            "No desktop notifications are shown. Unread counts and Activity are unchanged.",
+            &mut next.do_not_disturb,
+        );
+    });
+    ui.label(caption(
+        "Direct messages, mentions, and replies in watched threads raise a notification. \
+         Mute a conversation from its menu. What a notification shows is under Privacy.",
+    ));
+}
+
+/// What leaves this device and what the system is given. `advertised` is
+/// whether the attached local daemon sends the profile name to endpoints
+/// that connect, when that is known.
+pub(super) fn privacy(ui: &mut Ui, next: &mut Preferences, advertised: Option<bool>) {
+    ui.label(caption(
+        "What leaves this device, and what the system is given.",
+    ));
+    group(ui, |ui| {
+        switch_row(
+            ui,
+            "Download pictures",
+            "When off, initials are shown and no pictures are downloaded.",
+            &mut next.pictures,
+        );
+        rule(ui);
+        let mut full = next.notification_content == NotificationContent::Full;
+        if switch_row(
+            ui,
+            "Show author and text in notifications",
+            "When off, a notification reads \"New message\" and passes no author, \
+             conversation, or text. The system keeps what a notification shows and may \
+             display it on the lock screen.",
+            &mut full,
+        )
+        .changed()
+        {
+            next.notification_content = if full {
+                NotificationContent::Full
+            } else {
+                NotificationContent::Generic
+            };
+        }
+        rule(ui);
+        let mut check = next.update_check == Some(true);
+        if switch_row(
+            ui,
+            "Check for new releases daily",
+            "Asks github.com for the latest release once a day. GitHub sees this \
+             computer's address. Nothing is downloaded. A newer release is shown under \
+             Daemon with the command that installs it.",
+            &mut check,
+        )
+        .changed()
+        {
+            next.update_check = Some(check);
+        }
+    });
+    if let Some(advertised) = advertised {
+        group(ui, |ui| {
+            row(
+                ui,
+                "Advertise my name",
+                "Whether the daemon sends the profile name to every endpoint that \
+                 connects. A daemon setting: change it under Network.",
+                |ui| value(ui, if advertised { "On" } else { "Off" }),
+            );
+        });
+    }
+}
+
+/// The shortcuts of the desktop commands, by menu, then the keys of the
+/// composer.
+pub(super) fn keyboard(ui: &mut Ui, send: SendKey) {
+    let mut menus: Vec<&str> = Vec::new();
+    for spec in SPECS {
+        if spec.chord.is_some() && !menus.contains(&spec.menu) {
+            menus.push(spec.menu);
+        }
+    }
+    for menu in menus {
+        super::rows::title(ui, menu);
+        group(ui, |ui| {
+            let mut first = true;
+            for spec in SPECS.iter().filter(|spec| spec.menu == menu) {
+                let Some((key, command, shift, option)) = spec.chord else {
+                    continue;
+                };
+                if !std::mem::take(&mut first) {
+                    rule(ui);
+                }
+                let key = key.symbol_or_name();
+                let mut names = Vec::new();
+                if command {
+                    names.push(COMMAND);
+                }
+                if option {
+                    names.push(OPTION);
+                }
+                if shift {
+                    names.push("Shift");
+                }
+                names.push(key);
+                row(ui, spec.title.trim_end_matches('…'), "", |ui| {
+                    keys(ui, &names);
+                });
+            }
+        });
+    }
+    super::rows::title(ui, "Composer");
+    group(ui, |ui| {
+        let (sends, line): (&[&str], &[&str]) = match send {
+            SendKey::Enter => (&["Enter"], &["Shift", "Enter"]),
+            SendKey::CommandEnter => (&[COMMAND, "Enter"], &["Enter"]),
+        };
+        row(ui, "Send", "Set under Messages.", |ui| keys(ui, sends));
+        rule(ui);
+        row(ui, "New line", "", |ui| keys(ui, line));
+        rule(ui);
+        row(ui, "Close a window or a list", "", |ui| {
+            keys(ui, &["Escape"]);
+        });
+    });
+}

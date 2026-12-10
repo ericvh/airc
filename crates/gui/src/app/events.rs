@@ -7,6 +7,7 @@ use airc_api::api::ChannelKind;
 
 use crate::daemon::{Anchor, Detail, Event, PageKey, Query, Slot, Stream, Watch};
 use crate::panels::{self, Scope};
+use crate::settings_window::SettingsWindow;
 use crate::theme::{literal, short};
 
 use super::{App, Chat, error_text};
@@ -450,8 +451,8 @@ impl Chat {
                 }
             }
             Event::AvatarPrepared(result) => {
-                if let Some(pane) = &mut self.app.profile {
-                    pane.picture_ready(&self.ctx, result);
+                if let Some(form) = self.app.settings.as_mut().and_then(SettingsWindow::account) {
+                    form.picture_ready(&self.ctx, result);
                 }
             }
             Event::AttachmentLoaded(destination, result) => {

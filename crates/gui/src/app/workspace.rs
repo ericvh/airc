@@ -12,7 +12,7 @@ use crate::panels;
 use crate::participant::{self, ParticipantView};
 use crate::people::{self, People};
 use crate::preferences::Preferences;
-use crate::profile::{self, ProfilePane};
+use crate::settings_window::Pane;
 use crate::theme::{literal, short};
 use crate::thread::Thread;
 
@@ -127,15 +127,14 @@ impl Chat {
         }
     }
 
-    /// Opens the participant pane of `identity`, or the profile window for this
+    /// Opens the participant pane of `identity`, or the settings window for this
     /// identity's own.
     pub(super) fn open_participant(&mut self, identity: String) {
         let Some(workspace) = &self.app.workspace else {
             return;
         };
         if workspace.identity.identity == identity {
-            let tab = profile::Tab::Profile;
-            self.app.profile = Some(ProfilePane::new(workspace, tab));
+            self.open_settings(Pane::Profile);
             return;
         }
         self.act(Action::CloseActivity);
@@ -282,9 +281,9 @@ impl Chat {
             settings.preferences = preferences.clone();
         });
         if let Err(error) = saved
-            && let Some(pane) = &mut self.app.profile
+            && let Some(window) = &mut self.app.settings
         {
-            pane.error = Some(format!("Could not save preferences: {error}"));
+            window.preferences_error(format!("Could not save preferences: {error}"));
         }
         if before.clock != preferences.clock {
             self.app

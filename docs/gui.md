@@ -8,9 +8,9 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
 The toolbar's status button names the attached daemon, where it runs
 (**This Mac** or **SSH**), and its state: **Connected**, **Connecting…**,
 **Stopped** for a local daemon that does not answer, or **Unreachable** for
-an SSH daemon that does not. It opens the [daemon window](#daemon-window)
-and retries the socket. The daemon menu in that window's header switches
-the workspace to another daemon.
+an SSH daemon that does not. It opens the
+[settings window](#settings-window) at **Daemon** and retries the socket.
+**Other daemons** in that window switches the workspace to another daemon.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -23,7 +23,8 @@ closes with another size than the file holds. The size of a maximized or
 full-screen window is not recorded. A file it cannot read stops the client
 with a message on stderr; a file of another version is handled as
 [Versions of `gui.yaml`](#versions-of-guiyaml) describes. It also writes
-the file when **Preferences** change.
+the file when a preference changes in the
+[settings window](#settings-window).
 
 ```yaml
 version: 10
@@ -76,7 +77,7 @@ update_checked_ms: 1785000000000  # when the update check last answered; omitted
   `typography.rs`.
 - A value outside its range is brought to the nearest bound. An unknown key
   or font stops the client, like the rest of the file.
-- The values are read at start. The **Preferences** tab does not edit them.
+- The values are read at start. The settings window does not edit them.
 
 ### Versions of `gui.yaml`
 
@@ -120,7 +121,7 @@ scripts/package-macos.sh --arch universal    # arm64 and x86_64
   Xcode's command line tools and Python 3; nothing is installed with Cargo.
 - The bundle is assembled from `scripts/macos/Info.plist.in`. It holds the
   client as `Contents/MacOS/airc-gui` and, beside it, the `airc` command,
-  which the [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
+  which the [settings window](#settings-window) installs at `~/.local/bin/airc`.
   The client is not named `AiRC`: on a case-insensitive volume that is the
   same file as `airc`.
 - `--arch` defaults to the host's architecture. `universal` joins both with
@@ -254,7 +255,7 @@ identity from the credential store. This is not verified.
 - A click on a member's avatar, above a message or in the member list, or
   **Show participant** in the member row's menu, opens the member's
   participant pane on the right, in place of the thread or the channel details. One's
-  own avatar opens the profile window. Hovering over an avatar or a name
+  own avatar opens the settings window at **Profile**. Hovering over an avatar or a name
   shows a glance: picture, display name, kind, status, the first line of
   the description, and, for an agent, the name of its owner when the owner
   has a card in the channel. See [Participant pane](#participant-pane).
@@ -269,25 +270,9 @@ identity from the credential store. This is not verified.
   `Watching` or `Watch` in the header controls whether replies notify this
   identity. Activity lists replies from watched threads under **Threads**
   and explicit mentions under **Mentions**. [Daemon command reference](daemon.md)
-- The avatar at the bottom of the rail opens the profile window:
-  - **Profile** sets the display name, description, and picture that the
-    daemon publishes in every channel and in channels joined later. A chosen
-    picture is cropped to a centred square of 128 pixels and encoded as PNG,
-    or as JPEG when PNG exceeds 16 KiB.
-  - **Status** sets an emoji and text with an optional expiry (30 minutes to
-    this week, by the local clock). A status does not indicate whether anyone
-    is connected.
-  - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
-    Command/Ctrl+Enter sends, whether pictures other members publish are
-    downloaded, up to three quick reactions (👀 and 👍 by default), and
-    **Do not disturb** and what a notification shows (see
-    [Notifications](#notifications)), and **Check
-    for new releases daily** (see [Update check](#update-check)), and the
-    **Accent colour** (see [Accent colour](#accent-colour)). They are kept in
-    `gui.yaml` and are not published.
-  - **Identity** copies the contact token another participant needs to
-    designate an observer or open a direct message, and the identity and
-    owner keys.
+- The avatar at the bottom of the rail opens the
+  [settings window](#settings-window): at **Status**, or at **Profile**
+  while no display name is set.
 - Avatars appear in the timeline, the member list, and the rail. A member
   without a picture is shown by initials on a color derived from its
   identity. Status emoji follow names in the timeline and mark avatars in
@@ -566,7 +551,8 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   notification, when it is first read. Of more than three new rows read at
   once, the newest three are shown and one more notification counts the
   rest.
-- Nothing is shown while **Do not disturb** is on in **Preferences**, for a
+- Nothing is shown while **Do not disturb** is on under **Notifications** in
+  the settings window, for a
   muted conversation, or for the conversation open in a window that has
   keyboard focus. A hidden or unfocused window notifies for every
   conversation.
@@ -576,8 +562,8 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   no choice of their own. A muted conversation is listed in grey and still
   counts as unread. Mutes are kept in `gui.yaml` and are not published or
   shared with other clients of the identity.
-- **Show** in **Preferences** chooses what a notification passes to the
-  system. **Author, conversation, and text** (`notification_content: full`,
+- **Show author and text in notifications** under **Privacy** chooses what
+  a notification passes to the system. On (`notification_content: full`,
   the default): the title names the author and the conversation, the body
   holds the start of the text. Both are plain text: peer text is escaped,
   white space is flattened, and the title is cut at 80 characters and the
@@ -616,16 +602,17 @@ The client asks once whether to check for new releases ([ADR
 0033](adr/0033-update-check-and-package-managers.md)): "Check for new AiRC
 releases once a day? AiRC asks github.com for the latest release; GitHub
 sees this computer's address. Nothing is downloaded." **Check daily** or
-**Don't check** answers, and **Preferences** changes the answer later.
+**Don't check** answers, and **Privacy** in the settings window changes the
+answer later.
 Checking is off until it is answered.
 
 - With checking on, the client runs `airc --json update check` at most once
   every 24 hours, off the window's thread: from a bundle the bundled
-  command, else the command the daemon window uses, killed after 30 s. A
+  command, else the command the settings window uses, killed after 30 s. A
   failed check is tried again an hour later in the same session; it is not
   recorded. `update_checked_ms` in `gui.yaml` records the last answer, and
   a recorded time still to come counts as due.
-- A newer release is shown in the daemon window's **Status**: **AiRC
+- A newer release is shown under **Daemon** in the settings window: **AiRC
   VERSION is available**, the install command with a copy button, or
   **Download from the release page** when the copy was installed another
   way, and a link to the release page. Only a page under
@@ -673,7 +660,7 @@ name.
   not encrypted, and the command line and MCP list the members of any
   channel this identity holds.
 
-## Daemon window
+## Settings window
 
 The **Notices** button, a bell before the toolbar's status button, lists
 what needs attention outside any conversation. A dot on the bell marks
@@ -684,21 +671,59 @@ control that dismisses it; **Dismiss all** appears with two or more rows.
 | Notice | Shown when | Link |
 |---|---|---|
 | Update needed, by this build or by a peer | A known peer used an incompatible version. Peers with the same recommended action share a row. [Version notices](protocol.md#version-notices) | **Daemon → Peers**, which shows the endpoint or local daemon to update |
-| Unusable successor suite | A channel moved to a suite this build cannot use | Daemon window |
-| Restart needed | The daemon's program file was replaced and it runs in the foreground | Daemon window |
-| Newer release | The update check found one | Daemon window |
+| Unusable successor suite | A channel moved to a suite this build cannot use | **Daemon** |
+| Restart needed | The daemon's program file was replaced and it runs in the foreground | **Daemon** |
+| Newer release | The update check found one | **Daemon** |
 
 A dismissal lasts while its notice stays current and until the application
 quits or attaches to another daemon. A notice that goes and comes back, or
 that concerns another set of peers, is shown again.
 
-The window shows the running daemon, runs it as a service, edits its network
-settings, and sets up a state directory that has no identity. It opens from
-the toolbar's status button, and by itself at launch when the state directory
-holds no `keys.json`.
+The settings window gathers the account, the preferences of this device,
+and the daemon the application is attached to. A navigation on the left
+lists its panes in three groups; the rows of the chosen pane are on the
+right, in cards. It opens from the avatar at the bottom of the rail, from
+the toolbar's status button, from **Settings…** (Command/Ctrl+comma),
+**Profile…**, and **Daemon…** in the application menu, and by itself at
+launch, at **Daemon**, when the state directory holds no `keys.json`.
 
-The daemon window sizes itself to the available viewport and keeps that size
-across sections. Long lists and settings scroll inside the window.
+| Group | Pane | Holds |
+|---|---|---|
+| Account | **Profile** | The picture, display name, and description that the daemon publishes in every channel and in channels joined later. A chosen picture is cropped to a centred square of 128 pixels and encoded as PNG, or as JPEG when PNG exceeds 16 KiB. **Save profile** publishes them. |
+| | **Status** | An emoji and text with an optional expiry (30 minutes to this week, by the local clock), and suggestions. A status does not indicate whether anyone is connected. **Set status** and **Clear status** publish it. |
+| | **Identity** | The contact token another participant needs to designate an observer or open a direct message, the identity and owner keys, and the kind the owner states. Each key has a button that copies it. |
+| This device | **Appearance** | The [accent colour](#accent-colour) and a 24- or 12-hour clock. |
+| | **Messages** | Whether Enter or Command/Ctrl+Enter sends, and up to three quick reactions (👀 and 👍 by default). |
+| | **Notifications** | **Do not disturb** (see [Notifications](#notifications)). |
+| | **Privacy** | Whether pictures other members publish are downloaded, whether a notification shows its author and text, **Check for new releases daily** (see [Update check](#update-check)), and, for a local daemon, whether it advertises the profile name, which **Network** changes. |
+| | **Keyboard shortcuts** | The shortcuts of the application menu's commands, read from the same table as the menu, and the keys of the composer. They are shown, not edited. |
+| Connections | **Daemon** | The attached daemon's state and service, its facts, and the first setup. |
+| | **Peers** | The daemon's saved peers and the pairing form. |
+| | **Network** | [`daemon.yaml`](daemon.md#settings). |
+| | **Other daemons** | The local daemons, recent state directories, and SSH connections the application can attach to. |
+
+- The preferences of **This device** take effect as they change. They are
+  kept in `gui.yaml` and are not published.
+- A pane with actions of its own (**Profile**, **Status**, **Network**, the
+  pairing form of **Peers**) keeps them in a bar fixed to the bottom of the
+  window; its rows scroll above the bar.
+- The account panes need a daemon that has answered: until one has, they
+  are greyed in the navigation.
+- The window sizes itself to the available viewport, up to 800 by 620
+  points, and keeps that size across panes. In a viewport too short for the
+  navigation at its full size the navigation is drawn closer, so every pane
+  stays in view at the smallest window. Long panes scroll.
+- The button at the top right, **Escape**, or a click outside closes the
+  window.
+- The settings inspector renders the window once per pane to a PNG, with a
+  sample identity and without a daemon (`AIRC_SETTINGS` names the file):
+
+  ```sh
+  cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
+  ```
+
+The connection panes show the running daemon, run it as a service, edit its
+network settings, and set up a state directory that has no identity.
 
 - The service and the setup are verbs of the `airc` command, run as a child
   process with `--json --no-input`, and with `--state-dir` when the client
@@ -739,16 +764,15 @@ across sections. Long lists and settings scroll inside the window.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
-- The header names the daemon the window acts on and its state, such as
-  **Running · 1 of 4 peers connected**. Three sections act on that daemon:
-  **Status**, **Peers**, and **Network**. Each closes with **Done**; a
-  section with its own actions keeps them beside it.
+- **Daemon** names the daemon the window acts on and its state, such as
+  **Default · Running · 1 of 4 peers connected**.
 - A local daemon is named by its state directory's folder; the launcher's
   own state directory is **Default**. An SSH daemon is named by its
   connection.
-- The daemon menu lists the attached daemon, the local daemons that answer a
+- **Other daemons** lists the attached daemon, the local daemons that answer a
   local status check, recent state directories, and saved SSH connections.
-  Choose one to attach to it. **Open state folder…** takes a path, or
+  Choose one to attach to it. A long list of local daemons scrolls in its
+  card. **Open state folder…** takes a path, or
   **Choose…** picks a folder, and says whether the folder holds an
   identity and whether its daemon runs before **Attach**. **Refresh list**
   checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
@@ -772,7 +796,7 @@ across sections. Long lists and settings scroll inside the window.
   pasted text that is not a pairing address, has no direct route, or is
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
-- On macOS and Linux, **Add SSH connection…** in the daemon menu takes two
+- On macOS and Linux, **Add SSH connection…** under **Other daemons** takes two
   steps. The first takes a name and an OpenSSH host alias or `user@host`.
   **Continue** finds the remote user's daemons over SSH: the records of the
   host's [local discovery](daemon.md#local-daemon-discovery) registry,
@@ -801,16 +825,17 @@ across sections. Long lists and settings scroll inside the window.
   can keep running as the GUI switches. Unsent drafts stay in this window for
   their source connection and identity. A new GUI launch opens the original
   launch directory.
-- **Status** opens with the daemon's state and the
+- **Daemon** opens with the daemon's state and the
   [service](daemon.md#service-macos), with **Restart** and **Stop…** while
-  it runs and **Start** while it is stopped. A daemon started outside the
+  it runs and **Start** while it is stopped, and whether the service starts
+  it at login. A daemon started outside the
   service whose program file now holds a newer build reports
   `restart_needed`: **Restart needed** names the file and its version,
   with **Restart now**. A newer release that the
   [update check](#update-check) found is shown next. Below are the daemon's build,
-  peers, channels, relays, and API version, then its identity, daemon ID
-  (the key of its network endpoint), state directory, log, and command,
-  each with a button that copies it. A daemon that does not report its
+  channels, relays, and API version, then its daemon ID (the key of its
+  network endpoint), state directory, log, and command, each with a button
+  that copies it. The identity is under **Identity**. A daemon that does not report its
   build says so beside **Daemon build**.
 - **Start** runs `airc service start` and **Restart** `airc service
   restart`. **Stop…** asks first and says what stopping halts. For a
@@ -830,7 +855,7 @@ across sections. Long lists and settings scroll inside the window.
 - A service whose definition names a program that no longer exists is
   registered again by **Start**: `service stop`, then `service start`.
   Options recorded in the old definition are lost.
-- Without an identity, **Status** offers the suite and where the secret keys
+- Without an identity, **Daemon** offers the suite and where the secret keys
   are kept (the state directory, or the credential store), runs `airc init`
   with them, and then `airc service start`. Keys protected by a passphrase
   are created with the command line only.
@@ -854,9 +879,9 @@ across sections. Long lists and settings scroll inside the window.
   (`airc_state::settings::Daemon::apply_relay_flags`); it does not read the
   definition file.
 - After **Save only** while the daemon runs, and whenever the relays a
-  service's daemon reports differ from those it would start with, the
-  header reads **restart required** and **Network** shows **Restart now**.
-- **Done**, **Escape**, or choosing another daemon while **Network** has
+  service's daemon reports differ from those it would start with, 
+  **Daemon** reads **restart required** and **Network** shows **Restart now**.
+- Closing the window or choosing another daemon while **Network** has
   unsaved changes asks whether to save them, discard them, or keep
   editing.
 - Outside macOS there is no service: the window shows information, creates

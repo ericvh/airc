@@ -1,4 +1,4 @@
-//! The daemon window: status, switching daemons, SSH connections, peers,
+//! The settings window: status, switching daemons, SSH connections, peers,
 //! and network settings, against daemons on loopback.
 
 use std::time::{Duration, Instant};
@@ -424,7 +424,7 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
     let bounds = |screen: &Screen| {
         screen
             .ctx
-            .memory(|memory| memory.area_rect(Id::unique("daemon-window")))
+            .memory(|memory| memory.area_rect(Id::unique("settings-window")))
             .unwrap()
     };
     let before = bounds(&receiver);
@@ -459,18 +459,37 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
     receiver.until("Routing");
     receiver.until("Discovery");
     receiver.click("Discard");
+    // At the smallest window the rows of the pane scroll.
+    let scroll = |screen: &mut Screen, down: f32| {
+        let over = screen.wait_for_label("Routing or Discovery", |label, _| {
+            label == "Discovery" || label == "Routing"
+        });
+        screen.paint(vec![
+            egui::Event::PointerMoved(over),
+            egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -down),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    };
+    scroll(&mut receiver, 400.0);
     receiver.until("No DNS zone");
 
     // Closing with an unsaved edit asks first; a saved edit asks for a restart.
     receiver.click("No DNS zone");
     receiver.input("draft.example");
-    receiver.click("Done");
+    receiver.click_control(Id::unique(crate::settings_window::CLOSE));
     receiver.until("Save network changes?");
     receiver.until("You changed DNS discovery zone.");
     receiver.click("Keep editing");
-    assert!(receiver.chat.app.daemon.is_some());
+    assert!(receiver.chat.app.settings.is_some());
     receiver.click("Save");
+    scroll(&mut receiver, -400.0);
     receiver.until("Restart required.");
+    receiver.click("Daemon");
     receiver.until("Running · restart required");
     assert_eq!(
         Daemon::load(&second).unwrap(),
@@ -479,8 +498,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
             ..initial_settings
         }
     );
-    receiver.click("Done");
-    assert!(receiver.chat.app.daemon.is_none());
+    receiver.click_control(Id::unique(crate::settings_window::CLOSE));
+    assert!(receiver.chat.app.settings.is_none());
 }
 
 #[test]
@@ -533,13 +552,13 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     runtime.block_on(peer.close());
 }
 
-/// Opens the menu of the daemon window once its rows stopped moving: they
-/// move when the list of local daemons arrives.
+/// Opens the Other daemons pane of the settings window once its rows
+/// stopped moving: they move when the list of local daemons arrives.
 fn open_daemon_menu(screen: &mut Screen) {
     screen.wait_for("the list of local daemons", |screen| {
-        (!screen.chat.app.daemon.as_ref()?.listing()).then_some(())
+        (!screen.chat.app.settings.as_ref()?.listing()).then_some(())
     });
-    screen.click_control(Id::unique(crate::service::PICKER));
+    screen.click("Other daemons");
 }
 
 #[cfg(unix)]
@@ -577,6 +596,6 @@ fn the_daemon_menu_lists_ssh_connections_and_checks_a_new_one_first() {
     screen.click("Continue");
     screen.until("Enter a connection name and an SSH host alias or user@host.");
     screen.click("Cancel");
-    screen.click("Done");
-    assert!(screen.chat.app.daemon.is_none());
+    screen.click_control(Id::unique(crate::settings_window::CLOSE));
+    assert!(screen.chat.app.settings.is_none());
 }

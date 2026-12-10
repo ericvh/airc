@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::widgets::Health;
 
-/// Where a daemon of this computer is, in the daemon menu and the toolbar.
+/// Where a daemon of this computer is, in the Other daemons pane and the toolbar.
 pub(crate) const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "This Mac"
 } else {

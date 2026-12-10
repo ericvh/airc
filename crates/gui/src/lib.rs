@@ -33,6 +33,7 @@ mod previews;
 mod profile;
 mod service;
 pub mod settings;
+mod settings_window;
 mod succession;
 pub use airc_api::ssh::RemoteDaemon;
 mod syntax;

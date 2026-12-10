@@ -11,7 +11,7 @@ use crate::{
     finder::FinderAction,
     message,
     panels::{NavAction, RailAction, Scope},
-    profile::{ProfilePane, Tab},
+    settings_window::Pane,
     thread::Thread,
 };
 
@@ -21,8 +21,7 @@ impl Chat {
     /// Whether the command applies to the current workspace.
     pub fn command_enabled(&self, command: Command) -> bool {
         let overlay = self.app.modal.is_some()
-            || self.app.profile.is_some()
-            || self.app.daemon.is_some()
+            || self.app.settings.is_some()
             || self.app.patch.is_some()
             || self.app.reaction_menu.is_some();
         match command {
@@ -89,14 +88,11 @@ impl Chat {
         }
         let action = match command {
             Command::Settings | Command::Profile => {
-                if let Some(workspace) = &self.app.workspace {
-                    let tab = if command == Command::Settings {
-                        Tab::Preferences
-                    } else {
-                        Tab::Profile
-                    };
-                    self.app.profile = Some(ProfilePane::new(workspace, tab));
-                }
+                self.open_settings(if command == Command::Settings {
+                    Pane::Appearance
+                } else {
+                    Pane::Profile
+                });
                 return;
             }
             Command::Daemon => Action::Daemon,

@@ -1,12 +1,13 @@
-//! The Status section of the daemon window: the daemon's state and login
-//! service, its facts, the first setup, and the confirmation to stop it.
+//! The Daemon pane: the daemon's state and login service, its facts, the
+//! first setup, and the confirmation to stop it.
 
 use airc_api::api;
 use egui::{Context, RichText, Ui};
 
 use super::job::{Job, Keys, Service, Suite};
-use super::{DaemonPane, Leave, PaneAction, SERVICE, SHEET, Sheet, connections, look};
-use crate::daemon_label::local_name;
+use super::{Choices, DaemonPane, Leave, PaneAction, SERVICE, SHEET, Sheet, connections};
+use crate::daemon_label::{Presence, local_name};
+use crate::settings_window::rows::{copied, entry, group, row, rule, value, wide_row};
 use crate::theme::{self, TEXT, WARNING, caption, literal};
 use crate::widgets::{self, Health, Tone};
 
@@ -15,10 +16,11 @@ impl DaemonPane {
         &mut self,
         ui: &mut Ui,
         status: Option<&api::Status>,
+        choices: &Choices<'_>,
     ) -> Option<PaneAction> {
         let mut action = None;
         if let Some(remote) = self.remote.clone() {
-            if status.is_none() {
+            if status.is_none() && !choices.connecting {
                 widgets::banner(ui, Tone::Error, |ui| {
                     ui.label(
                         RichText::new(format!("Can't reach {}.", literal(&remote.name, false)))
@@ -44,6 +46,21 @@ impl DaemonPane {
                     });
                 });
             }
+            let presence = Presence::of(status.is_some(), true, choices.connecting);
+            let detail = match status {
+                Some(status) => format!("Over SSH · {}", self.peer_count(status)),
+                None => "Over SSH".to_owned(),
+            };
+            group(ui, |ui| {
+                entry(
+                    ui,
+                    Some(presence.health()),
+                    &format!("{} · {}", literal(&remote.name, false), presence.word()),
+                    &detail,
+                    None,
+                    |_| {},
+                );
+            });
         } else if status.is_none() && !self.paths.keys().is_file() {
             return self.setup(ui);
         } else {
@@ -55,76 +72,116 @@ impl DaemonPane {
         if let Some(release) = crate::update_check::Release::newer(ui.ctx()) {
             release_notice(ui, &release);
         }
-        widgets::card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 7.0;
+        group(ui, |ui| {
             if let Some(remote) = &self.remote {
-                look::fact(ui, "SSH host", &remote.host, None);
+                row(ui, "SSH host", "", |ui| {
+                    value(ui, &literal(&remote.host, false))
+                });
+                rule(ui);
             }
             let Some(status) = status else {
-                look::fact(ui, "Peers", "Unknown while the daemon is stopped", None);
+                row(ui, "Peer connections", "", |ui| {
+                    value(ui, "Unknown while the daemon is stopped");
+                });
                 if let Some(code) = self.service.as_ref().and_then(|service| service.last_exit) {
-                    look::fact(ui, "Last exit status", &code.to_string(), None);
+                    rule(ui);
+                    row(ui, "Last exit status", "", |ui| {
+                        value(ui, &code.to_string())
+                    });
                 }
                 return;
             };
             match &status.release {
-                Some(release) => look::fact(ui, "Daemon build", &release.version, None),
-                None => {
-                    look::fact(ui, "Daemon build", "Unreported", None);
-                    look::fact_note(
-                        ui,
-                        "This daemon predates build reporting. Update it to see build and \
-                         protocol.",
-                    );
-                }
+                Some(release) => row(ui, "Daemon build", "", |ui| {
+                    value(ui, &literal(&release.version, false));
+                }),
+                None => row(
+                    ui,
+                    "Daemon build",
+                    "This daemon predates build reporting. Update it to see build and protocol.",
+                    |ui| value(ui, "Unreported"),
+                ),
             }
-            look::fact(ui, "Peers", &self.peer_count(status), None);
-            look::fact(ui, "Channels", &status.channels.to_string(), None);
+            rule(ui);
+            row(ui, "Channels", "", |ui| {
+                value(ui, &status.channels.to_string())
+            });
+            rule(ui);
             if status.relays.is_empty() {
-                look::fact(ui, "Relays", "None", None);
+                row(ui, "Relays", "", |ui| value(ui, "None"));
             } else {
                 let relays = status.relays.join(", ");
-                look::fact(ui, "Relays", &relays, Some(&relays));
+                copied(ui, "Relays", "", &relays, &relays);
             }
-            look::fact(ui, "API version", &status.api_version.to_string(), None);
-            if !status.version_notices.is_empty() && ui.link("View peer updates").clicked() {
-                self.show_peers();
+            rule(ui);
+            row(ui, "API version", "", |ui| {
+                value(ui, &status.api_version.to_string());
+            });
+            if !status.version_notices.is_empty() {
+                rule(ui);
+                if ui.link("View peer updates").clicked() {
+                    self.show_peers();
+                }
             }
         });
-        widgets::card(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 7.0;
+        group(ui, |ui| {
+            let mut first = true;
+            let mut next = |ui: &mut Ui| {
+                if !std::mem::take(&mut first) {
+                    rule(ui);
+                }
+            };
             if let Some(status) = status {
-                look::fact(
-                    ui,
-                    "Identity",
-                    theme::short(&status.identity),
-                    Some(&status.identity),
-                );
-                look::fact(
+                next(ui);
+                copied(
                     ui,
                     "Daemon ID",
+                    "",
                     theme::short(&status.endpoint),
-                    Some(&status.endpoint),
+                    &status.endpoint,
                 );
             }
             if self.remote.is_none() {
                 let folder = self.paths.dir.display().to_string();
-                look::fact(ui, "State folder", &folder, Some(&folder));
+                next(ui);
+                copied(ui, "State folder", "", &folder, &folder);
                 if let Some(log) = self
                     .service
                     .as_ref()
                     .and_then(|service| service.log.as_ref())
                 {
                     let log = log.display().to_string();
-                    look::fact(ui, "Log", &log, Some(&log));
+                    next(ui);
+                    copied(ui, "Log", "", &log, &log);
                 }
                 if let Some(tool) = &self.tool {
                     let tool = tool.display().to_string();
-                    look::fact(ui, "Command", &tool, Some(&tool));
+                    next(ui);
+                    copied(ui, "Command", "", &tool, &tool);
                 }
             }
         });
         action
+    }
+
+    /// How many peers are connected, of how many saved when that is known.
+    fn peer_count(&self, status: &api::Status) -> String {
+        match self.peers.saved() {
+            Some(saved) => format!(
+                "{} of {saved} {} connected",
+                status.connected,
+                if saved == 1 { "peer" } else { "peers" }
+            ),
+            None => format!(
+                "{} {} connected",
+                status.connected,
+                if status.connected == 1 {
+                    "peer"
+                } else {
+                    "peers"
+                }
+            ),
+        }
     }
 
     /// A foreground daemon whose program file was replaced by a newer build
@@ -164,10 +221,24 @@ impl DaemonPane {
             .as_ref()
             .is_some_and(|service| service.registered);
         let stale = self.service.as_ref().is_some_and(Service::stale);
-        let (health, title) = if status.is_some() {
-            (Health::Good, "Running")
+        let health = if status.is_some() {
+            Health::Good
         } else {
-            (Health::Off, "Stopped")
+            Health::Off
+        };
+        let title = match status {
+            Some(_) if self.restart_required(status) => {
+                format!(
+                    "{} · Running · restart required",
+                    literal(&self.name(), false)
+                )
+            }
+            Some(status) => format!(
+                "{} · Running · {}",
+                literal(&self.name(), false),
+                self.peer_count(status)
+            ),
+            None => format!("{} · Stopped", literal(&self.name(), false)),
         };
         let process = status.map(|status| format!(" · process {}", status.pid));
         let detail = if self.tool.is_none() {
@@ -195,45 +266,55 @@ impl DaemonPane {
         };
         let enabled = self.busy.is_none() && self.tool.is_some();
         let mut job = None;
-        widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                widgets::dot(ui, health);
-                ui.add_space(4.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if status.is_some() {
-                            if theme::danger(ui, "Stop…").clicked() {
-                                self.sheet = Some(Sheet::Stop { at_login: false });
-                            }
-                            if SERVICE {
-                                let restart = ui.button("Restart");
-                                let restart = if managed {
-                                    restart
-                                } else {
-                                    restart.on_hover_text(
-                                        "Stops the daemon and starts it as a service, which \
-                                         also starts it at each login. Options it was started \
-                                         with are not kept.",
-                                    )
-                                };
-                                if restart.clicked() {
-                                    job = Some(if managed { Job::Restart } else { Job::Adopt });
-                                }
-                            }
-                        } else if SERVICE && ui.add(theme::primary("Start")).clicked() {
-                            job = Some(if stale { Job::Reinstall } else { Job::Start });
+        let login = if !SERVICE {
+            None
+        } else if registered {
+            Some("Yes")
+        } else if managed {
+            Some("Until logout")
+        } else {
+            Some("No")
+        };
+        group(ui, |ui| {
+            entry(ui, Some(health), &title, "", None, |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    if status.is_some() {
+                        if theme::danger(ui, "Stop…").clicked() {
+                            self.sheet = Some(Sheet::Stop { at_login: false });
                         }
-                    });
-                    if self.busy.is_some() {
-                        ui.spinner();
+                        if SERVICE {
+                            let restart = ui.button("Restart");
+                            let restart = if managed {
+                                restart
+                            } else {
+                                restart.on_hover_text(
+                                    "Stops the daemon and starts it as a service, which \
+                                     also starts it at each login. Options it was started \
+                                     with are not kept.",
+                                )
+                            };
+                            if restart.clicked() {
+                                job = Some(if managed { Job::Restart } else { Job::Adopt });
+                            }
+                        }
+                    } else if SERVICE && ui.add(theme::primary("Start")).clicked() {
+                        job = Some(if stale { Job::Reinstall } else { Job::Start });
                     }
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        widgets::heading(ui, title);
-                        ui.add(egui::Label::new(caption(detail)).wrap());
-                    });
                 });
+                if self.busy.is_some() {
+                    ui.spinner();
+                }
             });
+            ui.add(egui::Label::new(caption(detail)).wrap());
+            if let Some(login) = login {
+                rule(ui);
+                row(
+                    ui,
+                    "Starts at login",
+                    "Start registers the service. Stop offers to remove it.",
+                    |ui| value(ui, login),
+                );
+            }
         });
         if let Some(job) = job {
             self.submit(ui.ctx(), job);
@@ -241,73 +322,76 @@ impl DaemonPane {
     }
 
     fn setup(&mut self, ui: &mut Ui) -> Option<PaneAction> {
-        widgets::card(ui, |ui| {
-            widgets::heading(ui, "Set up this computer");
-            ui.label(caption(format!(
-                "No identity exists in {}. Creating one writes its keys there{}.",
-                self.paths.dir.display(),
-                if SERVICE {
-                    " and starts the daemon, now and at each login"
-                } else {
-                    ""
-                }
-            )));
-            ui.add_space(6.0);
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 5.0;
-                crate::widgets::titled_segments(
-                    logicraft_ui::Property::settings("Suite").hover(
-                        "The signatures and encryption of the identity and of the channels it \
-                         creates. Members of a channel share its suite.",
-                    ),
-                    ui,
-                    &mut self.suite,
-                    &[
-                        (Suite::Classic, "Classic", ""),
-                        (Suite::PostQuantum, "Post-quantum", ""),
-                        (Suite::Hybrid, "Hybrid", ""),
-                    ],
-                );
-                crate::widgets::titled_segments(
-                    logicraft_ui::Property::settings("Secret keys")
-                        .hover("Where the secret keys are kept."),
-                    ui,
-                    &mut self.keys,
-                    &[
-                        (Keys::File, "In the state directory", ""),
-                        (
-                            Keys::CredentialStore,
-                            if cfg!(target_os = "macos") {
-                                "In the keychain"
-                            } else {
-                                "In the credential store"
-                            },
-                            "",
-                        ),
-                    ],
-                );
-            });
-            if self.tool.is_none() {
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "The airc command was found neither beside this application nor on \
-                         the search path.",
-                    )
-                    .color(WARNING),
-                );
-            }
-            ui.add_space(10.0);
-            let enabled = self.busy.is_none() && self.tool.is_some();
-            let create = if SERVICE {
-                "Create identity and start"
+        widgets::heading(ui, "Set up this computer");
+        ui.label(caption(format!(
+            "No identity exists in {}. Creating one writes its keys there{}.",
+            self.paths.dir.display(),
+            if SERVICE {
+                " and starts the daemon, now and at each login"
             } else {
-                "Create identity"
-            };
-            if ui.add_enabled(enabled, theme::primary(create)).clicked() {
-                self.submit(ui.ctx(), Job::Setup(self.suite, self.keys));
+                ""
             }
+        )));
+        group(ui, |ui| {
+            wide_row(
+                ui,
+                "Suite",
+                "The signatures and encryption of the identity and of the channels it \
+                 creates. Members of a channel share its suite.",
+                270.0,
+                |ui| {
+                    widgets::segments(
+                        ui,
+                        &mut self.suite,
+                        &[
+                            (Suite::Classic, "Classic", ""),
+                            (Suite::PostQuantum, "Post-quantum", ""),
+                            (Suite::Hybrid, "Hybrid", ""),
+                        ],
+                    );
+                },
+            );
+            rule(ui);
+            let store = if cfg!(target_os = "macos") {
+                "Keychain"
+            } else {
+                "Credential store"
+            };
+            wide_row(
+                ui,
+                "Secret keys",
+                "Where the secret keys are kept.",
+                270.0,
+                |ui| {
+                    widgets::segments(
+                        ui,
+                        &mut self.keys,
+                        &[
+                            (Keys::File, "State directory", ""),
+                            (Keys::CredentialStore, store, ""),
+                        ],
+                    );
+                },
+            );
         });
+        if self.tool.is_none() {
+            ui.label(
+                RichText::new(
+                    "The airc command was found neither beside this application nor on \
+                     the search path.",
+                )
+                .color(WARNING),
+            );
+        }
+        let enabled = self.busy.is_none() && self.tool.is_some();
+        let create = if SERVICE {
+            "Create identity and start"
+        } else {
+            "Create identity"
+        };
+        if ui.add_enabled(enabled, theme::primary(create)).clicked() {
+            self.submit(ui.ctx(), Job::Setup(self.suite, self.keys));
+        }
         None
     }
 
@@ -402,7 +486,7 @@ fn release_notice(ui: &mut Ui, release: &crate::update_check::Release) {
             .color(TEXT),
         );
         match &release.install {
-            Some(install) => look::fact(ui, "Install with", install, Some(install)),
+            Some(install) => copied(ui, "Install with", "", install, install),
             None => {
                 ui.label(RichText::new("Download from the release page").color(TEXT));
             }

@@ -106,7 +106,12 @@ impl Chat {
             }
             (Picked::Picture, path) => {
                 let queued = path.is_some_and(|path| self.lookup(Query::PrepareAvatar(path)));
-                if let Some(pane) = &mut self.app.profile {
+                if let Some(pane) = self
+                    .app
+                    .settings
+                    .as_mut()
+                    .and_then(crate::settings_window::SettingsWindow::account)
+                {
                     pane.preparing = queued;
                 }
             }

@@ -29,7 +29,7 @@ use crate::theme::{
     TOOLBAR, accent, selected_fill,
 };
 
-const PIXELS_PER_POINT: f32 = 2.0;
+pub(crate) const PIXELS_PER_POINT: f32 = 2.0;
 const CELL: Vec2 = vec2(132.0, 150.0);
 const COLUMNS: usize = 6;
 const LARGE: f32 = 72.0;

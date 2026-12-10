@@ -201,11 +201,13 @@ actions produced by that frame before updating its watches.
 | Bounded decoding, downsampling, and encoding of images | [imaging.rs](../crates/gui/src/imaging.rs) |
 | Sidebar model: filter, sort, sub-channel tree, next conversation | [panels/sidebar.rs](../crates/gui/src/panels/sidebar.rs) |
 | A participant from `participant_get`, ordered for the window, and the glance | [participant/model.rs](../crates/gui/src/participant/model.rs) |
-| Profile window form and status expiry | [profile/form.rs](../crates/gui/src/profile/form.rs) |
+| Settings window: navigation, panes, and the rows they share | [settings_window.rs](../crates/gui/src/settings_window.rs), [settings_window/rows.rs](../crates/gui/src/settings_window/rows.rs) |
+| Device preference panes of the settings window | [settings_window/device.rs](../crates/gui/src/settings_window/device.rs) |
+| Account panes of the settings window, their form, and status expiry | [profile.rs](../crates/gui/src/profile.rs), [profile/form.rs](../crates/gui/src/profile/form.rs) |
 | `@mention` matching for the composer and message text | [mention.rs](../crates/gui/src/mention.rs) |
 | Search window | [finder.rs](../crates/gui/src/finder.rs) |
-| Daemon window: attached daemon, service, peers, network settings, setup | [service.rs](../crates/gui/src/service.rs) |
-| Installing the bundled command and running the CLI from the daemon window | [service/command.rs](../crates/gui/src/service/command.rs) |
+| Connection panes of the settings window: attached daemon, service, peers, network settings, setup | [service.rs](../crates/gui/src/service.rs) |
+| Installing the bundled command and running the CLI from the settings window | [service/command.rs](../crates/gui/src/service/command.rs) |
 | Update check: the question, the daily check, and the notice | [update_check.rs](../crates/gui/src/update_check.rs) |
 | A source channel and its successor shown as one conversation | [succession.rs](../crates/gui/src/succession.rs) |
 | Edit, retraction, and revision dialogs | [dialog/revisions.rs](../crates/gui/src/dialog/revisions.rs) |

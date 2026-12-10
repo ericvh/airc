@@ -1,432 +1,285 @@
-//! The profile window: how others see this identity, its status, local
-//! preferences, and the keys and contact token others need.
+//! The account panes of the settings window: how others see this
+//! identity, its status, and the keys and contact token others need.
 
 use airc_api::api::{self, Request, StatusText};
-use egui::{
-    Align, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, TextEdit, TextureHandle, Ui,
-    pos2, vec2,
-};
+use egui::{Align, Layout, RichText, Sense, TextEdit, TextureHandle, Ui, pos2, vec2};
 
 use crate::daemon::Workspace;
 use crate::icons::Icon;
 use crate::people;
-use crate::preferences::{
-    Accent, Clock, NotificationContent, Preferences, QuickReactions, SendKey,
-};
-use crate::theme::{
-    self, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, accent, caption, literal, primary, short,
-};
-use crate::widgets::{self, done};
+use crate::preferences::Preferences;
+use crate::settings_window::rows::{copied, field, group, row, rule, wide_row};
+use crate::theme::{BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, accent, caption, primary, short};
 
-const WIDTH: f32 = 470.0;
-/// Height of the row of tabs.
-const TABS: f32 = 30.0;
-const AVATAR: f32 = 68.0;
+const AVATAR: f32 = 56.0;
 
 mod form;
-#[cfg(test)]
-mod inspector;
 
+pub(crate) use form::ProfilePane;
 use form::{ClearAfter, PRESETS, Picture};
-pub(crate) use form::{ProfilePane, Tab};
 
+/// What an account pane or a preference asks of the application.
 pub(crate) enum ProfileAction {
-    Close,
     Submit(Request),
     PickPicture,
     Preferences(Preferences),
 }
 
 impl ProfilePane {
-    pub fn show(
+    /// The result of the last write, or why it failed.
+    pub(crate) fn message(&self, ui: &mut Ui) {
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(error).color(ERROR));
+        } else if let Some(notice) = &self.notice {
+            ui.label(RichText::new(notice).color(accent()));
+        }
+    }
+
+    /// Forgets the result of the last write.
+    pub(crate) fn clear_message(&mut self) {
+        self.error = None;
+        self.notice = None;
+    }
+
+    /// The Profile pane: the picture, the display name, and the
+    /// description.
+    pub(crate) fn profile(
         &mut self,
-        ctx: &Context,
+        ui: &mut Ui,
         workspace: &Workspace,
         face: Option<&TextureHandle>,
-        preferences: &Preferences,
         pending: bool,
     ) -> Option<ProfileAction> {
         let mut action = None;
-        let modal = Modal::new(Id::unique("profile-window")).frame(
-            Frame::popup(&ctx.global_style())
-                .inner_margin(Margin::same(0))
-                .corner_radius(14),
-        );
-        let result = modal.show(ctx, |ui| {
-            ui.set_width(WIDTH.min(ctx.content_rect().width() - 48.0));
-            ui.spacing_mut().item_spacing.y = 0.0;
-            self.header(ui, workspace, face, pending, &mut action);
-            self.tabs(ui);
-            Frame::new()
-                .inner_margin(Margin::symmetric(22, 16))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 7.0;
-                    if let Some(error) = &self.error {
-                        ui.label(RichText::new(error).color(ERROR));
-                        ui.add_space(6.0);
-                    } else if let Some(notice) = &self.notice {
-                        ui.label(RichText::new(notice).color(accent()));
-                        ui.add_space(6.0);
-                    }
-                    let section = match self.tab {
-                        Tab::Profile => self.profile(ui, workspace, pending),
-                        Tab::Status => self.status(ui, workspace, pending),
-                        Tab::Preferences => preferences_section(ui, preferences),
-                        Tab::Identity => {
-                            identity_section(ui, &workspace.identity);
-                            None
-                        }
-                    };
-                    if section.is_some() {
-                        action = section;
-                    }
-                    // A tab with actions of its own holds "Done" on their row.
-                    if matches!(self.tab, Tab::Preferences | Tab::Identity) {
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            if done(ui, pending || self.preparing) {
-                                action = Some(ProfileAction::Close);
-                            }
-                        });
-                    }
-                });
-        });
-        let close = !pending
-            && result.is_top_modal
-            && !result.any_popup_open
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if close {
-            action = Some(ProfileAction::Close);
-        }
-        if matches!(action, Some(ProfileAction::Submit(_))) {
-            self.error = None;
-            self.notice = None;
-        }
-        action
-    }
-
-    fn header(
-        &mut self,
-        ui: &mut Ui,
-        workspace: &Workspace,
-        face: Option<&TextureHandle>,
-        pending: bool,
-        action: &mut Option<ProfileAction>,
-    ) {
-        // The header's own fill follows the window's round top corners.
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .corner_radius(egui::CornerRadius {
-                nw: 14,
-                ne: 14,
-                sw: 0,
-                se: 0,
-            })
-            .inner_margin(Margin {
-                left: 22,
-                right: 22,
-                top: 20,
-                bottom: 16,
-            })
-            .corner_radius(egui::CornerRadius {
-                nw: 14,
-                ne: 14,
-                sw: 0,
-                se: 0,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 7.0;
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(AVATAR, AVATAR), Sense::hover());
-                    let face = match &self.picture {
-                        Picture::Unchanged => face,
-                        Picture::New(_, texture) => Some(texture),
-                        Picture::Removed => None,
-                    };
-                    let name = self.name.trim();
-                    people::paint(
-                        ui,
-                        rect,
-                        face,
-                        &workspace.identity.identity,
-                        (!name.is_empty()).then_some(name),
-                    );
-                    if let Some(emoji) = &self.emoji
-                        && workspace.profile.status.is_some()
-                    {
-                        people::status_badge(ui, rect, emoji);
-                    }
-                    ui.add_space(10.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        let shown = workspace.profile.card.as_ref().map_or_else(
-                            || "No display name".into(),
-                            |card| literal(&card.display_name, false),
-                        );
-                        ui.label(
-                            RichText::new(shown)
-                                .size(21.0)
-                                .family(theme::bold_family())
-                                .color(TEXT),
-                        );
-                        ui.horizontal(|ui| match &workspace.profile.status {
-                            Some(status) => {
-                                if let Some(emoji) = &status.emoji {
-                                    let (rect, _) =
-                                        ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
-                                    crate::emoji::paint(ui, rect, emoji, TEXT);
-                                }
-                                ui.label(RichText::new(literal(&status.text, false)).color(MUTED));
-                            }
-                            None => {
-                                ui.label(RichText::new("No status").color(MUTED));
-                            }
-                        });
-                    });
-                    // The picture's buttons end the row, level with its middle.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let enabled = !pending && !self.preparing;
-                        let has_picture = match &self.picture {
-                            Picture::Unchanged => workspace
-                                .profile
-                                .card
-                                .as_ref()
-                                .is_some_and(|card| card.avatar.is_some()),
-                            Picture::New(..) => true,
-                            Picture::Removed => false,
-                        };
-                        if has_picture
-                            && ui
-                                .add_enabled(enabled, egui::Button::new("Remove"))
-                                .clicked()
-                        {
-                            self.tab = Tab::Profile;
-                            self.picture = Picture::Removed;
-                        }
-                        if ui
-                            .add_enabled(enabled, egui::Button::new("Choose picture…"))
-                            .clicked()
-                        {
-                            self.tab = Tab::Profile;
-                            *action = Some(ProfileAction::PickPicture);
-                        }
-                    });
-                });
-            });
-    }
-
-    fn tabs(&mut self, ui: &mut Ui) {
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .inner_margin(Margin {
-                left: 22,
-                right: 22,
-                top: 2,
-                bottom: 12,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let before = self.tab;
-                crate::widgets::segments_sized(
+        group(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(AVATAR, AVATAR), Sense::hover());
+                let face = match &self.picture {
+                    Picture::Unchanged => face,
+                    Picture::New(_, texture) => Some(texture),
+                    Picture::Removed => None,
+                };
+                let name = self.name.trim();
+                people::paint(
                     ui,
-                    TABS,
-                    &mut self.tab,
-                    &[
-                        (Tab::Profile, "Profile", ""),
-                        (Tab::Status, "Status", ""),
-                        (Tab::Preferences, "Preferences", ""),
-                        (Tab::Identity, "Identity", ""),
-                    ],
+                    rect,
+                    face,
+                    &workspace.identity.identity,
+                    (!name.is_empty()).then_some(name),
                 );
-                if self.tab != before {
-                    self.notice = None;
-                    self.error = None;
-                }
+                // The picture's buttons end the row, level with its middle.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let enabled = !pending && !self.preparing;
+                    let has_picture = match &self.picture {
+                        Picture::Unchanged => workspace
+                            .profile
+                            .card
+                            .as_ref()
+                            .is_some_and(|card| card.avatar.is_some()),
+                        Picture::New(..) => true,
+                        Picture::Removed => false,
+                    };
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Choose picture…"))
+                        .clicked()
+                    {
+                        action = Some(ProfileAction::PickPicture);
+                    }
+                    if has_picture
+                        && ui
+                            .add_enabled(enabled, egui::Button::new("Remove"))
+                            .clicked()
+                    {
+                        self.picture = Picture::Removed;
+                    }
+                    if self.preparing {
+                        ui.spinner();
+                    }
+                });
             });
-        let rect = ui.min_rect();
-        ui.painter().hline(
-            rect.x_range(),
-            ui.cursor().top(),
-            egui::Stroke::new(1.0_f32, BORDER),
-        );
-    }
-
-    fn profile(
-        &mut self,
-        ui: &mut Ui,
-        workspace: &Workspace,
-        pending: bool,
-    ) -> Option<ProfileAction> {
-        label(ui, "Display name");
-        ui.add(
-            TextEdit::singleline(&mut self.name)
-                .hint_text("How others see you")
-                .char_limit(64)
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(8.0);
-        label(ui, "About");
-        ui.add(
-            TextEdit::multiline(&mut self.about)
-                .hint_text("What you work on (optional)")
-                .desired_rows(3)
-                .char_limit(1024)
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(6.0);
+        });
+        group(ui, |ui| {
+            field(ui, "Display name", |ui, label| {
+                ui.add(
+                    TextEdit::singleline(&mut self.name)
+                        .hint_text("How others see you")
+                        .char_limit(64)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label);
+            });
+            rule(ui);
+            field(ui, "About", |ui, label| {
+                ui.add(
+                    TextEdit::multiline(&mut self.about)
+                        .hint_text("What you work on (optional)")
+                        .desired_rows(3)
+                        .char_limit(1024)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label);
+            });
+        });
         ui.label(caption(
             "Published to every channel you’re in and to channels you join later. \
              Names are not unique, so others also see your identity.",
         ));
-        ui.add_space(10.0);
+        action
+    }
+
+    /// The buttons of the Profile pane, from the right.
+    pub(crate) fn profile_footer(
+        &self,
+        ui: &mut Ui,
+        workspace: &Workspace,
+        pending: bool,
+    ) -> Option<ProfileAction> {
         let card = self.card(workspace);
         let changed = workspace.profile.card.as_ref() != Some(&card);
         let valid = !card.display_name.is_empty() && card.display_name.len() <= 64;
         let busy = pending || self.preparing;
-        let mut action = None;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(valid && changed && !busy, primary("Save profile"))
-                .clicked()
-            {
-                action = Some(ProfileAction::Submit(Request::ProfileSet { card }));
-            }
-            if done(ui, busy) {
-                action = Some(ProfileAction::Close);
-            }
-        });
-        action
+        let save = ui
+            .add_enabled(valid && changed && !busy, primary("Save profile"))
+            .clicked();
+        if pending {
+            ui.spinner();
+        }
+        save.then_some(ProfileAction::Submit(Request::ProfileSet { card }))
     }
 
-    fn status(
+    /// The Status pane: an emoji and a line of text, when they clear, and
+    /// suggestions.
+    pub(crate) fn status(&mut self, ui: &mut Ui) {
+        group(ui, |ui| {
+            ui.horizontal(|ui| {
+                // As tall as the text field beside it.
+                let height = ui.spacing().interact_size.y;
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(height + 4.0, height), Sense::click());
+                let fill = if response.hovered() { HOVER } else { SURFACE };
+                ui.painter().rect_filled(rect, 7.0, fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    7.0,
+                    egui::Stroke::new(1.0_f32, BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                match &self.emoji {
+                    Some(emoji) => crate::emoji::paint(
+                        ui,
+                        egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+                        emoji,
+                        TEXT,
+                    ),
+                    None => Icon::React.paint(ui.painter(), rect.center(), 17.0, MUTED),
+                }
+                let response = response
+                    .on_hover_text("Choose an emoji")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if let Some(emoji) = crate::emoji::picker(&response) {
+                    self.emoji = Some(emoji);
+                }
+                ui.add(
+                    TextEdit::singleline(&mut self.status)
+                        .hint_text("What’s your status?")
+                        .char_limit(128)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            rule(ui);
+            row(ui, "Clear after", "", |ui| {
+                egui::ComboBox::from_id_salt("status-clear-after")
+                    .selected_text(self.clear_after.label())
+                    .show_ui(ui, |ui| {
+                        for choice in ClearAfter::ALL {
+                            ui.selectable_value(&mut self.clear_after, choice, choice.label());
+                        }
+                    });
+            });
+        });
+        crate::settings_window::rows::title(ui, "Suggestions");
+        group(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (emoji, text, clear_after) in PRESETS {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect.expand2(vec2(6.0, 0.0)), 6.0, HOVER);
+                }
+                crate::emoji::paint(
+                    ui,
+                    egui::Rect::from_min_size(
+                        pos2(rect.left(), rect.center().y - 10.0),
+                        vec2(20.0, 20.0),
+                    ),
+                    emoji,
+                    TEXT,
+                );
+                ui.painter().text(
+                    pos2(rect.left() + 30.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    text,
+                    egui::FontId::proportional(14.0),
+                    TEXT,
+                );
+                ui.painter().text(
+                    pos2(rect.right(), rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    clear_after.label(),
+                    egui::FontId::proportional(12.0),
+                    MUTED,
+                );
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.emoji = Some(emoji.to_owned());
+                    text.clone_into(&mut self.status);
+                    self.clear_after = clear_after;
+                }
+            }
+        });
+        ui.label(caption(
+            "Shown beside your name in every channel. It does not show whether you are online.",
+        ));
+    }
+
+    /// The buttons of the Status pane, from the right.
+    pub(crate) fn status_footer(
         &mut self,
         ui: &mut Ui,
         workspace: &Workspace,
         pending: bool,
     ) -> Option<ProfileAction> {
         let mut action = None;
-        ui.horizontal(|ui| {
-            // As tall as the text field beside it.
-            let height = ui.spacing().interact_size.y;
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(height + 4.0, height), Sense::click());
-            let fill = if response.hovered() { HOVER } else { SURFACE };
-            ui.painter().rect_filled(rect, 7.0, fill);
-            ui.painter().rect_stroke(
-                rect,
-                7.0,
-                egui::Stroke::new(1.0_f32, BORDER),
-                egui::StrokeKind::Inside,
-            );
-            match &self.emoji {
-                Some(emoji) => crate::emoji::paint(
-                    ui,
-                    egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
-                    emoji,
-                    TEXT,
-                ),
-                None => Icon::React.paint(ui.painter(), rect.center(), 17.0, MUTED),
-            }
-            let response = response
-                .on_hover_text("Choose an emoji")
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if let Some(emoji) = crate::emoji::picker(&response) {
-                self.emoji = Some(emoji);
-            }
-            ui.add(
-                TextEdit::singleline(&mut self.status)
-                    .hint_text("What’s your status?")
-                    .char_limit(128)
-                    .desired_width(f32::INFINITY),
-            );
-        });
-        ui.add_space(8.0);
-        logicraft_ui::Property::settings("Clear after").choice(
-            ui,
-            &mut self.clear_after,
-            ClearAfter::ALL.map(|choice| (choice, choice.label())),
-        );
-        ui.add_space(10.0);
-        ui.label(RichText::new("Suggestions").small().color(MUTED));
-        ui.add_space(2.0);
-        for (emoji, text, clear_after) in PRESETS {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-            if response.hovered() {
-                ui.painter().rect_filled(rect, 6.0, HOVER);
-            }
-            crate::emoji::paint(
-                ui,
-                egui::Rect::from_min_size(
-                    pos2(rect.left() + 8.0, rect.center().y - 11.0),
-                    vec2(22.0, 22.0),
-                ),
-                emoji,
-                TEXT,
-            );
-            ui.painter().text(
-                pos2(rect.left() + 40.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                text,
-                egui::FontId::proportional(14.0),
-                TEXT,
-            );
-            ui.painter().text(
-                pos2(rect.right() - 8.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                clear_after.label(),
-                egui::FontId::proportional(12.0),
-                MUTED,
-            );
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.emoji = Some(emoji.to_owned());
-                text.clone_into(&mut self.status);
-                self.clear_after = clear_after;
-            }
-        }
-        ui.add_space(8.0);
-        ui.label(caption(
-            "Shown beside your name in every channel. It does not show whether you are online.",
-        ));
-        ui.add_space(10.0);
         let status = StatusText {
             emoji: self.emoji.clone(),
             text: self.status.trim().to_owned(),
-            until_ms: None,
+            until_ms: self.clear_after.until_ms(),
         };
-        ui.horizontal(|ui| {
-            let idle = !pending && !self.preparing;
-            if ui
-                .add_enabled(idle && !status.is_clear(), primary("Set status"))
+        let idle = !pending && !self.preparing;
+        if ui
+            .add_enabled(idle && !status.is_clear(), primary("Set status"))
+            .clicked()
+        {
+            action = Some(ProfileAction::Submit(Request::ProfileStatus { status }));
+        }
+        if workspace.profile.status.is_some()
+            && ui
+                .add_enabled(idle, egui::Button::new("Clear status"))
                 .clicked()
-            {
-                action = Some(ProfileAction::Submit(Request::ProfileStatus {
-                    status: StatusText {
-                        until_ms: self.clear_after.until_ms(),
-                        ..status.clone()
-                    },
-                }));
-            }
-            if workspace.profile.status.is_some()
-                && ui
-                    .add_enabled(idle, egui::Button::new("Clear status"))
-                    .clicked()
-            {
-                self.emoji = None;
-                self.status.clear();
-                action = Some(ProfileAction::Submit(Request::ProfileStatus {
-                    status: StatusText::default(),
-                }));
-            }
-            if done(ui, !idle) {
-                action = Some(ProfileAction::Close);
-            }
-        });
+        {
+            self.emoji = None;
+            self.status.clear();
+            action = Some(ProfileAction::Submit(Request::ProfileStatus {
+                status: StatusText::default(),
+            }));
+        }
+        if pending {
+            ui.spinner();
+        }
         action
     }
 }
@@ -444,247 +297,54 @@ fn abbreviated(key: &str) -> String {
     format!("{head}…{tail}")
 }
 
-fn label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).strong());
-}
-
-/// The accent choices: a swatch for each named accent in the colour it
-/// gives, the system's accent where the platform has one, and any colour.
-fn accent_picker(ui: &mut Ui, accent: &mut Accent) {
-    ui.horizontal(|ui| {
-        ui.label("Accent colour");
-        ui.add_space(6.0);
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for named in Accent::NAMED {
-            let [r, g, b] = named.colour().expect("a named accent has a colour");
-            let colour =
-                crate::theme::Palette::from_accent(egui::Color32::from_rgb(r, g, b)).accent;
-            if accent_swatch(ui, colour, *accent == named, named.label()).clicked() {
-                *accent = named;
-            }
-        }
-        if crate::accent::SYSTEM_AVAILABLE
-            && ui
-                .selectable_label(*accent == Accent::System, "System")
-                .clicked()
-        {
-            *accent = Accent::System;
-        }
-        let mut rgb = match *accent {
-            Accent::Custom(rgb) => rgb,
-            other => other.colour().unwrap_or([10, 132, 255]),
-        };
-        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
-            .on_hover_text("Any colour")
-            .changed()
-        {
-            *accent = Accent::Custom(rgb);
-        }
-    });
-}
-
-/// A round swatch of `colour`, ringed when `selected`.
-fn accent_swatch(
-    ui: &mut Ui,
-    colour: egui::Color32,
-    selected: bool,
-    label: &str,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::click());
-    let enabled = ui.is_enabled();
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, label)
-    });
-    let painter = ui.painter();
-    if selected || response.hovered() {
-        let ring = if selected { TEXT } else { MUTED };
-        painter.circle_stroke(rect.center(), 10.0, egui::Stroke::new(1.5, ring));
-    }
-    painter.circle_filled(rect.center(), 7.0, colour);
-    response
-        .on_hover_text(label)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileAction> {
-    let mut next = current.clone();
-    // Titled rows on the window's own background, like the other tabs.
-    label(ui, "Display");
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 5.0;
-        crate::widgets::titled_segments(
-            logicraft_ui::Property::settings("Time of day"),
+/// The Identity pane: the contact token and the keys of this identity.
+pub(crate) fn identity(ui: &mut Ui, status: &api::Status) {
+    group(ui, |ui| {
+        copied(
             ui,
-            &mut next.clock,
-            &[
-                (Clock::TwentyFour, "24-hour · 14:05", ""),
-                (Clock::Twelve, "12-hour · 2:05 PM", ""),
-            ],
-        );
-        widgets::toggle(ui, &mut next.pictures, "Pictures")
-            .on_hover_text("When off, initials are shown and no pictures are downloaded.");
-    });
-    ui.add_space(4.0);
-    accent_picker(ui, &mut next.accent);
-    if crate::accent::SYSTEM_AVAILABLE {
-        ui.label(caption(
-            "System follows the accent colour set in System Settings > Appearance.",
-        ));
-    }
-    ui.add_space(10.0);
-    label(ui, "Notifications");
-    widgets::toggle(ui, &mut next.do_not_disturb, "Do not disturb").on_hover_text(
-        "When on, no desktop notifications are shown. Unread counts and Activity are unchanged.",
-    );
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 5.0;
-        crate::widgets::titled_segments(
-            logicraft_ui::Property::settings("Show"),
-            ui,
-            &mut next.notification_content,
-            &[
-                (
-                    NotificationContent::Full,
-                    "Author, conversation, and text",
-                    "",
-                ),
-                (NotificationContent::Generic, "\"New message\" only", ""),
-            ],
+            "Contact token",
+            "Others need it to invite you or to send you a direct message.",
+            &abbreviated(&status.contact),
+            &status.contact,
         );
     });
-    ui.label(caption(
-        "The system keeps what a notification shows and may display it on the lock screen. \
-         \"New message\" only passes no author, conversation, or text.",
-    ));
-    ui.label(caption(
-        "Direct messages, mentions, and replies in watched threads raise a notification. \
-         Mute a conversation from its menu.",
-    ));
-    ui.add_space(10.0);
-    label(ui, "Updates");
-    let mut check = next.update_check == Some(true);
-    if widgets::toggle(ui, &mut check, "Check for new releases daily")
-        .on_hover_text(
-            "Asks github.com for the latest release once a day. GitHub sees this computer's \
-             address. Nothing is downloaded.",
-        )
-        .changed()
-    {
-        next.update_check = Some(check);
-    }
-    ui.label(caption(
-        "A newer release is shown in the daemon window with the command that installs it.",
-    ));
-    ui.add_space(10.0);
-    // The fonts of the client hold no glyph for the Command key.
-    let command = if cfg!(target_os = "macos") {
-        "Cmd"
-    } else {
-        "Ctrl"
-    };
-    let enter = format!("{command}+Enter sends · Enter starts a new line");
-    label(ui, "Send messages with");
-    crate::widgets::vertical_segments(
-        ui,
-        &mut next.send,
-        &[
-            (
-                SendKey::Enter,
-                "Enter sends · Shift+Enter starts a new line",
-                "",
-            ),
-            (SendKey::CommandEnter, &enter, ""),
-        ],
-    );
-    ui.add_space(10.0);
-    label(ui, "Quick reactions");
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for (index, emoji) in current.quick_reactions.emoji().iter().enumerate() {
-            let id = ui.make_persistent_id(("quick-reaction", index));
-            if crate::emoji::removable(ui, id, emoji).clicked() {
-                next.quick_reactions = next.quick_reactions.without(index);
-            }
-        }
-        if current.quick_reactions.emoji().len() < QuickReactions::MAX {
-            let add = crate::emoji::add(
-                ui,
-                ui.make_persistent_id("add-quick-reaction"),
-                "Add a quick reaction",
-            );
-            if let Some(emoji) = crate::emoji::picker(&add) {
-                next.quick_reactions = next.quick_reactions.with(emoji);
-            }
-        }
-    });
-    ui.label(caption(format!(
-        "Up to {} emoji that the toolbar of a message adds in one click.",
-        QuickReactions::MAX
-    )));
-    ui.add_space(6.0);
-    ui.label(caption(
-        "Preferences apply to this device only. With pictures off, initials are shown and \
-         no pictures are downloaded.",
-    ));
-    (next != *current).then_some(ProfileAction::Preferences(next))
-}
-
-fn identity_section(ui: &mut Ui, status: &api::Status) {
-    key_row(
-        ui,
-        "Contact token",
-        &status.contact,
-        "Others need it to invite you or to send you a direct message.",
-    );
-    ui.add_space(14.0);
-    key_row(
-        ui,
-        "Identity",
-        &status.identity,
-        "The key that signs everything you write.",
-    );
-    ui.add_space(10.0);
-    if status.owner == status.identity {
-        label(ui, "Accountable owner");
-        ui.label(caption("This identity is its own owner."));
-    } else {
-        key_row(
+    group(ui, |ui| {
+        copied(
             ui,
-            "Accountable owner",
-            &status.owner,
-            "The key that delegated this identity and answers for it.",
+            "Identity",
+            "The key that signs everything you write.",
+            &abbreviated(&status.identity),
+            &status.identity,
         );
-    }
-    if let Some(kind) = &status.kind {
-        ui.add_space(10.0);
-        label(ui, "Kind");
-        ui.label(caption(format!(
-            "The owner states this identity is {}.",
-            match kind.as_str() {
-                "agent" => "an agent",
-                "human" => "a person",
-                other => other,
-            }
-        )));
-    }
-}
-
-fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
-    label(ui, title);
-    // The row of an identifier in a message's details.
-    widgets::key_box(
-        ui,
-        egui::Color32::TRANSPARENT,
-        Margin::symmetric(10, 3),
-        |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(abbreviated(key)).monospace().color(TEXT))
-                    .on_hover_text(key);
-                let action = format!("Copy the full {}", title.to_lowercase());
-                let id = |ui: &Ui| ui.make_persistent_id(title);
-                widgets::copy_at_end(ui, id, &action, key);
+        rule(ui);
+        if status.owner == status.identity {
+            wide_row(ui, "Accountable owner", "", 280.0, |ui| {
+                crate::settings_window::rows::value(ui, "This identity is its own owner");
             });
-        },
-    );
-    ui.label(caption(help));
+        } else {
+            copied(
+                ui,
+                "Accountable owner",
+                "The key that delegated this identity and answers for it.",
+                &abbreviated(&status.owner),
+                &status.owner,
+            );
+        }
+        if let Some(kind) = &status.kind {
+            rule(ui);
+            let kind = match kind.as_str() {
+                "agent" => "An agent",
+                "human" => "A person",
+                other => other,
+            };
+            row(
+                ui,
+                "Kind",
+                "What the owner states this identity is.",
+                |ui| {
+                    crate::settings_window::rows::value(ui, &crate::theme::literal(kind, false));
+                },
+            );
+        }
+    });
 }

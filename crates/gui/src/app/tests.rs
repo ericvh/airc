@@ -886,15 +886,15 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     let listed: Statuses = api.call_as(&Request::StatusList { channel }).unwrap();
     assert_eq!(listed.statuses[0].status.text, "Focusing");
 
-    screen.click("Preferences");
-    screen.click("12-hour · 2:05 PM");
-    screen.until("Send messages with");
+    screen.click("Appearance");
+    screen.click("2:05 PM");
+    screen.until("Accent colour");
     let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
     assert!(saved.contains("clock: 12-hour"), "{saved}");
 
     screen.click("Identity");
-    screen.until("This identity is its own owner.");
-    screen.click("Done");
+    screen.until("This identity is its own owner");
+    screen.click_control(Id::unique(crate::settings_window::CLOSE));
     api.call(&Request::Stop).unwrap();
 }
 

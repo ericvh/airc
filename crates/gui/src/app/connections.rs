@@ -162,9 +162,9 @@ impl Chat {
             Ok(())
         });
         if let Err(error) = result
-            && let Some(pane) = &mut self.app.daemon
+            && let Some(window) = &mut self.app.settings
         {
-            pane.connection_error(&error);
+            window.daemon().connection_error(&error);
         }
     }
 

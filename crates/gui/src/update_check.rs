@@ -1,6 +1,6 @@
 //! The desktop client's part of the update check (ADR 0033): the question
 //! asked once, the daily `airc update check` off the UI thread, and the
-//! notice the daemon window shows. At launch it also installs the bundled
+//! notice the settings window shows. At launch it also installs the bundled
 //! command for a service that names it (ADR 0032).
 
 use std::path::PathBuf;
@@ -44,13 +44,13 @@ impl Release {
         Id::unique("update-check-release")
     }
 
-    /// The newer release the daemon window shows, if a check found one.
+    /// The newer release the settings window shows, if a check found one.
     pub(crate) fn newer(ctx: &Context) -> Option<Arc<Self>> {
         ctx.data(|data| data.get_temp::<Option<Arc<Self>>>(Self::id()))
             .flatten()
     }
 
-    /// Makes this the release the daemon window shows when it is newer.
+    /// Makes this the release the settings window shows when it is newer.
     pub(crate) fn store(self, ctx: &Context) {
         let newer = self.newer.then(|| Arc::new(self));
         ctx.data_mut(|data| data.insert_temp(Self::id(), newer));

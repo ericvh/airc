@@ -198,7 +198,7 @@ state directory.
 version 1 is upgraded on start.
 An absent or newer version or an unknown key gives `invalid_settings`.
 An absent file or omitted setting uses the defaults below. Edit the file
-directly or use the desktop client's [daemon window](gui.md#daemon-window).
+directly or use the desktop client's [settings window](gui.md#settings-window).
 
 ```yaml
 version: 2

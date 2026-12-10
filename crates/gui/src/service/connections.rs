@@ -1,5 +1,5 @@
-//! The daemon menu: local daemons, recent state folders, and named SSH
-//! connections; and the sheets that open a state folder and add an SSH
+//! The Other daemons pane: local daemons, recent state folders, and named
+//! SSH connections; and the sheets that open a state folder and add an SSH
 //! connection.
 
 use std::path::{Path, PathBuf};
@@ -15,16 +15,10 @@ use crate::picker::Pending;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 use airc_api::ssh::Found;
 
-use super::look;
 use super::{DaemonPane, Leave, PaneAction, Sheet};
-use crate::daemon_label::{Presence, SSH, THIS_COMPUTER, local_name};
+use crate::daemon_label::{SSH, THIS_COMPUTER, local_name};
+use crate::settings_window::rows::{entry, group, rule, title};
 use crate::widgets::{self, Health, Tone};
-
-/// The id of the button that opens the daemon menu.
-pub(crate) const PICKER: &str = "daemon-picker";
-
-/// The most height a list of daemons in the menu takes before it scrolls.
-const MENU_LIST: f32 = 200.0;
 
 pub(crate) struct Choices<'a> {
     pub target: airc_api::connection::Target,
@@ -63,7 +57,7 @@ impl Discovery {
         }
     }
 
-    fn collect(&mut self) -> Option<std::io::Error> {
+    pub(super) fn collect(&mut self) -> Option<std::io::Error> {
         let waiting = self.waiting.as_ref()?;
         match waiting.try_recv() {
             Ok(found) => {
@@ -235,72 +229,55 @@ fn probe_with(
 }
 
 impl DaemonPane {
-    /// The button that names the daemon, and its menu. Returns the daemon
-    /// chosen.
-    pub(super) fn picker(
+    /// The Other daemons pane: the local daemons, the recent state folders,
+    /// and the saved SSH connections. Returns the daemon chosen.
+    pub(super) fn daemons(
         &mut self,
         ui: &mut Ui,
         status: Option<&api::Status>,
         choices: &Choices<'_>,
     ) -> Option<PaneAction> {
-        if let Some(error) = self.discovery.collect() {
-            self.connection_error(&format!(
-                "Could not read the local daemon registry: {error}"
-            ));
-        }
-        let presence = Presence::of(status.is_some(), self.remote.is_some(), choices.connecting);
-        let location = if self.remote.is_some() {
-            SSH
-        } else {
-            THIS_COMPUTER
-        };
-        let id = Id::unique(PICKER);
-        let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
         let free = !choices.pending_write && !choices.connecting && self.busy.is_none();
-        let response = look::picker(ui, id, presence.health(), &self.name(), location, open);
-        let chosen = egui::Popup::menu(&response)
-            .show(|ui| {
-                ui.set_min_width(300.0);
-                ui.add_enabled_ui(free, |ui| self.menu(ui, status, choices))
-                    .inner
-            })
-            .and_then(|menu| menu.inner);
-        if !free && response.hovered() {
-            response.on_hover_text(if choices.connecting {
-                "Connecting over SSH…"
-            } else {
-                "Wait for the current action to finish before switching."
-            });
-        }
-        chosen
+        ui.label(caption(if choices.connecting {
+            "Connecting over SSH…"
+        } else {
+            "The window acts as the identity of the daemon it is attached to. Choose a \
+             daemon to attach to it."
+        }));
+        ui.add_enabled_ui(free, |ui| self.daemon_lists(ui, status, choices))
+            .inner
     }
 
-    fn menu(
+    fn daemon_lists(
         &mut self,
         ui: &mut Ui,
         status: Option<&api::Status>,
         choices: &Choices<'_>,
     ) -> Option<PaneAction> {
         let mut chosen = None;
-        // The two lists share what the window leaves beside the menu's
-        // headings and actions.
-        let list = ((ui.ctx().content_rect().height() - 300.0) / 2.0).clamp(80.0, MENU_LIST);
-        ui.label(caption(THIS_COMPUTER));
-        if self.remote.is_none() {
-            let detail = if status.is_some() {
-                "Running · attached"
-            } else {
-                "Stopped · attached"
-            };
-            let health = if status.is_some() {
-                Health::Good
-            } else {
-                Health::Off
-            };
-            if look::menu_row(ui, health, &self.name(), detail, true) {
-                ui.close();
+        // Above the lists, which grow with the daemons found.
+        ui.horizontal(|ui| {
+            if Icon::Folder.menu_item(ui, "Open state folder…").clicked() {
+                self.sheet = Some(Sheet::Folder(FolderSheet::default()));
             }
-        }
+            if cfg!(unix)
+                && Icon::Terminal
+                    .menu_item(ui, "Add SSH connection…")
+                    .clicked()
+            {
+                self.sheet = Some(Sheet::Ssh(SshSheet::new()));
+            }
+            if ui
+                .add_enabled_ui(self.discovery.waiting.is_none(), |ui| {
+                    Icon::Refresh.menu_item(ui, "Refresh list")
+                })
+                .inner
+                .clicked()
+            {
+                self.discovery.refresh(ui.ctx());
+            }
+        });
+        title(ui, THIS_COMPUTER);
         // Running daemons first, in the order of recent use, then recent
         // state folders whose daemon does not answer.
         let mut local: Vec<PathBuf> = Vec::new();
@@ -331,72 +308,94 @@ impl DaemonPane {
             seen.push(directory.clone());
             rows.push((directory, health, name, detail));
         }
-        // Many daemons scroll; the menu's actions stay in view.
-        egui::ScrollArea::vertical()
-            .id_salt("daemon-menu-local")
-            .max_height(list)
-            .show(ui, |ui| {
-                for (directory, health, name, detail) in &rows {
-                    if look::menu_row(ui, *health, name, detail, false) {
-                        ui.close();
-                        chosen = Some(PaneAction::Switch(directory.clone()));
+        // Many daemons scroll in their card; the SSH connections stay in view.
+        let most = ((ui.ctx().content_rect().height() - 300.0) / 2.0).clamp(80.0, 240.0);
+        group(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("local-daemons")
+                .max_height(most)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let mut first = true;
+                    if self.remote.is_none() {
+                        first = false;
+                        let (health, detail) = if status.is_some() {
+                            (Health::Good, "Running · attached")
+                        } else {
+                            (Health::Off, "Stopped · attached")
+                        };
+                        entry(
+                            ui,
+                            Some(health),
+                            &literal(&self.name(), false),
+                            detail,
+                            None,
+                            attached,
+                        );
                     }
-                }
-            });
+                    for (directory, health, name, detail) in &rows {
+                        if !std::mem::take(&mut first) {
+                            rule(ui);
+                        }
+                        let id = Id::unique(("attach-daemon", directory));
+                        let (row, ()) = entry(
+                            ui,
+                            Some(*health),
+                            &literal(name, false),
+                            &literal(detail, false),
+                            Some(id),
+                            |_| {},
+                        );
+                        if row.is_some_and(|row| row.clicked()) {
+                            chosen = Some(PaneAction::Switch(directory.clone()));
+                        }
+                    }
+                    if first {
+                        ui.label(caption("No other daemon or state folder is known."));
+                    }
+                });
+        });
         if self.discovery.waiting.is_some() {
             ui.label(caption("Checking local daemons…"));
         }
         if cfg!(unix) {
-            ui.add_space(4.0);
-            ui.label(caption(SSH));
-            if choices.ssh.is_empty() {
-                ui.label(caption("No saved SSH connections."));
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("daemon-menu-ssh")
-                .max_height(list)
-                .show(ui, |ui| {
-                    for profile in choices.ssh {
-                        let current = self
-                            .remote
-                            .as_ref()
-                            .is_some_and(|remote| remote.name == profile.name);
-                        let (health, state) = match (current, status.is_some()) {
-                            (true, true) => (Health::Good, "attached"),
-                            (true, false) => (Health::Failed, "unreachable"),
-                            (false, _) => (Health::Off, "not connected"),
-                        };
-                        let detail = format!("{} · {state}", profile.host);
-                        if look::menu_row(ui, health, &profile.name, &detail, current) {
-                            ui.close();
-                            if !current || status.is_none() {
-                                chosen = Some(PaneAction::ConnectSsh(profile.clone()));
-                            }
-                        }
+            title(ui, SSH);
+            group(ui, |ui| {
+                if choices.ssh.is_empty() {
+                    ui.label(caption("No saved SSH connections."));
+                }
+                for (index, profile) in choices.ssh.iter().enumerate() {
+                    if index > 0 {
+                        rule(ui);
                     }
-                });
-        }
-        ui.separator();
-        if Icon::Folder.menu_item(ui, "Open state folder…").clicked() {
-            ui.close();
-            self.sheet = Some(Sheet::Folder(FolderSheet::default()));
-        }
-        if cfg!(unix)
-            && Icon::Terminal
-                .menu_item(ui, "Add SSH connection…")
-                .clicked()
-        {
-            ui.close();
-            self.sheet = Some(Sheet::Ssh(SshSheet::new()));
-        }
-        if ui
-            .add_enabled_ui(self.discovery.waiting.is_none(), |ui| {
-                Icon::Refresh.menu_item(ui, "Refresh list")
-            })
-            .inner
-            .clicked()
-        {
-            self.discovery.refresh(ui.ctx());
+                    let current = self
+                        .remote
+                        .as_ref()
+                        .is_some_and(|remote| remote.name == profile.name);
+                    let (health, state) = match (current, status.is_some()) {
+                        (true, true) => (Health::Good, "attached"),
+                        (true, false) => (Health::Failed, "unreachable"),
+                        (false, _) => (Health::Off, "not connected"),
+                    };
+                    let detail = format!("{} · {state}", literal(&profile.host, false));
+                    let id = Id::unique(("attach-ssh", &profile.name));
+                    let (row, ()) = entry(
+                        ui,
+                        Some(health),
+                        &literal(&profile.name, false),
+                        &detail,
+                        Some(id),
+                        |ui| {
+                            if current {
+                                attached(ui);
+                            }
+                        },
+                    );
+                    if row.is_some_and(|row| row.clicked()) && (!current || status.is_none()) {
+                        chosen = Some(PaneAction::ConnectSsh(profile.clone()));
+                    }
+                }
+            });
         }
         chosen
     }
@@ -543,7 +542,16 @@ impl DaemonPane {
                                         ),
                                         None => (Health::Off, "Default state folder".to_owned()),
                                     };
-                                    if look::menu_row(ui, health, &found.socket, &detail, false) {
+                                    let id = Id::unique(("ssh-choice", index));
+                                    let (row, ()) = entry(
+                                        ui,
+                                        Some(health),
+                                        &literal(&found.socket, false),
+                                        &detail,
+                                        Some(id),
+                                        |_| {},
+                                    );
+                                    if row.is_some_and(|row| row.clicked()) {
                                         chosen = Some(index);
                                     }
                                 }
@@ -635,6 +643,12 @@ impl DaemonPane {
         }
         (Some(Sheet::Ssh(form)), None)
     }
+}
+
+/// The mark of the daemon the application is attached to.
+fn attached(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+    Icon::Check.paint(ui.painter(), rect.center(), 14.0, theme::accent());
 }
 
 fn field(ui: &mut Ui, title: &str, value: &mut String, hint: Option<&str>, mono: bool) {

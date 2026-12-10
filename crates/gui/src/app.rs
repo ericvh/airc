@@ -15,8 +15,8 @@ use crate::panels::{Inspector, Scope, Sidebar};
 use crate::participant::ParticipantView;
 use crate::preferences::Preferences;
 use crate::previews;
-use crate::profile::ProfilePane;
 use crate::service::DaemonPane;
+use crate::settings_window::{Pane, SettingsWindow};
 use crate::theme::{self, literal};
 use crate::thread::Thread;
 use crate::timeline::Timeline;
@@ -140,11 +140,10 @@ struct App {
     /// Which notices of the toolbar's list were dismissed.
     notices: crate::notices::Notices,
     note: Option<(String, bool)>,
-    profile: Option<ProfilePane>,
     /// The participant pane of another participant, while it is open.
     participant: Option<ParticipantView>,
-    /// The daemon window, while it is open.
-    daemon: Option<DaemonPane>,
+    /// The settings window, while it is open.
+    settings: Option<SettingsWindow>,
     /// Avatar textures by token, and the tokens asked for.
     faces: HashMap<String, egui::TextureHandle>,
     face_requests: HashMap<crate::daemon::AvatarRequest, Option<Instant>>,
@@ -202,7 +201,8 @@ impl Chat {
         alerts.authorize();
         // A state directory without an identity is set up first.
         if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
-            app.daemon = Some(DaemonPane::new(ctx, &paths, &paths.dir, None));
+            let daemon = DaemonPane::new(ctx, &paths, &paths.dir, None);
+            app.settings = Some(SettingsWindow::new(Pane::Daemon, None, daemon));
         }
         let target = remote.as_ref().map_or_else(
             || Target::local(paths.clone()),

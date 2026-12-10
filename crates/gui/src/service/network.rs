@@ -8,10 +8,10 @@ use airc_state::settings::{Daemon, RelayFlags, SettingsFile, is_relay_url};
 use egui::{RichText, ScrollArea, TextEdit, Ui};
 use serde::Deserialize;
 
-use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption};
 
-use super::{DaemonPane, Failure, Job, Leave, PaneAction, SERVICE, TABS};
+use super::{DaemonPane, Failure, Job, Leave, PaneAction, SERVICE};
+use crate::settings_window::rows::{field, group, rule, switch_row, title, wide_row};
 use crate::widgets::{self, Health, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,13 +236,10 @@ impl DaemonPane {
 
     pub(super) fn network(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
         if self.remote.is_some() {
-            widgets::card(ui, |ui| {
-                widgets::heading(ui, "Network");
-                ui.label(caption(
-                    "The routing and discovery of an SSH daemon are changed on its host, in \
-                     daemon.yaml or with the options of 'airc daemon run'.",
-                ));
-            });
+            ui.label(caption(
+                "The routing and discovery of an SSH daemon are changed on its host, in \
+                 daemon.yaml or with the options of 'airc daemon run'.",
+            ));
             return;
         }
         let dirty = self.network != self.saved;
@@ -294,129 +291,118 @@ impl DaemonPane {
             widgets::dot(ui, health);
             ui.label(RichText::new(line).color(MUTED));
         });
-        ui.add_space(4.0);
         let problem = self.network.problem();
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            ui.columns(2, |columns| {
-                widgets::card(&mut columns[0], |ui| self.routing(ui, problem.as_deref()));
-                widgets::card(&mut columns[1], |ui| self.discovery_settings(ui));
-            });
-        });
+        title(ui, "Routing");
+        self.routing(ui, problem.as_deref());
+        title(ui, "Discovery");
+        self.discovery_settings(ui);
         ui.label(caption(self.paths.settings().display().to_string()));
     }
 
     fn routing(&mut self, ui: &mut Ui, problem: Option<&str>) {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        widgets::heading(ui, "Routing");
-        let locked_relays = self.overrides.relays();
-        ui.label(caption("Relays"))
-            .on_hover_text("Relays carry traffic to peers that no direct path reaches.");
-        if let Some(relays) = &locked_relays {
-            let mut shown = Network::of(&Daemon {
-                relays: relays.clone(),
-                ..Daemon::default()
-            });
-            ui.add_enabled_ui(false, |ui| relay_segments(ui, &mut shown.relays));
-            locked(ui);
-        } else {
-            relay_segments(ui, &mut self.network.relays);
-            ui.label(caption(match self.network.relays {
-                RelayChoice::Public => "Direct when possible, public relays as fallback.",
-                RelayChoice::None => {
-                    "Direct paths only. Peers must reach each other on LAN or VPN."
+        group(ui, |ui| {
+            let locked_relays = self.overrides.relays();
+            let help = if locked_relays.is_some() {
+                LOCKED
+            } else {
+                match self.network.relays {
+                    RelayChoice::Public => "Direct when possible, public relays as fallback.",
+                    RelayChoice::None => {
+                        "Direct paths only. Peers must reach each other on LAN or VPN."
+                    }
+                    RelayChoice::Custom => "Direct when possible, your relays as fallback.",
                 }
-                RelayChoice::Custom => "Direct when possible, your relays as fallback.",
-            }));
-            if self.network.relays == RelayChoice::Custom {
-                let label = ui.label(caption("Relay URLs, one per line"));
-                ScrollArea::vertical()
-                    .id_salt("custom-relay-urls")
-                    .max_height(72.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.add(
-                            TextEdit::multiline(&mut self.network.custom)
-                                .hint_text("https://relay.example/")
-                                .font(egui::TextStyle::Monospace)
-                                .desired_rows(2)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(label.id);
+            };
+            wide_row(ui, "Relays", help, 230.0, |ui| {
+                if let Some(relays) = &locked_relays {
+                    let mut shown = Network::of(&Daemon {
+                        relays: relays.clone(),
+                        ..Daemon::default()
                     });
+                    ui.add_enabled_ui(false, |ui| relay_segments(ui, &mut shown.relays));
+                } else {
+                    relay_segments(ui, &mut self.network.relays);
+                }
+            });
+            if locked_relays.is_none() && self.network.relays == RelayChoice::Custom {
+                field(ui, "Relay URLs, one per line", |ui, label| {
+                    ScrollArea::vertical()
+                        .id_salt("custom-relay-urls")
+                        .max_height(72.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                TextEdit::multiline(&mut self.network.custom)
+                                    .hint_text("https://relay.example/")
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_rows(2)
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .labelled_by(label);
+                        });
+                });
             }
-        }
-        if let Some(direct) = self.overrides.direct() {
-            let mut shown = direct;
-            ui.add_enabled_ui(false, |ui| {
-                widgets::toggle(ui, &mut shown, "Use direct paths")
-            });
-            locked(ui);
-        } else {
-            widgets::toggle(ui, &mut self.network.direct, "Use direct paths")
-                .on_hover_text("When off, all traffic passes through relays.");
-        }
-        if let Some(problem) = problem {
-            widgets::banner(ui, Tone::Error, |ui| {
-                ui.label(RichText::new(problem).color(ERROR));
-            });
-        }
+            rule(ui);
+            setting(
+                ui,
+                "Use direct paths",
+                "When off, all traffic passes through relays.",
+                self.overrides.direct(),
+                &mut self.network.direct,
+            );
+            if let Some(problem) = problem {
+                widgets::banner(ui, Tone::Error, |ui| {
+                    ui.label(RichText::new(problem).color(ERROR));
+                });
+            }
+        });
     }
 
     fn discovery_settings(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        widgets::heading(ui, "Discovery");
-        if self.overrides.discover_lan {
-            ui.add_enabled_ui(false, |ui| {
-                widgets::toggle(ui, &mut true, "Discover peers on LAN")
-            });
-            locked(ui);
-        } else {
-            widgets::toggle(ui, &mut self.network.discover_lan, "Discover peers on LAN")
-                .on_hover_text("Advertises this daemon's addresses on the local network.");
-        }
-        if self.overrides.share_known_peers {
-            ui.add_enabled_ui(false, |ui| {
-                widgets::toggle(ui, &mut true, "Share saved peer addresses")
-            });
-            locked(ui);
-        } else {
-            widgets::toggle(
+        group(ui, |ui| {
+            setting(
                 ui,
-                &mut self.network.share_known_peers,
+                "Discover peers on LAN",
+                "Advertises this daemon's addresses on the local network.",
+                self.overrides.discover_lan.then_some(true),
+                &mut self.network.discover_lan,
+            );
+            rule(ui);
+            setting(
+                ui,
                 "Share saved peer addresses",
-            )
-            .on_hover_text("Any daemon that connects can ask for these addresses.");
-        }
-        let label = ui.label(caption("DNS discovery zone"));
-        if let Some(zone) = &self.overrides.dns_discovery {
-            let mut shown = zone.clone();
-            ui.add_enabled(
-                false,
-                TextEdit::singleline(&mut shown).desired_width(f32::INFINITY),
-            )
-            .labelled_by(label.id);
-            locked(ui);
-        } else {
-            ui.add(
-                TextEdit::singleline(&mut self.network.dns_discovery)
-                    .hint_text("No DNS zone")
-                    .desired_width(f32::INFINITY),
-            )
-            .labelled_by(label.id);
-        }
-        if self.overrides.advertise_name {
-            ui.add_enabled_ui(false, |ui| {
-                widgets::toggle(ui, &mut true, "Advertise my name")
+                "Any daemon that connects can ask for these addresses.",
+                self.overrides.share_known_peers.then_some(true),
+                &mut self.network.share_known_peers,
+            );
+            rule(ui);
+            let zone = self.overrides.dns_discovery.clone();
+            let help = if zone.is_some() { LOCKED } else { "" };
+            wide_row(ui, "DNS discovery zone", help, 230.0, |ui| match zone {
+                Some(mut shown) => {
+                    ui.add_enabled(
+                        false,
+                        TextEdit::singleline(&mut shown).desired_width(f32::INFINITY),
+                    );
+                }
+                None => {
+                    ui.add(
+                        TextEdit::singleline(&mut self.network.dns_discovery)
+                            .hint_text("No DNS zone")
+                            .desired_width(f32::INFINITY),
+                    );
+                }
             });
-            locked(ui);
-        } else {
-            widgets::toggle(ui, &mut self.network.advertise_name, "Advertise my name")
-                .on_hover_text(
-                    "Sends the profile name to every daemon that connects. Peers see it \
-                     marked unverified.",
-                );
-        }
+            rule(ui);
+            setting(
+                ui,
+                "Advertise my name",
+                "Sends the profile name to every daemon that connects. Peers see it \
+                 marked unverified.",
+                self.overrides.advertise_name.then_some(true),
+                &mut self.network.advertise_name,
+            );
+        });
     }
 
     /// Whether the window can restart or start the daemon now.
@@ -469,17 +455,30 @@ impl DaemonPane {
         }
     }
 
-    /// The buttons under the Network section.
-    pub(super) fn network_footer(
-        &mut self,
-        ui: &mut Ui,
-        status: Option<&api::Status>,
-    ) -> Option<Leave> {
+    /// The buttons under the Network pane, from the right.
+    pub(super) fn network_footer(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
         let dirty = self.network != self.saved;
         let valid = self.network.problem().is_none();
         let idle = self.busy.is_none();
-        if self.remote.is_some() {
-            return widgets::done(ui, self.busy.is_some()).then_some(Leave::Close);
+        let restartable = self.can_restart(status);
+        if restartable {
+            let label = save_label(true, status);
+            let enabled = dirty && valid && idle;
+            let button = if enabled {
+                theme::primary(label)
+            } else {
+                egui::Button::new(label)
+            };
+            if ui.add_enabled(enabled, button).clicked() && self.save(status) {
+                self.restart(ui.ctx(), status);
+            }
+        }
+        let save = if restartable { "Save only" } else { "Save" };
+        if ui
+            .add_enabled(dirty && valid && idle, egui::Button::new(save))
+            .clicked()
+        {
+            self.save(status);
         }
         if ui
             .add_enabled(dirty && idle, egui::Button::new("Discard"))
@@ -487,39 +486,9 @@ impl DaemonPane {
         {
             self.network = self.saved.clone();
         }
-        let mut leave = None;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::done(ui, self.busy.is_some()) {
-                leave = Some(Leave::Close);
-            }
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(13.0, 22.0), egui::Sense::hover());
-            ui.painter().vline(
-                rect.center().x,
-                rect.y_range(),
-                egui::Stroke::new(1.0_f32, theme::BORDER),
-            );
-            let restartable = self.can_restart(status);
-            if restartable {
-                let label = save_label(true, status);
-                let enabled = dirty && valid && idle;
-                let button = if enabled {
-                    theme::primary(label)
-                } else {
-                    egui::Button::new(label)
-                };
-                if ui.add_enabled(enabled, button).clicked() && self.save(status) {
-                    self.restart(ui.ctx(), status);
-                }
-            }
-            let save = if restartable { "Save only" } else { "Save" };
-            if ui
-                .add_enabled(dirty && valid && idle, egui::Button::new(save))
-                .clicked()
-            {
-                self.save(status);
-            }
-        });
-        leave
+        if self.busy.is_some() {
+            ui.spinner();
+        }
     }
 
     /// Asks whether to keep unsaved settings before `leave` goes ahead.
@@ -566,9 +535,8 @@ impl DaemonPane {
 }
 
 fn relay_segments(ui: &mut Ui, relays: &mut RelayChoice) {
-    crate::widgets::segments_sized(
+    widgets::segments(
         ui,
-        TABS,
         relays,
         &[
             (RelayChoice::Public, "Public", ""),
@@ -578,13 +546,17 @@ fn relay_segments(ui: &mut Ui, relays: &mut RelayChoice) {
     );
 }
 
-fn locked(ui: &mut Ui) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-        Icon::Lock.paint(ui.painter(), rect.center(), 11.0, MUTED);
-        ui.label(caption(LOCKED));
-    });
+/// A setting that is on or off. One that a launch option of the service
+/// sets shows that value, cannot be changed, and says why.
+fn setting(ui: &mut Ui, title: &str, help: &str, launch: Option<bool>, on: &mut bool) {
+    match launch {
+        Some(mut shown) => {
+            ui.add_enabled_ui(false, |ui| switch_row(ui, title, LOCKED, &mut shown));
+        }
+        None => {
+            switch_row(ui, title, help, on);
+        }
+    }
 }
 
 /// The label of the button that saves the settings: it also restarts a

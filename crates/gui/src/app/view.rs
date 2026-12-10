@@ -14,6 +14,7 @@ use crate::panels::{self, NavAction};
 use crate::participant;
 use crate::previews;
 use crate::service::{Choices, PaneAction};
+use crate::settings_window::{Shown, WindowAction};
 use crate::theme::{
     self, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, accent, caption, literal,
 };
@@ -109,28 +110,12 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
-        if let (Some(pane), Some(workspace)) = (&mut self.app.profile, &self.app.workspace)
-            && let Some(action) = pane.show(
-                ctx,
-                workspace,
-                self.app.own_face.as_ref().map(|(_, face)| face),
-                &self.preferences,
-                pending,
-            )
-        {
-            actions.push(Action::Profile(action));
-        }
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
             actions.push(Action::DialogAction(action));
         }
-        if let Some(pane) = &mut self.app.daemon {
-            let status = self
-                .app
-                .workspace
-                .as_ref()
-                .map(|workspace| &workspace.identity);
+        if let Some(window) = &mut self.app.settings {
             let local = self.remote.is_none().then_some(&self.paths);
             let alternatives = self.connections.alternatives(local);
             let choices = Choices {
@@ -144,23 +129,36 @@ impl Chat {
                 pending_write: pending,
                 connecting: self.connections.connecting.is_some(),
             };
-            match pane.show(ctx, status, self.app.online, choices) {
-                Some(PaneAction::Close) => actions.push(Action::CloseDaemon),
-                Some(PaneAction::Reconnect) => actions.push(Action::Reconnect),
-                Some(PaneAction::Switch(path)) => actions.push(Action::SwitchDaemon(path)),
-                Some(PaneAction::ConnectSsh(profile)) => actions.push(Action::ConnectSsh(profile)),
-                Some(PaneAction::AddDirectPeer(address)) => {
-                    actions.push(Action::AddDirectPeer(address, false))
-                }
-                Some(PaneAction::RetryPeer(address)) => {
-                    actions.push(Action::AddDirectPeer(address, true))
-                }
-                None => {}
+            let shown = Shown {
+                workspace: self.app.workspace.as_ref(),
+                face: self.app.own_face.as_ref().map(|(_, face)| face),
+                preferences: &self.preferences,
+                pending,
+                online: self.app.online,
+                choices,
+            };
+            for action in window.show(ctx, &shown) {
+                actions.push(match action {
+                    WindowAction::Close | WindowAction::Daemon(PaneAction::Close) => {
+                        Action::CloseSettings
+                    }
+                    WindowAction::Profile(action) => Action::Profile(action),
+                    WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
+                    WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),
+                    WindowAction::Daemon(PaneAction::ConnectSsh(profile)) => {
+                        Action::ConnectSsh(profile)
+                    }
+                    WindowAction::Daemon(PaneAction::AddDirectPeer(address)) => {
+                        Action::AddDirectPeer(address, false)
+                    }
+                    WindowAction::Daemon(PaneAction::RetryPeer(address)) => {
+                        Action::AddDirectPeer(address, true)
+                    }
+                });
             }
         }
         if self.app.modal.is_none()
-            && self.app.profile.is_none()
-            && self.app.daemon.is_none()
+            && self.app.settings.is_none()
             && let Some(action) = self
                 .app
                 .finder

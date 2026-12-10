@@ -1,4 +1,4 @@
-//! The profile window's form: the fields being edited, a picture not yet
+//! The form of the account panes: the fields being edited, a picture not yet
 //! saved, and when a status clears. Drawing is in `profile.rs`.
 
 use airc_api::api::{self, ProfileCard};
@@ -6,14 +6,6 @@ use egui::{Context, TextureHandle};
 
 use crate::daemon::Workspace;
 use crate::people;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tab {
-    Profile,
-    Status,
-    Preferences,
-    Identity,
-}
 
 /// A change of picture not yet saved.
 pub(super) enum Picture {
@@ -82,8 +74,8 @@ pub(super) const PRESETS: [(&str, &str, ClearAfter); 6] = [
     ("🌴", "On holiday", ClearAfter::Never),
 ];
 
+/// The fields of the Profile and Status panes while they are edited.
 pub(crate) struct ProfilePane {
-    pub(super) tab: Tab,
     pub(super) name: String,
     pub(super) about: String,
     pub(super) picture: Picture,
@@ -96,11 +88,10 @@ pub(crate) struct ProfilePane {
 }
 
 impl ProfilePane {
-    pub fn new(workspace: &Workspace, tab: Tab) -> Self {
+    pub fn new(workspace: &Workspace) -> Self {
         let card = workspace.profile.card.as_ref();
         let status = workspace.profile.status.as_ref();
         Self {
-            tab,
             name: card.map_or_default(|card| card.display_name.clone()),
             about: card.map_or_default(|card| card.about.clone()),
             picture: Picture::Unchanged,

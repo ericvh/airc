@@ -1221,5 +1221,4 @@ pub(crate) mod inspector;
 #[cfg(test)]
 mod duotone;
 
-#[cfg(test)]
 pub(crate) mod settings;
