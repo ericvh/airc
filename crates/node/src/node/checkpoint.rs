@@ -12,9 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Node,
-    contacts::{Contacts, SavedContacts},
-    migration::{BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations},
-    migration_unlock::SavedAbandonments,
+    contacts::{Contacts, SavedContacts, SavedContactsRef},
+    migration::{
+        BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations, SavedMigrationsRef,
+    },
+    migration_unlock::{SavedAbandonments, SavedAbandonmentsRef},
     revisions::{PendingNotice, SealedNotice},
     signing_hold::SigningHold,
     subchannels::ChannelSubscriptions,
@@ -144,141 +146,94 @@ type Snapshot = State<
 >;
 
 /// Checkpoint state of any readable version, with what later versions
-/// added empty for earlier ones.
+/// added empty for earlier ones. Versions 10 and 11 hold the waiting
+/// moderation notices in clear, later versions hold them sealed.
 struct Decoded {
     snapshot: Snapshot,
     owners: SavedContacts,
     migrations: SavedMigrations,
     bootstraps: BootstrapLocks,
     cutovers: Vec<CutoverEvidence>,
-    notices: Notices,
+    clear_notices: Vec<PendingNotice>,
+    sealed_notices: Vec<SealedNotice>,
     evidence: BootstrapEvidence,
     hold: Option<SigningHold>,
     abandonments: SavedAbandonments,
 }
 
-/// The waiting moderation notices of a checkpoint: in clear before
-/// version 12, sealed from it on.
-enum Notices {
-    Clear(Vec<PendingNotice>),
-    Sealed(Vec<SealedNotice>),
+impl Decoded {
+    /// The state of a version that holds only `snapshot`.
+    fn empty(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
+            owners: SavedContacts::new(),
+            migrations: SavedMigrations::default(),
+            bootstraps: BootstrapLocks::new(),
+            cutovers: Vec::new(),
+            clear_notices: Vec::new(),
+            sealed_notices: Vec::new(),
+            evidence: BootstrapEvidence::new(),
+            hold: None,
+            abandonments: SavedAbandonments::default(),
+        }
+    }
+}
+
+/// The node's checkpoint state, borrowed for encoding. Each field has the
+/// name of the matching [`Decoded`] field.
+struct Parts<'a, S> {
+    snapshot: S,
+    owners: SavedContactsRef<'a>,
+    migrations: SavedMigrationsRef<'a>,
+    bootstraps: &'a BootstrapLocks,
+    cutovers: Vec<&'a CutoverEvidence>,
+    clear_notices: Vec<&'a PendingNotice>,
+    sealed_notices: Vec<&'a SealedNotice>,
+    evidence: BTreeMap<&'a ChannelId, &'a Vec<u8>>,
+    hold: &'a Option<SigningHold>,
+    abandonments: SavedAbandonmentsRef<'a>,
+}
+
+/// Generates `decode_state` and `encode_state` from one list of layouts:
+/// for each version, the parts its state encodes after the snapshot, in
+/// order. Both directions then agree on every version.
+macro_rules! layouts {
+    ($($version:pat => ($($part:ident),*);)*) => {
+        fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
+            match state.first().copied() {
+                $(Some($version) => {
+                    let (snapshot, $($part,)*) = decode_strict(state)?;
+                    Ok(Decoded { $($part,)* ..Decoded::empty(snapshot) })
+                })*
+                _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
+            }
+        }
+
+        fn encode_state<S: Serialize>(version: u8, parts: &Parts<'_, S>) -> crate::Result<Vec<u8>> {
+            match version {
+                $($version => Ok(encode(&(&parts.snapshot, $(&parts.$part,)*))?),)*
+                _ => Err(airc_proto::Error::Invalid("no layout for this checkpoint version").into()),
+            }
+        }
+    };
+}
+
+layouts! {
+    VERSION_WITH_ROWS => ();
+    VERSION_WITH_OWNERS => (owners);
+    VERSION_WITH_MIGRATION_VOTES => (owners, migrations);
+    VERSION_WITH_BOOTSTRAP_LOCKS => (owners, migrations, bootstraps);
+    VERSION_WITH_CUTOVERS | VERSION_WITHOUT_ANCESTRY => (owners, migrations, bootstraps, cutovers);
+    VERSION_WITH_NOTICES => (owners, migrations, bootstraps, cutovers, clear_notices);
+    VERSION_WITH_EVIDENCE => (owners, migrations, bootstraps, cutovers, clear_notices, evidence);
+    VERSION_WITH_HOLD => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold);
+    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(
-            VERSION_WITHOUT_ANCESTRY
-            | VERSION_WITH_NOTICES
-            | VERSION_WITH_EVIDENCE
-            | VERSION_WITH_HOLD
-            | VERSION,
-        ) => decode_state(state),
+        Some(version) if version >= VERSION_WITHOUT_ANCESTRY => decode_state(state),
         _ => inline_ancestry(|| decode_state(state)),
-    }
-}
-
-fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
-    let decoded = |snapshot, owners, migrations, bootstraps, cutovers| Decoded {
-        snapshot,
-        owners,
-        migrations,
-        bootstraps,
-        cutovers,
-        notices: Notices::Clear(Vec::new()),
-        evidence: BootstrapEvidence::new(),
-        hold: None,
-        abandonments: SavedAbandonments::default(),
-    };
-    match state.first().copied() {
-        Some(VERSION_WITH_ROWS) => Ok(decoded(
-            decode_strict(state)?,
-            SavedContacts::new(),
-            SavedMigrations::default(),
-            BootstrapLocks::new(),
-            Vec::new(),
-        )),
-        Some(VERSION_WITH_OWNERS) => {
-            let (snapshot, owners) = decode_strict(state)?;
-            Ok(decoded(
-                snapshot,
-                owners,
-                SavedMigrations::default(),
-                BootstrapLocks::new(),
-                Vec::new(),
-            ))
-        }
-        Some(VERSION_WITH_MIGRATION_VOTES) => {
-            let (snapshot, owners, migrations) = decode_strict(state)?;
-            Ok(decoded(
-                snapshot,
-                owners,
-                migrations,
-                BootstrapLocks::new(),
-                Vec::new(),
-            ))
-        }
-        Some(VERSION_WITH_BOOTSTRAP_LOCKS) => {
-            let (snapshot, owners, migrations, bootstraps) = decode_strict(state)?;
-            Ok(decoded(
-                snapshot,
-                owners,
-                migrations,
-                bootstraps,
-                Vec::new(),
-            ))
-        }
-        Some(VERSION_WITH_CUTOVERS | VERSION_WITHOUT_ANCESTRY) => {
-            let (snapshot, owners, migrations, bootstraps, cutovers) = decode_strict(state)?;
-            Ok(decoded(snapshot, owners, migrations, bootstraps, cutovers))
-        }
-        Some(VERSION_WITH_NOTICES) => {
-            let (snapshot, owners, migrations, bootstraps, cutovers, notices) =
-                decode_strict(state)?;
-            Ok(Decoded {
-                notices: Notices::Clear(notices),
-                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
-            })
-        }
-        Some(VERSION_WITH_EVIDENCE) => {
-            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence) =
-                decode_strict(state)?;
-            Ok(Decoded {
-                notices: Notices::Clear(notices),
-                evidence,
-                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
-            })
-        }
-        Some(VERSION_WITH_HOLD) => {
-            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence, hold) =
-                decode_strict(state)?;
-            Ok(Decoded {
-                notices: Notices::Sealed(notices),
-                evidence,
-                hold,
-                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
-            })
-        }
-        Some(VERSION) => {
-            let (
-                snapshot,
-                owners,
-                migrations,
-                bootstraps,
-                cutovers,
-                notices,
-                evidence,
-                hold,
-                abandonments,
-            ) = decode_strict(state)?;
-            Ok(Decoded {
-                notices: Notices::Sealed(notices),
-                evidence,
-                hold,
-                abandonments,
-                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
-            })
-        }
-        _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
     }
 }
 
@@ -367,77 +322,30 @@ impl Node {
             )
             .into());
         }
-        let clear: Vec<&PendingNotice> = self.notices.iter().map(|q| &q.notice).collect();
-        let sealed: Vec<&SealedNotice> = self.notices.iter().map(|q| &q.sealed).collect();
-        let snapshot = State {
-            version,
-            mailbox: self.mailbox,
-            channels: &self.channels,
-            cursors: &self.cursors,
-            renewing: &self.renewing,
-            subscriptions: &self.subscriptions,
-            retention_retries: &self.retention_retries,
-        };
-        let owners = self.contacts.snapshot();
-        let encode_state = || match version {
-            VERSION_WITH_OWNERS => encode(&(snapshot, owners)),
-            VERSION_WITH_MIGRATION_VOTES => encode(&(snapshot, owners, self.migrations.snapshot())),
-            VERSION_WITH_BOOTSTRAP_LOCKS => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-            )),
-            VERSION_WITH_CUTOVERS | VERSION_WITHOUT_ANCESTRY => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-                self.cutovers.snapshot(),
-            )),
-            VERSION_WITH_NOTICES => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-                self.cutovers.snapshot(),
-                &clear,
-            )),
-            VERSION_WITH_EVIDENCE => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-                self.cutovers.snapshot(),
-                &clear,
-                self.migrations.evidence_snapshot(),
-            )),
-            VERSION_WITH_HOLD => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-                self.cutovers.snapshot(),
-                &sealed,
-                self.migrations.evidence_snapshot(),
-                &self.hold,
-            )),
-            _ => encode(&(
-                snapshot,
-                owners,
-                self.migrations.snapshot(),
-                self.migrations.bootstrap_snapshot(),
-                self.cutovers.snapshot(),
-                &sealed,
-                self.migrations.evidence_snapshot(),
-                &self.hold,
-                self.migrations.abandonments.snapshot(),
-            )),
+        let parts = Parts {
+            snapshot: State {
+                version,
+                mailbox: self.mailbox,
+                channels: &self.channels,
+                cursors: &self.cursors,
+                renewing: &self.renewing,
+                subscriptions: &self.subscriptions,
+                retention_retries: &self.retention_retries,
+            },
+            owners: self.contacts.snapshot(),
+            migrations: self.migrations.snapshot(),
+            bootstraps: self.migrations.bootstrap_snapshot(),
+            cutovers: self.cutovers.snapshot(),
+            clear_notices: self.notices.iter().map(|q| &q.notice).collect(),
+            sealed_notices: self.notices.iter().map(|q| &q.sealed).collect(),
+            evidence: self.migrations.evidence_snapshot(),
+            hold: &self.hold,
+            abandonments: self.migrations.abandonments.snapshot(),
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
-            encode_state()?
+            encode_state(version, &parts)?
         } else {
-            inline_ancestry(encode_state)?
+            inline_ancestry(|| encode_state(version, &parts))?
         };
         let mut rows = BTreeMap::new();
         for replica in self.channels.values() {
@@ -531,7 +439,8 @@ impl Node {
             migrations,
             bootstraps,
             cutovers,
-            notices,
+            clear_notices,
+            sealed_notices,
             evidence,
             hold,
             abandonments,
@@ -574,17 +483,11 @@ impl Node {
             self.restore_cutover(evidence)?;
         }
         self.notices.clear();
-        match notices {
-            Notices::Clear(notices) => {
-                for notice in notices {
-                    self.restore_clear_notice(notice)?;
-                }
-            }
-            Notices::Sealed(notices) => {
-                for sealed in notices {
-                    self.restore_sealed_notice(sealed);
-                }
-            }
+        for notice in clear_notices {
+            self.restore_clear_notice(notice)?;
+        }
+        for sealed in sealed_notices {
+            self.restore_sealed_notice(sealed);
         }
         self.restore_signing_hold(hold);
         Ok(())

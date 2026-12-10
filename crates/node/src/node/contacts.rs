@@ -12,6 +12,8 @@ use crate::owner::{OwnerConflict, OwnerResolution, resolve_histories};
 
 type EncodedPath = Vec<Vec<u8>>;
 pub(super) type SavedContacts = BTreeMap<OwnerId, Vec<EncodedPath>>;
+/// The pinned owner histories as [`Contacts::snapshot`] lends them.
+pub(super) type SavedContactsRef<'a> = BTreeMap<&'a OwnerId, Vec<&'a EncodedPath>>;
 
 struct ContactPath {
     history: VerifiedOwnerHistory,
@@ -76,7 +78,7 @@ impl Contacts {
         Ok(self.accept(history, records))
     }
 
-    pub(super) fn snapshot(&self) -> BTreeMap<&OwnerId, Vec<&EncodedPath>> {
+    pub(super) fn snapshot(&self) -> SavedContactsRef<'_> {
         self.paths
             .iter()
             .map(|(owner, paths)| (owner, paths.values().map(|path| &path.records).collect()))
