@@ -22,7 +22,7 @@ when a channel ID is supplied as the message ID.
 [Validation](../crates/cli/tests/cli/conversations.rs)
 
 The second scenario explicitly starts a watch before Bob replies. It adds
-10 feature lines and reuses the fixture and all step definitions. The
+9 feature lines and reuses the fixture and all step definitions. The
 shared choice binding handles start, stop, and default. The experiment
 counted physical source lines, including blanks, in the two matched
 implementations before removal of the duplicate Rust examples.
@@ -31,7 +31,8 @@ implementations before removal of the duplicate Rust examples.
 |---|---:|---:|
 | Shared channel fixture and module wiring | 110 | 110 |
 | Case and case setup source | 43 | 39 |
-| Bindings and runner | 0 | 119 |
+| Bindings and scenario state | 0 | 93 |
+| Runner | 0 | 26 |
 | Total | 153 | 268 |
 
 The common `Party` and subprocess helpers predate the experiment and

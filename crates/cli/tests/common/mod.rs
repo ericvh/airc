@@ -408,6 +408,9 @@ impl Party {
             &format!("{args:?}"),
             || {
                 let (value, exit) = self.raw(args);
+                if exit == 0 {
+                    assert_eq!(value["ok"], true, "{args:?}: {value}");
+                }
                 let ready = exit == 0 && done(&value["result"]);
                 *last.borrow_mut() = value;
                 ready
