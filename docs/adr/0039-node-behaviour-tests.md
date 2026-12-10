@@ -2,14 +2,11 @@
 
 ## Status
 
-Accepted on 2026-12-09. The initial node migration covers editing,
-retraction, membership, history access, helper lifecycle, thread watching,
-Activity, forge links, and a quorum vote deadline.
-The follow-up Node inventory adds examples for the remaining 31 source
-tests and preserves lower-level coverage in Rust. Assessment and
-migration outside Node remain separate work.
+Accepted on 2026-12-09. Node acceptance examples run through the seeded
+simulator and real loopback relay targets. The workspace assessment includes
+a measured CLI migration and dispositions for each remaining boundary.
 [Implementation record](../node-behaviour-migration.md) ·
-[Migration of the remaining Node source tests](../node-behaviour-migration.md#migration-of-the-remaining-31-source-tests)
+[Workspace assessment](../workspace-behaviour-assessment.md)
 
 ## Context
 
@@ -26,8 +23,8 @@ operators in 15 feature lines, with no changes to the steps or fixture.
 A fifth scenario combined editing with retraction. Eight of its eleven
 step invocations used six existing definitions unchanged. Channel creation,
 admission, posting, sync, moderation, and replica observations carried across
-the operation boundary. [Operator feature](../../crates/node/tests/features/retraction/operators.feature) ·
-[Edit and moderation feature](../../crates/node/tests/features/edits/moderation.feature)
+the operation boundary. [Operator feature](../../crates/node/tests/features/sim/retraction/operators.feature) ·
+[Edit and moderation feature](../../crates/node/tests/features/sim/edits/moderation.feature)
 
 ## Decision
 
@@ -107,11 +104,12 @@ the feature line, the two participants, and the exact result. The previous
 four-case timing experiment recorded medians of 1.181 s for native Rust and
 1.291 s for Gherkin over eight alternating pairs. [Measurements and limits](../test-legibility-review.md#consolidated-steps-and-a-second-feature)
 
-Run the complete simulator or select the cross-operation example:
+Run the Node suite or select a simulator or relay example:
 
 ```sh
-cargo test --locked -p airc-node --test sim
+cargo test --locked -p airc-node
 AIRC_NODE_SCENARIO=edit_then_retract cargo test --locked -p airc-node --test sim behaviour::gherkin::scenarios -- --exact
+AIRC_NODE_RELAY_SCENARIO=relay_messages cargo test --locked -p airc-node --test iroh scenarios -- --exact
 ```
 
 For each migrated family, map existing assertions to a scenario or a retained

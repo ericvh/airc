@@ -25,12 +25,14 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
     let (peer, key) = &c.participants[&author];
     let (_, recipient) = &c.participants[&recipient];
     let kem = c.world.kems[recipient].clone();
+    let now = c.world.now_ms;
     let idem = c.world.fresh();
-    let (channel, _) = c
+    let (channel, id) = c
         .world
         .node(peer)
-        .dm(key, recipient, Some(&kem), Content::text(text), idem, NOW)
+        .dm(key, recipient, Some(&kem), Content::text(&text), idem, now)
         .unwrap();
+    assert!(c.messages.insert(text, id).is_none());
     if let Some(opened) = &s.direct {
         assert_eq!(&channel, opened, "direct channel changed");
     }
@@ -40,12 +42,8 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
 #[then(regex = r"^(\w+) reads these direct messages:$")]
 fn read_direct(s: &mut Scenario, reader: String, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.direct.clone().expect("send a direct message first");
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    assert_eq!(
-        c.world.chats(peer, key, &channel),
-        expected_messages(step, "")
-    );
+    s.channel()
+        .check_history(&reader, &channel, &expected_messages(step, ""), true);
 }
 
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]
@@ -102,11 +100,12 @@ fn restart(s: &mut Scenario, actor: String) {
 fn private_channel(s: &mut Scenario, actor: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
         .node(peer)
-        .create_channel(key, &name, &[], retry, NOW)
+        .create_channel(key, &name, &[], retry, now)
         .unwrap();
     assert!(s.channels.insert(name, id).is_none());
 }
@@ -128,6 +127,7 @@ fn forward(s: &mut Scenario, actor: String, text: String, source: String, commen
     let source = (!source.is_empty()).then(|| s.channels[&source].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
@@ -142,7 +142,7 @@ fn forward(s: &mut Scenario, actor: String, text: String, source: String, commen
                 comment: Content::text(&comment),
             },
             retry,
-            NOW,
+            now,
         )
         .unwrap();
     assert!(c.messages.insert(comment, id).is_none());

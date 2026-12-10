@@ -4,14 +4,14 @@ use super::*;
 use airc_node::HoldReason;
 
 /// A node at `peer` for identity `name`, restored from `records`.
-fn restored(world: &World, peer: &PeerId, name: &str, records: &[Stored]) -> Node {
+pub(super) fn restored(world: &World, peer: &PeerId, name: &str, records: &[Stored]) -> Node {
     let mut node = Node::new(
         world.registry.clone(),
         peer.clone(),
         TransportKind::InMemory,
         Box::new(SeededEntropy::new(b"restored signer")),
     );
-    node.add_identity(key(name).0, kem(name).0, &[], NOW)
+    node.add_identity(key(name).0, kem(name).0, &[], world.now_ms)
         .unwrap();
     for record in records {
         node.restore(record.clone()).unwrap();

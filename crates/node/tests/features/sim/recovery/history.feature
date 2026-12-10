@@ -30,3 +30,20 @@ Feature: Channel history after owner recovery
     When the observer creates a history archive for the recovered key
     And the recovered device imports the history archive
     Then the recovered device reads "Before the recovery" in the source history
+
+  @resume_history_archive
+  Scenario: A recovered device completes a multipart archive import after a restart
+    Given a device has the recovered key for a channel with a certified cutover
+    When the observer creates a history archive for the recovered key in parts
+    And the recovered device imports the archive manifest
+    And the recovered device imports the first archive part
+    Then the first archive part adds entries
+
+    When the recovered device restarts from its journal
+    And the recovered device imports the archive manifest
+    And the recovered device imports the first archive part
+    Then the first archive part adds no entries
+
+    When the recovered device imports the remaining archive parts
+    Then the recovered device reports no missing archive parts
+    And the recovered device reads "Before the recovery" in the source history

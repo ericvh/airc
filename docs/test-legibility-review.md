@@ -122,7 +122,7 @@ crate. [Test commands](rust-development.md#test-suites)
    IDs and distinguish marking one grouped reaction seen from acknowledging
    a stream position. This family is the strongest candidate for a
    chronological Given/When/Then example.
-   [Thread watches](../crates/cli/tests/cli/conversations.rs) ·
+   [Thread watches](../crates/cli/tests/features/threads/watching.feature) ·
    [Activity](../crates/cli/tests/cli/activity.rs)
 3. **Desktop notification policy.** A decision table can show which mentions
    notify across focus, muting, and Do Not Disturb. Keep separate application
@@ -174,7 +174,7 @@ the same keys, seed (3507), messages, and rotated seat. Both versions use the
 same node methods, replica sync points, exact refusal error, and exported
 envelopes to check which bodies remain. The native tests and Cucumber share
 the existing Cargo `sim` target. [Fixture and assertions](../crates/node/tests/sim/behaviour/mod.rs) ·
-[Current feature](../crates/node/tests/features/retraction/authority.feature) ·
+[Current feature](../crates/node/tests/features/sim/retraction/authority.feature) ·
 [Steps and runner](../crates/node/tests/sim/behaviour/gherkin.rs)
 
 | Scenario | Retraction decisions | Replica body checks | Observable change |
@@ -267,7 +267,7 @@ writer. Pat cannot hide Blair's message and Blair cannot hide Pat's. Blair
 can hide Ren's. After sync both operators retain both operator bodies and
 discard the writer's body. The positive control distinguishes role protection
 from a node that rejects all three operations. This takes four participants
-and no delegation or rotation. [Two-operator feature](../crates/node/tests/features/retraction/operators.feature)
+and no delegation or rotation. [Two-operator feature](../crates/node/tests/features/sim/retraction/operators.feature)
 
 | Physical lines | Original three-case pilot | Same three after consolidation | Four cases across two features |
 |---|---:|---:|---:|
@@ -312,7 +312,7 @@ writer edits their message. After sync, a different participant with the
 reader role sees the corrected text. The admin then retracts the original
 message. The reader and author discard its body, and a subsequent attempt
 to edit it returns the exact node error for a retracted message.
-[Executable feature](../crates/node/tests/features/edits/moderation.feature)
+[Executable feature](../crates/node/tests/features/sim/edits/moderation.feature)
 
 Eight of the eleven step invocations use six existing definitions unchanged:
 create the channel, join with a role (twice), post a message, sync (twice),

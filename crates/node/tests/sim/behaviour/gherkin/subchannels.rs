@@ -7,6 +7,7 @@ fn create_subchannel(s: &mut Scenario, actor: String, name: String, parent: Stri
     let parent_id = (!parent.is_empty()).then(|| s.subchannels[&parent].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
@@ -20,7 +21,7 @@ fn create_subchannel(s: &mut Scenario, actor: String, name: String, parent: Stri
                 description: String::new(),
             },
             retry,
-            NOW,
+            now,
         )
         .unwrap();
     let path = if parent.is_empty() {
@@ -53,11 +54,12 @@ impl Scenario {
         let sub = (!sub.is_empty()).then(|| self.subchannels[sub].clone());
         let c = self.channel();
         let (peer, key) = &c.participants[actor];
+        let now = c.world.now_ms;
         let retry = c.world.fresh();
         let node = c.world.node(peer);
         match sub {
-            Some(id) => node.edit_subchannel(key, &c.id, &id, SubChange::Forge(forge), retry, NOW),
-            None => node.edit_channel(key, &c.id, ChannelChange::Forge(forge), retry, NOW),
+            Some(id) => node.edit_subchannel(key, &c.id, &id, SubChange::Forge(forge), retry, now),
+            None => node.edit_channel(key, &c.id, ChannelChange::Forge(forge), retry, now),
         }
     }
 
@@ -85,13 +87,13 @@ fn set_link(
     sub: String,
 ) {
     let result = s.set_forge(&actor, &sub, Some(forge(&provider, url, repository)));
-    s.role_request = Some(("link change", result));
+    s.last_request = Some((Request::ForgeLink, result));
 }
 
 #[then("the node accepts the link change")]
 fn accepted_link(s: &mut Scenario) {
-    let (operation, result) = s.role_request.take().expect("set the link first");
-    assert_eq!(operation, "link change");
+    let (operation, result) = s.last_request.take().expect("set the link first");
+    assert_eq!(operation, Request::ForgeLink);
     result.unwrap();
 }
 

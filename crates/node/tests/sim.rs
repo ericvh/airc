@@ -241,6 +241,7 @@ impl World {
         history: HistoryAccess,
     ) -> MsgId {
         let key = self.fresh();
+        let now = self.now_ms;
         let kem = self.kems[subject].clone();
         self.node(peer)
             .grant(
@@ -254,7 +255,7 @@ impl World {
                     history,
                 },
                 key,
-                NOW,
+                now,
             )
             .unwrap()
     }

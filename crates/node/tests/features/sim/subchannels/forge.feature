@@ -14,8 +14,7 @@ Feature: Forge links on channels and sub-channels
     When Ben creates the sub-channel "web"
     And the replicas synchronize
 
-  # Review whether the same sequence is clear for both channel scopes.
-  @forge_links @manual_review
+  @forge_links
   Scenario Outline: The admin controls the forge link on the <target>
     When Ben sets the <provider> link "<url>" for "<repository>" on the <target>
     Then the node rejects the link change because of the role

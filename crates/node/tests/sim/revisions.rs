@@ -21,6 +21,7 @@ pub(super) fn edit(
     mentions: Vec<Mention>,
 ) -> Result<MsgId, Error> {
     let key = world.fresh();
+    let now = world.now_ms;
     world.node(peer).edit(
         me,
         channel,
@@ -30,7 +31,7 @@ pub(super) fn edit(
             mentions,
         },
         key,
-        NOW,
+        now,
     )
 }
 
@@ -43,6 +44,7 @@ pub(super) fn retract(
     visibility: Visibility,
 ) -> Result<airc_node::Retracted, Error> {
     let key = world.fresh();
+    let now = world.now_ms;
     world.node(peer).retract(
         me,
         channel,
@@ -56,7 +58,7 @@ pub(super) fn retract(
             public: true,
         },
         key,
-        NOW,
+        now,
     )
 }
 
@@ -68,9 +70,10 @@ pub(super) fn set_policy(
     policy: Policy,
 ) -> Result<MsgId, Error> {
     let key = world.fresh();
+    let now = world.now_ms;
     world
         .node(peer)
-        .set_channel_policy(me, channel, policy, key, NOW)
+        .set_channel_policy(me, channel, policy, key, now)
 }
 
 /// The read item of `id` for `me`, if a read returns it.

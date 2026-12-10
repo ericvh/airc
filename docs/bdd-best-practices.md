@@ -2,9 +2,11 @@
 
 Use a Gherkin feature to describe a rule that a participant or replica can
 observe. Write it so that a reviewer can decide whether the rule is correct
-before opening the Rust code. Store node features in
-`crates/node/tests/features/<subject>/` with the singular `.feature`
-extension. Keep bindings and fixtures in the owning test target.
+before opening the Rust code. Use the singular `.feature` extension.
+Store simulator features in `crates/node/tests/features/sim/<subject>/`,
+real relay features in `crates/node/tests/features/relay/`, and CLI
+features in `crates/cli/tests/features/<subject>/`. Keep bindings and
+fixtures in the owning test target.
 [Node migration decision](adr/0039-node-behaviour-tests.md) ·
 [Executable features](../crates/node/tests/features)
 
@@ -21,15 +23,15 @@ participant names, message text, role assignments, and precise counts in
 the scenario. Qualify words such as *only* at the scope of the example.
 Ben's addressed read includes only the message with the explicit mention
 in the two-message example. Other features explain how watched replies
-also enter addressed reads. [Explicit mentions](../crates/node/tests/features/threads/mentions.feature) ·
-[Thread watching](../crates/node/tests/features/threads/watching.feature)
+also enter addressed reads. [Explicit mentions](../crates/node/tests/features/sim/threads/mentions.feature) ·
+[Thread watching](../crates/node/tests/features/sim/threads/watching.feature)
 
 Use a `Rule` heading when one feature covers several distinct policies.
 The authority feature groups scenarios under operator policy, self
 retraction through delegation or seat transfer, and admin moderation.
 Its background gives those scenarios a common roster and an initial
 synchronization. Each scenario supplies the messages and authority change
-needed for its own example. [Retraction authority](../crates/node/tests/features/retraction/authority.feature)
+needed for its own example. [Retraction authority](../crates/node/tests/features/sim/retraction/authority.feature)
 
 ## Find the rule before writing the steps
 
@@ -42,14 +44,14 @@ serve a different purpose. Put repeated setup in the background when it
 applies to all scenarios in the feature or rule. Keep retry assertions out
 of that setup. The observer examples separate retained read access from a
 grant of write access. Each example keeps the before and after checks for
-its own rule. [Permanent observers](../crates/node/tests/features/membership/observer.feature)
+its own rule. [Permanent observers](../crates/node/tests/features/sim/membership/observer.feature)
 
 Keep the smallest sequence that can distinguish the expected behaviour
 from a failure. In the history example, one message comes before admission
 and one comes after. The same member reads history before and after the
 full history grant. Those two reads show the change in access. The order
 of the returned messages does not affect that result.
-[History example](../crates/node/tests/features/membership/history.feature)
+[History example](../crates/node/tests/features/sim/membership/history.feature)
 
 A positive control matters when an absence could have more than one
 cause. For operator moderation, give the operator a writer's message
@@ -61,9 +63,9 @@ the full entry is missing. For a device that lacks a key, check both
 the encrypted body it holds and the result of a successful read. For
 selective delivery, include an otherwise eligible reader outside the
 selection and check that the reader receives no notice.
-[Operator moderation](../crates/node/tests/features/retraction/operators.feature) ·
-[Recovered history](../crates/node/tests/features/recovery/history.feature) ·
-[Sub-channel mentions](../crates/node/tests/features/subchannels/subscriptions.feature)
+[Operator moderation](../crates/node/tests/features/sim/retraction/operators.feature) ·
+[Recovered history](../crates/node/tests/features/sim/recovery/history.feature) ·
+[Sub-channel mentions](../crates/node/tests/features/sim/subchannels/subscriptions.feature)
 
 Use `Given` for the state that makes the example possible, `When` for the
 event under study, and `Then` for its observable result. Use `And` to continue
@@ -71,7 +73,7 @@ the same phase. If an event depends on an earlier result, start another
 `When` and `Then` pair.
 Split cases that can each start with a smaller fixture and prove a separate
 rule. The authority examples give operator policy, admin moderation,
-delegation, and seat succession their own scenarios. [Retraction authority](../crates/node/tests/features/retraction/authority.feature)
+delegation, and seat succession their own scenarios. [Retraction authority](../crates/node/tests/features/sim/retraction/authority.feature)
 
 State which layer the scenario exercises. In the mention example, the send
 request includes the explicit mention as data apart from the message text.
@@ -81,12 +83,12 @@ comparison, leave `@Name` in the message and set the mention field to
 `No mention`.
 The node can then return both messages in channel history and one message
 in Ben's addressed read. A test of whether a client detects a name while a
-person types requires exercising that client's input. [Mention scenario](../crates/node/tests/features/threads/mentions.feature)
+person types requires exercising that client's input. [Mention scenario](../crates/node/tests/features/sim/threads/mentions.feature)
 
 Keep the phases in one scenario when a later observation needs earlier
 state. In the edit example, Rue reads the corrected text *before* the
 admin retracts the message. A check of the final state alone could pass
-if the edit never reached Rue. [Edit and moderation](../crates/node/tests/features/edits/moderation.feature)
+if the edit never reached Rue. [Edit and moderation](../crates/node/tests/features/sim/edits/moderation.feature)
 
 ## Write feature text in ASD-STE100 Simplified Technical English
 
@@ -159,9 +161,9 @@ Then the node rejects the retraction request
    delivery while it is active. Check that the same action fails when
    synchronization reaches the connected replica. For a threshold,
    observe both sides. For a rate, observe an intermediate interval.
-   [Helper renewal](../crates/node/tests/features/membership/helper-expiry.feature) ·
-   [Offline revocation](../crates/node/tests/features/membership/revocation.feature) ·
-   [Delivery quota](../crates/node/tests/features/membership/delivery-quota.feature)
+   [Helper renewal](../crates/node/tests/features/sim/membership/helper-expiry.feature) ·
+   [Offline revocation](../crates/node/tests/features/sim/membership/revocation.feature) ·
+   [Delivery quota](../crates/node/tests/features/sim/membership/delivery-quota.feature)
 5. Give references a stable meaning. In the node fixture, the original text
    names the message. All later steps use the ID the node returned when it
    sent that text. An edit changes the visible text and keeps the original
@@ -201,8 +203,8 @@ names when the node applies the certificate and when replicas learn the
 result. Certificate assembly and signing can stay in the fixture. A
 restart example observes the state before and after the restart when the
 rule is that the state survives.
-[Channel cutover](../crates/node/tests/features/recovery/cutover.feature) ·
-[Forwarded placeholder](../crates/node/tests/features/retraction/forwarding.feature)
+[Channel cutover](../crates/node/tests/features/sim/recovery/cutover.feature) ·
+[Forwarded placeholder](../crates/node/tests/features/sim/retraction/forwarding.feature)
 
 For separate action and result steps, save the actual result in `When`. Read it in `Then` and
 compare the exact expected variant or error. Include the participant,
@@ -256,8 +258,8 @@ and `Mention` to make the presence or absence of a mention visible. Its
 history assertion uses one column. The single addressed result fits on
 one line. When the sender and thread are the same, use one step and put
 the varying messages and mentions in the table.
-[Inputs and expected messages](../crates/node/tests/features/threads/mentions.feature) ·
-[Replies to one thread](../crates/node/tests/features/threads/watching.feature)
+[Inputs and expected messages](../crates/node/tests/features/sim/threads/mentions.feature) ·
+[Replies to one thread](../crates/node/tests/features/sim/threads/watching.feature)
 
 Specify order in the step when order is part of the assertion. A test for
 which messages a reader can see can compare the full collection without
@@ -266,11 +268,11 @@ the sequence. Give Activity content and chronology separate scenarios.
 For arrival order, make the send order differ from the arrival order.
 Assert the exact sequence the reader sees. Keep composite sort-key
 checks in Rust.
-[Activity arrival order](../crates/node/tests/features/activity/arrival-order.feature)
+[Activity arrival order](../crates/node/tests/features/sim/activity/arrival-order.feature)
 Validate table headers and required cells in Rust. Preserve
 exact values, including punctuation in message text. Include the actual
-values in the failure. [History examples](../crates/node/tests/features/membership/history.feature) ·
-[Addressed-read sequence](../crates/node/tests/features/threads/watching.feature)
+values in the failure. [History examples](../crates/node/tests/features/sim/membership/history.feature) ·
+[Addressed-read sequence](../crates/node/tests/features/sim/threads/watching.feature)
 
 Keep related tables easy to compare. Reuse the same column names and order.
 The authority feature uses `Participant | Message` for sends and begins
@@ -278,7 +280,7 @@ the request table with the same pair. Add `Request` and `Result` after
 those columns. Give each observation a row for one replica and one
 message. Separate rows for Alice and Dana make the assertion on each
 replica visible and let failures name the replica directly.
-[Authority tables](../crates/node/tests/features/retraction/authority.feature)
+[Authority tables](../crates/node/tests/features/sim/retraction/authority.feature)
 
 Put comparable requests and their exact results in the same row when
 they run under the same conditions. Use a `When` step that says it makes
@@ -288,7 +290,7 @@ outside that table. In the admin example, the first synchronization lets
 Alice receive Opal's and Dana's messages. The request table includes
 Alice's successful attempt to hide Opal's message. The second
 synchronization lets Dana receive the retraction before the body check.
-[Stateful retraction examples](../crates/node/tests/features/retraction/authority.feature)
+[Stateful retraction examples](../crates/node/tests/features/sim/retraction/authority.feature)
 
 ## Verify a migration
 
@@ -317,5 +319,5 @@ in channel history. Only one was addressed to Ben. Naming both reads made
 clear that the test concerns addressing and leaves message delivery intact.
 The replica's entry count and membership agreement belong in their own Rust
 test. Preserve those assertions when separating them from the feature.
-[Explicit mentions](../crates/node/tests/features/threads/mentions.feature) ·
+[Explicit mentions](../crates/node/tests/features/sim/threads/mentions.feature) ·
 [Native replica agreement](../crates/node/tests/sim.rs)

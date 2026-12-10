@@ -7,8 +7,9 @@ mod common;
 use airc_crypto::{SecretKey, SeededEntropy, suites};
 use airc_node::{Node, Stored};
 use airc_proto::owner::{OwnerChange, OwnerId, OwnerKeys, RecoveryPolicy};
-use airc_proto::{Body, Content, HistoryAccess, IdemKey, Role, limits};
+use airc_proto::{Content, HistoryAccess, IdemKey, Role, limits};
 
+use common::direct_recovery::DirectCase;
 use common::served_source::{new_key_device, served_source};
 use common::*;
 
@@ -625,206 +626,59 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
 }
 
 #[test]
-fn a_direct_channel_migrates_to_the_direct_channel_of_a_recovered_party() {
-    use airc_proto::migration::{
-        MigrationApproval, MigrationBootstrap, MigrationCertificate, MigrationHistory,
-        MigrationOwner, MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat,
-        MigrationStanding, MigrationVoter,
-    };
-
-    let a = Enrollment::new();
-    let b = Enrollment::with_seeds(11, [12, 13]);
-    let registry = a.registry.clone();
-    let next = a.classic(100);
-    let mut x = device(b"alice device");
-    let mut y = device(b"bob device");
-    let alice = x
-        .add_identity(a.owner.secret.clone(), a.owner.kem.clone(), &[], 1)
-        .unwrap();
-    let bob = y
-        .add_identity(b.owner.secret.clone(), b.owner.kem.clone(), &[], 1)
-        .unwrap();
-    for node in [&mut x, &mut y] {
-        node.pin_owner(a.pin.clone(), std::slice::from_ref(&a.root))
-            .unwrap();
-        node.pin_owner(b.pin.clone(), std::slice::from_ref(&b.root))
-            .unwrap();
-    }
-    let (source, alice_head) = x
-        .dm(
-            &alice,
-            &bob,
-            Some(&b.owner.keys.encapsulation),
-            Content::text("Before the recovery"),
-            IdemKey([1; 16]),
-            2,
-        )
-        .unwrap();
-    settle(&mut [&mut x, &mut y], 3);
-    let reply = y
-        .send(
-            &bob,
-            &source,
-            Content::text("Reply"),
-            None,
-            IdemKey([2; 16]),
-            3,
-        )
-        .unwrap();
-    settle(&mut [&mut x, &mut y], 3);
-    let history = MigrationHistory::new(
-        source.clone(),
-        vec![
-            head_of(&x, &source, &alice_head, &registry),
-            head_of(&x, &source, &reply, &registry),
-        ],
-        &registry,
-    )
-    .unwrap();
-
-    // Alice's owner recovers to `next`; both replicas learn it, and the
-    // device of alice holds the new key beside the retired one.
-    for node in [&mut x, &mut y] {
-        node.pin_owner(a.pin.clone(), &a.recovered(&next)).unwrap();
-    }
-    let next_key = x
-        .add_identity(next.secret.clone(), next.kem.clone(), &[], 4)
-        .unwrap();
-
-    // Both original anchors approve the first policy: the recovered owner
-    // with its new key, bob with his.
-    let policy = MigrationPolicy::new(
-        source.clone(),
-        2,
-        0,
-        vec![
-            MigrationVoter {
-                owner: MigrationOwner::Enrolled(a.pin.clone()),
-                authority: next_key.clone(),
-            },
-            MigrationVoter {
-                owner: MigrationOwner::Enrolled(b.pin.clone()),
-                authority: bob.clone(),
-            },
-        ],
-        &registry,
-    )
-    .unwrap();
-    let approve = |node: &mut Node, anchor: &airc_crypto::PublicKey, secret: &SecretKey| {
-        let lock = node
-            .prepare_migration_approval(&policy, anchor, secret)
-            .unwrap()
-            .unwrap();
-        node.restore(lock).unwrap();
-        node.endorse_migration_bootstrap(&policy, anchor, secret)
-            .unwrap()
-    };
-    let approvals: Vec<MigrationApproval> = vec![
-        approve(&mut x, &alice, &next.secret),
-        approve(&mut y, &bob, &b.owner.secret),
-    ];
-    let bootstrap = MigrationBootstrap::new(policy.clone(), approvals).unwrap();
-    let party = |owner: &OwnerId, keys: &OwnerKeys| MigrationSeat {
-        owner: MigrationOwner::Enrolled(owner.clone()),
-        identity: keys.signing.clone(),
-        kem_key: keys.encapsulation.clone(),
-        standing: MigrationStanding::Party,
-    };
-    let roster = MigrationRoster::direct(
-        vec![party(&a.pin, &next.keys), party(&b.pin, &b.owner.keys)],
-        &registry,
-    )
-    .unwrap();
-    // The successor is the ordinary direct channel of the two parties.
-    assert_eq!(
-        roster.successor(),
-        &airc_proto::ChannelId::direct(&next_key, &bob, &registry).unwrap()
-    );
-    let proposal = MigrationProposal {
-        source: source.clone(),
-        policy: policy.id(&registry).unwrap(),
-        previous: None,
-        acl: vec![],
-        history: history.commitment(&registry).unwrap(),
-        successor: roster.successor().clone(),
-        successor_version: airc_proto::PROTOCOL_VERSION,
-        roster: roster.commitment(&registry).unwrap(),
-    };
-    let votes = [&next.secret, &b.owner.secret]
-        .map(|secret| {
-            proposal
-                .endorse(&proposal.policy, &policy, secret, &registry)
-                .unwrap()
-        })
-        .to_vec();
-    let certificate = MigrationCertificate::new(proposal, votes).unwrap();
-    // Each replica pins the first policy from the bootstrap and applies the
-    // cutover in one journaled step; a direct successor needs no activation.
-    for node in [&mut x, &mut y] {
+fn direct_recovery_records_the_bootstrap_and_cutover_and_installs_source_keys() {
+    let mut case = DirectCase::new("Before the recovery", "Reply");
+    case.recover_alice();
+    let cutover = case.certify_cutover();
+    let successor = case.successor();
+    assert_eq!(cutover.roster.successor(), &successor);
+    let bootstrap_bytes = cutover.bootstrap.to_bytes().unwrap();
+    for (node, identity) in [
+        (&mut case.alice, &case.replacement.keys.signing),
+        (&mut case.ben, &case.ben_key),
+    ] {
         let records = node
-            .apply_migration(&certificate, &history, &roster, Some(&bootstrap))
+            .apply_migration(
+                &cutover.certificate,
+                &cutover.history,
+                &cutover.roster,
+                Some(&cutover.bootstrap),
+            )
             .unwrap();
-        assert_eq!(records.len(), 2);
+        let [
+            Stored::MigrationBootstrapPin { bootstrap },
+            Stored::MigrationCutover(_),
+        ] = records.as_slice()
+        else {
+            panic!("expected a bootstrap pin and a cutover");
+        };
+        assert_eq!(bootstrap, &bootstrap_bytes);
         for record in records {
             node.restore(record).unwrap();
         }
-        assert_eq!(node.activate_successor(&bob, &source, 5).unwrap(), None);
+        assert_eq!(
+            node.activate_successor(identity, &case.source, 5).unwrap(),
+            None
+        );
+        assert_eq!(node.succession(&case.source).unwrap().successor, successor);
     }
-    let successor = roster.successor().clone();
-    assert_eq!(y.succession(&source).unwrap().successor, successor);
 
-    // The source refuses writes and names the successor.
-    let chat = Body::Chat {
-        content: Content::text("Too late"),
-        reply_to: None,
-    };
-    assert_eq!(
-        y.author(&bob, &source, chat, Some(IdemKey([3; 16])), 5),
-        Err(airc_node::Error::Succeeded(successor.clone()))
-    );
-
-    // Sends go to the successor, and both parties read it.
-    let (opened, _) = x
-        .dm(
-            &next_key,
-            &bob,
-            Some(&b.owner.keys.encapsulation),
-            Content::text("After the recovery"),
-            IdemKey([4; 16]),
-            6,
-        )
-        .unwrap();
-    assert_eq!(opened, successor);
-    settle(&mut [&mut x, &mut y], 6);
-    y.send(
-        &bob,
-        &successor,
-        Content::text("Welcome back"),
-        None,
-        IdemKey([5; 16]),
-        7,
-    )
-    .unwrap();
-    settle(&mut [&mut x, &mut y], 7);
-    let both = ["After the recovery", "Welcome back"];
-    assert_eq!(readable(&mut x, &next_key, &successor), both);
-    assert_eq!(readable(&mut y, &bob, &successor), both);
-    // The retired key opens nothing of the successor's first epoch.
-    assert!(readable(&mut x, &alice, &successor).is_empty());
-
-    // Bob holds every source key and delivers them to alice's new key,
-    // which then reads the source.
-    assert!(!x.missing_history(&next_key, &source).unwrap().is_empty());
+    assert_eq!(case.open_successor("After the recovery", 6).0, successor);
+    case.synchronize(6);
     assert!(
-        !y.deliver_history(&bob, &source, &next_key, 8)
+        !case
+            .alice
+            .missing_history(&case.replacement.keys.signing, &case.source)
             .unwrap()
             .is_empty()
     );
-    settle(&mut [&mut x, &mut y], 8);
-    assert!(x.missing_history(&next_key, &source).unwrap().is_empty());
-    assert_eq!(
-        readable(&mut x, &next_key, &source),
-        ["Before the recovery", "Reply"]
+    assert!(!case.deliver_history(8).is_empty());
+    case.synchronize(8);
+    assert!(
+        case.alice
+            .missing_history(&case.replacement.keys.signing, &case.source)
+            .unwrap()
+            .is_empty()
     );
 }
 

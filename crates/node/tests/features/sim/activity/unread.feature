@@ -11,12 +11,14 @@ Feature: Unread counts and the read cursor
     And Ben joins as a writer
     And the replicas synchronize
     And Alice records the unread count
+    And Ben records the unread count
     When Alice sends "Mine"
     Then the unread count for Alice stays the same
 
     When Ben sends "Theirs"
     And the replicas synchronize
     Then the unread count for Alice increases by 1
+    And the unread count for Ben increases by 1
 
   @read_cursor
   Scenario: Marking a message as unread can move the read cursor back

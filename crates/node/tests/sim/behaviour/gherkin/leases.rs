@@ -7,6 +7,7 @@ use airc_proto::{
 fn contract(s: &mut Scenario, arbiter: String, name: String, duration: u64) {
     let c = s.channel();
     let (peer, key) = &c.participants[&arbiter];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
@@ -22,7 +23,7 @@ fn contract(s: &mut Scenario, arbiter: String, name: String, duration: u64) {
                 margin_ms: 50,
             },
             retry,
-            NOW,
+            now,
         )
         .unwrap();
     assert!(s.contracts.insert(name, id).is_none());
@@ -91,6 +92,7 @@ fn lease_state(s: &mut Scenario, reader: String, holder: String, name: String, d
 fn quorum_contract(s: &mut Scenario, actor: String, name: String, duration: u64) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
@@ -110,7 +112,7 @@ fn quorum_contract(s: &mut Scenario, actor: String, name: String, duration: u64)
                 },
             },
             retry,
-            NOW,
+            now,
         )
         .unwrap();
     assert!(s.contracts.insert(name, id).is_none());
@@ -123,6 +125,7 @@ fn request_quorum_lease(s: &mut Scenario, actor: String, name: String, mode: Str
     let contract = s.contracts[&name].clone();
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     c.world
         .node(peer)
@@ -135,7 +138,7 @@ fn request_quorum_lease(s: &mut Scenario, actor: String, name: String, mode: Str
                 auto_renew: mode == "with",
             },
             retry,
-            NOW,
+            now,
         )
         .unwrap();
 }

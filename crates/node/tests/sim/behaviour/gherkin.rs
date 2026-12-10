@@ -5,13 +5,28 @@ use std::fmt;
 mod activity;
 mod cutover;
 mod delivery;
+mod direct_recovery;
 mod leases;
 mod membership;
 mod notices;
 mod quorum;
 mod recovery;
+mod resend;
+mod retention;
+mod signing_hold;
 mod subchannels;
 mod threads;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Request {
+    Send,
+    Revoke,
+    ForgeLink,
+    Policy,
+    SeatTransfer,
+    Reply,
+    RetiredDelegation,
+}
 
 #[derive(cucumber::World, Default)]
 struct Scenario {
@@ -21,15 +36,19 @@ struct Scenario {
     direct_open: Option<Result<ChannelId, Error>>,
     channels: BTreeMap<String, ChannelId>,
     offline: BTreeMap<String, Node>,
+    signing_backups: BTreeMap<String, Vec<Stored>>,
+    draft: Option<(String, migration::DraftedCutover)>,
+    resent: BTreeMap<String, MsgId>,
     revision_cursor: Option<u64>,
     recovery: Option<Box<recovery::HistoryExample>>,
+    direct_recovery: Option<Box<direct_recovery::DirectRecovery>>,
     suite_upgrade: Option<Box<suite_migration::SuiteUpgrade>>,
     delegation: Option<Box<recovery::DelegationExample>>,
     retraction: Option<(String, Result<RetractionKind, Error>)>,
     edit: Option<Result<MsgId, Error>>,
     unread: BTreeMap<String, usize>,
     grant: Option<(Result<MsgId, Error>, bool)>,
-    role_request: Option<(&'static str, Result<MsgId, Error>)>,
+    last_request: Option<(Request, Result<MsgId, Error>)>,
     mark_unread: Option<Option<(Option<MsgId>, u64)>>,
     votes: BTreeMap<String, MsgId>,
     contracts: BTreeMap<String, MsgId>,
@@ -103,6 +122,9 @@ fn roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
 #[given(
     regex = r"^(.+) joins? as (?:an? )?(reader|writer|operator|admin)s?( with access to new messages)?$"
 )]
+#[when(
+    regex = r"^(.+) joins? as (?:an? )?(reader|writer|operator|admin)s?( with access to new messages)?$"
+)]
 fn members(s: &mut Scenario, participants: String, role: String, limited: String) {
     let role = member_role(&role);
     let history = if limited.is_empty() {
@@ -129,7 +151,7 @@ fn rotate(s: &mut Scenario, former: String, successor: String) {
 #[when(regex = r"^(\w+) tries to transfer the seat to (\w+)$")]
 fn try_rotate(s: &mut Scenario, former: String, successor: String) {
     let result = s.channel().rotate(&former, &successor);
-    s.role_request = Some(("seat transfer", result));
+    s.last_request = Some((Request::SeatTransfer, result));
 }
 
 #[then(
@@ -141,9 +163,9 @@ fn refused_transfer(s: &mut Scenario, reason: String) {
         _ => "the current electorate needs this signer to certify its replacement",
     };
     assert_eq!(
-        s.role_request.take(),
+        s.last_request.take(),
         Some((
-            "seat transfer",
+            Request::SeatTransfer,
             Err(airc_proto::Error::Invalid(error).into())
         ))
     );
@@ -260,20 +282,24 @@ fn sync(s: &mut Scenario, seconds: String) {
     world.settle();
 }
 
-#[when(regex = r"^(\w+) loses contact with the other replicas$")]
-fn partition(s: &mut Scenario, actor: String) {
+#[when(regex = r"^(.+) loses? contact with the other replicas$")]
+fn partition(s: &mut Scenario, actors: String) {
     let c = s.channel();
-    let (peer, _) = &c.participants[&actor];
+    let separated: BTreeSet<_> = names(&actors)
+        .into_iter()
+        .map(|actor| c.participants[actor].0.clone())
+        .collect();
     let remaining: Vec<_> = c
         .world
         .nodes
         .keys()
-        .filter(|other| *other != peer)
+        .filter(|other| !separated.contains(*other))
         .cloned()
         .collect();
+    assert!(!remaining.is_empty(), "there are no other replicas");
     c.world
         .net
-        .partition(std::slice::from_ref(peer), &remaining);
+        .partition(&separated.into_iter().collect::<Vec<_>>(), &remaining);
 }
 
 #[when("the network reconnects")]
@@ -327,22 +353,34 @@ fn disable_edits(s: &mut Scenario, actor: String, action: String) {
     if action == "disables" {
         result.unwrap();
     } else {
-        s.role_request = Some(("policy change", result));
+        s.last_request = Some((Request::Policy, result));
     }
 }
 
 #[tokio::test]
 async fn scenarios() {
-    let selected = std::env::var("AIRC_NODE_SCENARIO").ok();
+    let selected = match std::env::var("AIRC_NODE_SCENARIO") {
+        Ok(tag) => Some(tag),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(err) => panic!("AIRC_NODE_SCENARIO: {err}"),
+    };
     let result = Scenario::cucumber()
         .with_default_cli()
         .max_concurrent_scenarios(1)
         .fail_on_skipped()
-        .filter_run("tests/features", move |_, _, scenario| {
-            selected
-                .as_ref()
-                .is_none_or(|tag| scenario.tags.contains(tag))
-        })
+        .filter_run(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim"),
+            move |feature, rule, scenario| {
+                selected.as_ref().is_none_or(|tag| {
+                    feature
+                        .tags
+                        .iter()
+                        .chain(rule.into_iter().flat_map(|rule| &rule.tags))
+                        .chain(&scenario.tags)
+                        .any(|candidate| candidate == tag)
+                })
+            },
+        )
         .await;
     assert!(
         !result.execution_has_failed() && result.passed_steps() > 0,
@@ -368,9 +406,9 @@ fn send(
     let parent = s.thread_root_label(parent, &thread);
     let channel = s.channel();
     if !minutes.is_empty() {
-        channel
-            .world
-            .advance_to(NOW + minutes.parse::<u64>().unwrap() * 60_000);
+        channel.world.advance_to(
+            channel.helper_admissions[&sender] + minutes.parse::<u64>().unwrap() * 60_000,
+        );
     }
     channel
         .send(
@@ -410,9 +448,16 @@ fn send_messages(
     regex = r"^the node rejects the (send request|revocation|link change|policy change) because of the role$"
 )]
 fn rejected_role(s: &mut Scenario, expected: String) {
-    let (operation, result) = s.role_request.take().expect("make the request first");
+    let (operation, result) = s.last_request.take().expect("make the request first");
+    let expected = match expected.as_str() {
+        "send request" => Request::Send,
+        "revocation" => Request::Revoke,
+        "link change" => Request::ForgeLink,
+        "policy change" => Request::Policy,
+        _ => unreachable!("operation restricted by the step pattern"),
+    };
     assert_eq!(operation, expected);
-    assert_eq!(result, Err(Error::Rejected(Reject::Role)), "{operation}");
+    assert_eq!(result, Err(Error::Rejected(Reject::Role)), "{operation:?}");
 }
 
 fn table_rows<'a, const N: usize>(
@@ -463,12 +508,15 @@ fn quoted_messages(list: &str) -> Vec<&str> {
 #[when(regex = r#"^(\w+) tries to send "([^"]+)" as a reply to "([^"]+)"$"#)]
 fn try_reply(s: &mut Scenario, actor: String, message: String, parent: String) {
     let result = s.channel().send(&actor, &message, None, Some(&parent));
-    s.role_request = Some(("reply", result));
+    s.last_request = Some((Request::Reply, result));
 }
 
 #[then("the node rejects the reply because the chain reached its limit")]
 fn rejected_hops(s: &mut Scenario) {
-    assert_eq!(s.role_request.take(), Some(("reply", Err(Error::HopLimit))));
+    assert_eq!(
+        s.last_request.take(),
+        Some((Request::Reply, Err(Error::HopLimit)))
+    );
 }
 
 #[given(regex = r"^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$")]

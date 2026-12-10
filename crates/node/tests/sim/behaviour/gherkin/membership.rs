@@ -18,7 +18,9 @@ fn full_history(s: &mut Scenario, admin: String, reader: String, writer_role: St
 fn add_helper(s: &mut Scenario, issuer: String, helper: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&issuer];
-    let identity = subs::admit(&mut c.world, peer, key, &c.id, &helper, NOW);
+    let admitted_at = c.world.now_ms;
+    let identity = subs::admit(&mut c.world, peer, key, &c.id, &helper, admitted_at);
+    c.helper_admissions.insert(helper.clone(), admitted_at);
     assert!(
         c.participants
             .insert(helper, (peer.clone(), identity))
@@ -29,6 +31,7 @@ fn add_helper(s: &mut Scenario, issuer: String, helper: String) {
 #[then(regex = r"^the replicas for (.+) show (\w+) as a helper of (\w+)$")]
 fn helper_record(s: &mut Scenario, replicas: String, helper: String, issuer: String) {
     let c = s.channel();
+    let admitted_at = c.helper_admissions[&helper];
     let (_, helper) = &c.participants[&helper];
     let (_, issuer) = &c.participants[&issuer];
     for replica in names(&replicas) {
@@ -40,7 +43,7 @@ fn helper_record(s: &mut Scenario, replicas: String, helper: String, issuer: Str
         assert_eq!(member.issuer.as_ref(), Some(issuer), "{replica}");
         assert_eq!(
             member.expires_ms,
-            Some(NOW + airc_proto::limits::DEFAULT_SUB_LIFETIME_MS),
+            Some(admitted_at + airc_proto::limits::DEFAULT_SUB_LIFETIME_MS),
             "{replica}"
         );
         assert_eq!(&member.owner, issuer, "{replica}");
@@ -56,7 +59,7 @@ fn chat_history(
     inline: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let mut expected = if mode == "no messages" {
+    let labels = if mode == "no messages" {
         assert!(
             step.table.is_none() && inline.is_empty(),
             "leave the expected history empty"
@@ -66,13 +69,8 @@ fn chat_history(
         expected_messages(step, &inline)
     };
     let c = s.channel();
-    let (peer, identity) = &c.participants[&reader];
-    let mut actual = c.world.chats(peer, identity, &c.id);
-    if mode != "these messages in order" {
-        actual.sort();
-        expected.sort_unstable();
-    }
-    assert_eq!(actual, expected, "history for {reader}");
+    let id = c.id.clone();
+    c.check_history(&reader, &id, &labels, mode == "these messages in order");
 }
 
 #[when(regex = r"^(\w+) tries to give helper (\w+) (the operator role|full history)$")]
@@ -89,9 +87,11 @@ fn helper_grant(s: &mut Scenario, operator: String, helper: String, change: Stri
         &operator,
         subject,
         &c.id,
+        c.helper_admissions[&helper],
         airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
     );
     let kem = c.world.kems[subject].clone();
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let node = c.world.node(peer);
     node.take_stored();
@@ -106,7 +106,7 @@ fn helper_grant(s: &mut Scenario, operator: String, helper: String, change: Stri
             history,
         },
         retry,
-        NOW,
+        now,
     );
     s.grant = Some((result, node.take_stored().is_empty()));
 }
@@ -143,15 +143,16 @@ fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
     let c = s.channel();
     let (peer, issuer) = &c.participants[&admin];
     let (_, subject) = &c.participants[&member];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let result = c
         .world
         .node(peer)
-        .revoke(issuer, &c.id, subject, retry, NOW);
+        .revoke(issuer, &c.id, subject, retry, now);
     if action != "tries to revoke" {
         result.unwrap();
     } else {
-        s.role_request = Some(("revocation", result));
+        s.last_request = Some((Request::Revoke, result));
     }
 }
 
@@ -159,10 +160,11 @@ fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
 fn leave(s: &mut Scenario, member: String) {
     let c = s.channel();
     let (peer, identity) = &c.participants[&member];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     c.world
         .node(peer)
-        .leave(identity, &c.id, retry, NOW)
+        .leave(identity, &c.id, retry, now)
         .unwrap();
 }
 
@@ -205,28 +207,36 @@ fn permanent_reader(s: &mut Scenario, first: String, second: String, observer: S
 #[when(regex = r#"^(\w+) tries to send "([^"]+)"$"#)]
 fn try_send(s: &mut Scenario, sender: String, message: String) {
     let result = s.channel().send(&sender, &message, None, None);
-    s.role_request = Some(("send request", result));
+    s.last_request = Some((Request::Send, result));
+}
+
+#[then("the node rejects the send request because there is no usable key")]
+fn send_without_key(s: &mut Scenario) {
+    assert_eq!(
+        s.last_request.take(),
+        Some((Request::Send, Err(Error::NoKey)))
+    );
 }
 
 #[when(
-    regex = r"^(\w+) checks for expiry (?:(\d+) minutes after admission|(\d+) seconds? after the default lifetime)$"
+    regex = r"^(\w+) checks for expiry of (\w+) (?:(\d+) minutes after admission|(\d+) seconds? after the default lifetime)$"
 )]
-fn expire(s: &mut Scenario, actor: String, minutes: String, grace_seconds: String) {
+fn expire(s: &mut Scenario, actor: String, helper: String, minutes: String, grace_seconds: String) {
     let elapsed = if minutes.is_empty() {
         airc_proto::limits::DEFAULT_SUB_LIFETIME_MS + grace_seconds.parse::<u64>().unwrap() * 1_000
     } else {
         minutes.parse::<u64>().unwrap() * 60_000
     };
-    let now_ms = NOW + elapsed;
     let c = s.channel();
+    let now_ms = c.helper_admissions[&helper] + elapsed;
     c.world.advance_to(now_ms);
     c.world.node(&c.participants[&actor].0).tick(now_ms);
 }
 
 #[when(regex = r"^(\w+) renews (\w+) (\d+) minutes after admission$")]
 fn renew(s: &mut Scenario, actor: String, helper: String, minutes: u64) {
-    let now_ms = NOW + minutes * 60_000;
     let c = s.channel();
+    let now_ms = c.helper_admissions[&helper] + minutes * 60_000;
     c.world.advance_to(now_ms);
     let (peer, key) = &c.participants[&actor];
     let (_, subject) = &c.participants[&helper];
@@ -285,6 +295,7 @@ fn demote(s: &mut Scenario, actor: String, subject: String) {
     let c = s.channel();
     let (peer, admin) = &c.participants[&actor];
     let (_, subject) = &c.participants[&subject];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let node = c.world.node(peer);
     let previous = node.members(&c.id).unwrap()[subject].role;
@@ -297,7 +308,27 @@ fn demote(s: &mut Scenario, actor: String, subject: String) {
             change: airc_node::MemberRoleChange::Demote { previous },
         },
         retry,
-        NOW,
+        now,
     )
     .unwrap();
+}
+
+#[given(regex = r"^(\w+) is the backup admin for (\w+)$")]
+fn backup_admin(s: &mut Scenario, backup: String, primary: String) {
+    let c = s.channel();
+    let (peer, backup_key) = &c.participants[&backup];
+    let (_, primary_key) = &c.participants[&primary];
+    let members = c.world.node(peer).members(&c.id).unwrap();
+    assert_eq!(members[backup_key].role, Role::Admin);
+    assert_eq!(members[primary_key].role, Role::Admin);
+    assert!(primary_key < backup_key, "{primary} must act first");
+}
+
+#[when(regex = r"^(\w+) processes the key change at (\d+) milliseconds after setup$")]
+fn process_keys(s: &mut Scenario, actor: String, elapsed: u64) {
+    let c = s.channel();
+    let (peer, _) = &c.participants[&actor];
+    let now = NOW + elapsed;
+    c.world.advance_to(now);
+    c.world.node(peer).tick(now);
 }

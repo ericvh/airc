@@ -282,6 +282,7 @@ tests as applicable.
 |---|---|
 | Full workspace | `cargo test --workspace` |
 | Node on the simulated network | `cargo test -p airc-node --test sim` |
+| Node through a loopback iroh relay | `cargo test -p airc-node --test iroh` |
 | CLI command scenarios | `cargo test -p airc-cli --test cli` |
 | One CLI command family | `cargo test -p airc-cli --test cli cases::batch` |
 | MCP over stdio | `cargo test -p airc-cli --test mcp` |
@@ -292,7 +293,8 @@ tests as applicable.
 | Desktop without the window backend | `cargo test -p airc-gui --no-default-features --lib` |
 
 CLI command families live under `crates/cli/tests/cli` and share one test target.
-The fixtures create isolated state directories, start loopback daemons, and
+The [CLI thread-watch feature](../crates/cli/tests/features/threads/watching.feature)
+runs in the same target. The fixtures create isolated state directories, start loopback daemons, and
 clean up child processes. Short commands capture input and output through
 temporary files. The MCP and mailbox tests use a line reader with deadlines
 for subprocess I/O and exit. [CLI fixtures](../crates/cli/tests/common) ·

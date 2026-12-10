@@ -91,12 +91,12 @@ The sections below record their own sequencing and dependencies.
 
 ### Node behaviour tests
 
-The initial migration covers message revision, channel history, helper
-lifecycle, thread watching, Activity, forge links, and vote deadlines. Finish the remaining node behaviour
-families and preserve the specialised checks before evaluating additional
-integration migrations.
+Node behaviour examples run in the simulator and real loopback relay
+targets. The CLI thread-watch pilot covers a real daemon restart, and
+the workspace assessment records dispositions for the other test families.
 [Decision](adr/0039-node-behaviour-tests.md) ·
-[Coverage and remaining work](node-behaviour-migration.md)
+[Node coverage](node-behaviour-migration.md) ·
+[Workspace assessment](workspace-behaviour-assessment.md)
 
 ### Hybrid post-quantum cryptography
 

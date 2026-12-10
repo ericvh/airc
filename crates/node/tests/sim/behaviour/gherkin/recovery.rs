@@ -1,12 +1,57 @@
 use super::*;
+use airc_node::{HistoryExport, HistoryImport};
 use common::served_source::{ServedSource, new_key_device, served_source};
 
 pub(super) struct HistoryExample {
     source: ServedSource,
     device: Node,
     key: PublicKey,
-    archive: Option<Vec<u8>>,
+    archive: Option<HistoryExport>,
+    imported: Option<HistoryImport>,
     time: u64,
+}
+
+impl HistoryExample {
+    fn record_import(&mut self, imported: HistoryImport) {
+        assert_eq!(imported.source, self.source.source);
+        assert_eq!(imported.identity, self.key);
+        self.imported = Some(imported);
+    }
+
+    fn source_message_id(&mut self, message: &str) -> MsgId {
+        let items = self
+            .source
+            .holder
+            .read(
+                &self.source.observer_key,
+                &self.source.source,
+                0,
+                usize::MAX,
+            )
+            .unwrap();
+        let ids: Vec<_> = items
+            .into_iter()
+            .filter_map(|entry| match entry.body {
+                Body::Chat { content, .. } if content.text == message => Some(entry.id),
+                _ => None,
+            })
+            .collect();
+        let [id] = ids.try_into().unwrap_or_else(|ids: Vec<_>| {
+            panic!("expected exactly one source message for {message:?}, found {ids:?}")
+        });
+        id
+    }
+}
+
+fn recovered_key_device(source: &ServedSource) -> (Node, PublicKey) {
+    common::device_with(
+        b"new key device",
+        Identity {
+            secret: source.next.secret.clone(),
+            kem: source.next.kem.clone(),
+            keys: source.next.keys.clone(),
+        },
+    )
 }
 
 #[given(
@@ -15,14 +60,7 @@ pub(super) struct HistoryExample {
 fn recovered_device(s: &mut Scenario, pinned: String) {
     let source = served_source();
     let (device, key) = if pinned.is_empty() {
-        common::device_with(
-            b"new key device",
-            Identity {
-                secret: source.next.secret.clone(),
-                kem: source.next.kem.clone(),
-                keys: source.next.keys.clone(),
-            },
-        )
+        recovered_key_device(&source)
     } else {
         new_key_device(&source)
     };
@@ -33,6 +71,7 @@ fn recovered_device(s: &mut Scenario, pinned: String) {
                 device,
                 key,
                 archive: None,
+                imported: None,
                 time: 4,
             }))
             .is_none()
@@ -57,19 +96,11 @@ fn sync_recovery(s: &mut Scenario) {
 )]
 fn held_without_key(s: &mut Scenario, message: String) {
     let h = s.recovery.as_mut().unwrap();
+    let id = h.source_message_id(&message);
     let source = &h.source.source;
-    let entries = h
-        .source
-        .holder
-        .read(&h.source.observer_key, source, 0, usize::MAX)
-        .unwrap();
-    let entry = entries
-        .iter()
-        .find(|entry| matches!(&entry.body, Body::Chat { content, .. } if content.text == message))
-        .unwrap();
     let held = h
         .device
-        .export(source, &entry.id)
+        .export(source, &id)
         .unwrap_or_else(|| panic!("device does not hold {message:?}"));
     let envelope = Envelope::open(&held, &h.source.f.registry)
         .unwrap()
@@ -113,39 +144,99 @@ fn deliver_history(s: &mut Scenario) {
     assert!(!delivered.is_empty(), "the observer delivered no keys");
 }
 
-#[when("the observer creates a history archive for the recovered key")]
-fn export_history(s: &mut Scenario) {
+#[when(regex = r"^the observer creates a history archive for the recovered key( in parts)?$")]
+fn export_history(s: &mut Scenario, multipart: String) {
     let h = s.recovery.as_mut().unwrap();
+    let part_bytes =
+        (!multipart.is_empty()).then_some(airc_proto::limits::MIN_HISTORY_ARCHIVE_PART_BYTES);
     let result = h
         .source
         .holder
-        .history_export(
+        .history_export_in(
             &h.source.observer_key,
             &h.source.source,
             &h.source.next.keys.encapsulation,
+            part_bytes,
         )
         .unwrap();
-    h.archive = Some(result.archive);
+    h.archive = Some(result);
 }
 
-#[when("the recovered device imports the history archive")]
-fn import_history(s: &mut Scenario) {
+#[when(regex = r"^the recovered device imports the (history archive|archive manifest)$")]
+fn import_history(s: &mut Scenario, kind: String) {
     let h = s.recovery.as_mut().unwrap();
-    let imported = h
-        .device
-        .history_import(h.archive.as_deref().expect("export the archive first"))
+    let archive = h.archive.as_ref().expect("export the archive first");
+    let imported = h.device.history_import(&archive.archive).unwrap();
+    assert_eq!(imported.manifest.is_some(), kind == "archive manifest");
+    h.record_import(imported);
+}
+
+#[when(regex = r"^the recovered device imports the (first archive part|remaining archive parts)$")]
+fn import_parts(s: &mut Scenario, selection: String) {
+    let h = s.recovery.as_mut().unwrap();
+    let archive = h.archive.as_ref().expect("export the archive first");
+    let parts = &archive.parts;
+    assert!(parts.len() > 1, "the archive must have multiple parts");
+    let requested = if selection == "first archive part" {
+        &parts[..1]
+    } else {
+        &parts[1..]
+    };
+    let imported = requested
+        .iter()
+        .map(|part| h.device.history_import_part(part).unwrap())
+        .last()
         .unwrap();
-    assert_eq!(imported.source, h.source.source);
-    assert_eq!(imported.identity, h.key);
+    h.record_import(imported);
+}
+
+#[then(regex = r"^the first archive part (adds entries|adds no entries)$")]
+fn first_part_entries(s: &mut Scenario, state: String) {
+    let h = s.recovery.as_ref().unwrap();
+    let imported = h.imported.as_ref().expect("import the first part");
+    assert!(
+        !imported.missing_parts.is_empty(),
+        "expected an incomplete import"
+    );
+    assert_eq!(imported.stored > 0, state == "adds entries", "{imported:?}");
+}
+
+#[then("the recovered device reports no missing archive parts")]
+fn complete_import(s: &mut Scenario) {
+    let h = s.recovery.as_ref().unwrap();
+    let imported = h.imported.as_ref().expect("import the remaining parts");
+    assert!(imported.missing_parts.is_empty(), "{imported:?}");
+}
+
+#[when("the recovered device restarts from its journal")]
+fn restart_recovered_device(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let (mut restarted, key) = recovered_key_device(&h.source);
+    assert_eq!(key, h.key);
+    for record in h.device.take_stored() {
+        restarted.restore(record).unwrap();
+    }
+    restarted.restored();
+    h.device = restarted;
+    h.imported = None;
 }
 
 #[then(regex = r#"^the recovered device reads "([^"]+)" in the source history$"#)]
 fn read_source(s: &mut Scenario, message: String) {
     let h = s.recovery.as_mut().unwrap();
-    assert_eq!(
-        common::readable(&mut h.device, &h.key, &h.source.source),
-        [message]
-    );
+    let id = h.source_message_id(&message);
+    let items = h
+        .device
+        .read(&h.key, &h.source.source, 0, usize::MAX)
+        .unwrap();
+    let chats: Vec<_> = items
+        .into_iter()
+        .filter_map(|entry| match entry.body {
+            Body::Chat { content, .. } => Some((entry.id, content.text)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chats, [(id, message)]);
 }
 
 pub(super) struct DelegationExample {
@@ -238,14 +329,14 @@ fn retired_grant(s: &mut Scenario) {
         IdemKey([83; 16]),
         4,
     );
-    s.role_request = Some(("retired delegation", result));
+    s.last_request = Some((Request::RetiredDelegation, result));
 }
 
 #[then("the node rejects the grant because the signing key is retired")]
 fn refused_retired_grant(s: &mut Scenario) {
     assert_eq!(
-        s.role_request.take(),
-        Some(("retired delegation", Err(Error::UnavailableSigner)))
+        s.last_request.take(),
+        Some((Request::RetiredDelegation, Err(Error::UnavailableSigner)))
     );
 }
 

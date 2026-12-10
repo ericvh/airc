@@ -68,3 +68,19 @@ Feature: Access to channel history
       | Earlier message |
       | New message     |
     And Kit reads these messages: "New message"
+
+  @history_across_epochs
+  Scenario: A full history grant includes messages from earlier membership periods
+    Given Alice creates a channel
+    And Cara joins as a writer
+    And the replicas synchronize
+    And Alice sends "First report"
+    When Alice revokes the access of Cara
+    And the replicas synchronize
+    And Alice sends "Second report"
+    And the replicas synchronize
+    Then Alice reads these messages: "First report", "Second report"
+
+    When Ben joins as a reader
+    And the replicas synchronize
+    Then Ben reads these messages: "First report", "Second report"

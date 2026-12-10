@@ -18,3 +18,4 @@ Feature: Explicit mentions in addressed reads
       | @Ben, give the status |
       | @Ben, send the report |
     And the addressed read for Ben returns only "@Ben, give the status"
+    And the addressed read for Alice returns no messages

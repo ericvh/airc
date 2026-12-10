@@ -51,10 +51,11 @@ fn react(s: &mut Scenario, actor: String, action: String, emoji: String, message
         emoji,
         active: action == "adds",
     };
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     c.world
         .node(peer)
-        .react(key, &c.id, update, retry, NOW)
+        .react(key, &c.id, update, retry, now)
         .unwrap();
 }
 
@@ -154,11 +155,12 @@ fn mark_unread(s: &mut Scenario, reader: String, message: String) {
 fn send_elsewhere(s: &mut Scenario, sender: String, text: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&sender];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let other = c
         .world
         .node(peer)
-        .create_channel(key, "other", &[], retry, NOW)
+        .create_channel(key, "other", &[], retry, now)
         .unwrap();
     let id = c.world.say(peer, key, &other, &text);
     assert!(c.messages.insert(text, id).is_none());
@@ -219,6 +221,7 @@ fn assign_task(s: &mut Scenario, requester: String, task: String, worker: String
         attachments: Vec::new(),
     };
     let (peer, key) = &c.participants[&requester];
+    let now = c.world.now_ms;
     let retry = c.world.fresh();
     let id = c
         .world
@@ -231,7 +234,7 @@ fn assign_task(s: &mut Scenario, requester: String, task: String, worker: String
                 deadline_ms: None,
             },
             Some(retry),
-            NOW,
+            now,
         )
         .unwrap();
     assert!(c.messages.insert(task, id).is_none());

@@ -53,9 +53,9 @@ fn apply_cutover(s: &mut Scenario, actor: String, writer: String, boundary: Stri
 #[then("the node directs the sender to the successor channel")]
 fn source_closed(s: &mut Scenario) {
     assert_eq!(
-        s.role_request.take(),
+        s.last_request.take(),
         Some((
-            "send request",
+            Request::Send,
             Err(Error::Succeeded(s.channels["successor"].clone()))
         ))
     );
@@ -66,10 +66,11 @@ fn start_successor(s: &mut Scenario, actor: String) {
     let successor = s.channels["successor"].clone();
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
+    let now = c.world.now_ms;
     assert_eq!(
         c.world
             .node(peer)
-            .activate_successor(key, &c.id, NOW)
+            .activate_successor(key, &c.id, now)
             .unwrap(),
         Some(successor)
     );
@@ -85,9 +86,7 @@ fn join_successor(s: &mut Scenario, actor: String) {
 #[then(regex = r#"^(\w+) reads "([^"]+)" in channel "([^"]+)"$"#)]
 fn read_other_channel(s: &mut Scenario, actor: String, message: String, channel: String) {
     let id = s.channels[&channel].clone();
-    let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    assert_eq!(c.world.chats(peer, key, &id), [message]);
+    s.channel().check_history(&actor, &id, &[&message], true);
 }
 
 #[given("the source channel has a replica without Hybrid support")]

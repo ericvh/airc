@@ -44,6 +44,7 @@ pub(super) fn sub_chain(
     issuer: &str,
     subject: &PublicKey,
     channel: &ChannelId,
+    starts_at: u64,
     window_ms: u64,
 ) -> Vec<Signed<Delegation>> {
     let link = Delegation {
@@ -52,8 +53,8 @@ pub(super) fn sub_chain(
         kind: ParticipantKind::Agent,
         may_delegate: false,
         channels: ChannelScope::Only(vec![channel.clone()]),
-        not_before_ms: NOW,
-        not_after_ms: Some(NOW + window_ms),
+        not_before_ms: starts_at,
+        not_after_ms: Some(starts_at + window_ms),
         sub: true,
     };
     vec![Signed::seal(&link, &key(issuer).0, &Registry::default()).unwrap()]
@@ -203,7 +204,7 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
     }
 
     // A window over the channel's limit does not verify anywhere.
-    let long = sub_chain("bob", &second, &channel, HOUR + 1);
+    let long = sub_chain("bob", &second, &channel, NOW, HOUR + 1);
     let key = world.fresh();
     assert_eq!(
         world.node(&b).grant(
@@ -223,7 +224,7 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
     );
 
     // The generic grant path applies the same bounds before admitting the entry.
-    let chain = sub_chain("bob", &second, &channel, HOUR);
+    let chain = sub_chain("bob", &second, &channel, NOW, HOUR);
     for (peer, me, history) in [
         (&b, &bob, HistoryAccess::FromGrant),
         (&b, &bob, HistoryAccess::Full),

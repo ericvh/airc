@@ -12,6 +12,7 @@ struct Channel {
     admin: (PeerId, PublicKey),
     participants: BTreeMap<String, (PeerId, PublicKey)>,
     messages: BTreeMap<String, MsgId>,
+    helper_admissions: BTreeMap<String, u64>,
 }
 
 impl Channel {
@@ -38,6 +39,7 @@ impl Channel {
             admin,
             participants,
             messages: BTreeMap::new(),
+            helper_admissions: BTreeMap::new(),
         }
     }
 
@@ -67,6 +69,7 @@ impl Channel {
 
     fn delegate(&mut self, issuer: &str, agent: &str) {
         let (peer, subject) = self.add(agent);
+        let now = self.world.now_ms;
         let chain = [Signed::seal(
             &Delegation {
                 issuer: self.participants[issuer].1.clone(),
@@ -74,7 +77,7 @@ impl Channel {
                 kind: ParticipantKind::Agent,
                 may_delegate: false,
                 channels: ChannelScope::Any,
-                not_before_ms: NOW,
+                not_before_ms: now,
                 not_after_ms: None,
                 sub: false,
             },
@@ -97,12 +100,12 @@ impl Channel {
                     history: HistoryAccess::Full,
                 },
                 retry,
-                NOW,
+                now,
             )
             .unwrap();
         self.world
             .node(&peer)
-            .set_delegation(&subject, &chain, NOW)
+            .set_delegation(&subject, &chain, now)
             .unwrap();
         self.world.node(&peer).join(&self.id);
     }
@@ -155,6 +158,32 @@ impl Channel {
         Ok(id)
     }
 
+    #[track_caller]
+    fn check_history(&mut self, reader: &str, id: &ChannelId, labels: &[&str], ordered: bool) {
+        let mut expected: Vec<_> = labels
+            .iter()
+            .map(|&label| (&self.messages[label], label))
+            .collect();
+        let (peer, identity) = &self.participants[reader];
+        let entries = self
+            .world
+            .node(peer)
+            .read(identity, id, 0, usize::MAX)
+            .unwrap();
+        let mut actual: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match &entry.body {
+                Body::Chat { content, .. } => Some((&entry.id, content.text.as_str())),
+                _ => None,
+            })
+            .collect();
+        if !ordered {
+            actual.sort_unstable();
+            expected.sort_unstable();
+        }
+        assert_eq!(actual, expected, "history for {reader}");
+    }
+
     fn activity(&mut self, reader: &str) -> Vec<airc_node::ActivityEntry> {
         let (peer, key) = &self.participants[reader];
         let now_ms = self.world.now_ms;
@@ -191,15 +220,16 @@ impl Channel {
             }
         };
         let (source, old_key) = &self.participants[former];
+        let now = self.world.now_ms;
         let proof = self
             .world
             .node(&peer)
-            .rotation_proof(&key, &self.id, old_key, NOW)
+            .rotation_proof(&key, &self.id, old_key, now)
             .unwrap();
         let retry = self.world.fresh();
         self.world
             .node(source)
-            .rotate_identity(old_key, &self.id, proof, retry, NOW)
+            .rotate_identity(old_key, &self.id, proof, retry, now)
     }
 
     fn operator_retraction(&mut self, actor: &str, enabled: bool) {
@@ -264,10 +294,16 @@ impl Channel {
             .node(peer)
             .export(&self.id, &self.messages[message])
             .unwrap_or_else(|| panic!("{replica} has no header for {message:?}"));
-        let envelope = Envelope::open(&entry, &self.world.registry)
-            .unwrap()
-            .envelope;
-        assert_eq!(envelope.has_body(), body, "{replica}: body for {message:?}");
+        let verified = Envelope::open(&entry, &self.world.registry).unwrap();
+        assert_eq!(
+            verified.id, self.messages[message],
+            "{replica}: ID for {message:?}"
+        );
+        assert_eq!(
+            verified.envelope.has_body(),
+            body,
+            "{replica}: body for {message:?}"
+        );
     }
 }
 

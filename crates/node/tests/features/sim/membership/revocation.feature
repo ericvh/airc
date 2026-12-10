@@ -15,11 +15,17 @@ Feature: Changes to channel membership
     And the replicas synchronize
     When Ben loses contact with the other replicas
     And Alice revokes the access of Ben
-    And the replicas synchronize
     And Ben sends "Late report"
-    And the network reconnects
+    And the replicas synchronize
+    Then Ben reads these messages: "Earlier report", "Late report"
+    And Alice reads these messages: "Earlier report"
+
+    When the network reconnects
     And the replicas synchronize
     Then Alice reads these messages: "Earlier report"
+    And the replica for Ben shows Ben as removed
+    When Ben tries to send "Another report"
+    Then the node rejects the send request because there is no usable key
 
   @issuer_revocation
   Scenario: Revoking an issuer removes its helper

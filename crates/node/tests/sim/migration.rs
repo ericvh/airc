@@ -1427,10 +1427,71 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
     );
 }
 
-/// Certifies a drafted cutover of `source` by its creator `alice` on `a`,
-/// pins its policy and applies it on every node in `peers`, and activates
-/// the successor, returning what activation returned. `before_apply` runs
-/// after the proposal is drafted.
+/// A proposal fixed at the source frontier before the owner applies it.
+pub(super) struct DraftedCutover {
+    author: PeerId,
+    policy: MigrationPolicy,
+    draft: airc_node::MigrationDraft,
+}
+
+impl DraftedCutover {
+    pub(super) fn new(
+        world: &mut World,
+        peer: &PeerId,
+        owner: &PublicKey,
+        source: &ChannelId,
+    ) -> Self {
+        let policy = world
+            .node(peer)
+            .draft_migration_policy(source, &BTreeMap::new(), None, 0)
+            .unwrap();
+        pin(world, peer, &policy);
+        let draft = world
+            .node(peer)
+            .propose_migration(
+                owner,
+                source,
+                &airc_node::SuccessorDraft {
+                    suite: source.suite(),
+                    name: "successor".into(),
+                    terms: airc_node::ChannelTerms::default(),
+                },
+            )
+            .unwrap();
+        Self {
+            author: peer.clone(),
+            policy,
+            draft,
+        }
+    }
+
+    pub(super) fn apply(
+        self,
+        world: &mut World,
+        signer: &SecretKey,
+        peers: &[&PeerId],
+    ) -> ChannelId {
+        let certificate =
+            common::certify(self.draft.proposal, &self.policy, [signer], &world.registry);
+        for peer in peers {
+            if **peer != self.author {
+                pin(world, peer, &self.policy);
+            }
+            apply(
+                world,
+                peer,
+                &certificate,
+                &self.draft.history,
+                &self.draft.roster,
+                None,
+            );
+        }
+        self.draft.roster.successor().clone()
+    }
+}
+
+/// Drafts at the current frontier, then applies and starts the successor.
+/// `before_apply` can create entries outside the proposed boundary.
 fn cut_over_drafted(
     world: &mut World,
     a: &PeerId,
@@ -1439,47 +1500,15 @@ fn cut_over_drafted(
     peers: &[&PeerId],
     before_apply: impl FnOnce(&mut World),
 ) -> airc_node::Result<Option<ChannelId>> {
-    use airc_node::{ChannelTerms, SuccessorDraft};
-
-    let policy = world
-        .node(a)
-        .draft_migration_policy(source, &BTreeMap::new(), None, 0)
-        .unwrap();
-    pin(world, a, &policy);
-    let draft = SuccessorDraft {
-        suite: source.suite(),
-        name: "successor".into(),
-        terms: ChannelTerms::default(),
-    };
-    let drafted = world
-        .node(a)
-        .propose_migration(alice, source, &draft)
-        .unwrap();
+    let drafted = DraftedCutover::new(world, a, alice, source);
     before_apply(world);
-    for peer in peers.iter().filter(|peer| **peer != a) {
-        pin(world, peer, &policy);
+    let successor = drafted.apply(world, &key("alice").0, peers);
+    let now = world.now_ms;
+    let activated = world.node(a).activate_successor(alice, source, now)?;
+    if let Some(id) = &activated {
+        assert_eq!(id, &successor);
     }
-    let vote = drafted
-        .proposal
-        .endorse(
-            &drafted.proposal.policy,
-            &policy,
-            &key("alice").0,
-            &world.registry,
-        )
-        .unwrap();
-    let certificate = MigrationCertificate::new(drafted.proposal.clone(), vec![vote]).unwrap();
-    for peer in peers {
-        apply(
-            world,
-            peer,
-            &certificate,
-            &drafted.history,
-            &drafted.roster,
-            None,
-        );
-    }
-    world.node(a).activate_successor(alice, source, NOW)
+    Ok(activated)
 }
 
 #[test]
