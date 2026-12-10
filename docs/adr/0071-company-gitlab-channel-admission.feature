@@ -24,13 +24,14 @@ Feature: Admission requests through a GitLab forge
     Scenario: A GitLab account without intake access cannot submit a request
       Given Eli has a GitLab account with no access to the private intake project
       When Eli tries to submit an admission request through the published link
-      Then GitLab refuses the submission
+      Then the intake project contains no new admission request from Eli
 
     Scenario: GitLab records the author and limits access to the confidential issue
-      Given Rae and Sam each have the Guest role in the private intake project
+      Given Rae has the Guest role in the private intake project
+      And Sam has only Guest access to the private intake project
       And Noor can review confidential issues in the intake project
       And Eli has no access to the intake project
-      When Rae submits a confidential admission request with Kai's contact token
+      When Rae submits a confidential admission request with Kai's contact token and no assignee
       Then GitLab records Rae's account as the issue author
       And Rae and Noor can read the issue
       And Sam and Eli cannot read the issue
@@ -43,20 +44,27 @@ Feature: Admission requests through a GitLab forge
 
   Rule: The reviewer checks eligibility against the current group channel forge
 
-    Scenario Outline: Access to <project> cannot establish eligibility with <forge>
-      Given the group channel has <forge>
-      And Rae can create issues in the intake project
-      And Rae's GitLab access evidence comes from <project>
-      And Rae submits an admission request with Kai's contact token
+    Scenario: A pending issue cannot establish eligibility after the forge is cleared
+      Given Noor configures "company/design" as the group channel's GitLab forge
+      And Rae submits an admission request with Kai's contact token while that forge is configured
+      And Noor clears the group channel's forge
+      When Noor reviews Rae's pending admission request
+      Then Noor has no configured admission identity provider for the group channel
+      And the group channel has no grant to Kai
+
+    Scenario Outline: Access to <project> cannot establish eligibility for the configured forge
+      Given Noor configures "company/design" on "gitlab.example.test" as the group channel's forge
+      And Rae has a pending admission request with Kai's contact token on "gitlab.example.test"
+      And Rae has access to <project>
+      And Rae has no access to "company/design" on "gitlab.example.test"
       When Noor reviews the admission request
-      Then Noor treats the GitLab evidence as insufficient for admission
+      Then Noor finds that Rae lacks access to the current forge project
       And the group channel has no grant to Kai
 
       Examples:
-        | forge                                                 | project                                   |
-        | no forge                                              | "company/design" on "gitlab.example.test" |
-        | the GitLab forge "gitlab.example.test/company/design" | "company/intake" on "gitlab.example.test" |
-        | the GitLab forge "gitlab.example.test/company/design" | "company/design" on "other.example.test"  |
+        | project                                   |
+        | "company/intake" on "gitlab.example.test" |
+        | "company/design" on "other.example.test"  |
 
     Scenario: A new forge requires a new check on a pending request
       Given Noor sets the group channel's forge to the GitLab project "company/design"
@@ -96,33 +104,35 @@ Feature: Admission requests through a GitLab forge
       When Kai answers the challenge
       Then Noor can verify control of the AiRC identity for that admission request
 
-    Scenario Outline: Proof for the original request cannot be used with <change>
+    Scenario Outline: Proof for the original request cannot be used with <request>
       Given Noor requires proof of control of the identity in the contact token
-      And Noor creates a second group channel with the same forge and admission criteria
-      And Noor verifies a challenge for Rae's admission request with Kai's contact token
-      When Rae offers the original proof for <change>
-      Then the required proof for <change> remains unverified
-      And no grant follows from that proof
+      And Noor creates the group channel "release-review" with the same forge and admission criteria
+      And Noor verifies a challenge for Rae's original admission request for "design-review" with Kai's contact token
+      When Rae offers the original proof for <request>
+      Then <request> stays pending until Noor verifies a fresh proof
+      And Kai receives no grant in the group channel named in that request
 
       Examples:
-        | change                                                      |
-        | a different admission request for the same group channel    |
-        | an admission request for a different group channel          |
+        | request                                                     |
+        | a separate admission request for "design-review"            |
+        | an admission request for "release-review"                   |
         | the original request with a different contact token for Kai |
 
     Scenario: Proof from a designated identity cannot replace independent confirmation
-      Given Noor requires confirmation through a previously verified AiRC identity
-      And Rae's eligible GitLab account is compromised
-      And the person using Rae's account submits an admission request with Kai's contact token
-      And Kai answers a fresh challenge for that admission request
-      When Noor reviews the request without confirmation from the previously verified identity
+      Given Noor has previously verified Rae's AiRC identity "Rae-work", which is distinct from Kai
+      And Noor requires independent confirmation through "Rae-work"
+      And an attacker controls Rae's eligible GitLab account and Kai's AiRC identity
+      And the attacker submits an admission request with Kai's contact token through Rae's account
+      And Noor verifies Kai's answer to a fresh challenge for that admission request
+      When Noor reviews the admission request without a confirmation from "Rae-work"
       Then the admission request stays pending
       And the group channel has no grant to Kai
 
     Scenario: A previously verified identity can confirm the designated identity
-      Given Noor requires confirmation through a previously verified AiRC identity
+      Given Noor has previously verified Rae's AiRC identity "Rae-work", which is distinct from Kai
+      And Noor requires independent confirmation through "Rae-work"
       And Rae submits an admission request with Kai's contact token
-      When Rae confirms the designation through Rae's previously verified AiRC identity
+      When Rae confirms the designation using "Rae-work"
       Then Noor can verify the required independent confirmation
       And the group channel has no grant to Kai
 
@@ -145,7 +155,7 @@ Feature: Admission requests through a GitLab forge
       Given Noor reviews Rae's pending admission request and accepts Kai's contact token
       When Rae replaces Kai's contact token with Lin's contact token before approval
       And Noor attempts to approve the admission request using the completed review
-      Then the admission request returns to review
+      Then the admission request stays pending until Noor reviews the replacement contact token
       And the group channel has no grant to Kai or Lin
 
     Scenario: Approval grants the selected role and history access to the designated identity
