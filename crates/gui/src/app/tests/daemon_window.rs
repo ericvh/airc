@@ -307,6 +307,14 @@ exit 1
 
     let mut screen = Screen::new(&local);
     screen.until("Connected");
+    let countdown = |text: &str| crate::countdown::Countdown {
+        at_ms: airc_api::text::now_ms() + 600_000,
+        text: text.into(),
+        channel: None,
+        message: None,
+    };
+    let local_countdown = countdown("local countdown");
+    screen.chat.keep_countdown(local_countdown.clone()).unwrap();
     let wrong = crate::RemoteDaemon {
         identity: local_status.identity.clone(),
         ..profile.clone()
@@ -334,11 +342,14 @@ exit 1
         local_status.identity
     );
 
-    let tunnel = airc_api::ssh::Tunnel::start(profile.clone(), &program).unwrap();
-    let (send, receive) = mpsc::channel();
-    screen.chat.connections.connecting = Some(receive);
-    send.send(Ok(tunnel)).unwrap();
-    screen.until("Message #Remote workspace");
+    let attach = |screen: &mut Screen, profile: crate::RemoteDaemon| {
+        let tunnel = airc_api::ssh::Tunnel::start(profile, &program).unwrap();
+        let (send, receive) = mpsc::channel();
+        screen.chat.connections.connecting = Some(receive);
+        send.send(Ok(tunnel)).unwrap();
+        screen.until("Message #Remote workspace");
+    };
+    attach(&mut screen, profile.clone());
     assert_eq!(
         screen
             .chat
@@ -350,6 +361,12 @@ exit 1
             .identity,
         remote_status.identity
     );
+    assert!(screen.chat.countdowns.to_keep().is_empty());
+    let remote_countdown = countdown("remote countdown");
+    screen
+        .chat
+        .keep_countdown(remote_countdown.clone())
+        .unwrap();
     let draft = screen.chat.app.drafts.entry(Destination {
         stream: Stream::main(channel.clone()),
         reply_to: None,
@@ -382,12 +399,26 @@ exit 1
         message.text == "Written through the SSH connection"
             && message.author == remote_status.identity
     }));
+    let saved = crate::settings::Settings::load(&local).unwrap();
+    assert_eq!(saved.ssh_connections, std::slice::from_ref(&profile));
     assert_eq!(
-        crate::settings::Settings::load(&local)
-            .unwrap()
-            .ssh_connections,
-        [profile]
+        saved.countdowns_for(None),
+        std::slice::from_ref(&local_countdown)
     );
+    assert_eq!(
+        saved.countdowns_for(Some(&profile)),
+        std::slice::from_ref(&remote_countdown)
+    );
+    screen.chat.switch_daemon(&local.dir).unwrap();
+    assert_eq!(screen.chat.countdowns.to_keep(), [local_countdown]);
+    attach(
+        &mut screen,
+        crate::RemoteDaemon {
+            name: "Renamed workstation".to_owned(),
+            ..profile
+        },
+    );
+    assert_eq!(screen.chat.countdowns.to_keep(), [remote_countdown]);
 }
 
 #[test]

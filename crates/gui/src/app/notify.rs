@@ -46,7 +46,10 @@ impl Chat {
 
     fn write_countdowns(&self) -> Result<(), airc_state::Error> {
         let kept = self.countdowns.to_keep();
-        crate::settings::Settings::update(&self.paths, |settings| settings.countdowns = kept)
+        let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
+        crate::settings::Settings::update(&self.paths, |settings| {
+            settings.set_countdowns(remote, kept);
+        })
     }
 
     /// Writes the countdowns started here to `gui.yaml`.

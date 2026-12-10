@@ -27,7 +27,7 @@ the file when a preference changes in the
 [settings window](#settings-window).
 
 ```yaml
-version: 11
+version: 12
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -59,11 +59,15 @@ muted:                # conversations that raise no notification; omitted when e
   - channel: ch:CHANNEL
     sub: SUBCHANNEL              # one sub-channel, by announcement token
 update_checked_ms: 1785000000000  # when the update check last answered; omitted before
-countdowns:           # countdowns started here that have not ended; omitted when empty
+countdowns:           # local daemon's running countdowns; omitted when empty
   - at_ms: 1797000000000         # when it ends, Unix milliseconds
     text: "@Ann stand-up"        # its text; omitted when empty
     channel: ch:CHANNEL          # its message; both omitted for a countdown that was not sent
     message: MESSAGE
+remote_countdowns:    # each SSH daemon's running countdowns, by pinned identity
+  "0001:PUBLIC_KEY":
+    - at_ms: 1797000060000
+      text: Deploy
 ```
 
 ### Typography
@@ -95,6 +99,10 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 12 added `remote_countdowns` by pinned SSH daemon identity.
+  Version 11 kept no daemon identity with its countdowns. The upgrade
+  preserves those records in the local list and keeps the original file
+  as `gui.yaml.v11`.
 - Version 11 added `countdowns`, the countdowns started in this client
   that have not ended. Version 10 is upgraded without key changes and kept
   as `gui.yaml.v10`.
@@ -662,6 +670,9 @@ notifies its user when the countdown ends.
   countdown is kept in `gui.yaml`. Text that names members as `@Name`
   addresses them, and `@channel` as a word addresses every other member of
   the open channel.
+- The client lists and counts its started countdowns for the attached
+  daemon. It keeps the local daemon's countdowns in its state directory
+  and separates SSH countdowns by the daemon's pinned primary identity.
 - A countdown that addresses members is one message, sent when it starts:
   `⏳`, a space, the time it ends in UTC (`⏳ 2026-12-24T18:00:00Z`), then
   the text on the next line. It addresses its members as a mention does,

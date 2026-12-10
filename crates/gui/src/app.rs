@@ -224,6 +224,9 @@ impl Chat {
             settings.update_checked_ms,
             remote.is_none(),
         );
+        let countdowns = crate::countdown::Watch::kept(
+            settings.countdowns_for(remote.as_ref().map(|tunnel| &tunnel.profile)),
+        );
         Self {
             app,
             ctx: ctx.clone(),
@@ -235,7 +238,7 @@ impl Chat {
             focused: true,
             alerts,
             alerts_poll: Poll::default(),
-            countdowns: crate::countdown::Watch::kept(&settings.countdowns),
+            countdowns,
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),

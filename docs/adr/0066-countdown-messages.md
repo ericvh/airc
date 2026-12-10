@@ -7,7 +7,8 @@ the message line, and the counted countdowns in
 `crates/gui/src/countdown.rs`; the send in `crates/gui/src/app/compose.rs`;
 the notification in `crates/gui/src/notify.rs` and
 `crates/gui/src/app/notify.rs`; the line under a message in
-`crates/gui/src/message.rs`. `gui.yaml` is at version 11.
+`crates/gui/src/message.rs`. `gui.yaml` version 11 added the initial
+countdown list. Version 12 keeps SSH countdowns by pinned daemon identity.
 
 ## Context
 
@@ -36,10 +37,13 @@ participant. That text is data and is never acted on
   unchanged, and read the message as a chat message.
 - A countdown whose text addresses nobody is not sent. The client that
   started it keeps it.
-- `gui.yaml` keeps the countdowns started in a client until they end, in
-  `countdowns`: the end, the text, and, for a sent one, its channel and
-  message. The author's client notifies from this list, also for an end
-  that passed while it did not run.
+- `gui.yaml` keeps the countdowns started in a client until they end.
+  Each record holds the end, the text, and, for a sent countdown, its
+  channel and message. The author's client notifies for the attached
+  daemon, also for an end that passed while it did not run. A local
+  daemon uses the list in its state directory. Each SSH daemon uses its
+  own list in the launcher's settings, keyed by the pinned primary
+  identity verified when connecting.
 - A desktop client reads a countdown from a message under one rule: the
   text starts with the mark, a space, and an RFC 3339 time, and white space
   or the end of the text follows the time. It reads nothing else from the
@@ -116,9 +120,10 @@ times and dates in the clock's zone, refused arguments, the message line
 and its reading from an excerpt, the time left, `@channel`, taking ended
 countdowns once, the decision at the end for a message as sent, retracted,
 edited, moved later, and unreadable, and following a retraction or an edit
-a conversation shows. `countdowns_read_back` and the upgrade test in
-`crates/gui/src/settings.rs` cover version 11 of `gui.yaml` and the step
-from version 10.
+a conversation shows. `countdowns_read_back` and the upgrade tests in
+`crates/gui/src/settings.rs` cover the countdown record and the steps
+from versions 10 and 11 of `gui.yaml`. Version 11 lacked daemon
+provenance, so the upgrade keeps its countdowns in the local list.
 `a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends`
 in `crates/gui/src/app/tests/notify.rs` runs two clients against live
 daemons: the sent message and its mentions, the kept entry, the line under
