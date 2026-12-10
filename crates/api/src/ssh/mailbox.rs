@@ -59,15 +59,7 @@ impl DockerMailbox {
                 failure,
             )?
         };
-        let (ready, addr) = SponsorRoutes::read_ready(&output)?;
-        if !addr
-            .relays
-            .iter()
-            .any(|relay| routes.sponsor.relays.contains(relay))
-        {
-            return Err("The mailbox container started without a connection to the sponsor's relay. Check the relay from the Docker host and restart the container.".into());
-        }
-        Ok(routes.apply_relays(ready, addr))
+        routes.ready(&output)
     }
 
     /// Starts or reuses a mailbox on the chosen host's Docker engine.
@@ -121,8 +113,8 @@ impl RemoteMailbox {
         use std::path::Path;
         use std::time::Duration;
 
-        let relay_plan = SponsorRoutes::new(sponsor_addr)?;
-        let script = self.script(&relay_plan);
+        let routes = SponsorRoutes::new(sponsor_addr)?;
+        let script = self.script(&routes);
         check_script_size(&script)?;
         let output = super::run_script(
             &self.host,
@@ -132,7 +124,7 @@ impl RemoteMailbox {
             32 * 1024,
             "Mailbox setup failed on the SSH host",
         )?;
-        relay_plan.ready(&output)
+        routes.ready(&output)
     }
 
     /// Starts or reuses the mailbox for the sponsor's public daemon address.
@@ -230,11 +222,6 @@ impl SponsorRoutes {
     }
 
     fn ready(&self, output: &str) -> Result<MailboxReady, String> {
-        let (ready, addr) = Self::read_ready(output)?;
-        Ok(self.apply_relays(ready, addr))
-    }
-
-    fn read_ready(output: &str) -> Result<(MailboxReady, airc_net::PeerAddr), String> {
         #[derive(Deserialize)]
         struct Response {
             result: MailboxReady,
@@ -243,24 +230,24 @@ impl SponsorRoutes {
             .lines()
             .find_map(|line| line.strip_prefix("airc-mailbox-ready "))
             .ok_or("The host did not report a ready mailbox.")?;
-        let ready = serde_json::from_str::<Response>(line)
+        let mut ready = serde_json::from_str::<Response>(line)
             .map_err(|_| "The host returned an invalid mailbox status.")?
             .result;
-        let addr = crate::text::parse_peer_addr(&ready.addr)
+        let mut addr = crate::text::parse_peer_addr(&ready.addr)
             .ok_or("The host returned an invalid mailbox address.")?;
         if crate::text::parse_peer_auth_key(&ready.peer_auth_key).is_none() {
             return Err("The host returned an invalid mailbox peer authentication key.".into());
         }
-        Ok((ready, addr))
-    }
-
-    fn apply_relays(&self, mut ready: MailboxReady, mut addr: airc_net::PeerAddr) -> MailboxReady {
         if !self.sponsor.relays.is_empty() {
-            addr.relays.clone_from(&self.sponsor.relays);
+            addr.relays
+                .retain(|relay| self.sponsor.relays.contains(relay));
+            if addr.relays.is_empty() {
+                return Err("The mailbox started without connecting to a sponsor relay. Check the relay from the mailbox host, restart the mailbox, and retry.".into());
+            }
             addr.direct.clear();
             ready.addr = crate::text::peer_addr(&addr);
         }
-        ready
+        Ok(ready)
     }
 }
 
@@ -344,7 +331,7 @@ case "$1:$2" in
         printf '%s\n' test-container sha256:test-image 1 "$arguments" airc-mailbox-office > "$HOME/container" ;;
     container:start) echo true >> "$HOME/running" ;;
     container:logs)
-        [ "$6" = 2026-12-10T12:00:00.000000000Z ]
+        [ "$3" = --since ] && [ "$4" = 2026-12-10T12:00:00.000000000Z ]
         printf '%s\n' "$AIRC_TEST_READY" ;;
     *) exit 1 ;;
 esac
@@ -384,9 +371,9 @@ esac
             "{}",
             String::from_utf8_lossy(&first.stderr)
         );
-        let (ready, routes) =
-            SponsorRoutes::read_ready(&String::from_utf8_lossy(&first.stdout)).unwrap();
+        let ready = plan.ready(&String::from_utf8_lossy(&first.stdout)).unwrap();
         assert_eq!(ready.addr, mailbox_addr);
+        let routes = crate::text::parse_peer_addr(&ready.addr).unwrap();
         assert_eq!(routes.relays, plan.sponsor.relays);
         let args = fs::read_to_string(home.join("create-args")).unwrap();
         assert!(args.contains("--restart\nunless-stopped\n"));
@@ -461,17 +448,33 @@ esac
         let plan = SponsorRoutes::new(&crate::text::peer_addr(&sponsor)).unwrap();
         let script = remote.script(&plan);
         let endpoint = PeerId(vec![7; 32]);
-        let addr = crate::text::peer_addr(&PeerAddr {
+        let mut mailbox = PeerAddr {
             peer: endpoint.clone(),
             relays: Vec::new(),
             direct: Vec::new(),
-        });
+        };
         let (_, key) = Hybrid.sig_keygen(&mut OsEntropy).unwrap();
-        let startup = serde_json::json!({
-            "ok": true,
-            "result": {"addr": addr, "peer_auth_key": crate::text::peer_auth_key(&key)}
-        })
-        .to_string();
+        let startup = |mailbox: &PeerAddr| {
+            serde_json::json!({
+                "ok": true,
+                "result": {
+                    "addr": crate::text::peer_addr(mailbox),
+                    "peer_auth_key": crate::text::peer_auth_key(&key),
+                },
+            })
+            .to_string()
+        };
+        let disconnected = format!("airc-mailbox-ready {}", startup(&mailbox));
+        assert!(
+            plan.ready(&disconnected)
+                .unwrap_err()
+                .contains("sponsor relay")
+        );
+        mailbox.relays = plan.sponsor.relays.clone();
+        mailbox
+            .relays
+            .push("https://unrelated.example.test/".into());
+        let startup = startup(&mailbox);
         let refused = run(home, &script, "no", &startup);
         assert!(!refused.status.success());
         assert!(!home.join(".config").exists());

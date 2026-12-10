@@ -84,8 +84,11 @@ dedicated directory at `~/.local/state/airc-mailboxes/NAME`. The service
 starts at boot and stays active after SSH disconnects. It uses the sponsoring
 daemon's advertised relay if available, or a reachable direct address.
 The desktop registers the returned endpoint and peer authentication key
-through the attached daemon. The remote host receives the sponsor's public
-peer address. The sponsor's identity and channel keys stay on its daemon.
+through the attached daemon. With a relay, registration uses the sponsor
+relay URLs the mailbox reports at startup. If none are connected, fix
+relay reachability from the mailbox host, restart the service, and retry
+setup. The remote host receives the sponsor's public peer address. The
+sponsor's identity and channel keys stay on its daemon.
 
 Setup reports any channel registrations that failed after the service
 started. Retry with the same host and service name to reuse the service.
