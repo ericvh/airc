@@ -63,6 +63,146 @@ fn loopback_ticket(invite: &Invite) -> String {
 }
 
 #[test]
+fn ignored_chat_uses_settings_and_contextual_header_controls() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let daemon = fixture.start(&paths);
+    let clean = daemon.create("Clean channel");
+    let channel = daemon.create("Channel with an ignored message");
+    let root = daemon.send(&channel, "An ignored message", &[]);
+    daemon.send(&channel, "A visible message", &[]);
+    let ignore = Request::IgnoreSet {
+        scope: api::IgnoreScope::Message {
+            channel: channel.clone(),
+            message: root.clone(),
+        },
+        active: true,
+    };
+    daemon.call(&ignore).unwrap();
+
+    let reveal = Id::unique("conversation-ignored");
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(clean));
+    screen.until("Message #Clean channel");
+    assert!(screen.ctx.read_response(reveal).is_none());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "Ignored chat…")
+    );
+
+    screen.chat.select(Stream::main(channel.clone()));
+    screen.until("A visible message");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "An ignored message")
+    );
+    screen.click_control(reveal);
+    screen.until("An ignored message");
+
+    screen.chat.open_thread(root.clone(), false, None);
+    screen.click_control(Id::unique("thread-ignored"));
+    screen.wait_for("ignore rules restored", |screen| {
+        let page = screen.chat.app.timeline.page.as_ref()?;
+        (page.omitted == 1).then_some(())
+    });
+    screen.click_control(Id::unique("close-thread"));
+    screen.click_control(Id::unique("conversation-options"));
+    screen.click("Ignored chat…");
+    screen.until("Active ignores");
+    screen.until("Known owners");
+    let remove = Id::unique(("remove-thread-ignore", &channel, &root));
+    screen.click_control(remove);
+    screen.until("No active ignores");
+    screen.until("An ignored message");
+
+    screen.click_control(Id::unique(crate::settings_window::CLOSE));
+    daemon.call(&ignore).unwrap();
+    screen.click_control(Id::unique(crate::panels::IDENTITY_BUTTON));
+    screen.until("Display name");
+    screen.click("Ignored chat");
+    screen.until("Active ignores");
+    screen.wait_for("the restored thread ignore", |screen| {
+        screen.ctx.read_response(remove)
+    });
+}
+
+#[test]
+fn known_owner_actions_reveal_on_hover_and_focus_and_write_an_owner_ignore() {
+    use airc_daemon::owner_history::{draft_enrollment, endorse, submit};
+    use egui::{Event, pos2};
+
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("reader");
+    let owner = fixture.state("owner");
+    let recovery = fixture.state("recovery");
+    let recovery_key = Keys::public(&recovery).unwrap().identity;
+    let statement = draft_enrollment(&owner, vec![recovery_key], 1).unwrap();
+    let history = submit(
+        &paths,
+        &statement,
+        vec![
+            endorse(&owner, None, &statement).unwrap(),
+            endorse(&recovery, None, &statement).unwrap(),
+        ],
+    )
+    .unwrap();
+    let daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    let name = "Example owner";
+    screen
+        .chat
+        .app
+        .known
+        .insert(history.identity.unwrap(), name.into());
+    screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
+    screen.click("Ignored chat");
+
+    let add = Id::unique(("ignore-owner", &history.owner));
+    let row = screen.wait_for_label(name, |label, _| label == name);
+    screen.paint(vec![Event::PointerMoved(pos2(0.0, 0.0))]);
+    assert!(!screen.ctx.read_response(add).unwrap().sense.senses_click());
+    screen.paint(vec![Event::PointerMoved(row)]);
+    screen.paint(Vec::new());
+    assert!(screen.ctx.read_response(add).unwrap().sense.senses_click());
+    screen.click_control(add);
+
+    let remove = Id::unique(("remove-owner-ignore", &history.owner));
+    screen.wait_for("the owner's active ignore", |screen| {
+        screen.ctx.read_response(remove)
+    });
+    let ignores: api::Ignores = daemon.call_as(&Request::IgnoreList).unwrap();
+    assert_eq!(
+        ignores.items,
+        [api::IgnoreScope::Owner {
+            owner: history.owner
+        }]
+    );
+    screen.paint(vec![Event::PointerGone]);
+    screen.paint(Vec::new());
+    screen.ctx.memory_mut(|memory| memory.request_focus(remove));
+    screen.paint(Vec::new());
+    screen.paint(Vec::new());
+    assert!(screen.ctx.memory(|memory| memory.has_focus(remove)));
+    assert!(
+        screen
+            .ctx
+            .read_response(remove)
+            .unwrap()
+            .sense
+            .senses_click()
+    );
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("No active ignores");
+    screen.until(name);
+}
+
+#[test]
 fn rail_controls_stay_separate_when_the_window_height_changes() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
@@ -961,6 +1101,61 @@ fn closing_search_and_activity_cancels_only_its_own_jump() {
     assert!(screen.chat.app.jumping(JumpSource::Search));
     screen.chat.act(Action::Finder(FinderAction::Close));
     assert!(screen.chat.app.pending_jump.is_none());
+}
+
+#[test]
+fn the_dm_context_menu_ignores_its_other_participant_without_opening_it() {
+    use egui::{Event, PointerButton};
+
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let friend = fixture.state("friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let peer = Keys::public(&friend).unwrap().identity.to_string();
+    let shared = owner_api.create("Shared");
+    owner_api.share(&friend_api, &shared);
+    friend_api.send(&shared, "Confirming shared membership", &[]);
+    let open_dm = Request::ChannelDirect {
+        identity: peer.clone(),
+    };
+    owner_api.until(&open_dm, "the friend confirmed its encryption key", |_| {
+        true
+    });
+    let direct: api::Channel = owner_api.call_as(&open_dm).unwrap();
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(shared.clone()));
+    screen.until("Message #Shared");
+
+    for (label, channel) in [
+        ("Ignore participant in this DM", Some(direct.channel)),
+        ("Ignore participant in all channels", None),
+    ] {
+        let row = screen.wait_for_label("the DM row", |label, at| {
+            label == short(&peer) && at.x < CONVERSATION_LEFT
+        });
+        screen.paint(vec![Event::PointerMoved(row)]);
+        for pressed in [true, false] {
+            screen.paint(vec![Event::PointerButton {
+                pos: row,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        screen.click(label);
+        let wanted = api::IgnoreScope::Identity {
+            identity: peer.clone(),
+            channel,
+        };
+        screen.wait_for("the participant ignore", |screen| {
+            let list = screen.chat.app.ignores.as_ref()?.as_ref().ok()?;
+            list.items.contains(&wanted).then_some(())
+        });
+        assert_eq!(screen.chat.app.stream, Some(Stream::main(shared.clone())));
+    }
 }
 
 #[test]

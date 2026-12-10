@@ -110,7 +110,6 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
-        self.ignores_window(ctx, &mut actions);
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
@@ -136,6 +135,9 @@ impl Chat {
                 preferences: &self.preferences,
                 pending,
                 online: self.app.online,
+                ignores: self.app.ignores.as_ref(),
+                ignore_owners: self.app.ignore_owners.as_ref(),
+                known_names: &self.app.known,
                 choices,
             };
             for action in window.show(ctx, &shown) {
@@ -144,6 +146,8 @@ impl Chat {
                         Action::CloseSettings
                     }
                     WindowAction::Profile(action) => Action::Profile(action),
+                    WindowAction::ReadIgnores => Action::ReadIgnores,
+                    WindowAction::SetIgnore(scope, active) => Action::SetIgnore(scope, active),
                     WindowAction::IssueContact => Action::Dialog(Content::IssueContact),
                     WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
                     WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),
@@ -321,7 +325,12 @@ impl Chat {
                 }
                 ui.add_space(11.0);
                 let listed = self.app.listed_stream();
-                if let Some(action) = self.app.sidebar.show(ui, listed.as_ref(), self.app.online) {
+                let can_ignore = self.app.online && self.app.pending_write.is_none();
+                if let Some(action) =
+                    self.app
+                        .sidebar
+                        .show(ui, listed.as_ref(), self.app.online, can_ignore)
+                {
                     actions.push(Action::Navigation(action));
                 }
             });
@@ -348,14 +357,6 @@ impl Chat {
         let people = self.app.people();
         let revise = self.app.revise_permissions();
         if let Some(thread) = &mut self.app.thread {
-            if let Some(page) = &thread.timeline.page
-                && page.omitted != 0
-                && ui
-                    .link(format!("Show {} ignored in this thread", page.omitted))
-                    .clicked()
-            {
-                actions.push(Action::ShowIgnored);
-            }
             thread.revise = revise;
             let draft = thread.root.as_ref().map(|root| {
                 self.app
@@ -555,29 +556,6 @@ impl Chat {
             format!("Message {destination}")
         };
         self.header(ui, &stream, &heading, role, actions);
-        let omitted = self
-            .app
-            .timeline
-            .page
-            .as_ref()
-            .map_or(0, |page| page.omitted);
-        if self.app.online {
-            ui.horizontal(|ui| {
-                if ui.link("Ignored chat…").clicked() {
-                    actions.push(Action::OpenIgnores);
-                }
-                let label = if self.app.include_ignored {
-                    "Hide ignored chat".into()
-                } else if omitted > 0 {
-                    format!("Show {omitted} ignored on this page")
-                } else {
-                    "Show ignored chat".into()
-                };
-                if ui.link(label).clicked() {
-                    actions.push(Action::ShowIgnored);
-                }
-            });
-        }
 
         Panel::bottom("compose")
             .show_separator_line(false)
@@ -780,80 +758,6 @@ impl Chat {
             });
     }
 
-    fn ignores_window(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
-        use airc_api::api::IgnoreScope;
-        if !self.app.ignores_open {
-            return;
-        }
-        let enabled = self.app.online && self.app.pending_write.is_none();
-        let ignores = self.app.ignores.as_ref();
-        let owner = &mut self.app.ignore_owner;
-        egui::Window::new("Ignored chat")
-            .open(&mut self.app.ignores_open)
-            .default_width(360.0)
-            .show(ctx, |ui| {
-                match ignores {
-                    None => {
-                        ui.label("Loading ignores…");
-                    }
-                    Some(Err(error)) => {
-                        ui.label(error);
-                    }
-                    Some(Ok(ignores)) if ignores.items.is_empty() => {
-                        ui.label("No active ignores");
-                    }
-                    Some(Ok(ignores)) => {
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
-                            .show(ui, |ui| {
-                                for scope in &ignores.items {
-                                    ui.horizontal(|ui| {
-                                        let label = match scope {
-                                            IgnoreScope::Message { message, .. } => {
-                                                format!("Thread {}", airc_api::text::short(message))
-                                            }
-                                            IgnoreScope::Identity { identity, channel } => format!(
-                                                "{} · {}",
-                                                airc_api::text::short(identity),
-                                                channel
-                                                    .as_deref()
-                                                    .map_or("all channels", airc_api::text::short)
-                                            ),
-                                            IgnoreScope::Owner { owner } => {
-                                                format!("Owner {}", airc_api::text::short(owner))
-                                            }
-                                        };
-                                        ui.label(label);
-                                        if ui
-                                            .add_enabled(enabled, egui::Button::new("Remove"))
-                                            .clicked()
-                                        {
-                                            actions.push(Action::SetIgnore(scope.clone(), false));
-                                        }
-                                    });
-                                }
-                            });
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(owner).hint_text("Owner token"));
-                    let valid = airc_api::text::parse_owner(owner.trim()).is_some();
-                    if ui
-                        .add_enabled(enabled && valid, egui::Button::new("Ignore owner"))
-                        .clicked()
-                    {
-                        actions.push(Action::SetIgnore(
-                            IgnoreScope::Owner {
-                                owner: owner.trim().to_owned(),
-                            },
-                            true,
-                        ));
-                    }
-                });
-            });
-    }
-
     fn header(
         &self,
         ui: &mut egui::Ui,
@@ -864,6 +768,14 @@ impl Chat {
     ) {
         let is_group = self.app.is_group();
         let sub = self.app.subchannel();
+        let online = self.app.online;
+        let ignored = online
+            .then(|| {
+                self.app
+                    .timeline
+                    .ignored_chat_control(self.app.include_ignored)
+            })
+            .flatten();
         theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
             let width = ui.available_width();
             ui.allocate_ui_with_layout(
@@ -880,11 +792,11 @@ impl Chat {
                     let (bounds, _) =
                         ui.allocate_exact_size(egui::vec2(24.0, 30.0), egui::Sense::hover());
                     icon.paint(ui.painter(), bounds.center(), 20.0, theme::MUTED);
+                    let controls =
+                        u8::from(is_group) + u8::from(online) + u8::from(ignored.is_some());
+                    let controls_width = f32::from(controls) * (30.0 + ui.spacing().item_spacing.x);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(
-                            (ui.available_width() - if is_group { 76.0 } else { 0.0 }).max(40.0),
-                            30.0,
-                        ),
+                        egui::vec2((ui.available_width() - controls_width).max(40.0), 30.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.add(
@@ -900,35 +812,48 @@ impl Chat {
                             })
                         },
                     );
-                    if is_group {
+                    if controls != 0 {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let label = if self.app.details_open {
                                 "Hide channel details"
                             } else {
                                 "Show channel details"
                             };
-                            if Icon::Details
-                                .button(
-                                    ui,
-                                    Id::unique("conversation-details"),
-                                    label,
-                                    true,
-                                    self.app.details_open,
-                                )
-                                .clicked()
+                            if is_group
+                                && Icon::Details
+                                    .button(
+                                        ui,
+                                        Id::unique("conversation-details"),
+                                        label,
+                                        true,
+                                        self.app.details_open,
+                                    )
+                                    .clicked()
                             {
                                 actions.push(Action::Details);
                             }
-                            if self.app.online && role.is_some() {
+                            if online {
                                 Icon::More.menu(
                                     ui,
                                     Id::unique("conversation-options"),
-                                    "Channel actions",
+                                    if is_group {
+                                        "Channel actions"
+                                    } else {
+                                        "Conversation actions"
+                                    },
                                     // Always shown: a control that waits
                                     // for the pointer takes no press from
                                     // an accessibility client.
                                     true,
                                     |ui| {
+                                        if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
+                                            actions.push(Action::OpenIgnores);
+                                            ui.close();
+                                        }
+                                        if !is_group || role.is_none() {
+                                            return;
+                                        }
+                                        ui.separator();
                                         if let Some(role) =
                                             role.filter(|role| role.manages_channel())
                                         {
@@ -1038,6 +963,19 @@ impl Chat {
                                         }
                                     },
                                 );
+                            }
+                            if let Some((icon, label)) = &ignored
+                                && icon
+                                    .button(
+                                        ui,
+                                        Id::unique("conversation-ignored"),
+                                        label,
+                                        true,
+                                        self.app.include_ignored,
+                                    )
+                                    .clicked()
+                            {
+                                actions.push(Action::ShowIgnored);
                             }
                         });
                     }

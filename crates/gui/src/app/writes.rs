@@ -1,12 +1,12 @@
 //! Queued writes and what their results do: drafts cleared, panes told,
 //! conversations selected, and the views that changed read again.
 
-use airc_api::api::Request;
+use airc_api::api::{Operation, Request};
 
 use crate::attachment::Destination;
 use crate::daemon::{Anchor, Query, Stream, WriteResult};
 use crate::dialog::Content;
-use crate::settings_window::SettingsWindow;
+use crate::settings_window::{IGNORES_REQUIRE_UPGRADE, SettingsWindow};
 
 use super::{Chat, error_text};
 
@@ -140,12 +140,12 @@ impl Chat {
                         self.list_countdowns();
                     }
                 }
-                Err(error) => self.app.note = Some((error_text(&error), true)),
+                Err(error) if error.unknown_operation(Operation::IgnoreSet.as_str()) => {
+                    self.ignore_failed(IGNORES_REQUIRE_UPGRADE.into());
+                }
+                Err(error) => self.ignore_failed(error_text(&error)),
                 Ok(_) => {
-                    self.app.note = Some((
-                        "The daemon returned an unexpected ignore result".into(),
-                        true,
-                    ))
+                    self.ignore_failed("The daemon returned an unexpected ignore result".into())
                 }
             }
             return;
@@ -259,6 +259,17 @@ impl Chat {
         self.page_poll.invalidate();
         self.group_poll.invalidate();
         self.detail_poll.invalidate();
+    }
+
+    fn ignore_failed(&mut self, error: String) {
+        if !self
+            .app
+            .settings
+            .as_mut()
+            .is_some_and(|settings| settings.show_ignore_error(&error))
+        {
+            self.app.note = Some((error, true));
+        }
     }
 
     fn finish_send(&mut self, destination: Destination) {

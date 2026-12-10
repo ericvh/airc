@@ -118,6 +118,16 @@ impl Default for Timeline {
 }
 
 impl Timeline {
+    /// The reveal control appears only while the page omits chat or ignore rules are bypassed.
+    pub fn ignored_chat_control(&self, showing: bool) -> Option<(crate::icons::Icon, String)> {
+        use crate::icons::Icon;
+        if showing {
+            return Some((Icon::Eye, "Hide ignored chat".into()));
+        }
+        let omitted = self.page.as_ref()?.omitted;
+        (omitted > 0).then(|| (Icon::EyeOff, format!("Show ignored chat ({omitted})")))
+    }
+
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
         self.rows.clear();

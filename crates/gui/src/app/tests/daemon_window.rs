@@ -106,6 +106,42 @@ fn activity_asks_for_a_daemon_upgrade_and_recovers_when_supported() {
 }
 
 #[test]
+fn ignored_chat_explains_an_unsupported_daemon_and_recovers_on_a_new_reply() {
+    use crate::daemon::Event;
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("ignores");
+    let _daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    // Supply the legacy response after opening the pane, without a live query.
+    drop(screen.chat.worker.take());
+    screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
+    screen.click("Ignored chat");
+    screen.until("Retry");
+    screen.chat.handle(Event::Ignores(Err(api::Error::new(
+        "invalid_request",
+        "unknown variant `ignore_list`, expected one of `status`, `changes`, `stop` at line 1 column 20",
+    )
+    .into())));
+    screen.until("Ignored chat requires a newer AiRC daemon.");
+    assert!(!screen.labels.iter().any(|(label, _)| {
+        label.contains("expected one of") || matches!(label.as_str(), "Retry" | "Ignore owner")
+    }));
+    screen.click("Show daemon");
+    screen.until("Daemon build");
+
+    screen.click("Ignored chat");
+    screen.until("Retry");
+    screen
+        .chat
+        .handle(Event::Ignores(Ok(api::Ignores { items: Vec::new() })));
+    screen.until("No active ignores");
+    screen.click("Enter an owner token…");
+    screen.until("Ignore owner");
+}
+
+#[test]
 fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     let fixture = Fixture::new(3);
     let first = fixture.state("first");

@@ -22,6 +22,11 @@ pub fn channels(client: &mut Client) -> Result<Vec<api::Channel>, Error> {
     list(client, &Request::ChannelList, "channels")
 }
 
+/// The owner key histories the daemon has pinned.
+pub fn owners(client: &mut Client) -> Result<Vec<api::OwnerHistory>, Error> {
+    list(client, &Request::OwnerShow { owner: None }, "owners")
+}
+
 /// The members of `channel`.
 pub fn members(client: &mut Client, channel: &str) -> Result<Vec<api::Member>, Error> {
     let channel = channel.to_owned();

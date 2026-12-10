@@ -1,3 +1,4 @@
+use airc_api::api::IgnoreScope;
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
     TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -305,6 +306,8 @@ pub(crate) enum NavAction {
     Select(Stream),
     /// Mutes or unmutes the notifications of a conversation.
     Mute(Stream, bool),
+    /// Ignores a direct message's other participant.
+    Ignore(IgnoreScope),
 }
 
 impl Sidebar {
@@ -313,6 +316,7 @@ impl Sidebar {
         ui: &mut Ui,
         selected: Option<&Stream>,
         online: bool,
+        can_ignore: bool,
     ) -> Option<NavAction> {
         let mut action = None;
         if self.rows.is_empty() {
@@ -359,6 +363,7 @@ impl Sidebar {
                             unread,
                             depth,
                             direct,
+                            direct_peer,
                             archived,
                             muted,
                             listed,
@@ -446,6 +451,28 @@ impl Sidebar {
                                 if mute_notifications_item(ui, *muted, *listed) {
                                     action = Some(NavAction::Mute(target.clone(), !*muted));
                                     ui.close();
+                                }
+                                if let Some(peer) = direct_peer {
+                                    ui.separator();
+                                    ui.add_enabled_ui(can_ignore, |ui| {
+                                        for (label, channel) in [
+                                            (
+                                                "Ignore participant in this DM",
+                                                Some(target.channel.as_str()),
+                                            ),
+                                            ("Ignore participant in all channels", None),
+                                        ] {
+                                            if Icon::EyeOff.menu_item(ui, label).clicked() {
+                                                action = Some(NavAction::Ignore(
+                                                    IgnoreScope::Identity {
+                                                        identity: peer.clone(),
+                                                        channel: channel.map(str::to_owned),
+                                                    },
+                                                ));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
                                 }
                             });
                         }

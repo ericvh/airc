@@ -1,9 +1,12 @@
 //! The settings window: a navigation on the left and the rows of the
 //! chosen pane on the right. It gathers the account (profile, status,
-//! identity), the preferences of this device, and the daemon the
+//! identity, ignored chat), the preferences of this device, and the daemon the
 //! application is attached to with its peers, network, and the other
 //! daemons it can attach to.
 
+use std::collections::HashMap;
+
+use airc_api::api::{IgnoreScope, Ignores, OwnerHistory};
 use egui::{
     Align, Align2, Context, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText, ScrollArea,
     Sense, Stroke, TextureHandle, Ui, UiBuilder, pos2, vec2,
@@ -22,6 +25,7 @@ use crate::theme::{
 use crate::widgets;
 
 mod device;
+mod ignored;
 #[cfg(test)]
 mod inspector;
 pub(crate) mod rows;
@@ -39,6 +43,17 @@ const FOOTER: f32 = 52.0;
 /// The id of the button that closes the window.
 pub(crate) const CLOSE: &str = "settings-close";
 
+/// What the user needs when the connected daemon predates ignore rules.
+pub(crate) const IGNORES_REQUIRE_UPGRADE: &str = "Ignored chat requires a newer AiRC daemon.";
+
+/// Why the ignored chat pane could not load the rules.
+pub(crate) enum IgnoreListError {
+    /// The daemon does not recognize the ignore-list operation.
+    RequiresUpgrade,
+    /// The request failed and can be tried again.
+    Request(String),
+}
+
 /// A destination of the navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Pane {
@@ -48,6 +63,8 @@ pub(crate) enum Pane {
     Status,
     /// The contact token and the keys.
     Identity,
+    /// The account's ignores.
+    IgnoredChat,
     /// The accent colour and the form of the time of day.
     Appearance,
     /// The key that sends, and the quick reactions.
@@ -72,7 +89,15 @@ impl Pane {
     /// The account's panes, the preferences of this device, then the
     /// daemon and what it connects to.
     const GROUPS: [(&'static str, &'static [Self]); 3] = [
-        ("Account", &[Self::Profile, Self::Status, Self::Identity]),
+        (
+            "Account",
+            &[
+                Self::Profile,
+                Self::Status,
+                Self::Identity,
+                Self::IgnoredChat,
+            ],
+        ),
         (
             "This device",
             &[
@@ -94,6 +119,7 @@ impl Pane {
             Self::Profile => "Profile",
             Self::Status => "Status",
             Self::Identity => "Identity",
+            Self::IgnoredChat => "Ignored chat",
             Self::Appearance => "Appearance",
             Self::Messages => "Messages",
             Self::Notifications => "Notifications",
@@ -111,6 +137,7 @@ impl Pane {
             Self::Profile => Glyph::Profile,
             Self::Status => Glyph::Status,
             Self::Identity => Glyph::Identity,
+            Self::IgnoredChat => Glyph::IgnoredChat,
             Self::Appearance => Glyph::Appearance,
             Self::Messages => Glyph::Messages,
             Self::Notifications => Glyph::Notifications,
@@ -126,7 +153,10 @@ impl Pane {
     /// Whether the pane shows or edits the identity, which needs a daemon
     /// that has answered.
     fn account(self) -> bool {
-        matches!(self, Self::Profile | Self::Status | Self::Identity)
+        matches!(
+            self,
+            Self::Profile | Self::Status | Self::Identity | Self::IgnoredChat
+        )
     }
 
     /// The connection pane this is, if it is one.
@@ -158,6 +188,10 @@ pub(crate) enum WindowAction {
     IssueContact,
     /// An account pane or a preference.
     Profile(ProfileAction),
+    /// Read the attached identity's ignores.
+    ReadIgnores,
+    /// Add or remove an ignore.
+    SetIgnore(IgnoreScope, bool),
     /// A connection pane.
     Daemon(PaneAction),
 }
@@ -173,6 +207,12 @@ pub(crate) struct Shown<'a> {
     pub pending: bool,
     /// The daemon answers.
     pub online: bool,
+    /// The attached identity's ignores, once read.
+    pub ignores: Option<&'a Result<Ignores, IgnoreListError>>,
+    /// Owner key histories available to the acting identity.
+    pub ignore_owners: Option<&'a Result<Vec<OwnerHistory>, String>>,
+    /// Escaped display names read from participant cards.
+    pub known_names: &'a HashMap<String, String>,
     pub choices: Choices<'a>,
 }
 
@@ -183,8 +223,10 @@ pub(crate) struct SettingsWindow {
     /// from.
     account: Option<(String, ProfilePane)>,
     daemon: DaemonPane,
-    /// Why the preferences were not saved.
+    /// Why a change in the chosen pane failed.
     error: Option<String>,
+    ignore_owner: String,
+    ignores_visible: bool,
 }
 
 impl SettingsWindow {
@@ -196,6 +238,8 @@ impl SettingsWindow {
             account: None,
             daemon,
             error: None,
+            ignore_owner: String::new(),
+            ignores_visible: false,
         };
         window.follow(workspace);
         window
@@ -225,6 +269,15 @@ impl SettingsWindow {
     /// Shows why the preferences were not saved.
     pub(crate) fn preferences_error(&mut self, error: String) {
         self.error = Some(error);
+    }
+
+    /// Shows a failed ignore write while its pane is open.
+    pub(crate) fn show_ignore_error(&mut self, error: &str) -> bool {
+        if self.pane != Pane::IgnoredChat {
+            return false;
+        }
+        self.error = Some(error.to_owned());
+        true
     }
 
     /// Fills the account form in from the identity of `workspace` when it
@@ -314,6 +367,11 @@ impl SettingsWindow {
         if self.daemon.sheet_open() || self.daemon.section() != before {
             self.pane = Pane::of(self.daemon.section());
         }
+        let ignores_visible = self.pane == Pane::IgnoredChat && shown.online;
+        if ignores_visible && !self.ignores_visible {
+            actions.push(WindowAction::ReadIgnores);
+        }
+        self.ignores_visible = ignores_visible;
         if actions
             .iter()
             .any(|action| matches!(action, WindowAction::Profile(ProfileAction::Submit(_))))
@@ -335,7 +393,7 @@ impl SettingsWindow {
         // A window too short for the navigation at its full size draws it
         // closer, so that every pane stays in view at the smallest window.
         let (head, tall, gap) = if ui.available_height() < ROOMY {
-            (34.0, 23.0, 3.0)
+            (34.0, 21.0, 3.0)
         } else {
             (40.0, 28.0, 8.0)
         };
@@ -409,8 +467,8 @@ impl SettingsWindow {
                     egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, pane.label())
                 });
                 let painter = ui.painter();
-                // The body of a glyph is the accent surface, idle or
-                // chosen; the details and the pill mark the chosen pane.
+                // The body of a glyph is the colour of its label; the details
+                // are the accent surface, idle or chosen.
                 let (colour, background) = if chosen {
                     painter.rect_filled(rect, 7.0, selected_fill());
                     (TEXT, selected_fill())
@@ -422,7 +480,7 @@ impl SettingsWindow {
                 } else {
                     (MUTED.gamma_multiply(0.45), SIDEBAR)
                 };
-                let body = if enabled {
+                let details = if enabled {
                     theme::accent_surface()
                 } else {
                     theme::accent_surface().gamma_multiply(0.45)
@@ -432,8 +490,8 @@ impl SettingsWindow {
                     pos2(rect.left() + 18.0, rect.center().y),
                     17.0,
                     Duotone {
-                        primary: colour,
-                        secondary: body,
+                        primary: details,
+                        secondary: colour,
                         background,
                     },
                 );
@@ -572,7 +630,10 @@ impl SettingsWindow {
                     actions.push(WindowAction::IssueContact);
                 }
             }
-            (Pane::Profile | Pane::Status | Pane::Identity, ..) => {}
+            (Pane::IgnoredChat, _, Some(workspace)) => {
+                self.ignored_chat(ui, workspace, shown, actions)
+            }
+            (Pane::Profile | Pane::Status | Pane::Identity | Pane::IgnoredChat, ..) => {}
             (Pane::Daemon | Pane::Peers | Pane::Network | Pane::Daemons, ..) => {
                 let action = self.daemon.body(ui, status, &shown.choices);
                 actions.extend(action.map(daemon_action));

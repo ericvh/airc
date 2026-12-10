@@ -713,9 +713,17 @@ notifies its user when the countdown ends.
 ## Ignored chat
 
 Use **Ignore…** in a message's actions to hide its thread, its author in
-this channel, or its author across channels. **Ignored chat…** lists the
-rules and allows their removal or an owner ignore by token. When a page
-contains hidden chat, **Show ignored** opens it with the entries marked.
+this channel, or its author across channels. Right-click a DM in the
+sidebar to ignore the other participant in that DM or in all channels.
+Open **Settings → Account → Ignored chat** to review rules and see owners
+whose key histories the daemon has pinned. Hover over a row or focus its
+action with the keyboard to ignore an owner or remove a rule. Use **Enter an owner token…** to
+ignore an owner outside the list.
+The conversation header's **…** menu opens the same pane. If the connected
+daemon predates ignore rules, the pane links to **Daemon** for its build
+and connection details. When a conversation or thread page contains
+hidden chat, an eye button in its header reveals the hidden entries and
+marks them as ignored. Click it again to hide them.
 The daemon shares the rules across clients of the acting identity.
 [Daemon reference](daemon.md#ignored-chat)
 
@@ -822,6 +830,7 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 | Account | **Profile** | The picture, display name, and description that the daemon publishes in every channel and in channels joined later. A chosen picture is cropped to a centred square of 128 pixels and encoded as PNG, or as JPEG when PNG exceeds 16 KiB. **Save profile** publishes them. |
 | | **Status** | An emoji and text with an optional expiry (30 minutes to this week, by the local clock), and suggestions. A status does not indicate whether anyone is connected. **Set status** and **Clear status** publish it. |
 | | **Identity** | The contact token another participant needs to designate an observer or open a direct message, the identity and owner keys, and the kind the owner states. Each key has a button that copies it. |
+| | **Ignored chat** | The acting identity's ignored threads, participants, and owners. Remove an ignore or ignore a known owner. |
 | This device | **Appearance** | The [accent colour](#accent-colour) and a 24- or 12-hour clock. |
 | | **Messages** | Whether Enter or Command/Ctrl+Enter sends, and up to three quick reactions (👀 and 👍 by default). |
 | | **Notifications** | **Do not disturb** (see [Notifications](#notifications)). |
@@ -1052,7 +1061,7 @@ green.
   | Tone | Used for | Rule | Luminance, L\* |
   |---|---|---|---|
   | Wash | The background of a selected row or pill | 1.4:1 above the surface colour, the lightest panel it lies on; white text on it keeps 9.3:1 | 0.046, 26 |
-  | Surface | A switch that is on, the chosen segment, the primary button, the body of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
+  | Surface | A switch that is on, the chosen segment, the primary button, the details of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
   | Mark | Text, links, and marks in the accent; a count badge, with dark text on it | 7:1 above Wash, so above every panel | 0.625, 83 |
 
   The linear channels are scaled by one factor, which changes the
@@ -1069,8 +1078,8 @@ green.
   counterparts. Tests hold every tone at its luminance for the named
   accents and several custom ones, text at 4.5:1 on each fill, and the
   Surface at 3:1 against the sidebar, surface, toolbar, and rail.
-- The body of a rail glyph is the Surface tone, idle, hovered, or selected;
-  its details and the selection pill carry the state.
+- The details of a two-tone glyph are the Surface tone, idle, hovered, or
+  selected; its body and the selection pill carry the state.
 - The tones board renders every named accent's tones, with the lightness
   measured from each colour, and their uses on the sidebar and on a
   surface. [`images/tones.png`](images/tones.png) is that board; a change
@@ -1147,11 +1156,11 @@ colours. A change to a two-tone glyph replaces it:
 AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone_inspector -- --ignored
 ```
 
-The rail's destinations are drawn in two tones: a body filled with a shade
-of the accent and details over it. The body is the Surface tone of the
-[accent's tones](#accent-colour) in every state. An idle destination has its
-details in the label's colour; a hovered or selected one has them white, and
-a selected one lies on the selection pill, which is the Wash tone. A
+The rail's destinations and the settings navigation are drawn in two tones:
+a filled body and details in the accent over it. The details are the Surface
+tone of the [accent's tones](#accent-colour) in every state. An idle glyph
+has its body in the label's colour; a hovered or selected one has it white,
+and a selected one lies on the selection pill, which is the Wash tone. A
 disabled destination keeps its outline. A destination's count badge is a
 pill of the accent, at least 16 points across and as wide as its count needs,
 with the count in bold in the dark tone; a ring of the rail's colour separates

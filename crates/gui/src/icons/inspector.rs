@@ -42,8 +42,8 @@ const HOVERED_ACTION: usize = 1;
 /// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
 /// shows the glyph at 48 points, then idle, hovered, and chosen at the size
 /// its place paints it, first for mint and then for pink, a light and a dark
-/// accent. The tones are the application's: the body in the accent's
-/// Surface tone in every state, the details and the pill marking the state.
+/// accent. The tones are the application's: the details in the accent's
+/// Surface tone in every state, the body and the pill marking the state.
 ///
 /// ```sh
 /// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
@@ -108,16 +108,7 @@ fn duotone_inspector() {
             let (idle, hover, glyph_size) = duo.place();
             painter.rect_filled(inner, 6.0, idle);
             let large = pos2(inner.center().x, inner.top() + 38.0);
-            duo.paint(
-                painter,
-                large,
-                48.0,
-                Duotone {
-                    primary: MUTED,
-                    secondary: palettes[0].surface(),
-                    background: idle,
-                },
-            );
+            duo.paint(painter, large, 48.0, Duotone::of(palettes[0], MUTED, idle));
             for (row, palette) in palettes.iter().enumerate() {
                 let y = inner.top() + 96.0 + 34.0 * row as f32;
                 let states = [
@@ -125,7 +116,7 @@ fn duotone_inspector() {
                     (Some(hover), TEXT, hover),
                     (Some(palette.selected), TEXT, palette.selected),
                 ];
-                for (column, (pill, primary, background)) in states.into_iter().enumerate() {
+                for (column, (pill, body, background)) in states.into_iter().enumerate() {
                     let center = pos2(inner.center().x + (column as f32 - 1.0) * 40.0, y);
                     if let Some(pill) = pill {
                         painter.rect_filled(
@@ -138,11 +129,7 @@ fn duotone_inspector() {
                         painter,
                         center,
                         glyph_size,
-                        Duotone {
-                            primary,
-                            secondary: palette.surface(),
-                            background,
-                        },
+                        Duotone::of(*palette, body, background),
                     );
                 }
             }

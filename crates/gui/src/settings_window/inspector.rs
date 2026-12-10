@@ -31,6 +31,25 @@ fn settings_inspector() {
         update_check: Some(true),
         ..Preferences::default()
     };
+    let ignores = Ok(api::Ignores {
+        items: vec![api::IgnoreScope::Message {
+            channel: "ch:0123456789abcd".into(),
+            message: "msg:0123456789abcd".into(),
+        }],
+    });
+    let owner_key = "0001:b2c3d4e5f60718";
+    let ignore_owners = Ok(vec![api::OwnerHistory {
+        owner: "owner:0120c3d4e5f60718".into(),
+        state: api::OwnerState::Active,
+        conflict: None,
+        identity: Some(owner_key.into()),
+        recovery: None,
+        records: Vec::new(),
+        retired: Vec::new(),
+        paths: 1,
+        mine: false,
+    }]);
+    let known_names = std::collections::HashMap::from([(owner_key.into(), "Example owner".into())]);
     let identity: api::Status = serde_json::from_value(serde_json::json!({
         "api_version": api::API_VERSION, "pid": 4711,
         "endpoint": "5c1e9a40b7d2c8e1f0a39b6d7d02f4b8105c1e9a40b7d2c8e1f0a39b6d7d02f4",
@@ -86,6 +105,9 @@ fn settings_inspector() {
                 preferences: &preferences,
                 pending: false,
                 online: true,
+                ignores: Some(&ignores),
+                ignore_owners: Some(&ignore_owners),
+                known_names: &known_names,
                 choices: crate::service::Choices {
                     target: airc_api::connection::Target::local(paths.clone()),
                     home: &paths.dir,
@@ -195,11 +217,7 @@ fn accent_tones_board() {
                 painter,
                 pos2(pill.left() + 18.0, middle),
                 17.0,
-                Duotone {
-                    primary: TEXT,
-                    secondary: palette.surface(),
-                    background: palette.selected,
-                },
+                Duotone::of(palette, TEXT, palette.selected),
             );
             text(
                 pos2(pill.left() + 36.0, middle),
@@ -212,11 +230,7 @@ fn accent_tones_board() {
                 painter,
                 pos2(580.0, middle),
                 17.0,
-                Duotone {
-                    primary: MUTED,
-                    secondary: palette.surface(),
-                    background: SIDEBAR,
-                },
+                Duotone::of(palette, MUTED, SIDEBAR),
             );
             // A switch that is on.
             let track = Rect::from_center_size(pos2(634.0, middle), vec2(30.0, 18.0));

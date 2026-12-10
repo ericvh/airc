@@ -167,6 +167,7 @@ pub(crate) enum Query {
     Ack(Stream, u64),
     Search(u64, String, bool),
     Ignores,
+    IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
@@ -210,6 +211,7 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Ignores(Result<api::Ignores, Error>),
+    IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
     Date(u64, Stream, Result<Option<String>, Error>),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
@@ -633,6 +635,7 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         Query::Ignores => {
             Event::Ignores(connection.call(|client| client.call_as(&Request::IgnoreList)))
         }
+        Query::IgnoreOwners => Event::IgnoreOwners(connection.call(lists::owners)),
         Query::Original(key) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::MessageFetch {

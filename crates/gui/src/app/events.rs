@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use airc_api::api::ChannelKind;
+use airc_api::api::{ChannelKind, Operation};
 
 use crate::daemon::{Anchor, Detail, Event, PageKey, Query, Slot, Stream, Watch};
 use crate::panels::{self, Scope};
-use crate::settings_window::SettingsWindow;
+use crate::settings_window::{IgnoreListError, SettingsWindow};
 use crate::theme::{literal, short};
 
 use super::{App, Chat, error_text};
@@ -519,7 +519,16 @@ impl Chat {
                 );
             }
             Event::Ignores(result) => {
-                self.app.ignores = Some(result.map_err(|error| error_text(&error)));
+                self.app.ignores = Some(result.map_err(|error| {
+                    if error.unknown_operation(Operation::IgnoreList.as_str()) {
+                        IgnoreListError::RequiresUpgrade
+                    } else {
+                        IgnoreListError::Request(error_text(&error))
+                    }
+                }));
+            }
+            Event::IgnoreOwners(result) => {
+                self.app.ignore_owners = Some(result.map_err(|error| error_text(&error)));
             }
             Event::Alerts(result) => {
                 self.alerts_poll.busy = false;

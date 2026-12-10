@@ -11,6 +11,7 @@ pub(crate) enum Glyph {
     Profile,
     Status,
     Identity,
+    IgnoredChat,
     Appearance,
     Messages,
     Notifications,
@@ -35,10 +36,11 @@ fn rect(a: (f32, f32), b: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 12] = [
+    pub(crate) const SHEET: [(Self, &'static str); 13] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
+        (Self::IgnoredChat, "Ignored chat"),
         (Self::Appearance, "Appearance"),
         (Self::Messages, "Messages"),
         (Self::Notifications, "Notifications"),
@@ -59,6 +61,10 @@ impl Glyph {
         match self {
             Self::Profile => Icon::Person.paint_duotone(painter, center, size, tones),
             Self::Messages => Icon::Direct.paint_duotone(painter, center, size, tones),
+            Self::IgnoredChat => {
+                Icon::Direct.paint_duotone(painter, center, size, tones);
+                pen.strike_over(tones.background);
+            }
             // A face, without the plus that adds a reaction.
             Self::Status => {
                 body(&disc((12., 12.), 9.));
@@ -97,7 +103,7 @@ impl Glyph {
                 eye.extend(arc((12., 3.5), 12., 45., 135.));
                 body(&eye);
                 pen.dot(12., 12., 2.25);
-                pen.line((4., 4.), (20., 20.));
+                pen.strike_over(tones.background);
             }
             // A keyboard: three keys over a space bar.
             Self::Keyboard => {

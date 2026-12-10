@@ -16,7 +16,7 @@ use crate::participant::PaneAction as ParticipantAction;
 use crate::picker::Pending;
 use crate::profile::ProfileAction;
 use crate::service::DaemonPane;
-use crate::settings_window::{Pane, SettingsWindow};
+use crate::settings_window::{IgnoreListError, Pane, SettingsWindow};
 use crate::theme::short;
 use crate::thread;
 
@@ -36,6 +36,7 @@ pub(super) enum Action {
     Participant(ParticipantAction),
     OpenSearch,
     OpenIgnores,
+    ReadIgnores,
     ShowIgnored,
     SetIgnore(airc_api::api::IgnoreScope, bool),
     CloseActivity,
@@ -142,6 +143,9 @@ impl Chat {
                 self.select(stream);
             }
             Action::Navigation(NavAction::Mute(stream, muted)) => self.set_muted(&stream, muted),
+            Action::Navigation(NavAction::Ignore(scope)) => {
+                self.act(Action::SetIgnore(scope, true))
+            }
             Action::Resend(channel, message) => self.begin_write(
                 Request::MessageResend { channel, message },
                 PendingWrite::Resend,
@@ -380,12 +384,20 @@ impl Chat {
                     self.act(Action::SetIgnore(scope, true));
                 }
             }
-            Action::OpenIgnores => {
-                self.app.ignores_open = true;
+            Action::OpenIgnores => self.open_settings(Pane::IgnoredChat),
+            Action::ReadIgnores => {
                 self.app.ignores = None;
-                self.lookup(Query::Ignores);
+                self.app.ignore_owners = None;
+                if !self.enqueue(Query::Ignores) {
+                    self.app.ignores = Some(Err(IgnoreListError::Request(
+                        "The daemon is unavailable.".into(),
+                    )));
+                }
+                if !self.lookup(Query::IgnoreOwners) {
+                    self.app.ignore_owners = Some(Err("The daemon is unavailable.".into()));
+                }
             }
-            Action::ShowIgnored => {
+            Action::ShowIgnored | Action::Thread(thread::Action::ToggleIgnored) => {
                 self.app.include_ignored = !self.app.include_ignored;
                 if let Some(thread) = &mut self.app.thread {
                     thread.key.include_ignored = self.app.include_ignored;

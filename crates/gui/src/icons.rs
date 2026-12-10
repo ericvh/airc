@@ -14,6 +14,55 @@ const DUOTONE_FILL: f32 = 0.4;
 #[cfg(test)]
 const DUOTONE_LIFT: f32 = 0.75;
 
+/// The slash of a struck glyph, corner to corner of the grid.
+const STRIKE: [(f32, f32); 2] = [(3., 3.), (21., 21.)];
+/// Distance, in grid units and centre to centre, between the slash of a
+/// struck glyph and the lines it crosses, so a stroke-wide gap stays visible
+/// at small sizes.
+const STRIKE_GAP: f32 = 3.0;
+
+/// The parts of the polyline `points` farther than [`STRIKE_GAP`] from the
+/// line of [`STRIKE`], each an open polyline. A segment that enters or leaves
+/// the band is cut where it crosses the band's edge.
+fn unstruck(points: &[(f32, f32)]) -> Vec<Vec<(f32, f32)>> {
+    // Signed distance from the line y = x.
+    let side = |(x, y): (f32, f32)| (x - y) * std::f32::consts::FRAC_1_SQRT_2;
+    let inside = |point| side(point).abs() < STRIKE_GAP;
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (sa, sb) = (side(a), side(b));
+        if part.is_empty() && !inside(a) {
+            part.push(a);
+        }
+        let mut crossings: Vec<f32> = [STRIKE_GAP, -STRIKE_GAP]
+            .into_iter()
+            .filter(|edge| (sa - edge) * (sb - edge) < 0.0)
+            .map(|edge| (edge - sa) / (sb - sa))
+            .collect();
+        crossings.sort_by(f32::total_cmp);
+        let mut within = inside(a);
+        for t in crossings {
+            let point = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            if within {
+                part = vec![point];
+            } else {
+                part.push(point);
+                parts.push(std::mem::take(&mut part));
+            }
+            within = !within;
+        }
+        if !within {
+            part.push(b);
+        }
+    }
+    if part.len() > 1 {
+        parts.push(part);
+    }
+    parts
+}
+
 /// The tones of a two-tone glyph.
 #[derive(Clone, Copy)]
 pub(crate) struct Duotone {
@@ -26,14 +75,21 @@ pub(crate) struct Duotone {
 }
 
 impl Duotone {
-    /// Details in `primary` over a body of the accent surface
-    /// ([`crate::theme::Tone::Surface`]) on `background`. The body is as
-    /// bright idle, hovered, or selected, and as bright as a switch that is
-    /// on; the details and the selection pill carry the state.
-    pub(crate) fn on(primary: Color32, background: Color32) -> Self {
+    /// A body in `body`, the colour of the label beside it, with details in
+    /// the accent's Surface tone ([`crate::theme::Tone::Surface`]) on
+    /// `background`. The body and the selection pill carry the state; the
+    /// details stay one tone, idle, hovered, or selected, as bright as a
+    /// switch that is on.
+    pub(crate) fn on(body: Color32, background: Color32) -> Self {
+        Self::of(crate::theme::palette(), body, background)
+    }
+
+    /// [`Duotone::on`] for the accent of `palette`, which the boards use to
+    /// paint several accents without changing the one in use.
+    pub(crate) fn of(palette: crate::theme::Palette, body: Color32, background: Color32) -> Self {
         Self {
-            primary,
-            secondary: crate::theme::accent_surface(),
+            primary: palette.surface(),
+            secondary: body,
             background,
         }
     }
@@ -100,6 +156,8 @@ glyphs! {
         Trash,
         /// Shows what is known about an entry.
         Info,
+        /// Reveals ignored chat.
+        Eye,
         /// Hides what is ignored; also privacy.
         EyeOff,
         /// A countdown.
@@ -293,13 +351,15 @@ impl Icon {
                 pen.dot(12., 7.75, 1.4);
                 pen.line((12., 11.), (12., 16.5));
             }
-            Self::EyeOff => {
-                // An eye drawn as two arcs meeting at its corners, without
-                // a pupil, crossed by a slash.
+            Self::Eye => {
                 pen.curve(&arc((12., 20.5), 12., 225., 315.), false);
                 pen.curve(&arc((12., 3.5), 12., 45., 135.), false);
-                pen.line((4., 4.), (20., 20.));
+                pen.dot(12., 12., 2.2);
             }
+            Self::EyeOff => pen.struck(&[
+                arc((12., 20.5), 12., 225., 315.),
+                arc((12., 3.5), 12., 45., 135.),
+            ]),
             Self::Hourglass => {
                 pen.line((6., 3.5), (18., 3.5));
                 pen.line((6., 20.5), (18., 20.5));
@@ -893,9 +953,8 @@ impl Icon {
         } else {
             MUTED
         };
-        // Two tones, the body a shade of the accent. When selected the body
-        // brightens above the pill and the details turn white, so neither
-        // merges with the pill. A disabled destination keeps its outline.
+        // Two tones: the body in the colour of the state, the details in the
+        // accent. A disabled destination keeps its outline.
         let tones = if !enabled {
             None
         } else if selected {
@@ -1105,6 +1164,30 @@ impl<'a> Pen<'a> {
         let mut ring = arc((x, y), radius, 0., 360.);
         ring.pop();
         self.curve(&ring, true);
+    }
+
+    /// Strokes the open polylines `curves` with a gap of [`STRIKE_GAP`]
+    /// either side of the slash, then the slash.
+    fn struck(&self, curves: &[Vec<(f32, f32)>]) {
+        for curve in curves {
+            for part in unstruck(curve) {
+                self.curve(&part, false);
+            }
+        }
+        self.line(STRIKE[0], STRIKE[1]);
+    }
+
+    /// Cuts the band of [`STRIKE_GAP`] either side of the slash out of what
+    /// is painted already, in `background`, then strokes the slash: the
+    /// struck form of a filled glyph.
+    fn strike_over(&self, background: Color32) {
+        let width = 2.0 * STRIKE_GAP * self.scale - self.stroke.width;
+        let band = Pen {
+            stroke: Stroke::new(width, background),
+            ..*self
+        };
+        band.line(STRIKE[0], STRIKE[1]);
+        self.line(STRIKE[0], STRIKE[1]);
     }
 
     fn dot(&self, x: f32, y: f32, radius: f32) {

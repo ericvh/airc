@@ -31,6 +31,7 @@ pub(crate) struct Thread {
 
 pub(crate) enum Action {
     Close,
+    ToggleIgnored,
     Page {
         before: Option<u64>,
         after: Option<u64>,
@@ -126,6 +127,14 @@ impl Thread {
                         .clicked()
                     {
                         return Some(Action::Close);
+                    }
+                    let showing = self.key.include_ignored;
+                    if let Some((icon, label)) = self.timeline.ignored_chat_control(showing)
+                        && icon
+                            .button(ui, Id::unique("thread-ignored"), &label, true, showing)
+                            .clicked()
+                    {
+                        return Some(Action::ToggleIgnored);
                     }
                     let watched = watched?;
                     let (label, hint) = if watched {
