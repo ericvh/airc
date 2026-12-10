@@ -102,6 +102,9 @@ project before using the link. [Project request proposal](https://github.com/hug
 
 ## Verification
 
+[Proposed Gherkin scenarios](0071-company-gitlab-channel-admission.feature)
+cover intake, review, admission, and revocation. They are for design review.
+
 PR #6 reports an authenticated GitLab read and a separate AiRC loopback test
 of an explicit reader grant. The GitLab check submitted no issue.
 
