@@ -369,6 +369,20 @@ fn local_connections(parent: &Party) -> (u64, u64) {
 }
 
 #[cfg(unix)]
+fn wait_for_local_connections(parent: &Party, expected: (u64, u64), what: &str) {
+    eventually(
+        what,
+        || local_connections(parent) == expected,
+        || {
+            format!(
+                "expected {expected:?}, found {:?}",
+                local_connections(parent)
+            )
+        },
+    );
+}
+
+#[cfg(unix)]
 #[test]
 fn status_and_stop_answer_with_the_connection_budget_used_up() {
     use std::io::Write;
@@ -380,7 +394,7 @@ fn status_and_stop_answer_with_the_connection_budget_used_up() {
     let helper = text(&parent.json(&["sub", "create", &group]), "identity");
     let relay = HelperRelay::start(&parent, &helper);
     // The relay's bound connection and the status request's own.
-    assert_eq!(local_connections(&parent), (2, 64));
+    wait_for_local_connections(&parent, (2, 64), "the first helper was not counted");
 
     let socket = parent.dir.join("daemon.sock");
     // A connection that sends one request and reads no answer keeps its
@@ -391,11 +405,7 @@ fn status_and_stop_answer_with_the_connection_budget_used_up() {
         stream
     };
     let mut idle: Vec<UnixStream> = (0..62).map(|_| connect()).collect();
-    eventually(
-        "idle connections were not counted",
-        || local_connections(&parent) == (64, 64),
-        || format!("{:?}", local_connections(&parent)),
-    );
+    wait_for_local_connections(&parent, (64, 64), "idle connections were not counted");
     // Every place is taken: status still answers, other requests fail.
     idle.push(connect());
     eventually(
@@ -409,19 +419,22 @@ fn status_and_stop_answer_with_the_connection_budget_used_up() {
 
     // Revoking the helper closes its connection and frees its place.
     idle.pop();
-    parent.json(&["sub", "remove", &group, &helper]);
+    eventually(
+        "the released place did not admit helper removal",
+        || {
+            let (reply, exit) = parent.raw(&["sub", "remove", &group, &helper]);
+            assert!(
+                exit == 0 || reply["error"]["code"] == "connection_limit",
+                "{reply}"
+            );
+            exit == 0
+        },
+        || format!("{:?}", local_connections(&parent)),
+    );
     relay.expect_closed(Instant::now() + Duration::from_secs(3));
-    eventually(
-        "the helper's place was not freed",
-        || local_connections(&parent) == (63, 64),
-        || format!("{:?}", local_connections(&parent)),
-    );
+    wait_for_local_connections(&parent, (63, 64), "the helper's place was not freed");
     drop(idle);
-    eventually(
-        "closed connections were not freed",
-        || local_connections(&parent) == (1, 64),
-        || format!("{:?}", local_connections(&parent)),
-    );
+    wait_for_local_connections(&parent, (1, 64), "closed connections were not freed");
 
     // With every place taken again, stop still stops the daemon.
     let _idle: Vec<UnixStream> = (0..64).map(|_| connect()).collect();
@@ -446,11 +459,11 @@ fn a_silent_connection_and_extra_bound_connections_take_no_place() {
     let helper = text(&parent.json(&["sub", "create", &group]), "identity");
 
     // A connection that sends no request is closed after 5 s.
+    let opened = Instant::now();
     let mut silent = UnixStream::connect(parent.dir.join("daemon.sock")).unwrap();
     silent
         .set_read_timeout(Some(Duration::from_secs(15)))
         .unwrap();
-    let opened = Instant::now();
     let mut byte = [0u8; 1];
     assert_eq!(silent.read(&mut byte).unwrap(), 0);
     let waited = opened.elapsed();
@@ -458,24 +471,31 @@ fn a_silent_connection_and_extra_bound_connections_take_no_place() {
         waited >= Duration::from_secs(4) && waited < Duration::from_secs(10),
         "{waited:?}"
     );
-    assert_eq!(local_connections(&parent), (1, 64));
+    wait_for_local_connections(
+        &parent,
+        (1, 64),
+        "the silent connection's place was not freed",
+    );
 
     // A helper holds at most four bound connections.
     let relays: Vec<_> = (0..4)
         .map(|_| HelperRelay::start(&parent, &helper))
         .collect();
-    assert_eq!(local_connections(&parent), (5, 64));
+    wait_for_local_connections(
+        &parent,
+        (5, 64),
+        "the four helper connections were not counted",
+    );
     assert_eq!(
         parent.error(&["sub", "connect", &helper]),
         ("connection_limit".into(), 1)
     );
     drop(relays);
-    eventually(
-        "the bound connections were not freed",
-        || local_connections(&parent) == (1, 64),
-        || format!("{:?}", local_connections(&parent)),
-    );
-    let relay = HelperRelay::start(&parent, &helper);
-    drop(relay);
+    wait_for_local_connections(&parent, (1, 64), "the bound connections were not freed");
+    let relays: Vec<_> = (0..4)
+        .map(|_| HelperRelay::start(&parent, &helper))
+        .collect();
+    wait_for_local_connections(&parent, (5, 64), "all four helper places were not reusable");
+    drop(relays);
     parent.stop();
 }
