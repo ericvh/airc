@@ -892,9 +892,12 @@ network settings, and set up a state directory that has no identity.
 
 The interface is tinted with one accent colour: selection fills and marks,
 links, toggles, badges, the primary button, the rail's two-tone glyphs, and
-the brand mark at the top of the rail. **Accent colour** in **Preferences**
+the brand mark at the top of the rail. **Accent colour** under
+**Appearance** in the settings window
 offers nine named accents, **System** on macOS, and any colour from a
-picker; `preferences.accent` in `gui.yaml` keeps the choice. The default,
+picker. After mint, the named accents are the eight accent colours of
+macOS's **System Settings > Appearance**, as it draws them in the dark
+appearance, and each swatch shows the colour as chosen; `preferences.accent` in `gui.yaml` keeps the choice. The default,
 `mint`, is the green of earlier versions. The Dock and bundle icon stay
 green.
 
@@ -929,7 +932,7 @@ green.
   to a tone or to a named accent replaces it:
 
   ```sh
-  AIRC_TONES=docs/images/tones.png cargo test -p airc-gui --lib accent_tones_board -- --ignored
+  AIRC_TONES="$PWD/docs/images/tones.png" cargo test -p airc-gui --lib accent_tones_board -- --ignored
   ```
 
   ![The tones board: for each named accent, its Wash, Surface, and Mark tones with their lightness, then a chosen navigation row, an idle glyph, a switch, a chosen segment, a primary button, a count badge, and a link](images/tones.png)

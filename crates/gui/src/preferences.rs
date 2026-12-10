@@ -96,18 +96,20 @@ impl Accent {
     }
 
     /// The colour the palette derives from, red, green, and blue; `None`
-    /// for the system's accent, which only the platform knows.
+    /// for the system's accent, which only the platform knows. The eight
+    /// after mint are the accent colours macOS offers in System Settings >
+    /// Appearance, as it draws them in the dark appearance.
     pub fn colour(self) -> Option<[u8; 3]> {
         Some(match self {
             Self::Mint => [151, 219, 195],
-            Self::Blue => [10, 132, 255],
-            Self::Purple => [191, 90, 242],
-            Self::Pink => [255, 55, 95],
-            Self::Red => [255, 69, 58],
-            Self::Orange => [255, 159, 10],
-            Self::Yellow => [255, 214, 10],
-            Self::Green => [48, 209, 88],
-            Self::Graphite => [142, 142, 147],
+            Self::Blue => [52, 120, 246],
+            Self::Purple => [154, 84, 162],
+            Self::Pink => [228, 91, 156],
+            Self::Red => [235, 95, 93],
+            Self::Orange => [231, 135, 57],
+            Self::Yellow => [246, 200, 68],
+            Self::Green => [120, 183, 86],
+            Self::Graphite => [140, 140, 140],
             Self::Custom(rgb) => rgb,
             Self::System => return None,
         })
