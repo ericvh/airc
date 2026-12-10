@@ -506,7 +506,15 @@ identity from the credential store. This is not verified.
   eviction leaves the row's height intact. The daemon stores the original
   attachment under the channel's retention rules.
 - Message text supports CommonMark with nested lists and emphasis, quotes,
-  fenced code, task markers, tables, and the composer's underline syntax.
+  fenced code, checklists, tables, and the composer's underline syntax.
+  A list item that starts with `[ ]`, `[~]` or `[/]`, or `[x]` is a
+  checklist item not started, in progress, or done. In the timeline and
+  threads a glyph replaces its bullet: a dashed ring, a ring with an arc
+  that turns while the window has focus, or a disc with a check mark, and
+  the text of a finished item is muted. A plain bulleted item of a list
+  with a checklist item has its bullet under those glyphs and its text
+  under theirs. A quoted reply shows `☐` or `☑`
+  after the bullet and leaves `[~]` and `[/]` as written.
   Tables in the timeline and threads honor column alignment, wrap long cells,
   and scroll horizontally when the columns cannot fit.
   Keys, fingerprints, and hashes use a monospaced font. HTML is

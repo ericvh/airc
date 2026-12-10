@@ -20,11 +20,14 @@ pub(crate) struct Link {
     pub forge: Option<crate::forge::Kind>,
 }
 
-/// The space laid out before a forge reference for its icon: two no-break
-/// spaces, so that a line never ends between the icon and its reference.
+/// The space laid out for an icon painted over the text: two no-break
+/// spaces, so that a line never ends between the icon and what follows it.
 /// The layout adds letter spacing only between the characters of a
 /// section, which a single character would not get.
-pub(crate) const FORGE_ICON_SPACE: &str = "\u{a0}\u{a0}";
+pub(crate) const ICON_SPACE: &str = "\u{a0}\u{a0}";
+
+/// [`ICON_SPACE`] before a forge reference.
+pub(crate) const FORGE_ICON_SPACE: &str = ICON_SPACE;
 
 impl Link {
     /// Whether a click opens the destination: web addresses only. Any other
@@ -80,7 +83,37 @@ pub(crate) enum Part {
 pub(crate) struct Text {
     pub job: LayoutJob,
     pub links: Vec<Link>,
+    /// The marks of checklist items in the job's text.
+    pub checks: Vec<Check>,
 }
+
+/// The mark of an item of a checklist: [`ICON_SPACE`] at byte `at` of the
+/// job's text, where the glyph of `state` goes. An item without a state is
+/// a plain item among checklist items; its glyph is a bullet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Check {
+    pub at: usize,
+    pub state: Option<CheckState>,
+}
+
+/// How far a checklist item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckState {
+    /// `[ ]`: not started.
+    Open,
+    /// `[~]` or `[/]`: in progress.
+    Active,
+    /// `[x]`: done.
+    Done,
+}
+
+/// What an item starts with, after its bullet or number, when it is in
+/// progress. CommonMark's task list extension has only `[ ]` and `[x]`.
+/// The height of the first line of a checklist item, in body lines: room
+/// between the glyphs of adjacent items.
+const CHECK_LEADING: f32 = 1.12;
+
+const ACTIVE_MARKS: [&str; 2] = ["[~] ", "[/] "];
 
 #[derive(Clone)]
 pub(crate) struct Table {
@@ -130,7 +163,14 @@ fn render<'a>(
     typography: &Typography,
     addressed: &'a [String],
 ) -> Renderer<'a> {
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     let mut view = Renderer {
+        checklists: if highlighting.is_some() {
+            checklists(text, options)
+        } else {
+            Vec::new()
+        },
         highlighting,
         forge,
         typography: *typography,
@@ -138,8 +178,6 @@ fn render<'a>(
         ..Renderer::default()
     };
     view.job.wrap.max_width = width;
-    let options =
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     // The parser splits one run of text at characters it considers as
     // markup, such as an underscore or a bracket inside a web address.
     // The pieces are joined before they are written.
@@ -164,8 +202,8 @@ fn render<'a>(
                 view.line_break(1);
             }
             Event::Html(value) | Event::InlineHtml(value) => view.write(&value, view.style()),
-            Event::TaskListMarker(true) => view.write("☑  ", view.style()),
-            Event::TaskListMarker(false) => view.write("☐  ", view.style()),
+            Event::TaskListMarker(true) => view.check(CheckState::Done),
+            Event::TaskListMarker(false) => view.check(CheckState::Open),
             Event::Rule => {
                 view.line_break(2);
                 view.write("──────────", view.typography.code(MUTED));
@@ -180,6 +218,44 @@ fn render<'a>(
     }
     view.inline(&run.0, run.1);
     view
+}
+
+/// For each list of `text` in the order they open, whether one of its own
+/// items is a checklist item.
+fn checklists(text: &str, options: Options) -> Vec<bool> {
+    let mut found = Vec::new();
+    let mut open = Vec::new();
+    // The text an item starts with, while only text has followed its start.
+    let mut start: Option<String> = None;
+    for event in Parser::new_ext(text, options) {
+        let active = match (&event, &mut start) {
+            (Event::Text(value), Some(start)) => {
+                start.push_str(value);
+                continue;
+            }
+            (Event::Start(Tag::Paragraph), Some(_)) => continue,
+            (_, start) => start
+                .take()
+                .is_some_and(|start| ACTIVE_MARKS.iter().any(|mark| start.starts_with(mark))),
+        };
+        if (active || matches!(event, Event::TaskListMarker(_)))
+            && let Some(&list) = open.last()
+        {
+            found[list] = true;
+        }
+        match event {
+            Event::Start(Tag::List(_)) => {
+                open.push(found.len());
+                found.push(false);
+            }
+            Event::End(TagEnd::List(_)) => {
+                open.pop();
+            }
+            Event::Start(Tag::Item) => start = Some(String::new()),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The first web address written bare in `text`, as `linkify` finds it:
@@ -216,6 +292,20 @@ struct Renderer<'a> {
     heading: Option<HeadingLevel>,
     quote: usize,
     lists: Vec<Option<u64>>,
+    /// For each list of the text in the order they open, whether one of
+    /// its own items is a checklist item. Empty where marks are characters.
+    checklists: Vec<bool>,
+    /// The lists opened so far.
+    opened: usize,
+    /// For each open list, innermost last, its entry of `checklists`.
+    checklist: Vec<bool>,
+    /// The open list items, innermost last, each with its checklist state.
+    items: Vec<Option<CheckState>>,
+    /// The bullet or number of the item just opened, written before the
+    /// item's first text unless a checklist mark replaces it.
+    marker: Option<(String, TextFormat)>,
+    /// The checklist marks in the job's text.
+    checks: Vec<Check>,
     links: Vec<(pulldown_cmark::CowStr<'a>, usize)>,
     /// The links closed so far.
     targets: Vec<Link>,
@@ -249,10 +339,14 @@ impl<'a> Renderer<'a> {
             Tag::List(start) => {
                 self.line_break(1);
                 self.lists.push(start);
+                self.checklist
+                    .push(self.checklists.get(self.opened).copied().unwrap_or(false));
+                self.opened += 1;
             }
             Tag::Item => {
                 self.line_break(1);
-                let indent = "  ".repeat(self.lists.len().saturating_sub(1));
+                self.items.push(None);
+                let indent = self.item_indent();
                 let marker = match self.lists.last_mut() {
                     Some(Some(number)) => {
                         let marker = format!("{indent}{number}.  ");
@@ -261,7 +355,7 @@ impl<'a> Renderer<'a> {
                     }
                     _ => format!("{indent}•  "),
                 };
-                self.write(&marker, self.style());
+                self.marker = Some((marker, self.style()));
             }
             Tag::CodeBlock(kind) => {
                 self.line_break(1);
@@ -335,6 +429,7 @@ impl<'a> Renderer<'a> {
             }
             TagEnd::List(_) => {
                 self.lists.pop();
+                self.checklist.pop();
                 self.line_break(1);
             }
             TagEnd::CodeBlock => {
@@ -384,7 +479,15 @@ impl<'a> Renderer<'a> {
                 }
                 self.line_break(1);
             }
-            TagEnd::Item | TagEnd::TableRow | TagEnd::Table => self.line_break(1),
+            TagEnd::Item => {
+                // An item without text still shows its bullet.
+                if self.marker.is_some() {
+                    self.flush_break();
+                }
+                self.items.pop();
+                self.line_break(1);
+            }
+            TagEnd::TableRow | TagEnd::Table => self.line_break(1),
             _ => {}
         }
     }
@@ -429,6 +532,69 @@ impl<'a> Renderer<'a> {
             let marker = "│  ".repeat(self.quote);
             self.job.append(&marker, 0.0, self.typography.body(MUTED));
         }
+        if let Some((marker, style)) = self.marker.take() {
+            // A bullet among checklist items stands where their glyphs do.
+            if self.lists.last() == Some(&None) && self.checklist.last() == Some(&true) {
+                self.mark(None);
+            } else {
+                self.job.append(&marker, 0.0, style);
+            }
+        }
+    }
+
+    fn item_indent(&self) -> String {
+        "  ".repeat(self.lists.len().saturating_sub(1))
+    }
+
+    /// Marks the item just opened as a checklist item in `state`. Where the
+    /// message row paints over the text, the mark replaces the item's bullet
+    /// or number with room for a glyph. Elsewhere it is a character after
+    /// the bullet.
+    fn check(&mut self, state: CheckState) {
+        if let Some(item) = self.items.last_mut() {
+            *item = Some(state);
+        }
+        if self.highlighting.is_none() {
+            let mark = if state == CheckState::Done {
+                "☑  "
+            } else {
+                "☐  "
+            };
+            self.write(mark, self.style());
+            return;
+        }
+        self.marker = None;
+        self.flush_break();
+        self.mark(Some(state));
+    }
+
+    /// Writes the indent of the open item and the space of its glyph.
+    fn mark(&mut self, state: Option<CheckState>) {
+        let style = self.typography.body(MUTED);
+        self.job.append(&self.item_indent(), 0.0, style.clone());
+        self.checks.push(Check {
+            at: self.job.text.len(),
+            state,
+        });
+        // About 1.2 em: the glyph, as tall as a capital and a half.
+        self.job.append(
+            ICON_SPACE,
+            0.0,
+            TextFormat {
+                extra_letter_spacing: style.font_id.size * 0.7,
+                ..style.clone()
+            },
+        );
+        // The taller line is set on the gap, whose characters show nothing:
+        // the glyph's space and the text keep the place of a body line.
+        self.job.append(
+            "  ",
+            0.0,
+            TextFormat {
+                line_height: Some((self.typography.leading() * CHECK_LEADING).round()),
+                ..style
+            },
+        );
     }
 
     fn write(&mut self, text: &str, style: TextFormat) {
@@ -538,10 +704,18 @@ impl<'a> Renderer<'a> {
         Text {
             job,
             links: std::mem::take(&mut self.targets),
+            checks: std::mem::take(&mut self.checks),
         }
     }
 
     fn inline(&mut self, mut text: &str, escaped: bool) {
+        if self.marker.is_some()
+            && self.highlighting.is_some()
+            && let Some(rest) = ACTIVE_MARKS.iter().find_map(|mark| text.strip_prefix(mark))
+        {
+            self.check(CheckState::Active);
+            text = rest;
+        }
         let style = self.style();
         if !escaped {
             while let Some((before, marked)) = text.split_once("++")
@@ -656,6 +830,10 @@ impl<'a> Renderer<'a> {
                 .body(if self.quote > 0 { MUTED } else { TEXT }),
         };
         style.italics = self.emphasis != 0;
+        // The text of a finished checklist item recedes.
+        if self.items.last() == Some(&Some(CheckState::Done)) {
+            style.color = MUTED;
+        }
         if self.strike != 0 {
             style.strikethrough = Stroke::new(1.0_f32, style.color);
         }
@@ -709,6 +887,122 @@ fn language_label(language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CHECKLIST: &str = "- [x] Locate the checkout\n- [~] Build and lint\n\
+        - [/] Render\n- [ ] Publish\n- A plain item\n  - Nested and plain\n1. [x] Numbered\n\
+        2. A number";
+
+    #[test]
+    fn a_checklist_item_has_a_mark_in_place_of_its_bullet() {
+        let ctx = egui::Context::default();
+        let layout = layout_message(
+            &ctx,
+            None,
+            None,
+            CHECKLIST,
+            400.0,
+            &Typography::default(),
+            &[],
+        );
+        let [Part::Text(text)] = layout.parts.as_slice() else {
+            panic!("expected one text part");
+        };
+        let lines = text.job.text.lines().collect::<Vec<_>>();
+        let item = |label: &str| format!("{ICON_SPACE}  {label}");
+        assert_eq!(
+            lines,
+            [
+                item("Locate the checkout"),
+                item("Build and lint"),
+                item("Render"),
+                item("Publish"),
+                item("A plain item"),
+                "  •  Nested and plain".to_owned(),
+                item("Numbered"),
+                "2.  A number".to_owned(),
+            ]
+        );
+        let states = text
+            .checks
+            .iter()
+            .map(|check| {
+                assert!(text.job.text[check.at..].starts_with(ICON_SPACE));
+                check.state
+            })
+            .collect::<Vec<_>>();
+        use CheckState::{Active, Done, Open};
+        assert_eq!(
+            states,
+            [
+                Some(Done),
+                Some(Active),
+                Some(Active),
+                Some(Open),
+                // A bullet among checklist items stands with their glyphs.
+                None,
+                Some(Done)
+            ]
+        );
+        // The text of a finished item is muted, of any other it is not.
+        let color = |label: &str| {
+            let at = text.job.text.find(label).unwrap();
+            let section = text
+                .job
+                .sections
+                .iter()
+                .find(|section| section.byte_range.contains(&egui::text::ByteIndex(at)))
+                .unwrap();
+            section.format.color
+        };
+        assert_eq!(color("Locate"), MUTED);
+        assert_eq!(color("Numbered"), MUTED);
+        assert_eq!(color("Build"), TEXT);
+        assert_eq!(color("Publish"), TEXT);
+        assert_eq!(color("A plain"), TEXT);
+    }
+
+    #[test]
+    fn a_mark_of_progress_outside_the_start_of_an_item_is_text() {
+        let ctx = egui::Context::default();
+        let source = "[~] A paragraph\n\n- An item [~] with a mark inside\n- `code` [~] after";
+        let layout = layout_message(&ctx, None, None, source, 400.0, &Typography::default(), &[]);
+        let [Part::Text(text)] = layout.parts.as_slice() else {
+            panic!("expected one text part");
+        };
+        assert!(text.checks.is_empty());
+        assert_eq!(text.job.text.matches("[~]").count(), 3);
+    }
+
+    #[test]
+    fn a_checklist_in_a_single_job_keeps_its_bullets_and_marks_as_characters() {
+        let job = layout(CHECKLIST, 400.0, &Typography::default());
+        let lines = job.text.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "•  ☑  Locate the checkout",
+                "•  [~] Build and lint",
+                "•  [/] Render",
+                "•  ☐  Publish",
+                "•  A plain item",
+                "  •  Nested and plain",
+                "1.  ☑  Numbered",
+                "2.  A number",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_without_text_keeps_its_bullet_on_its_own_line() {
+        let job = layout(
+            "- first\n-\n- third\n\nAfter",
+            400.0,
+            &Typography::default(),
+        );
+        let lines = job.text.lines().collect::<Vec<_>>();
+        assert_eq!(lines[..3], ["•  first", "•  ", "•  third"]);
+        assert_eq!(lines.last(), Some(&"After"));
+    }
 
     #[test]
     fn a_repository_reference_keeps_one_font_and_a_bare_hash_its_identifier_font() {

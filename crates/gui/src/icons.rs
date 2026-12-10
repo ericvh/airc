@@ -1229,6 +1229,8 @@ pub(crate) fn control(
         .on_hover_text(style.label)
 }
 
+pub(crate) mod checklist;
+
 #[cfg(test)]
 pub(crate) mod inspector;
 

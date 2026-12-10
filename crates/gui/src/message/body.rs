@@ -10,7 +10,7 @@ use egui::{
     Galley, Id, Label, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
-use crate::icons::{Control, FormatIcon, Icon};
+use crate::icons::{Control, FormatIcon, Icon, checklist};
 use crate::theme::{self, BORDER, MUTED, SURFACE, TEXT, literal};
 use crate::typography::Typography;
 use crate::{identifiers, markdown, syntax};
@@ -44,6 +44,8 @@ struct Text {
     links: Vec<(Rect, markdown::Link)>,
     /// The space before each forge reference and the icon painted there.
     icons: Vec<(Rect, Icon)>,
+    /// The space of each checklist mark and the state painted there.
+    checks: Vec<(Rect, Option<markdown::CheckState>)>,
 }
 
 struct CodePanel {
@@ -220,6 +222,7 @@ impl BodyLayout {
                 parts: vec![markdown::Part::Text(markdown::Text {
                     job,
                     links: Vec::new(),
+                    checks: Vec::new(),
                 })],
                 syntax: syntax::Plan::default(),
             }
@@ -370,9 +373,15 @@ impl Text {
                 Some((gap_rect(&galley, link.label.start)?, kind.icon()))
             })
             .collect();
+        let checks = text
+            .checks
+            .iter()
+            .filter_map(|check| Some((gap_rect(&galley, check.at)?, check.state)))
+            .collect();
         Self {
             links: link_rects(&galley, text.links),
             icons,
+            checks,
             galley,
         }
     }
@@ -399,6 +408,23 @@ impl Text {
             let size = (area.height() * 0.68).min(room.width());
             let center = room.center() - egui::vec2(1.0, 0.0);
             icon.paint(ui.painter(), center, size, theme::accent());
+        }
+        let mut turning = false;
+        for (area, state) in &self.checks {
+            let area = area.translate(anchor.to_vec2());
+            if !ui.is_rect_visible(area) {
+                continue;
+            }
+            turning |= *state == Some(markdown::CheckState::Active);
+            let size = area.width().min(area.height() * 0.8);
+            let turn = (ui.input(|input| input.time) / checklist::TURN_SECONDS).fract() as f32;
+            // Against the item's text: the space is wider after an indent.
+            let center = pos2(area.right() - size / 2.0, area.center().y);
+            checklist::paint(ui.painter(), center, size, *state, turn);
+        }
+        // The arc of an item in progress turns while the window has focus.
+        if turning && ui.input(|input| input.focused) {
+            ui.ctx().request_repaint_after(checklist::FRAME);
         }
         for (index, (area, link)) in self.links.iter().enumerate() {
             let response = ui.interact(
@@ -590,12 +616,12 @@ fn glyph_at(galley: &Galley, at: usize) -> Option<(usize, egui::Vec2, &egui::epa
     None
 }
 
-/// The area of the space laid out before a forge reference at byte `at`:
-/// from the end of the character before it on its row to the reference's
-/// first character. The layout puts letter spacing before each of its
+/// The area of the icon space laid out at byte `at`, before a forge
+/// reference or the text of a checklist item: from the end of the character
+/// before it on its row to the first character after it. The layout puts letter spacing before each of its
 /// characters, so the space starts where that character ends.
 fn gap_rect(galley: &Galley, at: usize) -> Option<Rect> {
-    let end = at + markdown::FORGE_ICON_SPACE.len();
+    let end = at + markdown::ICON_SPACE.len();
     let (row, first) = glyph_rect(galley, at)?;
     let before = galley.text()[..at]
         .chars()
@@ -839,6 +865,111 @@ mod tests {
             matches!(command, OutputCommand::OpenUrl(url)
                 if url.url == "https://github.com/hugoferreira/homebrew-tap/issues/2")
         }));
+    }
+
+    const CHECKLIST: &str = "Progress so far:\n\n- [x] Locate the checkout and its state\n\
+        - [x] Add a text colour to the accent\n- [~] Build, lint, and re-render\n\
+        - [ ] Add tests and update the documents\n  - [ ] A nested item\n- A plain item";
+
+    fn checklist(ui: &Ui, width: f32) -> BodyLayout {
+        let typography = Typography::default();
+        let layout =
+            markdown::layout_message(ui.ctx(), None, None, CHECKLIST, width, &typography, &[]);
+        BodyLayout::measure(
+            ui,
+            layout.parts,
+            width,
+            width,
+            200.0,
+            &typography,
+            layout.syntax,
+        )
+    }
+
+    #[test]
+    fn a_checklist_paints_one_glyph_per_item_before_its_text() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let origin = pos2(12.0, 12.0);
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let body = checklist(ui, 400.0);
+            let Content::Text(text) = &body.parts[0].content else {
+                panic!("expected text");
+            };
+            let states = text
+                .checks
+                .iter()
+                .map(|(_, state)| *state)
+                .collect::<Vec<_>>();
+            use markdown::CheckState::{Active, Done, Open};
+            assert_eq!(
+                states,
+                [
+                    Some(Done),
+                    Some(Done),
+                    Some(Active),
+                    Some(Open),
+                    Some(Open),
+                    None
+                ]
+            );
+            // The bullet of the plain item is under the glyphs of its list.
+            assert_eq!(text.checks[5].0.right(), text.checks[3].0.right());
+            for (index, (area, _)) in text.checks.iter().enumerate() {
+                assert!(area.width() >= area.height() * 0.6, "{area:?}");
+                // Each on its own row, below the one before.
+                if let Some((before, _)) = index.checked_sub(1).map(|i| &text.checks[i]) {
+                    assert!(area.top() >= before.bottom() - 1.0);
+                }
+            }
+            // A nested item is indented.
+            assert!(text.checks[4].0.left() > text.checks[3].0.left());
+            body.show(ui, Id::unique("checklist"), origin, "message");
+        });
+        output.textures_delta.clear();
+        // The disc of each finished item, and the arc of the one in progress.
+        let discs = output
+            .shapes
+            .iter()
+            .filter(|shape| matches!(&shape.shape, Shape::Path(path) if path.fill == MUTED))
+            .count();
+        assert_eq!(discs, 2);
+        let arcs = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, Shape::Path(path)
+                    if path.stroke.color == egui::epaint::ColorMode::Solid(theme::accent()))
+            })
+            .count();
+        assert_eq!(arcs, 1);
+    }
+
+    /// Writes a message with a checklist to a PNG: `AIRC_CHECKLIST` names
+    /// the file (default `airc-checklist.png` in the temporary directory).
+    ///
+    /// ```sh
+    /// cargo test -p airc-gui --lib checklist_sample -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "writes a PNG for visual inspection"]
+    fn checklist_sample() {
+        let size = vec2(420.0, 210.0);
+        let sheet = crate::icons::inspector::render(size, None, |ui| {
+            ui.painter().rect_filled(
+                Rect::from_min_size(Pos2::ZERO, size),
+                0.0,
+                theme::BACKGROUND,
+            );
+            let body = checklist(ui, size.x - 32.0);
+            body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
+        });
+        let path = std::env::var_os("AIRC_CHECKLIST").map_or_else(
+            || std::env::temp_dir().join("airc-checklist.png"),
+            std::path::PathBuf::from,
+        );
+        sheet.save(&path).expect("write the sample");
+        println!("checklist sample: {}", path.display());
     }
 
     #[test]
