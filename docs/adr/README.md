@@ -71,3 +71,12 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0053](0053-proto-and-crypto-behaviour-tests.md) | Migrate protocol and cryptography behaviour tests to executable Gherkin | Proposed |
 | [0054](0054-mutation-testing.md) | Show that each scenario can fail with mutation patches and generated mutants | Proposed |
 | [0055](0055-cargo-aliases-and-xtask.md) | Run workspace commands through Cargo aliases and an xtask crate | Proposed |
+| [0056](0056-structured-data-inspectors.md) | Inspect JSON, TOML, and YAML fences as a bounded tree | Proposed |
+| [0057](0057-file-path-tokens.md) | Mark file paths with a line as tokens that touch no file | Proposed |
+| [0058](0058-checklist-progress.md) | Show the progress of a checklist above its items | Proposed |
+| [0059](0059-quantity-annotations.md) | Annotate timestamps, durations, and sizes without changing the text | Proposed |
+| [0060](0060-numeric-table-columns.md) | Align numeric table columns to the right in a fixed-width font | Proposed |
+| [0061](0061-tex-math.md) | Typeset TeX math with a Rust layout engine painted by the desktop | Proposed |
+| [0062](0062-diagramma-diagrams.md) | Draw diagrams from Diagramma definitions with a Rust port | Proposed |
+| [0063](0063-calendar-event-cards.md) | Show iCalendar data as read-only event cards | Proposed |
+| [0064](0064-delimited-text-tables.md) | Show CSV and TSV as bounded tables | Proposed |
