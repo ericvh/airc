@@ -134,6 +134,8 @@ glyphs! {
         Diff,
         Check,
         ChevronRight,
+        /// On the button that returns a timeline to its newest message.
+        ArrowDown,
         Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
         Send,
         /// An image, on the control that attaches one.
@@ -480,6 +482,10 @@ impl Icon {
             }
             Self::Check => pen.path(&[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
             Self::ChevronRight => pen.path(&[(9., 5.), (16., 12.), (9., 19.)]),
+            Self::ArrowDown => {
+                pen.line((12., 4.5), (12., 19.5));
+                pen.path(&[(5.5, 13.), (12., 19.5), (18.5, 13.)]);
+            }
             Self::Disclosure(expanded) => {
                 let points = if expanded {
                     [(5., 8.5), (19., 8.5), (12., 16.5)]

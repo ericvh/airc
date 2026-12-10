@@ -646,21 +646,11 @@ impl Chat {
         ) {
             actions.push(Action::Message(action));
         }
-        // Drawn over the messages: a row of its own would change the height
-        // of the pane, and with it the place of every message, as it comes
-        // and goes.
-        if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
-            let button = egui::Rect::from_center_size(
-                egui::pos2(pane.center().x, pane.bottom() - 24.0),
-                egui::vec2(124.0, 28.0),
-            );
-            let jump = egui::Button::new("Jump to latest")
-                .fill(theme::TOOLBAR)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                .corner_radius(14);
-            if ui.put(button, jump).clicked() {
-                actions.push(Action::Latest);
-            }
+        if self.app.anchor == Anchor::Latest
+            && self.app.timeline.below
+            && crate::timeline::latest_button(ui, pane).clicked()
+        {
+            actions.push(Action::Latest);
         }
         self.app.timeline.watched = self.app.online
             && self.app.anchor == Anchor::Latest

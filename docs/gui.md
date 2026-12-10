@@ -336,6 +336,11 @@ identity from the credential store. This is not verified.
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
   Searching and opening context leave the read cursors in place.
+- Once the newest message of a conversation has left the view whole, a round
+  button with a down arrow is shown over the bottom of the message pane. It
+  scrolls back to the newest message. It is not shown while part of that
+  message is in view, or on a page of earlier messages, which has **Back to
+  latest**.
 - On macOS, the native menus expose workspace, editing, navigation, and
   conversation actions. Command+1 through Command+4 open Home, DMs,
   Unread, and Activity. Option+Up and Option+Down move through the current

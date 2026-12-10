@@ -461,6 +461,38 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
 }
 
 #[test]
+fn the_newest_message_counts_as_below_once_all_of_it_left_the_view() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.accept(fixture(80));
+    for i in 0..12 {
+        frame(&ctx, &mut timeline, i, 0.0);
+    }
+    assert!(timeline.at_end && !timeline.below);
+    let height = timeline.rows[&80].height;
+
+    // Part of the newest message is still in view.
+    frame(&ctx, &mut timeline, 12, height * 0.5);
+    for i in 13..40 {
+        frame(&ctx, &mut timeline, i, 0.0);
+    }
+    assert!(!timeline.at_end && !timeline.below);
+
+    frame(&ctx, &mut timeline, 40, height);
+    for i in 41..70 {
+        frame(&ctx, &mut timeline, i, 0.0);
+    }
+    assert!(timeline.below);
+
+    timeline.jump_latest();
+    for i in 70..200 {
+        frame(&ctx, &mut timeline, i, 0.0);
+    }
+    assert!(timeline.at_end && !timeline.below);
+}
+
+#[test]
 fn opening_and_repainting_a_stream_only_builds_nearby_rows() {
     let ctx = Context::default();
     theme::install(&ctx);

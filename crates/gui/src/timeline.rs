@@ -39,6 +39,8 @@ pub(crate) struct Timeline {
     next_offset: Option<f32>,
     state: Option<egui::scroll_area::State>,
     pub at_end: bool,
+    /// Whether the newest message of the page lies wholly below the view.
+    pub below: bool,
     jump: Option<Jump>,
     highlight: Option<String>,
     /// In a thread pane, the message the thread starts with. A reply to it
@@ -98,6 +100,7 @@ impl Default for Timeline {
             next_offset: None,
             state: None,
             at_end: true,
+            below: false,
             jump: None,
             highlight: None,
             thread_root: None,
@@ -126,6 +129,7 @@ impl Timeline {
         self.jump = None;
         self.highlight = None;
         self.state = None;
+        self.below = false;
         self.start_at_end = at_end;
         self.at_end = at_end;
         self.pin_end = false;
@@ -614,9 +618,38 @@ impl Timeline {
             (after + movement).clamp(0.0, max)
         });
         self.state = Some(output.state);
-        self.at_end = self.next_offset.unwrap_or(offset) >= max - 2.0;
+        let top = self.next_offset.unwrap_or(offset);
+        self.at_end = top >= max - 2.0;
+        let rows = self.offsets.len() - 1;
+        self.below = rows > 0 && self.offsets[rows - 1] >= top + output.inner_rect.height();
         output.inner
     }
+}
+
+/// The id of the button that returns a timeline to its newest message.
+pub(crate) const LATEST: &str = "timeline-latest";
+
+/// A round button over the bottom of `pane` that returns the timeline to
+/// its newest message. It is drawn over the messages: a row of its own
+/// would change the height of the pane, and with it the place of every
+/// message, as it comes and goes.
+pub(crate) fn latest_button(ui: &Ui, pane: Rect) -> egui::Response {
+    const RADIUS: f32 = 18.0;
+    let center = egui::pos2(pane.center().x, pane.bottom() - RADIUS - 12.0);
+    let rect = Rect::from_center_size(center, vec2(RADIUS * 2.0, RADIUS * 2.0));
+    let response = ui
+        .interact(rect, egui::Id::unique(LATEST), egui::Sense::click())
+        .on_hover_text("Jump to latest");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Jump to latest"));
+    let fill = if response.hovered() || response.has_focus() {
+        theme::HOVER
+    } else {
+        theme::TOOLBAR
+    };
+    let painter = ui.painter();
+    painter.circle(center, RADIUS, fill, Stroke::new(1.0, theme::BORDER));
+    crate::icons::Icon::ArrowDown.paint(painter, center, 18.0, theme::TEXT);
+    response
 }
 
 fn day_divider(
