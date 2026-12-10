@@ -418,8 +418,8 @@ Each crate adds a subsection here with the records from step 6.
   features. A run that added `quorum.rs`, `subchannel.rs`, and
   `rotation.rs` missed 20 more: 10 in `Threshold::required`, 8 in the
   validity of a seat rotation consent, 1 in a quorum statement, and 1
-  in forge repository paths. Each has scenarios now. The run that
-  checks them is not finished.
+  in forge repository paths. Each has scenarios now, and the run
+  with them misses only the 51 in `limits.rs`.
 - **Not covered.**
   - Forge addresses, forge links of a sub-channel edit, cards,
     statuses, key requests, and retractions: tests in

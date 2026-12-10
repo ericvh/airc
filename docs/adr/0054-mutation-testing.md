@@ -142,7 +142,7 @@ Recorded on 2026-12-10, on macOS:
   build, 71 missed. Besides the 51, 10 are in `Threshold::required`, 8
   in the validity of a seat rotation consent, 1 in a quorum statement,
   and 1 in forge repository paths. Each became scenarios.
-  The run that checks those scenarios is not finished. So far it
-  reports the 51 and no other missed mutant.
+  With them, the run gives 276 caught, 6 that do not build, and 51
+  missed, all in `limits.rs`.
 
 Still required: a decision on when the runs happen, since no CI job runs either command.
