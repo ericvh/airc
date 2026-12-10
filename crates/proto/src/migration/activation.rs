@@ -13,15 +13,12 @@ use airc_crypto::Registry;
 use serde::Serialize;
 
 use super::{MigrationId, validate_digest};
-use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::encoding::{check_max, detached, take, take_seq};
 use crate::{ChannelId, Envelope, Error, Result, Signed, limits};
 
-const CODEC: Detached = Detached {
-    what: "successor activation",
-    version: 1,
-    max: limits::MAX_SUCCESSOR_ACTIVATION_BYTES,
-    unsupported: "unsupported successor activation version",
-};
+detached! {
+    CODEC: "successor activation", 1, limits::MAX_SUCCESSOR_ACTIVATION_BYTES;
+}
 
 /// The genesis and first grants of a group successor, signed by its
 /// creator seat, for the cutover `migration`.

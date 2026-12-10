@@ -4,20 +4,16 @@
 use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Family, check_name, encode};
+use crate::encoding::{check_name, encode, family};
 use crate::limits::MAX_NAME_FRAME_BYTES;
 use crate::{Error, Result, signing_input};
 
 /// Signing domain of [`SignedName`].
 pub(crate) const NAME_DOMAIN: &str = "airc/peer-name/v1";
 
-const FRAMES: Family = Family {
-    prefix: b"\0AIRC\x05",
-    version: 1,
-    max: MAX_NAME_FRAME_BYTES,
-    what: "name advertisement frame",
-    unsupported: "unsupported name advertisement frame",
-};
+family! {
+    FRAMES: b"\0AIRC\x05", 1, MAX_NAME_FRAME_BYTES, "name advertisement frame";
+}
 
 /// An identity's display name, signed by the identity. A claim: not unique,
 /// not verified, and never an address.

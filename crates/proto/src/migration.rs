@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Detached, check_max, domain_hash, take, take_seq};
+use crate::encoding::{check_max, detached, domain_hash, take, take_seq};
 use crate::owner::{OwnerId, OwnerRecordId};
 use crate::{
     ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, encode, limits, signing_input,
@@ -29,30 +29,12 @@ pub use history::{MigrationHead, MigrationHistory};
 pub use roster::{MigrationRoster, MigrationSeat, MigrationStanding, SuccessorTerms};
 
 const VERSION: u8 = 1;
-const CERTIFICATE: Detached = Detached {
-    what: "migration certificate",
-    version: VERSION,
-    max: limits::MAX_MIGRATION_CERTIFICATE_BYTES,
-    unsupported: "unsupported migration certificate version",
-};
-const POLICY_FILE: Detached = Detached {
-    what: "migration policy",
-    version: VERSION,
-    max: limits::MAX_MIGRATION_POLICY_BYTES,
-    unsupported: "unsupported migration policy version",
-};
-const PROPOSAL_FILE: Detached = Detached {
-    what: "migration proposal",
-    version: VERSION,
-    max: limits::MAX_MIGRATION_PROPOSAL_BYTES,
-    unsupported: "unsupported migration proposal version",
-};
-const VOTE_FILE: Detached = Detached {
-    what: "migration vote",
-    version: VERSION,
-    max: limits::MAX_MIGRATION_VOTE_BYTES,
-    unsupported: "unsupported migration vote version",
-};
+detached! {
+    CERTIFICATE: "migration certificate", VERSION, limits::MAX_MIGRATION_CERTIFICATE_BYTES;
+    POLICY_FILE: "migration policy", VERSION, limits::MAX_MIGRATION_POLICY_BYTES;
+    PROPOSAL_FILE: "migration proposal", VERSION, limits::MAX_MIGRATION_PROPOSAL_BYTES;
+    VOTE_FILE: "migration vote", VERSION, limits::MAX_MIGRATION_VOTE_BYTES;
+}
 const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";
 const VOTE_DOMAIN: &str = "airc/channel-migration-vote/v1";
 

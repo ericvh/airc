@@ -6,22 +6,16 @@ use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use super::{MigrationPolicy, MigrationPolicyId, take_policy};
-use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::encoding::{check_max, detached, take, take_seq};
 use crate::{ChannelId, Error, Result, encode, limits, signing_input};
 
-const CODEC: Detached = Detached {
-    what: "migration bootstrap bytes",
-    version: 1,
-    max: limits::MAX_MIGRATION_BOOTSTRAP_BYTES,
-    unsupported: "unsupported migration bootstrap version",
-};
+detached! {
+    CODEC: "migration bootstrap", 1, limits::MAX_MIGRATION_BOOTSTRAP_BYTES;
+}
 const DOMAIN: &str = "airc/channel-migration-bootstrap/v1";
-const APPROVALS: Detached = Detached {
-    what: "migration approvals",
-    version: 1,
-    max: limits::MAX_MIGRATION_APPROVALS_BYTES,
-    unsupported: "unsupported migration approvals version",
-};
+detached! {
+    APPROVALS: "migration approvals", 1, limits::MAX_MIGRATION_APPROVALS_BYTES;
+}
 
 /// One original source anchor's approval of the exact first policy.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

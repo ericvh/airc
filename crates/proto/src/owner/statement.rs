@@ -7,15 +7,12 @@ use super::{
     OwnerChange, OwnerEndorsement, OwnerId, OwnerKeys, OwnerRecord, RecoveryPolicy, STATEMENT,
     VerifiedOwnerHistory, encode_statement,
 };
-use crate::encoding::{Detached, check_max};
+use crate::encoding::{check_max, detached};
 use crate::{Error, Result, limits};
 
-const FILE: Detached = Detached {
-    what: "owner statement file",
-    version: 1,
-    max: limits::MAX_OWNER_STATEMENT_FILE_BYTES,
-    unsupported: "unsupported owner statement file version",
-};
+detached! {
+    FILE: "owner statement file", 1, limits::MAX_OWNER_STATEMENT_FILE_BYTES;
+}
 
 /// The endorsements a change needs.
 #[derive(Clone, PartialEq, Eq, Debug)]

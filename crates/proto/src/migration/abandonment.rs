@@ -23,22 +23,14 @@ use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use super::{MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId};
-use crate::encoding::{Detached, check_max, encode};
+use crate::encoding::{check_max, detached, encode};
 use crate::{ChannelId, Error, Result, limits, signing_input};
 
 const DOMAIN: &str = "airc/channel-migration-abandonment/v1";
-const UNLOCK_FILE: Detached = Detached {
-    what: "migration unlock",
-    version: 1,
-    max: limits::MAX_MIGRATION_CERTIFICATE_BYTES,
-    unsupported: "unsupported migration unlock version",
-};
-const SIGNATURE_FILE: Detached = Detached {
-    what: "migration abandonment signature",
-    version: 1,
-    max: limits::MAX_MIGRATION_VOTE_BYTES,
-    unsupported: "unsupported migration abandonment signature version",
-};
+detached! {
+    UNLOCK_FILE: "migration unlock", 1, limits::MAX_MIGRATION_CERTIFICATE_BYTES;
+    SIGNATURE_FILE: "migration abandonment signature", 1, limits::MAX_MIGRATION_VOTE_BYTES;
+}
 
 /// The statement that abandons migration proposals of one source: no
 /// certificate of them may be applied, and no voter may vote for them.

@@ -5,15 +5,12 @@ use serde::{Deserialize, Serialize};
 
 use super::validate_digest;
 use crate::encoding::domain_hash;
-use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::encoding::{check_max, detached, take, take_seq};
 use crate::{ChannelId, Error, MsgId, Result, limits};
 
-const CODEC: Detached = Detached {
-    what: "migration history bytes",
-    version: 1,
-    max: limits::MAX_MIGRATION_HISTORY_BYTES,
-    unsupported: "unsupported migration history version",
-};
+detached! {
+    CODEC: "migration history", 1, limits::MAX_MIGRATION_HISTORY_BYTES;
+}
 const DOMAIN: &str = "airc/channel-migration-history/v1";
 
 /// The precise final slot of a certified author-log prefix.

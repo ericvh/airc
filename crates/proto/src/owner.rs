@@ -11,7 +11,7 @@ pub use statement::{OwnerSigners, OwnerStatement};
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Bounded, Detached};
+use crate::encoding::{Bounded, detached};
 use crate::{Error, Result, limits, signing_input};
 
 const VERSION: u8 = 1;
@@ -184,13 +184,10 @@ pub struct OwnerEndorsement {
     signature: Signature,
 }
 
-/// An endorsement file: the version byte and the canonical endorsement.
-const ENDORSEMENT: Detached = Detached {
-    what: "owner endorsement",
-    version: 1,
-    max: limits::MAX_OWNER_ENDORSEMENT_BYTES,
-    unsupported: "unsupported owner endorsement version",
-};
+detached! {
+    /// An endorsement file: the version byte and the canonical endorsement.
+    ENDORSEMENT: "owner endorsement", 1, limits::MAX_OWNER_ENDORSEMENT_BYTES;
+}
 
 impl OwnerEndorsement {
     /// The key that made the signature.
@@ -320,13 +317,10 @@ const RECORDS: Bounded = Bounded {
     max: limits::MAX_OWNER_RECORD_BYTES,
 };
 
-/// A statement inside a record: the version byte and the canonical change.
-const STATEMENT: Detached = Detached {
-    what: "owner statement",
-    version: VERSION,
-    max: limits::MAX_PAYLOAD_BYTES,
-    unsupported: "unsupported owner statement version",
-};
+detached! {
+    /// A statement inside a record: the version byte and the canonical change.
+    STATEMENT: "owner statement", VERSION, limits::MAX_PAYLOAD_BYTES;
+}
 
 fn record_id(suite: SuiteId, input: &[u8], registry: &Registry) -> Result<OwnerRecordId> {
     Ok(OwnerRecordId(registry.get(suite)?.hash(&[input])))

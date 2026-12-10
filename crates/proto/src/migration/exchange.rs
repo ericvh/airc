@@ -4,16 +4,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::MigrationId;
-use crate::encoding::{Family, check_max};
+use crate::encoding::{check_max, family};
 use crate::{ChannelId, Error, Result, limits};
 
-const FRAMES: Family = Family {
-    prefix: b"\0AIRC\x04",
-    version: 1,
-    max: limits::MIGRATION_PAGE_BYTES + 4096,
-    what: "migration exchange frame",
-    unsupported: "unsupported migration exchange frame",
-};
+family! {
+    FRAMES: b"\0AIRC\x04", 1, limits::MIGRATION_PAGE_BYTES + 4096, "migration exchange frame";
+}
 
 /// Offers, requests, and pages of the evidence of certified cutovers. The
 /// evidence authenticates itself against the receiver's pinned policy and

@@ -176,6 +176,20 @@ impl Detached {
     }
 }
 
+/// Declares [`Detached`] constants, one per row: `NAME: "what", version,
+/// max;`. The version error is "unsupported {what} version".
+macro_rules! detached {
+    ($($(#[$attr:meta])* $vis:vis $name:ident: $what:literal, $version:expr, $max:expr;)+) => {
+        $($(#[$attr])* $vis const $name: $crate::encoding::Detached = $crate::encoding::Detached {
+            what: $what,
+            version: $version,
+            max: $max,
+            unsupported: concat!("unsupported ", $what, " version"),
+        };)+
+    };
+}
+pub(crate) use detached;
+
 /// An unversioned format: the canonical encoding of a value, bounded in
 /// size. Decoding refuses an oversized input before decoding it.
 pub(crate) struct Bounded {
@@ -243,6 +257,22 @@ impl Family {
         }
     }
 }
+
+/// Declares [`Family`] constants, one per row: `NAME: prefix, version,
+/// max, "what";`. The error for another family or version is
+/// "unsupported {what}".
+macro_rules! family {
+    ($($(#[$attr:meta])* $vis:vis $name:ident: $prefix:expr, $version:expr, $max:expr, $what:literal;)+) => {
+        $($(#[$attr])* $vis const $name: $crate::encoding::Family = $crate::encoding::Family {
+            prefix: $prefix,
+            version: $version,
+            max: $max,
+            what: $what,
+            unsupported: concat!("unsupported ", $what),
+        };)+
+    };
+}
+pub(crate) use family;
 
 /// Decodes one value from the front of `bytes`, returning what follows.
 pub(crate) fn take<T: DeserializeOwned>(bytes: &[u8]) -> Result<(T, &[u8])> {

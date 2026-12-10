@@ -4,15 +4,12 @@ use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::{MigrationOwner, validate_digest};
-use crate::encoding::{Detached, check_max, domain_hash, take, take_seq};
+use crate::encoding::{check_max, detached, domain_hash, take, take_seq};
 use crate::{ChannelId, Error, Genesis, HistoryAccess, Observer, Result, Role, limits};
 
-const CODEC: Detached = Detached {
-    what: "migration roster bytes",
-    version: 1,
-    max: limits::MAX_MIGRATION_ROSTER_BYTES,
-    unsupported: "unsupported migration roster version",
-};
+detached! {
+    CODEC: "migration roster", 1, limits::MAX_MIGRATION_ROSTER_BYTES;
+}
 const DOMAIN: &str = "airc/channel-migration-roster/v1";
 
 /// The place an owner takes in the successor channel.

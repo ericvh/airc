@@ -16,7 +16,7 @@ use airc_crypto::{Entropy, KemCiphertext, KemPublicKey, KemSecretKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::validate_digest;
-use crate::encoding::{Detached, check_max, encode, take, take_seq};
+use crate::encoding::{check_max, detached, encode, take, take_seq};
 use crate::keys::{open_once, seal_once};
 use crate::{ChannelId, Envelope, EpochKeys, Error, MsgId, Result, Signed, limits};
 
@@ -31,12 +31,9 @@ pub fn history_archive_version(bytes: &[u8]) -> Option<u8> {
 }
 
 const VERSION: u8 = 1;
-const CODEC: Detached = Detached {
-    what: "history archive bytes",
-    version: VERSION,
-    max: limits::MAX_HISTORY_ARCHIVE_BYTES,
-    unsupported: "unsupported history archive version",
-};
+detached! {
+    CODEC: "history archive", VERSION, limits::MAX_HISTORY_ARCHIVE_BYTES;
+}
 /// Derivation context of the key that seals an archive's epoch keys.
 const KEY_CONTEXT: &str = "airc history archive v1";
 

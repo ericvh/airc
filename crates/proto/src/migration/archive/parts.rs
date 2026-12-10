@@ -9,23 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{MigrationId, validate_digest};
 use super::{decode_keys, validate_keys};
-use crate::encoding::{Detached, check_max, domain_hash, encode, take, take_seq};
+use crate::encoding::{check_max, detached, domain_hash, encode, take, take_seq};
 use crate::keys::{open_once, seal_once};
 use crate::{ChannelId, Envelope, EpochKeys, Error, MsgId, Result, Signed, limits};
 
 const MANIFEST_VERSION: u8 = 2;
-const MANIFEST: Detached = Detached {
-    what: "history archive manifest bytes",
-    version: MANIFEST_VERSION,
-    max: limits::MAX_HISTORY_ARCHIVE_PART_BYTES,
-    unsupported: "unsupported history archive version",
-};
-const PART: Detached = Detached {
-    what: "history archive part bytes",
-    version: 1,
-    max: limits::MAX_HISTORY_ARCHIVE_PART_BYTES,
-    unsupported: "unsupported history archive part version",
-};
+detached! {
+    MANIFEST: "history archive manifest", MANIFEST_VERSION, limits::MAX_HISTORY_ARCHIVE_PART_BYTES;
+    PART: "history archive part", 1, limits::MAX_HISTORY_ARCHIVE_PART_BYTES;
+}
 /// Derivation context of the key that seals a manifest's epoch keys.
 const KEY_CONTEXT: &str = "airc history archive v2";
 /// Domain of a part's commitment in its manifest.

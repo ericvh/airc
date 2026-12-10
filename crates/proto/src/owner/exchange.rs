@@ -3,16 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::{OwnerId, OwnerRecordId};
-use crate::encoding::{Family, check_max};
+use crate::encoding::{check_max, family};
 use crate::{Error, Result, limits};
 
-const FRAMES: Family = Family {
-    prefix: b"\0AIRC\x02",
-    version: 1,
-    max: 1024 * 1024,
-    what: "owner exchange frame",
-    unsupported: "unsupported owner exchange frame",
-};
+family! {
+    FRAMES: b"\0AIRC\x02", 1, 1024 * 1024, "owner exchange frame";
+}
 
 /// Request and response frames for a contact's detached owner history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
