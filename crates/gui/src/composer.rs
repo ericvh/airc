@@ -523,10 +523,19 @@ fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui:
         }
         Offer::Command(slash) => {
             let name = text(rect.left() + 10.0, &offer.label(), 14.0, TEXT);
-            if let Some(argument) = slash.argument {
-                text(name.right() + 6.0, argument, 14.0, MUTED);
-            }
-            text(rect.left() + 130.0, slash.summary, 13.0, MUTED);
+            let title_right = slash.argument.map_or(name.right(), |argument| {
+                text(name.right() + 6.0, argument, 14.0, MUTED).right()
+            });
+            let summary_left = (rect.left() + 130.0).max(title_right + 10.0);
+            let summary = crate::theme::single_line(
+                ui,
+                slash.summary,
+                egui::FontId::proportional(13.0),
+                MUTED,
+                rect.right() - summary_left - 10.0,
+            );
+            let position = egui::pos2(summary_left, middle - summary.size().y / 2.0);
+            ui.painter().galley(position, summary, MUTED);
         }
     }
     row

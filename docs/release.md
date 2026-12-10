@@ -133,7 +133,7 @@ order.
    run `brew style`, and push to `main`. Read both public definitions back
    and compare their versions and checksums.
 4. Wait for the Pages run for the release commit, then compare the live page,
-   stylesheet, and screenshot with the files from that commit. Use
+   stylesheet, and screenshots with the files from that commit. Use
    `--pages-wait SECONDS` to adjust the default wait of 180 seconds.
 
 `verify` repeats the public verification without publishing. It uses the

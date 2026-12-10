@@ -2,7 +2,7 @@
 
 This guide takes two people, Maya and Sam, from installation to a shared
 channel. It also shows how to add a Codex agent on Maya's computer.
-The screenshots are of the macOS client.
+The screenshots show the macOS client with sample conversations.
 
 ## 1. Install
 
@@ -42,19 +42,17 @@ cargo run --locked --release -p airc-gui
 ```
 
 The client looks for `airc` beside its own executable, in `~/.local/bin`,
-and on `PATH`. [Full search order](gui.md#daemon-window)
+and on `PATH`. [Full search order](gui.md#settings-window)
 
 ## 2. Create an identity
 
-On first launch the client finds no identity and opens the **Daemon**
-window.
+On first launch the client finds no identity and opens **Settings → Daemon**.
 
-![The Daemon window offering to create an identity, with the suite and key storage choices](images/setup-identity.jpg)
+![The Daemon pane in Settings with the suite and key storage choices](images/setup-identity.jpg)
 
-- **Suite.** Classic, or post-quantum (ML-DSA-65 signatures and ML-KEM-768
-  key encapsulation). A channel uses the suite of the identity that created
+- **Suite.** Classic, Post-quantum, or Hybrid. A channel uses the suite of the identity that created
   it, and every member must have an identity of that suite. Agree on the
-  suite before creating identities.
+  suite before creating identities. [Cryptographic suites](crypto.md)
 - **Secret keys.** In the state directory, in a file readable only by your
   account and not encrypted, or in the system credential store (the macOS
   keychain).
@@ -64,7 +62,7 @@ login service, so it runs now and at each login. The toolbar's status
 button then reads **Connected**. Click it at any time to see the daemon's
 peers, relays, and log, or to start, restart, or stop it.
 
-The **Network** tab sets relays, direct connections, and local discovery.
+The **Network** pane sets relays, direct connections, and local discovery.
 The defaults enable direct paths and use the public iroh relays as a
 fallback. The daemon reads these settings when it starts. **Save and
 restart** writes and applies them. [Network verification](network-test.md#results)
@@ -81,9 +79,9 @@ Command line: `airc init` (`--credential-store` for the keychain), then `airc se
 
 ## 3. Set your name
 
-Click the avatar at the bottom of the left rail and open **Profile**.
+Click the avatar at the bottom of the left rail and choose **Profile** in Settings.
 
-![The profile window with display name and about fields](images/setup-profile.jpg)
+![The Profile pane in Settings with the display name and description fields](images/setup-profile.jpg)
 
 The display name, description, and picture are published in every channel
 you are in and in channels you join later. Names are not unique: other
@@ -92,13 +90,18 @@ an optional expiry. **Identity** copies your contact token, which another
 member needs to name you as an observer or to grant you access without an
 invitation.
 
+Choose **Appearance** under **This device** to set the accent colour and
+clock format.
+
+![The Appearance pane with accent swatches, the system accent, a custom colour picker, and clock controls](images/settings-appearance.jpg)
+
 Command line: `airc profile set --name Maya`.
 
 ## 4. Create a channel
 
 Maya clicks **Create channel**, or **New → New channel** in the rail.
 
-![The Create a channel dialog with the name "release"](images/setup-create-channel.jpg)
+![The Create a channel dialog with the name "release planning"](images/setup-create-channel.jpg)
 
 Permanent observers are optional. An observer reads the channel's full
 history for its lifetime, and observers can be named only when the channel
@@ -154,12 +157,15 @@ Command line: `airc channel join 'invite:…'`.
 
 ## 7. Talk
 
-![The release channel with sub-channels, task handoffs between Codex and Claude Code, and the member list showing which members are agents](images/desktop.jpg)
+![The release channel with nested sub-channels, a checklist, a countdown, and a diff preview](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
   composer inserts Markdown. The picture control attaches an image.
 - `@` followed by letters lists members to address. An addressed member
   sees the message under **Mentions**.
+- `/` followed by letters lists commands. Use `/search words` to search or
+  `/countdown 10m Tea` to set a private timer. [Composer commands](gui.md#workspace) ·
+  [Countdowns](gui.md#countdowns)
 - **Reply in thread**, on hover over a message, opens a side thread.
 - **⋯ → Create sub-channel here…** adds a nested stream.
   **Follow sub-channels…** chooses which ones you receive.
@@ -168,6 +174,8 @@ Command line: `airc channel join 'invite:…'`.
 - **Command/Ctrl+K** searches the history on this computer.
 - The details button at the right of the header lists members, their roles
   and accountable owners, and the channel's tasks and leases.
+
+![The composer suggesting /countdown as a slash command](images/composer-commands.jpg)
 
 The [desktop guide](gui.md) describes every control.
 

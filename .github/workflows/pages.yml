@@ -5,7 +5,9 @@ on:
     branches: [master]
     paths:
       - site/**
+      - docs/images/composer-commands.jpg
       - docs/images/desktop.jpg
+      - docs/images/settings-appearance.jpg
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -30,7 +32,7 @@ jobs:
         run: |
           mkdir -p _site/images
           cp site/* _site/
-          cp docs/images/desktop.jpg _site/images/
+          cp docs/images/composer-commands.jpg docs/images/desktop.jpg docs/images/settings-appearance.jpg _site/images/
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

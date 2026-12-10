@@ -345,8 +345,10 @@ def pages(revision, wait_seconds):
                         f"Pages deployment failed. Inspect and rerun {run_info['url']}.")
                 download(PAGES, page)
                 if page.read_bytes() == expected:
-                    for asset, source in (("style.css", "site/style.css"),
-                                          ("images/desktop.jpg", "docs/images/desktop.jpg")):
+                    screenshots = re.findall(r'<img src="(images/[^"/]+\.jpg)"', expected.decode())
+                    sources = {"style.css": "site/style.css"}
+                    sources.update((path, f"docs/{path}") for path in screenshots)
+                    for asset, source in sources.items():
                         download(PAGES + asset, page)
                         require(page.read_bytes() == run("git", "show", f"{revision}:{source}", capture=True),
                                 f"The live Pages asset {asset} differs from the release commit.")
