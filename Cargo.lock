@@ -4193,7 +4193,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "logicraft-ui"
 version = "0.1.0"
-source = "git+https://github.com/hugoferreira/logicraft?rev=b0938703e5ef26725ce026dae95280559970cd13#b0938703e5ef26725ce026dae95280559970cd13"
+source = "git+https://github.com/hugoferreira/logicraft?rev=7a8e842051710d9c00441f64d7a4ee1d8ec6a619#7a8e842051710d9c00441f64d7a4ee1d8ec6a619"
 dependencies = [
  "egui",
 ]

@@ -883,7 +883,9 @@ green.
   and code is highlighted again in the new palette.
 - The tabs and segmented choices that `logicraft-ui` draws take the same
   colours through its `set_accent`: the colour for marks on a selection as
-  the tint, the selection fill as the fill. Mint keeps the library's own.
+  the tint, the selection fill as the fill. Mint keeps the library's own
+  tint and fill. The title of a selected segment is white or black,
+  whichever has the higher contrast with the fill.
 
 ## Glyphs
 

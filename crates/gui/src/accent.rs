@@ -26,7 +26,13 @@ pub(crate) fn follow(ctx: &Context) {
     let palette = Palette::from_accent(source);
     if theme::set_palette(palette) {
         theme::install(ctx);
-        logicraft_ui::set_accent(controls(palette));
+        ctx.request_repaint();
+    }
+    // Compared apart from the palette: the palette in use at launch is
+    // mint already, and the library's own mint has titles in mint.
+    let controls = controls(palette);
+    if logicraft_ui::accent() != controls {
+        logicraft_ui::set_accent(controls);
         ctx.request_repaint();
     }
 }
@@ -34,14 +40,28 @@ pub(crate) fn follow(ctx: &Context) {
 /// The accent of the controls `logicraft-ui` draws: marks in the colour
 /// that sits on a selection over the selection fill, so the library's
 /// selected segments and tabs match the rest of the interface. Mint keeps
-/// the library's default.
-fn controls(palette: Palette) -> logicraft_ui::Accent {
-    if palette == Palette::MINT {
-        return logicraft_ui::Accent::MINT;
-    }
+/// the library's own tint and fill. The title of a selected segment is
+/// [`readable`] on the fill.
+pub(crate) fn controls(palette: Palette) -> logicraft_ui::Accent {
+    let (tint, fill) = if palette == Palette::MINT {
+        let mint = logicraft_ui::Accent::MINT;
+        (mint.tint, mint.fill)
+    } else {
+        (palette.on_selected, palette.selected)
+    };
     logicraft_ui::Accent {
-        tint: palette.on_selected,
-        fill: palette.selected,
+        tint,
+        fill,
+        text: readable(fill),
+    }
+}
+
+/// White or black, whichever has the higher contrast with `fill`.
+fn readable(fill: Color32) -> Color32 {
+    if theme::contrast(Color32::WHITE, fill) >= theme::contrast(Color32::BLACK, fill) {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
     }
 }
 
@@ -169,6 +189,20 @@ mod tests {
             let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
             assert!(palette.light, "{accent}");
             assert_eq!(palette.on_selected, palette.accent, "{accent}");
+        }
+    }
+
+    #[test]
+    fn a_selected_title_is_white_or_black_by_contrast_with_its_fill() {
+        assert_eq!(readable(Palette::MINT.selected), Color32::WHITE);
+        assert_eq!(readable(Palette::MINT.accent), Color32::BLACK);
+        for accent in Accent::NAMED {
+            let [r, g, b] = accent.colour().unwrap();
+            let controls = controls(Palette::from_accent(Color32::from_rgb(r, g, b)));
+            assert!(
+                theme::contrast(controls.text, controls.fill) >= 4.5,
+                "{accent}"
+            );
         }
     }
 }
