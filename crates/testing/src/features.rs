@@ -11,12 +11,12 @@ type After<W> = Box<dyn for<'a> Fn(&'a mut W, bool) -> Pin<Box<dyn Future<Output
 
 /// The features of one test target and how a run selects and judges them.
 ///
-/// A run executes one scenario at a time. When the environment variable
-/// named by `selector` is set, it runs only the scenarios whose feature,
-/// rule, or scenario carries that tag, written without `@`. The run panics,
-/// failing the test, when a step fails, is undefined, or is skipped, when a
-/// hook fails or a feature does not parse, and when no step runs, as for a
-/// tag that no scenario carries.
+/// A run executes one scenario at a time, without retries. When the
+/// environment variable named by `selector` is set, it runs only the
+/// scenarios whose feature, rule, or scenario carries that tag, written
+/// without `@`. The run fails when a step fails, is undefined, or is skipped,
+/// when a hook fails or a feature does not parse, and when no step runs, as
+/// for a tag that no scenario carries.
 ///
 /// A scenario whose feature, rule, scenario, or examples carry a platform
 /// tag (`linux`, `macos`, `unix`, or `windows`) runs only on a host of each
@@ -69,6 +69,7 @@ where
         let result = W::cucumber()
             .with_default_cli()
             .max_concurrent_scenarios(1)
+            .retry_options(|_, _, _, _| None)
             .fail_on_skipped()
             .after(move |_, _, _, finished, world| match (&after, world) {
                 (Some(after), Some(world)) => {

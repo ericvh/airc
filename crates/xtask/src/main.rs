@@ -100,10 +100,13 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
-/// `cargo` with `arguments`, run in the workspace root.
+/// `cargo` with `arguments`, run in the workspace root without inherited selectors.
 fn cargo(arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.args(arguments).current_dir(root());
+    for features in FEATURES {
+        command.env_remove(features.selector);
+    }
     command
 }
 
@@ -136,12 +139,32 @@ fn scenario(target: &str, tag: Option<&str>) -> Result<(), String> {
         .find(|features| features.name == target)
         .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
     let mut command = cargo(&["test", "--locked"]);
-    command.args(features.test).args(["--", "--exact"]);
-    match tag {
-        Some(tag) => command.env(features.selector, tag),
-        None => command.env_remove(features.selector),
-    };
-    run(command)
+    command
+        .args(features.test)
+        .args(["--", "--exact", "--color", "never"])
+        .stderr(Stdio::inherit());
+    if let Some(tag) = tag {
+        command.env(features.selector, tag);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("cargo test: {error}"))?;
+    std::io::stdout()
+        .write_all(&output.stdout)
+        .map_err(|error| format!("showing scenario output: {error}"))?;
+    if !output.status.success() {
+        Err(format!("cargo test for {target}: {}", output.status))
+    } else if !one_scenario_runner_passed(&output.stdout) {
+        Err(format!("expected one scenario runner to pass for {target}"))
+    } else {
+        Ok(())
+    }
+}
+
+fn one_scenario_runner_passed(stdout: &[u8]) -> bool {
+    stdout
+        .split(|&byte| byte == b'\n')
+        .any(|line| line.starts_with(b"test result: ok. 1 passed;"))
 }
 
 /// Applies the same patch bytes in both directions, regardless of later edits to
@@ -284,6 +307,29 @@ fn mutate(package: &str, patches: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_commands_clear_every_scenario_selector() {
+        let command = cargo(&["test"]);
+        for features in FEATURES {
+            assert_eq!(
+                command
+                    .get_envs()
+                    .find(|(name, _)| *name == features.selector),
+                Some((features.selector.as_ref(), None))
+            );
+        }
+    }
+
+    #[test]
+    fn zero_tests_do_not_count_as_a_scenario_run() {
+        assert!(!one_scenario_runner_passed(
+            b"running 0 tests\ntest result: ok. 0 passed; 0 failed; 5 filtered out\n"
+        ));
+        assert!(one_scenario_runner_passed(
+            b"running 1 test\ntest scenarios ... ok\ntest result: ok. 1 passed; 0 failed\n"
+        ));
+    }
 
     #[test]
     fn identifies_assertion_failures_from_libtest() {
