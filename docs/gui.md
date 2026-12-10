@@ -879,7 +879,7 @@ network settings, and set up a state directory that has no identity.
   (`airc_state::settings::Daemon::apply_relay_flags`); it does not read the
   definition file.
 - After **Save only** while the daemon runs, and whenever the relays a
-  service's daemon reports differ from those it would start with, 
+  service's daemon reports differ from those it would start with,
   **Daemon** reads **restart required** and **Network** shows **Restart now**.
 - Closing the window or choosing another daemon while **Network** has
   unsaved changes asks whether to save them, discard them, or keep
