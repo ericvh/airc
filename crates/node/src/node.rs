@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use airc_crypto::{Entropy, KemPublicKey, PublicKey, Registry};
+use airc_crypto::{Entropy, KemPublicKey, KeyFingerprint, PublicKey, Registry};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
@@ -199,7 +199,7 @@ pub struct Node {
     mailbox_reports: hashlink::LruCache<airc_crypto::Digest, mailboxes::MailboxReport>,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
-    outbox: Vec<Datagram>,
+    outbox: Vec<OutboundDatagram>,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
     readable_streams: BTreeSet<ReadableStream>,
@@ -390,8 +390,22 @@ impl Node {
         Ok(self.replica(channel)?.removed(identity))
     }
 
-    /// Datagrams produced since the last call.
+    /// Datagrams that can be sent without peer authentication. Use
+    /// [`Self::take_outbound`] to send proof-dependent datagrams.
     pub fn take_outbox(&mut self) -> Vec<Datagram> {
+        self.take_outbound()
+            .into_iter()
+            .filter_map(|outbound| {
+                outbound
+                    .required_proof
+                    .is_none()
+                    .then_some(outbound.datagram)
+            })
+            .collect()
+    }
+
+    /// Takes queued datagrams with any proof required by their authorization.
+    pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
         std::mem::take(&mut self.outbox)
     }
 
@@ -824,4 +838,12 @@ impl Node {
         self.coordinate_quorums(now_ms);
         self.send_pending_notices(now_ms);
     }
+}
+
+/// A queued datagram and any peer authentication proof required to send it.
+pub struct OutboundDatagram {
+    /// Datagram produced by the node.
+    pub datagram: Datagram,
+    /// Fingerprint that the sending connection must have proven.
+    pub required_proof: Option<KeyFingerprint>,
 }

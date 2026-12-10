@@ -58,6 +58,11 @@ The mailbox can store retained envelopes from before the sponsor's
 admission. Members receive history under their own history access and
 subscriptions. [Writer-sponsored mailboxes](adr/0068-writer-sponsored-mailboxes.md)
 
+Transfers authorized by sponsorship require the registered key on the
+connection that sends each datagram. If that connection closes before
+delivery, a later sync can resume the transfer on a connection with
+matching proof.
+
 An active sponsor's registration shows that group's last sync, counts for
 retained envelopes and ciphertext bytes, counts of envelopes accepted and
 offered in the current and previous minute, and whether storage has stalled.

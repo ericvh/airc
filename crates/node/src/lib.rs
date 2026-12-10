@@ -32,10 +32,10 @@ pub use node::{
     Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, ContractPrecondition,
     CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest,
     MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange, MemberRoleUpdate,
-    MigrationDraft, Node, QuorumLeaseRequest, Quota, Reaction, ReactionUpdate, ReadableStream,
-    SearchMatch, SearchPage, SocialActor, Stored, SubGrant, SubIdentityAdmission, SubchannelDraft,
-    Succession, SuccessorDraft, Thread, ThreadWatch, UnsupportedSuccessor, VersionKind,
-    VersionObservation,
+    MigrationDraft, Node, OutboundDatagram, QuorumLeaseRequest, Quota, Reaction, ReactionUpdate,
+    ReadableStream, SearchMatch, SearchPage, SocialActor, Stored, SubGrant, SubIdentityAdmission,
+    SubchannelDraft, Succession, SuccessorDraft, Thread, ThreadWatch, UnsupportedSuccessor,
+    VersionKind, VersionObservation,
 };
 pub use node::{
     EditMessage, HoldReason, PendingNotice, RetractMessage, Retracted, SealedNotice, SigningHold,

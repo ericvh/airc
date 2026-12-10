@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::{Digest, PublicKey};
+use airc_crypto::{Digest, KeyFingerprint, PublicKey};
 use airc_proto::{
     MailboxRegistration, MailboxStatistics, MailboxStatisticsFrame, Opened, Signed, TransportKind,
     limits,
@@ -225,7 +225,8 @@ impl Channel {
         endpoint: &[u8],
         key: Option<&PublicKey>,
     ) -> bool {
-        self.authenticated_mailbox_access(transport, endpoint, key) == MailboxAccess::Active
+        self.authenticated_mailbox_access(transport, endpoint, key)
+            .is_active()
     }
 
     pub(crate) fn authenticated_mailbox_access(
@@ -250,7 +251,11 @@ impl Channel {
                     transport == TransportKind::InMemory || key == Some(&address.peer_auth_key)
                 })
             {
-                return MailboxAccess::Active;
+                return key
+                    .filter(|_| transport != TransportKind::InMemory)
+                    .map_or(MailboxAccess::Active, |key| {
+                        MailboxAccess::Sponsored(KeyFingerprint::peer_auth(key))
+                    });
             }
             access = MailboxAccess::Revoked;
         }

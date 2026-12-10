@@ -103,7 +103,7 @@ impl Shared {
             tracing::error!(%error, "compact exchange journal write failed");
             core.journal_failed = true;
             self.transport.close_compact_exchanges();
-            core.node.take_outbox();
+            core.node.take_outbound();
             self.stop.notify_one();
             return Err(journal_unavailable());
         }

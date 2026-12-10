@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::PublicKey;
+use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_net::{PeerAddr, PeerId};
 use airc_proto::{
     ChannelId, MailboxAddress, MailboxRegistration, MailboxRegistrationFrame, MailboxStatistics,
@@ -334,25 +334,39 @@ impl Node {
         members: &BTreeSet<PublicKey>,
     ) {
         let mut records = Vec::new();
+        let key = self.mailbox_peer_keys.get(to);
         for replica in self.channels.values_mut() {
-            if replica.shared_with(members)
-                || replica.authenticated_mailbox_access(
-                    self.transport,
-                    &to.0,
-                    self.mailbox_peer_keys.get(to),
-                ) == MailboxAccess::Active
-            {
-                records.extend(replica.mailbox_registrations.values());
+            let access = if replica.shared_with(members) {
+                MailboxAccess::Active
+            } else {
+                replica.authenticated_mailbox_access(self.transport, &to.0, key)
+            };
+            if access.is_active() {
+                records.extend(
+                    replica
+                        .mailbox_registrations
+                        .values()
+                        .map(|record| (record, access.required_proof())),
+                );
             } else {
                 // A configured mailbox needs its own registration before it
                 // can receive channel content. Its endpoint proves its key.
-                records.extend(replica.mailbox_registrations.values().filter(|record| {
-                    record.value.endpoint == to.0
-                        && record.value.address.as_ref().is_none_or(|address| {
-                            self.transport == airc_proto::TransportKind::InMemory
-                                || self.mailbox_peer_keys.get(to) == Some(&address.peer_auth_key)
-                        })
-                }));
+                records.extend(
+                    replica
+                        .mailbox_registrations
+                        .values()
+                        .filter(|record| record.value.endpoint == to.0)
+                        .filter_map(|record| match &record.value.address {
+                            None => Some((record, None)),
+                            Some(_) if self.transport == airc_proto::TransportKind::InMemory => {
+                                Some((record, None))
+                            }
+                            Some(address) if key == Some(&address.peer_auth_key) => {
+                                Some((record, key.map(KeyFingerprint::peer_auth)))
+                            }
+                            Some(_) => None,
+                        }),
+                );
             }
         }
         if records.is_empty() {
@@ -362,24 +376,28 @@ impl Node {
         let count = records.len().min(8);
         let frames: Vec<_> = (0..count)
             .filter_map(|index| {
-                let record = records[(*offset + index) % records.len()];
+                let (record, proof) = records[(*offset + index) % records.len()];
                 MailboxRegistrationFrame(record.signed.clone())
                     .to_bytes()
                     .ok()
+                    .map(|bytes| (bytes, proof))
             })
             .collect();
         *offset = (*offset + count) % records.len();
-        for frame in frames {
-            self.send_bytes(to, frame);
+        for (frame, proof) in frames {
+            self.send_bytes_with_proof(to, frame, proof);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use airc_crypto::{OsEntropy, Registry, SuiteId};
+    use airc_crypto::{
+        OsEntropy, Registry, SeededEntropy, Suite, SuiteId,
+        suites::{Classic, Hybrid},
+    };
     use airc_net::Datagram;
-    use airc_proto::TransportKind;
+    use airc_proto::{IdemKey, Summary, TransportKind, Wire};
 
     use super::*;
 
@@ -414,5 +432,65 @@ mod tests {
         node.handle_with_peer_key(&datagram, Some(key(4)), 0, || false);
         assert_eq!(node.mailbox_peer_keys, snapshot);
         assert_eq!(node.mailbox_key, Some(key(1)));
+    }
+
+    #[test]
+    fn mailbox_sync_attaches_proof_only_where_membership_does_not_authorize_delivery() {
+        let mut entropy = SeededEntropy::new(b"mailbox outbound proof");
+        let (signing, _) = Classic.sig_keygen(&mut entropy).unwrap();
+        let (kem, _) = Classic.kem_keygen(&mut entropy).unwrap();
+        let (_, mailbox_key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let fingerprint = KeyFingerprint::peer_auth(&mailbox_key);
+        let own = PeerId(vec![1; 32]);
+        let peer = PeerId(vec![2; 32]);
+        let mut node = Node::new(
+            Registry::default(),
+            own.clone(),
+            TransportKind::Iroh,
+            Box::new(entropy),
+        );
+        let member = node.add_identity(signing, kem, &[], 0).unwrap();
+        let channel = node
+            .create_channel(&member, "group", &[], IdemKey([1; 16]), 1)
+            .unwrap();
+        node.register_mailbox(
+            &member,
+            &channel,
+            &peer,
+            Some(MailboxAddress {
+                peer_auth_key: mailbox_key.clone(),
+                relays: Vec::new(),
+                direct: Vec::new(),
+            }),
+        )
+        .unwrap();
+
+        let request = Datagram {
+            from: peer.clone(),
+            to: own,
+            bytes: Wire::Sync {
+                bindings: Vec::new(),
+                summaries: vec![Summary::empty(channel)],
+                reply: false,
+            }
+            .to_bytes()
+            .unwrap(),
+        };
+        let proofs = |node: &mut Node| {
+            node.handle_with_peer_key(&request, Some(mailbox_key.clone()), 5, || false);
+            node.take_outbound()
+                .into_iter()
+                .filter_map(|outbound| {
+                    matches!(
+                        Wire::from_bytes(&outbound.datagram.bytes),
+                        Ok(Wire::Envelopes(_))
+                    )
+                    .then_some(outbound.required_proof)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(proofs(&mut node), [Some(fingerprint)]);
+        node.peers.entry(peer).or_default().insert(member, 10);
+        assert_eq!(proofs(&mut node), [None]);
     }
 }

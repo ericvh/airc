@@ -36,7 +36,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
-use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
+use airc_crypto::{KeyFingerprint, OsEntropy, PublicKey, Registry, Suite};
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
@@ -302,17 +302,29 @@ impl Shared {
 
     /// Whether a pin names `key` for `remote`.
     fn pinned(&self, remote: &EndpointId, key: &PublicKey) -> bool {
-        if let Some(matches) = self.compact.lock().expect("lock").matches_pin(remote, key) {
-            return matches;
-        }
-        if let Some(keys) = self.pins.lock().expect("lock").get(remote) {
-            return keys.contains(key);
-        }
-        self.mailbox_pins
-            .lock()
-            .expect("lock")
-            .get(remote)
-            .is_some_and(|keys| keys.contains(key))
+        self.pin_match(remote, key).unwrap_or(false)
+    }
+
+    /// Whether the applicable pin source names this key, if one exists.
+    fn pin_match(&self, remote: &EndpointId, key: &PublicKey) -> Option<bool> {
+        self.explicit_pin_match(remote, key).or_else(|| {
+            self.mailbox_pins
+                .lock()
+                .expect("lock")
+                .get(remote)
+                .map(|keys| keys.contains(key))
+        })
+    }
+
+    fn explicit_pin_match(&self, remote: &EndpointId, key: &PublicKey) -> Option<bool> {
+        let fingerprint = self.compact.lock().expect("lock").matches_pin(remote, key);
+        fingerprint.or_else(|| {
+            self.pins
+                .lock()
+                .expect("lock")
+                .get(remote)
+                .map(|keys| keys.contains(key))
+        })
     }
 
     fn requires_peer_auth(&self, remote: &EndpointId) -> bool {
@@ -510,6 +522,7 @@ impl Shared {
     fn serve(self: &Arc<Self>, admission: Admission, discovery: bool) {
         let connection = admission.entry.connection.clone();
         let remote = connection.remote_id();
+        admission.entry.mark_serving();
         self.opened(remote);
         if discovery {
             self.serve_discovery(connection.clone());
@@ -924,12 +937,11 @@ impl Transport {
         const MAX_ENDPOINTS: usize = 32;
         let mut routes = HashMap::<EndpointId, EndpointAddr>::new();
         let mut pins = HashMap::<EndpointId, BTreeSet<PublicKey>>::new();
-        let local_pins = self.shared.pins.lock().expect("lock");
         for (mut addr, key) in mailboxes {
             let Ok(id) = endpoint_id(&addr.peer) else {
                 continue;
             };
-            if local_pins.get(&id).is_some_and(|keys| !keys.contains(&key)) {
+            if self.shared.explicit_pin_match(&id, &key) == Some(false) {
                 continue;
             }
             if pins.len() == MAX_ENDPOINTS && !pins.contains_key(&id) {
@@ -949,7 +961,6 @@ impl Transport {
             }
             pins.entry(id).or_default().insert(key);
         }
-        drop(local_pins);
         let peers = pins.keys().map(peer_id).collect();
         self.shared.addresses.lock().expect("lock").sponsored = routes;
         let mut previous = self.shared.mailbox_pins.lock().expect("lock");
@@ -974,6 +985,59 @@ impl Transport {
         }
         self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
+        Shared::send_on(&connection, bytes).await
+    }
+
+    /// Sends a datagram requiring a peer authentication proof on an already
+    /// open connection that proved the expected key. An absent requirement
+    /// uses [`Self::send`].
+    pub async fn send_with_peer_proof(
+        &self,
+        to: &PeerId,
+        bytes: &[u8],
+        required_proof: Option<KeyFingerprint>,
+    ) -> Result<(), Error> {
+        let Some(required_proof) = required_proof else {
+            return self.send(to, bytes).await;
+        };
+        if bytes.len() > MAX_DATAGRAM_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let remote = endpoint_id(to)?;
+        let eligible = |held: &Admitted| {
+            held.remote == remote
+                && held.proves(required_proof, |key| {
+                    self.shared
+                        .pin_match(&remote, key)
+                        .unwrap_or(!self.shared.require_peer_auth)
+                })
+                && (!self
+                    .shared
+                    .compact
+                    .lock()
+                    .expect("lock")
+                    .has_fingerprint(&remote)
+                    || tls::require_hybrid(&held.connection).is_ok())
+        };
+        let connection = self
+            .shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)
+            .filter(|held| eligible(held))
+            .map(|held| held.connection.clone());
+        let connection = connection
+            .or_else(|| {
+                self.shared
+                    .admitted
+                    .lock()
+                    .expect("lock")
+                    .values()
+                    .find(|held| eligible(held))
+                    .map(|held| held.connection.clone())
+            })
+            .ok_or(Error::PeerAuthUnpinned)?;
         Shared::send_on(&connection, bytes).await
     }
 

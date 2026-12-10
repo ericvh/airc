@@ -150,6 +150,7 @@ The documents that state the rules are linked from each section.
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Peer | Another node, by its endpoint, that this one syncs with | `Peer` |
 | Ingress, flow | Received datagrams waiting for the node, by endpoint, and the order in which the transport hands them over | `Ingress`, `Flow`, `Transport::recv` |
+| Outbound datagram | A datagram the node queues for delivery and any peer authentication proof that must hold when it is sent | `OutboundDatagram` |
 | Work allowance | The handling time an endpoint's datagrams may cost per second, accepted or refused, apart from owner quotas | `work_per_second`, `work_burst`, `Transport::charge` |
 | Node-wide byte budget | The bytes per second the transport takes from all connections together | `node_bytes_per_second`, `node_burst_bytes` |
 | Connection budget | The number of local API connections a daemon serves at once, with a reserve that answers `status` and `stop` | `MAX_LOCAL_CONNECTIONS`, `local_connections`, `connection_limit` |

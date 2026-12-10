@@ -10,7 +10,7 @@ use airc_crypto::{OsEntropy, PublicKey, Registry};
 use airc_net::Datagram;
 use airc_net::iroh::Transport;
 use airc_net::{Config, PeerAddr, PeerId, Relays};
-use airc_node::Node;
+use airc_node::{Node, OutboundDatagram};
 use airc_proto::{Body, ChannelId, Envelope, Signed, TransportKind, Wire};
 use airc_runtime::Journal;
 use airc_runtime::driver::{self, Outbox, now_ms as now};
@@ -271,10 +271,13 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
     let shutdown = airc_runtime::shutdown_signal()?;
     tokio::pin!(shutdown);
     let mut outbox = Outbox::new(MAX_SENDS);
-    let send = |datagram: airc_net::Datagram| {
+    let send = |outbound: OutboundDatagram| {
         let transport = Arc::clone(&transport);
         async move {
-            let _ = transport.send(&datagram.to, &datagram.bytes).await;
+            let datagram = outbound.datagram;
+            let _ = transport
+                .send_with_peer_proof(&datagram.to, &datagram.bytes, outbound.required_proof)
+                .await;
         }
     };
     loop {
@@ -323,7 +326,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         if !stored.is_empty() {
             ceiling.check(&paths, now())?;
         }
-        outbox.send(node.take_outbox(), send);
+        outbox.send(node.take_outbound(), send);
     }
     outbox.clear();
     let stored = node.take_stored();

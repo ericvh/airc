@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use airc_crypto::KeyFingerprint;
 use airc_net::PeerId;
 use airc_proto::migration::{
     MigrationBootstrap, MigrationCertificate, MigrationExchange, MigrationHistory, MigrationId,
@@ -65,19 +66,24 @@ impl EvidencePulls {
 
 impl Node {
     /// Offers the cutovers held for `source` to a peer that shares it.
-    pub(super) fn offer_cutovers(&mut self, to: &PeerId, source: &ChannelId) {
+    pub(super) fn offer_cutovers(
+        &mut self,
+        to: &PeerId,
+        source: &ChannelId,
+        required_proof: Option<KeyFingerprint>,
+    ) {
         let mut cutovers = self.cutovers.ids(source);
         if cutovers.is_empty() {
             return;
         }
         cutovers.truncate(limits::MAX_OFFERED_CUTOVERS);
-        self.emit_migration(
-            to,
-            &MigrationExchange::Offer {
-                source: source.clone(),
-                cutovers,
-            },
-        );
+        let offer = MigrationExchange::Offer {
+            source: source.clone(),
+            cutovers,
+        };
+        if let Ok(bytes) = offer.to_bytes() {
+            self.send_bytes_with_proof(to, bytes, required_proof);
+        }
     }
 
     /// Handles a migration exchange frame from an endpoint bound to an

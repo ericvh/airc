@@ -4,6 +4,7 @@ mod common;
 
 use std::time::Duration;
 
+use airc_crypto::KeyFingerprint;
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
 use airc_net::iroh::{Error, MAX_DATAGRAM_BYTES, Transport};
@@ -118,6 +119,22 @@ async fn sponsored_mailbox_routes_combine_hints_without_spending_endpoint_slots(
             "127.0.0.1:40002".parse().unwrap(),
         ],
     );
+    transport.set_compact_pins(
+        [],
+        [],
+        [(
+            first.peer_id(),
+            KeyFingerprint::peer_auth(&second.peer_auth_key()),
+        )],
+    );
+    assert_eq!(
+        transport.set_mailbox_routes(vec![
+            (local(&first), first.peer_auth_key()),
+            (local(&second), second.peer_auth_key()),
+        ]),
+        [second.peer_id()],
+    );
+    assert!(transport.configured_address(&first.peer_id()).is_none());
     transport.close().await;
     first.close().await;
     second.close().await;
