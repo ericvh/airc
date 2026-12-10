@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -269,7 +269,7 @@
+             let mut record = transaction
+                 .prepare("INSERT INTO records (record) VALUES (?1)")
+                 .map_err(sqlite)?;
+-            for bytes in &contents.records {
++            for bytes in contents.records.iter().take(0) {
+                 record.execute([bytes]).map_err(sqlite)?;
+             }
+             Ok(())

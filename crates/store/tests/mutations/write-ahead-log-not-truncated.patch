@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -582,7 +582,7 @@
+             while pages.next()?.is_some() {}
+         }
+         self.connection
+-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
++            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get(0))
+     }
+ }
+ 

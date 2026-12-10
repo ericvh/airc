@@ -1,0 +1,10 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -564,6 +564,7 @@
+         self.connection
+             .busy_timeout(Duration::ZERO)
+             .map_err(&sqlite)?;
++        self.connection.execute("DELETE FROM records", []).map_err(&sqlite)?;
+         let compacted = self.reclaim_pages().map_err(&sqlite);
+         self.connection
+             .busy_timeout(Duration::from_millis(timeout_ms.into()))

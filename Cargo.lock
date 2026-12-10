@@ -487,6 +487,7 @@ name = "airc-store"
 version = "0.2.0"
 dependencies = [
  "airc-state",
+ "airc-testing",
  "rusqlite",
  "same-file",
  "tempfile",

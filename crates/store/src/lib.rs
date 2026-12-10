@@ -57,7 +57,8 @@ pub enum Error {
         /// The failure.
         source: std::io::Error,
     },
-    /// The database was written by another version of this software.
+    /// The database was written by another version of this software. It is
+    /// left as it was.
     #[error("{path} has format version {found}; this version reads {VERSION}")]
     Version {
         /// The database file.
@@ -79,7 +80,8 @@ pub enum Error {
     /// A live reader is preventing write-ahead log truncation.
     #[error("{0} is busy during compaction")]
     Busy(PathBuf),
-    /// The database fails SQLite's integrity check.
+    /// The database fails SQLite's integrity check, or its checkpoint value
+    /// does not decompress.
     #[error("{path} is damaged: {detail}")]
     Damaged {
         /// The database file.
@@ -94,7 +96,8 @@ pub enum Error {
 pub struct Contents {
     /// The latest checkpoint, if one has been written.
     pub checkpoint: Option<Vec<u8>>,
-    /// The checkpoint's rows, as key and value, in key order.
+    /// The checkpoint's rows, as key and value, in the byte order of the
+    /// keys.
     pub rows: Vec<(Vec<u8>, Vec<u8>)>,
     /// Records in append order.
     pub records: Vec<Vec<u8>>,
@@ -120,7 +123,7 @@ pub struct Log {
 pub type Upgrade<'a> = &'a mut dyn FnMut(u32, Contents) -> Result<Contents, String>;
 
 /// Suffix of the copy [`Log::open_upgrading`] keeps of a database of
-/// version `from` before it changes it.
+/// version `from` before it changes it: `.v` and the version.
 pub fn backup_suffix(from: u32) -> String {
     format!(".v{from}")
 }
@@ -318,6 +321,7 @@ fn step(
 }
 
 /// The checkpoint value and appended records, without its envelope rows.
+#[derive(Debug)]
 pub struct StateAndTail {
     /// The latest checkpoint state, if present.
     pub checkpoint: Option<Vec<u8>>,
@@ -377,11 +381,16 @@ impl Log {
     ///
     /// Each version is one step and one transaction: the layout changes
     /// here, and `upgrade` rewrites what the caller stored, given the
-    /// version the step starts from. A step that fails leaves the database
-    /// at the version it had. Before the first step the database is copied
+    /// version the step starts from. `upgrade` runs only in a step that
+    /// changes the layout: of the steps from [`OLDEST`] on, the step from
+    /// 17. A step that fails leaves the database at the version it had. Before the first step the database is copied
     /// beside itself, under its name and [`backup_suffix`], readable by the
-    /// user only. A matching copy left by an interrupted upgrade is
-    /// reused; a conflicting copy stops the upgrade.
+    /// user only: the account that owns the file. A matching copy left by
+    /// an interrupted upgrade is reused; a conflicting copy stops the
+    /// upgrade and leaves the database and the copy unchanged. A matching
+    /// copy is a regular file, readable by the user only, that is not the
+    /// database itself and has its version, checkpoint, rows, and records.
+    /// The copy is never removed here.
     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
         let sqlite = sqlite_at(path);
         if let Some(found) = inspect(path)?.filter(|found| *found < VERSION) {
@@ -406,8 +415,11 @@ impl Log {
     }
 
     /// Opens the log at `path`, creating it readable by the user only, and
-    /// returns its checkpoint and tail. A database of another version than
-    /// [`VERSION`] is refused.
+    /// returns its checkpoint and tail. The user is the account that owns
+    /// the file. The write-ahead log beside a database that this creates is
+    /// readable by the user only too. The mode of a database that exists is
+    /// left as it is. A database of another version than [`VERSION`] is
+    /// refused.
     pub fn open(path: &Path) -> Result<(Self, Contents), Error> {
         let sqlite = sqlite_at(path);
         if !path.exists() {
@@ -538,7 +550,10 @@ impl Log {
     }
 
     /// Reclaims unused database pages and truncates its write-ahead log.
-    /// Compaction does not wait to acquire conflicting SQLite locks.
+    /// The checkpoint, the rows, and the records stay as they are, also when
+    /// compaction fails. Compaction does not wait to acquire conflicting
+    /// SQLite locks: while a live reader prevents the truncation it fails
+    /// with [`Error::Busy`], and the caller can compact later.
     /// Writes retain their configured busy timeout.
     pub fn compact(&self) -> Result<(), Error> {
         let sqlite = sqlite_at(&self.path);

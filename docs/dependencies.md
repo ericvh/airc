@@ -89,7 +89,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `tempfile` 3 | `airc-cli`, `airc-store`, `airc-mailbox`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
-| `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-node` and `airc-cli` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |
+| `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-node`, `airc-cli`, and `airc-store` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |
 | `futures-lite` 2 | `airc-testing` | Run features from a synchronous test, outside any Tokio runtime, as the CLI subprocess fixture needs | Nothing; reuse the executor from an existing workspace dependency |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |

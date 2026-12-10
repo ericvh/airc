@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -427,7 +427,7 @@
+             let mut options = std::fs::OpenOptions::new();
+             options.write(true).create_new(true);
+             #[cfg(unix)]
+-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
++            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+             options.open(path).map_err(io_at(path))?;
+         }
+         let mut connection = connect(path, true).map_err(sqlite)?;

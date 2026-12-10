@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -393,7 +393,7 @@
+     /// The copy is never removed here.
+     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
+         let sqlite = sqlite_at(path);
+-        if let Some(found) = inspect(path)?.filter(|found| *found < VERSION) {
++        if let Some(found) = inspect(path)?.filter(|found| *found <= VERSION) {
+             let mut connection = connect(path, true).map_err(sqlite)?;
+             quick_check(&connection, path)?;
+             backup::before_upgrade(&connection, path, found)?;

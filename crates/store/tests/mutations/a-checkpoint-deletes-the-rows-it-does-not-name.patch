@@ -1,0 +1,12 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -526,6 +526,9 @@
+             )
+             .map_err(&sqlite)?;
+         {
++            transaction
++                .execute("DELETE FROM rows", [])
++                .map_err(&sqlite)?;
+             let mut put = transaction
+                 .prepare_cached(
+                     "INSERT INTO rows (key, value) VALUES (?1, ?2)

@@ -1,0 +1,11 @@
+--- a/crates/store/src/backup.rs
++++ b/crates/store/src/backup.rs
+@@ -71,7 +71,7 @@
+ 
+ fn verifiable_copy(source: &Connection, path: &Path, version: u32) -> rusqlite::Result<bool> {
+     let backup = connect(path, false)?;
+-    if quick_check(&backup, path).is_err() || format_version(&backup)? != Some(version) {
++    if quick_check(&backup, path).is_err() && format_version(&backup)? != Some(version) {
+         return Ok(false);
+     }
+     let queries = [

@@ -1,0 +1,14 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -365,10 +365,7 @@
+     let checkpoint = compressed
+         .map(|bytes| zstd::decode_all(bytes.as_slice()))
+         .transpose()
+-        .map_err(|error| Error::Damaged {
+-            path: path.to_owned(),
+-            detail: format!("checkpoint: {error}"),
+-        })?;
++        .unwrap_or(None);
+     Ok(StateAndTail {
+         checkpoint,
+         records,

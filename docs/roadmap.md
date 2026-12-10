@@ -101,18 +101,18 @@ the workspace assessment records dispositions for the other test families.
 ### Crate-local behaviour tests
 
 `airc-testing` owns the `cucumber` dependency, the scenario runner, and
-the shared step-argument parsing. The Node and CLI feature targets run on
-it, and the migrations below add their features through it.
+the shared step-argument parsing. The Node, CLI, and Store feature targets run
+on it, and the migrations below add their features through it.
 [Shared test crate](adr/0047-shared-behaviour-test-crate.md)
 
-Proposed ADRs 0041–0046 and 0048–0053 cover Store, Keys, Daemon, State,
-Runtime, Desktop, MCP, Mailbox, the command line, the local API, the
-network, and protocol and cryptography. Amended ADR 0039 classifies the
+Accepted ADR 0041 moved the Store tests to features: 97 scenarios, with
+two tests retained in Rust. Proposed ADRs 0042–0046 and 0048–0053 cover
+Keys, Daemon, State, Runtime, Desktop, MCP, Mailbox, the command line,
+the local API, the network, and protocol and cryptography. Amended ADR 0039 classifies the
 retained Node tests again. Executable Gherkin is the default. Each ADR classifies every
 test in its crate and names the reason for each test that stays in
 Rust. The shared procedure records the decision rule, native baselines,
-test location, dependencies, and the scope of common test helpers. No
-migration has started.
+test location, dependencies, and the scope of common test helpers.
 [Crate-local migration](crate-behaviour-migration.md)
 
 ### Integration behaviour tests

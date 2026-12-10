@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -529,7 +529,7 @@
+             let mut put = transaction
+                 .prepare_cached(
+                     "INSERT INTO rows (key, value) VALUES (?1, ?2)
+-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
++                     ON CONFLICT(key) DO NOTHING",
+                 )
+                 .map_err(&sqlite)?;
+             let mut delete = transaction

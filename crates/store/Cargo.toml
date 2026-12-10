@@ -15,5 +15,8 @@ thiserror.workspace = true
 tempfile = "3"
 same-file = "1"
 
+[dev-dependencies]
+cucumber = { package = "airc-testing", path = "../testing" }
+
 [lints]
 workspace = true

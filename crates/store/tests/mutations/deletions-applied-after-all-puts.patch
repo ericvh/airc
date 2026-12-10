@@ -1,0 +1,24 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -535,13 +535,18 @@
+             let mut delete = transaction
+                 .prepare_cached("DELETE FROM rows WHERE key = ?1")
+                 .map_err(&sqlite)?;
++            let mut deletions = Vec::new();
+             for change in changes {
+                 match change {
+-                    Change::Put(key, value) => put.execute([key, value]),
+-                    Change::Delete(key) => delete.execute([key]),
++                    Change::Put(key, value) => {
++                        put.execute([key, value]).map_err(&sqlite)?;
++                    }
++                    Change::Delete(key) => deletions.push(key),
+                 }
+-                .map_err(&sqlite)?;
+             }
++            for key in deletions {
++                delete.execute([key]).map_err(&sqlite)?;
++            }
+         }
+         transaction
+             .execute("DELETE FROM records", [])

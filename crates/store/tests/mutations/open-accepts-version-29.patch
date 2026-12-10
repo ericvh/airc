@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -433,7 +433,7 @@
+         let mut connection = connect(path, true).map_err(sqlite)?;
+         // A file that is no database fails here.
+         if let Some(found) = format_version(&connection).map_err(sqlite)? {
+-            check_version(path, found, VERSION..=VERSION)?;
++            check_version(path, found, VERSION - 1..=VERSION)?;
+         }
+         // A commit returns once the record is on the device.
+         connection

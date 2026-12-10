@@ -65,7 +65,7 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-proto` | `airc-crypto` |
 | `airc-net` | No workspace crate; `airc-crypto` and `airc-proto` with the `iroh` feature, for peer authentication |
 | `airc-state` | `airc-crypto`, `airc-net` |
-| `airc-store` | `airc-state` |
+| `airc-store` | `airc-state`; `airc-testing` in tests |
 | `airc-node` | `airc-crypto`, `airc-proto`, `airc-net`; `airc-testing` in tests |
 | `airc-keys` | `airc-crypto`, `airc-state` |
 | `airc-runtime` | `airc-crypto`, `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |

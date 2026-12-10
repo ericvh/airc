@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -579,7 +579,7 @@
+         {
+             let mut vacuum = self.connection.prepare("PRAGMA incremental_vacuum")?;
+             let mut pages = vacuum.query([])?;
+-            while pages.next()?.is_some() {}
++            let _ = &mut pages;
+         }
+         self.connection
+             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))

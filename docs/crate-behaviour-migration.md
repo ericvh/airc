@@ -15,7 +15,7 @@ Its MCP migration has no crate-local prerequisite.
 
 | Decision | First family |
 |---|---|
-| [0041 Store](adr/0041-store-behaviour-tests.md) | Compaction waits for a reader and the checkpoint survives retry |
+| [0041 Store](adr/0041-store-behaviour-tests.md) | Compaction fails while a live reader prevents the truncation of the write-ahead log, and the checkpoint stays |
 | [0042 Keys](adr/0042-keys-behaviour-tests.md) | A failed credential write leaves the keys in place and retry preserves the identity |
 | [0043 Daemon](adr/0043-daemon-behaviour-tests.md) | An offline migration vote survives journal reopen and compaction |
 | [0044 State](adr/0044-state-behaviour-tests.md) | An interrupted upgrade retries with the original backup |
@@ -69,8 +69,10 @@ observation.
    split, or a retained Rust test with its reason from the decision rule.
    A split moves the journey into a scenario and keeps one Rust check
    whose reason applies.
-2. Use an existing fixture and expose the first family's rule in short,
-   [Simplified Technical English scenarios](bdd-best-practices.md).
+2. List the obligations of the first family from the contract, as the
+   [BDD guide](bdd-best-practices.md#procedure) describes. Use an
+   existing fixture and state each rule in short Simplified Technical
+   English scenarios.
    Group repeated conditions in backgrounds and independent examples in
    outlines. Use tables for comparable inputs and exact observations.
 3. Map each original assertion to a scenario observation or a retained
@@ -124,7 +126,7 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-Node and CLI runners use it. Step definitions, scenario state, fixtures,
+Node, CLI, and Store runners use it. Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
 needs it.
@@ -135,8 +137,233 @@ needs it.
 
 ## Migration records
 
-No migration has started. Each crate adds a subsection here with the
-records from step 6.
+Each crate adds a subsection here with the records from step 6.
+
+### Store
+
+[ADR 0041](adr/0041-store-behaviour-tests.md), landed on 2026-12-10.
+
+- **Classification.** 17 tests became scenarios, one was split, and one
+  stays in Rust, as the ADR's table states. The split keeps
+  `compaction_does_not_wait_for_the_busy_timeout_and_restores_it`; the retained test is
+  `a_checkpoint_writes_only_the_rows_it_names`.
+- **First family.** The first rule of `journal/compaction.feature`:
+  while a live reader prevents the truncation of the write-ahead log,
+  compaction fails (`@compaction`), succeeds after the reader stops, and
+  keeps the checkpoint when it fails. A probe showed that a reader blocks
+  compaction whether it starts before or after the checkpoint, so the
+  scenarios do not order them. That compaction does not wait for the busy
+  timeout is a Rust test: no caller can set the timeout.
+- **Second case.** `journal/checkpoints.feature`, *A checkpoint removes
+  the records that came before it*, uses only the first family's steps
+  and `the caller appends the record`.
+- **Gaps closed.** Version 19 is a row of each version outline. Reading
+  without an upgrade is refused for versions 17 to 20 and leaves the file
+  unchanged. The backup feature reuses a matching copy, reuses the copy that
+  an interrupted upgrade left, and refuses a copy that others
+  can read and a symbolic link. A failed upgrade step leaves the bytes of
+  the database unchanged. An empty file has no version. A row that a
+  checkpoint deletes leaves the files. Every refused file is checked
+  unchanged.
+- **A test that could not fail.** The native erasure test searched for
+  the whole body. A checkpoint that replaced the row overwrote
+  part of it, so the search failed to find the rest, and the test passed
+  with `secure_delete` off. The erasure step now looks for each sequence
+  of 16 successive bytes of the body.
+- **Each scenario fails without its behaviour.** 38 changes to the store
+  each took out one behaviour, and the features or the retained test
+  ran after each. Every change made at least one of them fail:
+  - a new log that gives a checkpoint; records read in reverse; an append
+    that skips empty records or adds an empty one; a committed insert
+    (a change to the binding, since the uncommitted transaction is
+    SQLite's);
+  - a checkpoint that keeps the records, keeps the old value, deletes all
+    rows, ignores deletions, does not replace a row, or fails on a missing
+    key; rows in insertion order; a value cut to one page, an empty value
+    not stored, a lost last byte, and a damaged value read as empty;
+  - incremental vacuum removed (36,864 bytes against 28,672 noted without
+    the row); compaction that waits for the busy timeout (the retained
+    Rust test, after 10.3 s); `secure_delete` off; a new database of mode
+    0644; a write-ahead log that others can read;
+  - open that accepts version 17 or 31; a read of the version that
+    accepts 31; an oldest version of 16; a version of 0 for no file or an
+    empty file; checkpoint and records readable from 18 or from 22;
+    a step from 18 that calls the caller's upgrade or deletes rows; a
+    version written before the step; a failed step ignored;
+  - any file at the copy path taken as a copy; the mode of the copy not
+    checked; every file at the copy path refused; no copy written; a hard
+    link taken as a copy.
+
+  The hard link passed at first: the version fixtures wrote `journal.db`
+  with mode 0644, so the link was refused for its mode and the check for
+  a separate file was never reached. The fixtures now give the database
+  mode 0600, as the store does. Compression cannot be taken out without
+  breaking the reading of the value, so the compressed-value scenario has
+  no such check, and the `@linux` scenario has not run.
+- **No invented numbers.** Sizes, counts, and durations that the rules do
+  not define were replaced by roles and by comparisons with named
+  observations; see the [BDD guide](bdd-best-practices.md#rules-for-the-text).
+- **Failure output.** The expected checkpoint "stale" after a failed
+  compaction failed at `tests/features/journal/compaction.feature:34:7`,
+  matched at `src/tests/gherkin/journal.rs`, with `left: Some("state")`
+  and `right: Some("stale")`.
+- **Review.** Each scenario was read twice: once as text alone, by a
+  reader with no access to the code, and once against its bindings. The
+  lessons are in the [BDD guide](bdd-best-practices.md#rules-for-the-text).
+  Each feature description now defines its actors and terms. An
+  observation of the log fails if the caller changed the log after it
+  opened it, and a record list fails if its grammatical number differs
+  from its items. *An empty database* and *an empty file* named two
+  things; they are now *a database without tables* and *an empty file*,
+  the term of `inspect`. *Opens a new log* and *creates a new log* named
+  one action; the features use the first.
+- **Erasure feature rewritten from the contract.**
+  `journal/privacy-and-erasure.feature` is the first feature that follows
+  the [order of authority](bdd-best-practices.md#order-of-authority).
+  - Obligations and sources: the database and its write-ahead log are
+    created readable by the user only, and the mode of a database that
+    exists is left as it is (rustdoc of `Log::open`; the second sentence
+    was added for the scenario that shows it); a body
+    that a checkpoint replaces or discards leaves the file once the
+    checkpoint and the following compaction are written (crate rustdoc
+    of `airc-store`).
+  - The `Then` states that no part of the body stays. The probe word,
+    the checkpoint value, the row key, the kept prefix, and the path
+    left the text; the bindings choose them. The check that the files
+    hold the body before the checkpoint moved into the bindings of the
+    two `Given` steps.
+  - Limit: the erasure step cannot find a part of a body shorter than
+    16 bytes. The body is two pages of bytes without a pattern, so a
+    part of that length does not occur elsewhere in the files.
+  - Limit: the steps read the database and its write-ahead log only.
+    They cannot detect a body in another file.
+  - With `secure_delete` off, each of the three erasure scenarios fails
+    at its `Then` with the file and the offset of the part.
+  - A reviewer with the feature text and the contract only applied the
+    gate. Applied: *a body* is defined by where the caller stores it,
+    where the text defined it by its later removal; the rule title names
+    a deleted row; the value that replaces a row holds no part of the
+    body; the caller appends a record before the mode of the
+    write-ahead log is observed, because the contract does not state
+    that the write-ahead log exists after the opening alone; a `@unix`
+    scenario shows that the store keeps the mode of a database that
+    others can read.
+  - Limits that the reviewer found and the scenarios keep: one size of
+    body; compaction directly after the checkpoint, with no append and
+    no opening between them; the new value of a replaced row is observed
+    in `journal/checkpoints.feature` only.
+  - A new database of mode 0644 fails *A new log is readable by the user
+    only*. An opening that sets mode 0600 on a database that exists
+    fails *The store keeps the mode of a database that others can read*.
+  - Open question: the copy that an upgrade keeps beside the database
+    holds each body that the database held at that version. The store
+    never removes the copy, and the contract states no erasure for it.
+- **The other six features rewritten from the contract.** The procedure
+  and the gate of the [BDD guide](bdd-best-practices.md#procedure) were
+  applied to `journal/records`, `checkpoints`, and `compaction`, and to
+  `upgrade/refused-versions`, `supported-versions`, and `backups`. Two
+  reviewers with the feature text and the public rustdoc only applied
+  the gate, one for each directory.
+  - Contract sentences added to the rustdoc, each for a claim that a
+    feature made without a source: a log whose checkpoint value does not
+    decompress is damaged (`Error::Damaged`); a database of a refused
+    version is left as it was (`Error::Version`); the rows are in the
+    byte order of their keys (`Contents`); compaction keeps the
+    checkpoint, the rows, and the records, and fails with `Error::Busy`
+    while a live reader prevents the truncation (`Log::compact`); the
+    caller's upgrade runs only in the step from 17, and the copy is never
+    removed (`Log::open_upgrading`); the suffix is `.v` and the version
+    (`backup_suffix`).
+  - Text that left the features: the checkpoint values and the path
+    `journal.db` where the rule does not define them; the named sizes of
+    the page scenario; the comment on how the uncommitted append is
+    built; the observation that the database stays large between the
+    checkpoint and the compaction, which the contract does not state.
+    The backup feature keeps its paths, because the path of the copy
+    derives from the path of the database.
+  - Scenarios added: the last change to a key in one checkpoint decides
+    the row; a checkpoint without row changes keeps the rows; the key
+    `ab` comes before `b`; a compaction that succeeds keeps the contents;
+    compaction empties the write-ahead log; `open` refuses version 29;
+    a reader of the checkpoint state reads version 30 and is refused
+    version 31; each operation refuses a file that is not a database; a
+    refused operation makes no copy; the caller's upgrade returns records
+    that differ from those it gets; a second upgrade keeps the contents;
+    a failed first step leaves the copy; the copy of a database that
+    others can read is readable by the user only.
+  - Fifteen changes are patches in `crates/store/tests/mutations/`,
+    run with `cargo xtask mutate`. Each of these changes to the store
+    makes the scenario that states the rule fail: compaction that deletes the records; a write-ahead
+    log that is not truncated; incremental vacuum removed; deletions
+    applied after all puts; a put that keeps the earlier value; rows in
+    length-first order; a checkpoint that deletes the rows it does not
+    name; `open` that accepts version 29; the checkpoint state refused
+    for version 30; a damaged checkpoint value read as none; an upgrade
+    that drops the records the caller returns.
+  - Limits. The records and keys are text: the scenarios cannot detect a
+    store that changes other bytes. A stop of the process is a
+    transaction that closes without a commit, or a caller's upgrade that
+    fails. No scenario stops a checkpoint before its commit. The
+    scenarios cannot tell zstd from another compression. Only the step
+    from 17 can fail, so no scenario shows that a later step is its own
+    transaction. The copy of versions 18 to 29 is observed by its
+    version only. A conflicting copy differs in its records, its mode,
+    or its file type; no scenario has a copy that differs only in its
+    version or its rows. A matching copy in the scenarios has the bytes
+    of the database. That compaction does not wait is the retained Rust
+    test.
+  - `cargo mutants -p airc-store -j 1` generated 70 mutants: 55 caught,
+    7 that do not build, and 8 missed. Two missed mutants became
+    scenarios and patches: an upgrade of a database of version 30 that
+    makes a copy, and a copy of another version taken as a matching
+    copy. One is equivalent: `|` and `^` give the same open flags. Five
+    stay as limits: no scenario has a database that fails SQLite's
+    integrity check; no scenario observes the size of the write-ahead
+    log that SQLite keeps; and three concern a copy that appears between
+    the check for it and its creation, which needs a second process.
+    With more than one job and a shared target directory the tool
+    reported five mutants as missed that one job catches.
+  - Open questions. The contract does not state what `open` does with a
+    database of version 0 that has tables. It does not state whether a
+    reader with no content in the write-ahead log prevents compaction;
+    the scenarios take it that every reader with a read transaction
+    does.
+- **Size.** Features 569 lines; bindings and runner 1,251 lines; retained
+  Rust 58 lines. The native tests were 583 lines. The ratio is below the
+  extreme-size threshold.
+- **Run time.** `cargo test -p airc-store --lib` on an Apple M1 Pro:
+  18 native tests in 0.32–0.43 s before, 3 tests including 97 scenarios
+  in 0.73–0.87 s after. The scenarios run one at a time.
+
+| Native assertion | Now |
+|---|---|
+| A new log holds nothing | `records.feature`: *The caller opens a new log* |
+| Records in order across openings | `records.feature`: *The log keeps the order of records from several appends and openings*. The read after the first opening left the scenario: the last read holds the same records |
+| The empty record and the append of no records | `records.feature`: outline *An append of … leaves … in the log* |
+| An uncommitted insert is absent after reopening | `records.feature`: *The log has no record of an append that the process did not complete*, with two records in the append |
+| Mode 0600 of the new log | `privacy-and-erasure.feature`: `@unix` *A new log is readable by the user only*, which adds the write-ahead log |
+| The checkpoint replaces the tail and survives two reopenings | `checkpoints.feature`: *A checkpoint discards the records before it and keeps the records after it* and *The log gives the value of the latest checkpoint* |
+| Rows put, replaced, deleted, absent, and empty | `checkpoints.feature`: *A checkpoint changes only the rows that it names*; *The last change to a key in one checkpoint decides the row* adds the order of the changes |
+| Rows in key order | `checkpoints.feature`: *The caller puts rows in an order that is not the key order* |
+| Empty, 1-byte, 100,000-byte, and repetitive values read back | `checkpoints.feature`: outline *The log gives back … exactly*: an empty value, one byte, a value that does not compress, a value that repeats |
+| The repetitive value is stored in less than a tenth of its size | `checkpoints.feature`: *The store keeps a repetitive checkpoint value compressed*, in fewer bytes than the value |
+| A checkpoint that does not decompress is `Damaged` | `checkpoints.feature`: *The store reports a log with such a checkpoint value as damaged* |
+| Busy refusal, retry, reopened checkpoint | `compaction.feature`: the two scenarios of the first rule, and *A compaction that fails keeps the contents of the log*, which adds the rows and a record. *A compaction that succeeds keeps the contents of the log* is new |
+| No wait for the busy timeout, which is restored after a refusal | Rust: `compaction_does_not_wait_for_the_busy_timeout_and_restores_it` |
+| File size at least twice the value, then below a quarter | `compaction.feature`: *Compaction gives back the pages of a row that a checkpoint deletes*, which compares the database with its size before the row. That the database is larger with the row is a check in the binding of the `Given`. That the database stays large until the compaction left the scenario: the contract does not state it |
+| The body in the files before and after compaction | `privacy-and-erasure.feature`: *A checkpoint discards a record that holds a body* and outline *A checkpoint … a row that holds a body*, which adds a deleted row. The presence of the body before the checkpoint is a check in the bindings of the `Given` steps |
+| Two changes for one row; WAL within its limit | Rust: `a_checkpoint_writes_only_the_rows_it_names` |
+| Version 17 refused by `open` | `supported-versions.feature`: *The store refuses to open a database of version 17* |
+| Version 17 upgraded once with the caller's contents | `supported-versions.feature`: *The upgrade from version 17 gives the stored contents to the caller's upgrade and keeps what it returns* and *A second upgrade does not run the caller's upgrade* |
+| Version 17 inspected | `supported-versions.feature`: *The store refuses to read the checkpoint state and records of a database of version 17* |
+| A failed step leaves version 17, and a retry succeeds | `supported-versions.feature`: *The caller's upgrade fails in the step from version 17*; `backups.feature`: *The upgrade reuses the copy that a failed upgrade left* |
+| Versions 18–29 read as they were, read without upgrade from 21 | `supported-versions.feature`: outlines *A reader reads a database of version …* and *The upgrade of a database of version … keeps its contents* |
+| The backup of versions 18–29 | `backups.feature`: outline *The upgrade of a database of version … copies it under the suffix of that version* |
+| The backup of version 17: version, mode, and original contents | `backups.feature`: *The copy holds the database of version 17 as it was before the upgrade*; the mode is *The copy of a database of version 17* under its own rule |
+| The backup at a non-UTF-8 directory name | `backups.feature`: `@linux` scenario, not yet run on Linux |
+| Unrelated backup and hard link refused, files unchanged | `backups.feature`: outline *The upgrade stops when … is at the copy path* |
+| Stamped empty database, versions 16, 31, 99, a non-database file | `refused-versions.feature`: refusal outline, with 31 in place of 99 |
+| An absent file has no version | `refused-versions.feature`: outline *A reader finds no version for …*, which adds an empty file |
 
 ## Native baselines
 

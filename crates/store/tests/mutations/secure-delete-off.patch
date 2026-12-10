@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -442,7 +442,7 @@
+                  PRAGMA journal_mode = WAL;
+                  PRAGMA journal_size_limit = {WAL_LIMIT};
+                  PRAGMA synchronous = FULL;
+-                 PRAGMA secure_delete = ON;
++                 PRAGMA secure_delete = OFF;
+                  CREATE TABLE IF NOT EXISTS checkpoint (
+                      id INTEGER PRIMARY KEY CHECK (id = 1),
+                      contents BLOB NOT NULL
