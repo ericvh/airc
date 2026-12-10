@@ -1,5 +1,6 @@
 //! Isolated daemons and an egui screen for display-free scenarios.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use airc_api::{
@@ -22,14 +23,21 @@ use crate::dialog::{Content, Dialog};
 
 use super::super::Chat;
 
+/// Several loopback daemons per scenario can exceed the test process's
+/// file descriptor limit when many scenarios start together.
+static DAEMONS: Mutex<()> = Mutex::new(());
+
 pub(super) struct Fixture {
     // Shut down the runtime before removing its state directories.
     runtime: Runtime,
     pub(super) root: tempfile::TempDir,
+    // Hold the slot until the runtime has stopped and its files are gone.
+    _daemons: MutexGuard<'static, ()>,
 }
 
 impl Fixture {
     pub(super) fn new(workers: usize) -> Self {
+        let daemons = DAEMONS.lock().unwrap_or_else(PoisonError::into_inner);
         let mut temporary = tempfile::Builder::new();
         temporary.prefix("airc-gui-");
         #[cfg(unix)]
@@ -41,7 +49,11 @@ impl Fixture {
             .enable_all()
             .build()
             .unwrap();
-        Self { runtime, root }
+        Self {
+            runtime,
+            root,
+            _daemons: daemons,
+        }
     }
 
     pub(super) fn state(&self, name: &str) -> Paths {
