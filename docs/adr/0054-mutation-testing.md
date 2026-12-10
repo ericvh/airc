@@ -41,14 +41,25 @@ Use both sources, each for what the other cannot do.
    files. A patch under which no test fails is a failure of the run.
 2. **Generated mutants for gaps.** `cargo mutants -p <package>` runs
    per crate, or per file for a large crate, when a crate's features are
-   written or reviewed. Each missed mutant gets one of three outcomes: a
-   scenario that catches it, a limit in the migration record of the
-   crate, or a note that it is equivalent to the original.
-3. **A patch for a missed mutant only when the tool cannot repeat it
+   written or reviewed. A run is finished when each missed mutant has a
+   category and one of four outcomes; the count alone is no result.
+   The outcomes are a scenario that catches it, a limit in the
+   migration record of the crate, a note that it is equivalent to the
+   original, or a note that it changes the value of an arbitrary limit.
+3. **A changed value of an arbitrary limit stays missed.** A scenario
+   names a limit and its binding takes the value from the code, so no
+   test repeats the literal, and a mutant that changes only the value
+   passes. A scenario catches a mutant of a limit when the mutant
+   changes a comparison at the boundary, or breaks a relation that the
+   contract states between limits.
+   [Limits](../bdd-best-practices.md#what-each-level-states)
+4. **More than one job needs a target directory for each copy.** Use
+   `-j 1`, or `CARGO_TARGET_DIR=target`.
+5. **A patch for a missed mutant only when the tool cannot repeat it
    cheaply or the rule is in a feature.** The two store mutants that
    became scenarios also became patches, because each names a rule of
    the backup feature.
-4. **The feature text does not change to fit a mutation.** A mutant that
+6. **The feature text does not change to fit a mutation.** A mutant that
    no scenario catches adds a case that the contract supports, or a
    limit. It does not add a constraint that the contract lacks.
    [Order of authority](../bdd-best-practices.md#order-of-authority)
@@ -83,8 +94,11 @@ runs produce mostly equivalent mutants for a crate.
 With more than one job, the copies that `cargo-mutants` builds must not
 share a target directory. A Cargo configuration that sets one absolute
 target directory made four jobs report five store mutants as missed that
-one job catches. Use `-j 1`, or set `CARGO_TARGET_DIR=target` so that
-each copy builds in its own directory.
+one job catches.
+
+Mutants of limit values stay in each report of a file that holds
+limits: 51 for `limits.rs`. A reader of a report separates them from
+new misses by their category.
 
 Neither source shows that all behaviour is covered. A behaviour with no
 patch and no generated mutant has no evidence.
@@ -117,10 +131,18 @@ Recorded on 2026-12-10, on macOS:
   None is equivalent. No test of `airc-proto` offers an invalid body of
   these kinds, so each is a missing refusal case.
 
-- After the features of `crates/proto/tests/features/body/`, the same
-  run gives 196 caught, 1 unviable, and 51 missed. `body/validate.rs` has no missed mutant. The 51 in
-  `limits.rs` each change the value of a constant. The
-  [protocol migration record](../crate-behaviour-migration.md#protocol)
-  states why 45 stay missed and where the other 6 belong.
+- After the first features of `crates/proto/tests/features/body/`, the
+  same run gives 196 caught, 1 that does not build, and 51 missed.
+  `body/validate.rs` has no missed mutant. The 51 in `limits.rs` each
+  change the value of a constant: 45 of an arbitrary limit, and 6 of a
+  constant that is derived from others, whose relation belongs to the
+  features of owner records.
+- The same command with `src/quorum.rs`, `src/subchannel.rs`, and
+  `src/rotation.rs` added: 333 mutants, 256 caught, 6 that do not
+  build, 71 missed. Besides the 51, 10 are in `Threshold::required`, 8
+  in the validity of a seat rotation consent, 1 in a quorum statement,
+  and 1 in forge repository paths. Each became scenarios.
+  The run that checks those scenarios is not finished. So far it
+  reports the 51 and no other missed mutant.
 
 Still required: a decision on when the runs happen, since no CI job runs either command.

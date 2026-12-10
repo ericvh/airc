@@ -55,7 +55,8 @@ Migrate the tests into features under
 step loads. Bindings use the public APIs and run in integration targets,
 except name-frame domain separation and the peer-release size limit,
 which use `pub(crate)` items and run in the protocol crate's own test
-module, or spell the values as literals.
+module. No binding spells the value of a limit: it takes the value from
+the code by name ([ADR 0054](0054-mutation-testing.md)).
 
 | Source | Disposition |
 |---|---|
@@ -77,7 +78,10 @@ module, or spell the values as literals.
 New rows cover the gaps listed in the context. Suite outlines carry a
 row for every production suite.
 
-Start with `envelope/signing.feature`, an outline by suite. Add the
+Start with `body/`, the stateless rules of the bodies: a mutation run
+showed that the existing tests offered no invalid body of most kinds,
+so these features add cases and move none. Then migrate the existing
+tests, from `envelope/signing.feature`, an outline by suite, and add the
 post-quantum and hybrid rows from the same steps. Apply the
 [BDD guide](../bdd-best-practices.md) and the
 [crate-local migration procedure](../crate-behaviour-migration.md).
