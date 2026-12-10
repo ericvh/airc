@@ -91,6 +91,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |
 | Python 3, and Docker, macOS `sandbox-exec`, or bubblewrap | `scripts/helper-isolation-test.py`, `scripts/helper-sandbox/` | Optional isolation rehearsal for two shell-enabled helper processes in each helper sandbox | Nothing; new verification |
+| Python `cryptography` 51 with ML-DSA, the OpenSSL command line 3.5 or later, Go, and CIRCL v1.6.5 (BSD-3-Clause; Go, pinned by `scripts/composite-interop/go.sum`) | `scripts/composite-interop.py`, `scripts/composite-interop/` | Optional verification of suite `0x0003` composite signatures by other implementations: ML-DSA-65 by OpenSSL and CIRCL, ECDSA P-384 by OpenSSL and Go `crypto/ecdsa` | Nothing; new verification |
 
 - Updating the schema snapshot is described in [crates/cli/AGENTS.md](../crates/cli/AGENTS.md#tests).
 - Fuzzing commands are in [fuzz/AGENTS.md](../fuzz/AGENTS.md).

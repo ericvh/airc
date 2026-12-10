@@ -175,7 +175,7 @@ and CIRCL 1.6.3. A CIRCL fixture with distinct randomness for the two
 KEM components checks encapsulation order. Rust verifies the RFC 10073
 Appendix E signature. CIRCL and Go verified a signature of the earlier
 private suite with the published key, before low-S signing. Low-S
-signatures of suite `0x0003` were then verified without CIRCL (below).
+signatures of suite `0x0003` were verified again with CIRCL (below).
 Protocol tests reject altered wraps and
 changes to their channel, author, log position or recipient. One signed
 256-recipient fresh epoch update fits the envelope limit. Simulated direct
@@ -204,12 +204,14 @@ On 2026-12-10, 256 low-S composite signatures from four keys, with payloads
 of 0 to 441 bytes, were verified outside AiRC
 ([`scripts/composite-interop.py`](../../scripts/composite-interop.py)). The
 script builds the RFC 10073 message representative itself. pyca/cryptography
-51 and the OpenSSL 4.1.1 command line accepted both components, and Go
-1.27.4's `crypto/ecdsa`, which does not use OpenSSL, accepted every ECDSA
-component. Every `s` was at most n/2. All three refused a changed message;
-pyca also refused a wrong ML-DSA context and a changed ML-DSA byte. A
-corrupted ECDSA byte failed in all three. The ML-DSA checks share OpenSSL's
-implementation, and CIRCL was not run because it needs a module download.
+51 and the OpenSSL 4.1.1 command line accepted both components; CIRCL
+v1.6.5 accepted every ML-DSA-65 component and Go 1.27.4's `crypto/ecdsa`
+every ECDSA component, neither using OpenSSL. Every `s` was at most n/2.
+All verifiers refused a changed message; pyca also refused a wrong ML-DSA
+context and a changed ML-DSA byte. A corrupted ML-DSA byte and a corrupted
+ECDSA byte each failed in every verifier of that component. CIRCL has no
+composite scheme, so the composite construction is checked against RFC 10073
+as read here, not against a second implementation.
 
 Suite migration tests move groups from `0x0001` and `0x0002` to `0x0003`
 with a peer that upgrades late, and a direct channel across a restart.

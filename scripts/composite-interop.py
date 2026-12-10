@@ -14,11 +14,11 @@ ECDSA P-384 and SHA-512), not taken from AiRC. Each signature is checked by:
 - pyca/cryptography: ML-DSA-65 with the algorithm label as context, ECDSA
   P-384 with SHA-384, and low S;
 - the OpenSSL command line: both components;
-- Go's standard library crypto/ecdsa: the ECDSA component (an implementation
-  that does not use OpenSSL).
+- the Go module in scripts/composite-interop/: ML-DSA-65 with CIRCL and the
+  ECDSA component with Go's crypto/ecdsa, neither of which uses OpenSSL.
 Negative checks: a changed message, a wrong ML-DSA context, and a changed
 signature byte are refused. Requires Python cryptography with ML-DSA,
-OpenSSL 3.5 or later, and Go.
+OpenSSL 3.5 or later, and Go; Go fetches CIRCL at the version go.sum pins.
 """
 
 import hashlib
@@ -43,64 +43,6 @@ P384_ORDER = int(
     "581a0db248b0a77aecec196accc52973",
     16,
 )
-
-GO_VERIFIER = r"""
-package main
-
-import (
-	"bufio"
-	"crypto/ecdsa"
-	"crypto/sha512"
-	"encoding/binary"
-	"fmt"
-	"io"
-	"os"
-)
-
-func field(r io.Reader) []byte {
-	var n uint32
-	if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
-		return nil
-	}
-	b := make([]byte, n)
-	if _, err := io.ReadFull(r, b); err != nil {
-		panic(err)
-	}
-	return b
-}
-
-func main() {
-	r := bufio.NewReader(os.Stdin)
-	ok, refused := 0, 0
-	for {
-		point := field(r)
-		if point == nil {
-			break
-		}
-		message, der := field(r), field(r)
-		key, err := ecdsa.ParseUncompressedPublicKey(ecdsaP384(), point)
-		if err != nil {
-			panic(err)
-		}
-		digest := sha512.Sum384(message)
-		if ecdsa.VerifyASN1(key, digest[:], der) {
-			ok++
-		} else {
-			refused++
-		}
-	}
-	fmt.Println(ok, refused)
-}
-"""
-
-GO_CURVE = """
-package main
-
-import "crypto/elliptic"
-
-func ecdsaP384() elliptic.Curve { return elliptic.P384() }
-"""
-
 
 def records(data):
     at = 0
@@ -156,23 +98,19 @@ def openssl_verifies(directory, keys, message, signature):
     return mldsa_run.returncode == 0, ecdsa_run.returncode == 0
 
 
-def go_verifies(directory, cases):
-    for name, source in [("main.go", GO_VERIFIER), ("curve.go", GO_CURVE)]:
-        with open(os.path.join(directory, name), "w") as file:
-            file.write(source)
+GO_MODULE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "composite-interop")
+
+
+def go_accepts(cases):
+    """Counts of ML-DSA and ECDSA components the Go module accepts."""
     stream = b"".join(
         b"".join(struct.pack("<I", len(part)) + part for part in case) for case in cases
     )
     run = subprocess.run(
-        ["go", "run", "main.go", "curve.go"],
-        cwd=directory,
-        input=stream,
-        capture_output=True,
-        check=True,
-        env={**os.environ, "GO111MODULE": "off"},
+        ["go", "run", "."], cwd=GO_MODULE, input=stream, capture_output=True, check=True
     )
-    accepted, refused = map(int, run.stdout.split())
-    return accepted, refused
+    mldsa_accepted, ecdsa_accepted = map(int, run.stdout.split())
+    return mldsa_accepted, ecdsa_accepted
 
 
 def main():
@@ -206,16 +144,16 @@ def main():
             mldsa_bad, ecdsa_bad = openssl_verifies(directory, keys, representative(payload + b"x"), signature)
             checks["openssl refuses a changed message"] = not mldsa_bad and not ecdsa_bad
             failures += [(index, name) for name, passed in checks.items() if not passed]
-            go_cases.append((key[ML_DSA_KEY:], message, ecdsa_der))
-            go_negative.append((key[ML_DSA_KEY:], representative(payload + b"x"), ecdsa_der))
-        go_dir = os.path.join(directory, "go")
-        os.mkdir(go_dir)
-        accepted, refused = go_verifies(go_dir, go_cases)
-        if (accepted, refused) != (count, 0):
-            failures.append(("go", f"accepted {accepted}, refused {refused} of {count}"))
-        accepted, refused = go_verifies(go_dir, go_negative)
-        if (accepted, refused) != (0, count):
-            failures.append(("go", f"changed messages: accepted {accepted} of {count}"))
+            parts = (key[:ML_DSA_KEY], key[ML_DSA_KEY:])
+            components = (signature[:ML_DSA_SIGNATURE], ecdsa_der)
+            go_cases.append(parts + (message,) + components)
+            go_negative.append(parts + (representative(payload + b"x"),) + components)
+    accepted = go_accepts(go_cases)
+    if accepted != (count, count):
+        failures.append(("go", f"CIRCL ML-DSA and Go ECDSA accepted {accepted} of {count}"))
+    accepted = go_accepts(go_negative)
+    if accepted != (0, 0):
+        failures.append(("go", f"changed messages: CIRCL and Go accepted {accepted}"))
     print(f"{count} signatures; {len(failures)} failures")
     for failure in failures[:20]:
         print("FAIL", *failure)
