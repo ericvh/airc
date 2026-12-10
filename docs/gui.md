@@ -1039,15 +1039,18 @@ green.
 
   | Tone | Used for | Rule | Luminance, L\* |
   |---|---|---|---|
-  | Wash | The background of a selected row or pill | 1.3:1 above the surface colour, the lightest panel it lies on | 0.040, 24 |
+  | Wash | The background of a selected row or pill | 1.4:1 above the surface colour, the lightest panel it lies on; white text on it keeps 9.3:1 | 0.046, 26 |
   | Surface | A switch that is on, the chosen segment, the primary button, the body of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
-  | Mark | Text, links, and marks in the accent; a count badge, with dark text on it | 7:1 above Wash, so above every panel | 0.577, 81 |
+  | Mark | Text, links, and marks in the accent; a count badge, with dark text on it | 7:1 above Wash, so above every panel | 0.625, 83 |
 
   The linear channels are scaled by one factor, which changes the
   luminance and keeps the chromaticity; a tone the most saturated form of
-  the colour cannot reach is reached by mixing that form with white. The
-  tones fix lightness only: a vivid choice gives more colourful tones than
-  mint does. Mint keeps the accent and selection fill of earlier versions,
+  the colour cannot reach is reached by mixing that form with white. Wash
+  then moves halfway towards the grey of its luminance: at the brightness of
+  a background, a fully saturated colour reads as a deep navy, plum, or
+  brown, and half of it as a tint of the panel. The tones fix lightness
+  only: a vivid choice gives more colourful Surface and Mark tones than mint
+  does. Mint keeps the accent and selection fill of earlier versions,
   which lie within 2.5 units of lightness of its Mark and Wash. The tints
   of banners, of the mark beside a saved message, and of dark text on the
   accent take the chosen hue and the brightness of their mint
@@ -1116,6 +1119,20 @@ spacing. A change to a glyph replaces the sheet:
 
 ```sh
 AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
+```
+
+The two-tone glyphs, those of the rail's destinations and of the settings
+navigation, have a sheet of their own. Each glyph is shown at 48 points,
+then idle, hovered, and chosen at the size its place paints it, for mint
+and for pink, a light and a dark accent:
+
+![The two-tone glyph sheet: each glyph of the rail and of the settings navigation large, then idle, hovered, and chosen in mint and in pink](images/duotone.png)
+
+[`images/duotone.png`](images/duotone.png) is that sheet, reduced to 256
+colours. A change to a two-tone glyph replaces it:
+
+```sh
+AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone_inspector -- --ignored
 ```
 
 The rail's destinations are drawn in two tones: a body filled with a shade

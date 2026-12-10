@@ -117,8 +117,12 @@ impl Palette {
 
 /// Contrast [`Tone::Wash`] keeps with [`SURFACE`], the lightest panel it
 /// lies on: enough to see a selected row, little enough to stay a
-/// background.
-const WASH_CONTRAST: f32 = 1.3;
+/// background, and [`TEXT`] on it keeps more than 9:1.
+const WASH_CONTRAST: f32 = 1.4;
+/// Share of the chosen colour's saturation [`Tone::Wash`] keeps. At the
+/// luminance of a background a fully saturated colour reads as a deep navy,
+/// plum, or brown; half of it reads as a tint of the panel, as mint's does.
+const WASH_CHROMA: f32 = 0.5;
 /// Contrast white keeps with [`Tone::Surface`]. WCAG asks 4.5 of text; the
 /// margin covers rounding to eight bits.
 const SURFACE_CONTRAST: f32 = 4.6;
@@ -183,6 +187,13 @@ impl Tone {
         } else {
             let white = (target - reach) / (1.0 - reach);
             full.map(|channel| channel + (1.0 - channel) * white)
+        };
+        // Towards the grey of the same luminance: the luminance, and so
+        // every contrast set by it, stays; only the saturation falls.
+        let channels = if self == Self::Wash {
+            channels.map(|channel| target + (channel - target) * WASH_CHROMA)
+        } else {
+            channels
         };
         let [r, g, b] = channels.map(encode);
         Color::from_rgb(r, g, b)

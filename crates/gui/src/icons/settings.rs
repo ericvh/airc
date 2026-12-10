@@ -33,6 +33,23 @@ fn rect(a: (f32, f32), b: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
 }
 
 impl Glyph {
+    /// Every glyph, with its label, in the order of the navigation.
+    #[cfg(test)]
+    pub(crate) const SHEET: [(Self, &'static str); 12] = [
+        (Self::Profile, "Profile"),
+        (Self::Status, "Status"),
+        (Self::Identity, "Identity"),
+        (Self::Appearance, "Appearance"),
+        (Self::Messages, "Messages"),
+        (Self::Notifications, "Notifications"),
+        (Self::Privacy, "Privacy"),
+        (Self::Keyboard, "Keyboard"),
+        (Self::Daemon, "Daemon"),
+        (Self::Peers, "Peers"),
+        (Self::Network, "Network"),
+        (Self::Daemons, "Other daemons"),
+    ];
+
     /// Paints the glyph centred on `center` in a square of `size` points:
     /// its body in `tones.secondary`, its details in `tones.primary`.
     pub(crate) fn paint(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {

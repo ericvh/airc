@@ -1289,6 +1289,12 @@ fn fillet(points: &[(f32, f32)], closed: bool, radius: impl Fn(usize) -> f32) ->
         let (ax, ay, a) = toward(before);
         let (bx, by, b) = toward(after);
         let r = radius(i).min(a * 0.5).min(b * 0.5);
+        // A sharp corner is one point: five copies of it would make edges of
+        // no length, which break the normals of a filled polygon.
+        if r <= f32::EPSILON {
+            out.push(corner);
+            continue;
+        }
         let start = (corner.0 + ax * r, corner.1 + ay * r);
         let end = (corner.0 + bx * r, corner.1 + by * r);
         for step in 0..=4 {

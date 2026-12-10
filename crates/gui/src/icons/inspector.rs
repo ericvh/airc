@@ -38,6 +38,131 @@ const CONTEXT: f32 = 420.0;
 /// The message action that the simulated pointer rests on.
 const HOVERED_ACTION: usize = 1;
 
+/// The two-tone glyphs: those of the rail's destinations
+/// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
+/// shows the glyph at 48 points, then idle, hovered, and chosen at the size
+/// its place paints it, first for mint and then for pink, a light and a dark
+/// accent. The tones are the application's: the body in the accent's
+/// Surface tone in every state, the details and the pill marking the state.
+///
+/// ```sh
+/// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
+/// ```
+///
+/// `AIRC_DUOTONE` names the output file (default `airc-duotone.png` in the
+/// temporary directory). The sheet paints from each accent's palette and
+/// leaves the palette in use alone.
+#[test]
+#[ignore = "writes a PNG for visual inspection"]
+fn duotone_inspector() {
+    use super::Duotone;
+    use super::settings::Glyph;
+    use crate::preferences::Accent;
+    use crate::theme::{HOVER, Palette, SIDEBAR, SURFACE};
+
+    /// A glyph of either family, and the backgrounds and size of its place.
+    #[derive(Clone, Copy)]
+    enum Duo {
+        Rail(Icon),
+        Settings(Glyph),
+    }
+    impl Duo {
+        fn paint(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {
+            match self {
+                Self::Rail(icon) => icon.paint_duotone(painter, center, size, tones),
+                Self::Settings(glyph) => glyph.paint(painter, center, size, tones),
+            }
+        }
+        /// The idle and hovered backgrounds, and the size, of its place.
+        fn place(self) -> (Color32, Color32, f32) {
+            match self {
+                Self::Rail(_) => (RAIL, SURFACE, 21.0),
+                Self::Settings(_) => (SIDEBAR, HOVER, 17.0),
+            }
+        }
+    }
+
+    let glyphs: Vec<(Duo, &str)> = Icon::sheet()
+        .into_iter()
+        .filter(|(icon, _)| icon.duotone_body().is_some())
+        .map(|(icon, name)| (Duo::Rail(icon), name))
+        .chain(Glyph::SHEET.map(|(glyph, name)| (Duo::Settings(glyph), name)))
+        .collect();
+    let palettes = [Accent::Mint, Accent::Pink].map(|accent| {
+        let [r, g, b] = accent.colour().expect("a named accent has a colour");
+        Palette::from_accent(Color32::from_rgb(r, g, b))
+    });
+    let cell = vec2(150.0, 190.0);
+    let columns = 6;
+    let rows = glyphs.len().div_ceil(columns);
+    let size = vec2(cell.x * columns as f32, cell.y * rows as f32);
+    let sheet = render(size, None, |ui| {
+        let painter = ui.painter();
+        painter.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, BACKGROUND);
+        for (index, &(duo, name)) in glyphs.iter().enumerate() {
+            let min = pos2(
+                (index % columns) as f32 * cell.x,
+                (index / columns) as f32 * cell.y,
+            );
+            let inner = Rect::from_min_size(min, cell).shrink(6.0);
+            let (idle, hover, glyph_size) = duo.place();
+            painter.rect_filled(inner, 6.0, idle);
+            let large = pos2(inner.center().x, inner.top() + 38.0);
+            duo.paint(
+                painter,
+                large,
+                48.0,
+                Duotone {
+                    primary: MUTED,
+                    secondary: palettes[0].surface(),
+                    background: idle,
+                },
+            );
+            for (row, palette) in palettes.iter().enumerate() {
+                let y = inner.top() + 96.0 + 34.0 * row as f32;
+                let states = [
+                    (None, MUTED, idle),
+                    (Some(hover), TEXT, hover),
+                    (Some(palette.selected), TEXT, palette.selected),
+                ];
+                for (column, (pill, primary, background)) in states.into_iter().enumerate() {
+                    let center = pos2(inner.center().x + (column as f32 - 1.0) * 40.0, y);
+                    if let Some(pill) = pill {
+                        painter.rect_filled(
+                            Rect::from_center_size(center, vec2(34.0, 30.0)),
+                            8.0,
+                            pill,
+                        );
+                    }
+                    duo.paint(
+                        painter,
+                        center,
+                        glyph_size,
+                        Duotone {
+                            primary,
+                            secondary: palette.surface(),
+                            background,
+                        },
+                    );
+                }
+            }
+            painter.text(
+                pos2(inner.center().x, inner.bottom() - 10.0),
+                Align2::CENTER_CENTER,
+                name,
+                FontId::proportional(11.0),
+                MUTED,
+            );
+        }
+    });
+    let path = std::env::var_os("AIRC_DUOTONE").map_or_else(
+        || std::env::temp_dir().join("airc-duotone.png"),
+        std::path::PathBuf::from,
+    );
+    sheet.save(&path).expect("write the duotone sheet");
+    println!("duotone sheet: {}", path.display());
+}
+
 #[test]
 #[ignore = "writes a PNG for visual inspection"]
 fn glyph_inspector() {
@@ -344,7 +469,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
     let mut x = caption.x;
     for (icon, text) in [
         (Icon::Lock, "Encrypted"),
-        (Icon::Branch, "3 replies"),
+        (Icon::Reply, "3 replies"),
         (Icon::Check, "Read by 4"),
         (Icon::Picture, "diagram.png"),
     ] {
