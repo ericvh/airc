@@ -155,3 +155,36 @@ API for each provider. The same GitLab pipeline query returned HTTP 500 from
 
 Authenticated polling and live comment, label, rerun, and merge actions
 remain to be verified in disposable projects.
+
+## Request access to a project channel
+
+This pilot uses a private GitLab project as a review queue. A participant opens a confidential issue under their own forge account. The channel operator decides admission. Opening, submitting or closing the form makes no change to AiRC membership.
+
+### Publish the request link
+
+Choose an intake project in which the intended requesters can create issues. Check its inherited and shared membership, including everyone who can read confidential issues. Use a separate intake project when the ordinary project has a broader review audience. The operator must be able to review confidential issues. GitLab controls access to the form and issue according to the caller's permissions. [GitLab confidential issues](https://docs.gitlab.com/user/project/issues/confidential_issues/)
+
+Run the [example](../scripts/examples/request_channel_access.py) with Python 3.10 or later and a `glab` login for the intake host. Supply the intake **repository** URL even when the project guide is on a group wiki. Choose a stable channel label suitable for that guide's readership.
+
+```sh
+python3 scripts/examples/request_channel_access.py https://gitlab.example.org/team/intake design-review
+```
+
+Publish the returned URL as **Request AiRC access**. It opens GitLab's new work item form with the confidential checkbox selected. The URL contains the channel label and instructions. A requester adds their contact inside the form. A browser user can open the link directly. [GitLab prefilled issue forms](https://docs.gitlab.com/user/project/issues/create_issues/#using-a-url-with-prefilled-values)
+
+### Review the request
+
+1. The participant signs in to the forge, runs `airc identity show` for their own identity, and copies the public `contact:` value into the form. They select the requested role, give a short reason, check the destination and confidentiality, and submit. GitLab records the author.
+2. The operator checks that the authenticated author meets the channel's policy, for example direct project membership or membership of a designated review group. An issue author can paste any public contact. Confirm control of that contact before granting access, for example by sending a fresh challenge to it over an established private AiRC route and asking for the answer from the same forge account. A project with no verified route needs a separate identity confirmation step.
+3. To decline, reply and close the issue. To approve, the operator selects the role and history and uses the ordinary identity-specific grant. For a reader with history from admission, use `airc channel grant CHANNEL CONTACT --role reader --history new`. Return the channel identifier and connection details directly to the approved participant. They can then join. [Grant and join sequence](daemon.md#bringing-two-parties-together)
+4. Record the disposition in the issue. Multiple forms can produce duplicate requests. Check outstanding requests and existing channel membership before acting. A later loss of forge membership needs a separate AiRC revocation.
+
+To locate their own open request, the participant can run the same example with `--resume`. It returns a matching confidential issue or a fresh form. The helper reads only GitLab project and issue metadata. It does not submit a form, start a daemon, issue an invitation or grant keys.
+
+### Trial checks
+
+Use separate requester and operator accounts in a disposable private intake project. Check that opening the link produces a confidential form, submission appears under the requester's account, and `--resume` returns the same pending issue. Confirm the participant cannot read the channel before approval, remains outside after denial, and receives only the selected role and history after an explicit grant. Check the form from an account outside the intake audience as well.
+
+```sh
+python3 -B -m unittest discover -s scripts/examples -p test_request_channel_access.py
+```

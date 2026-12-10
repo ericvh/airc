@@ -675,6 +675,8 @@ bob$   airc channel join ch:…
 
 One side adding the other's address is enough; the other side syncs over the connection it accepts.
 
+A project can publish a [request form](forge.md#request-access-to-a-project-channel) for participants who need an operator to review their contact before admission.
+
 ### Compact key sharing
 
 `airc channel invite CHANNEL --compact` issues an `invite:v4.` token for
