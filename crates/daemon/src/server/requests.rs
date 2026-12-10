@@ -28,142 +28,181 @@ pub(super) struct RequestClass<'a> {
     pub changes_local_state: bool,
 }
 
-/// The one classification of requests. Listing every operation here
-/// requires a new request to choose its scope and whether it changes local
-/// state before dispatch.
-pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
-    use RequestScope::{Channel, Daemon, DaemonChannel, Identity};
-    let (scope, changes_local_state) = match request {
-        Request::IdentityRotationProof { channel, .. }
-        | Request::ChannelInvite { channel, .. }
-        | Request::ChannelGrant { channel, .. }
-        | Request::ChannelChangeMemberRole { channel, .. }
-        | Request::ChannelRotate { channel, .. }
-        | Request::ChannelRevoke { channel, .. }
-        | Request::MailboxSet { channel, .. }
-        | Request::SubCreate { channel, .. }
-        | Request::SubRenew { channel, .. } => (DaemonChannel(channel), false),
-        Request::ChannelRetain { channel, .. } => (DaemonChannel(channel), true),
-        Request::HistoryExport { channel, .. }
-        | Request::MigrationPolicy { channel, .. }
-        | Request::MigrationPropose { channel, .. } => (DaemonChannel(channel), false),
-        Request::MigrationCheck { .. }
-        | Request::MigrationCertify { .. }
-        | Request::HistoryExportPart { .. } => (Daemon, false),
-        Request::MigrationUnlock { channel, .. } => (DaemonChannel(channel), true),
-        Request::MigrationActivation { .. } => (Daemon, false),
-        Request::MigrationActivate { .. } => (Daemon, true),
-        Request::Changes { .. }
-        | Request::Stop
-        | Request::SubBind { .. }
-        | Request::PeerList
-        | Request::PeerDiscover { .. }
-        | Request::PeerLookup { .. }
-        | Request::PeerAuthShow
-        | Request::ChannelCreate { .. }
-        | Request::MessageDm { .. }
-        | Request::ProfileGet => (Daemon, false),
-        Request::IdentityReload
-        | Request::IdentityAdopt { .. }
-        | Request::PeerAdd { .. }
-        | Request::PeerPin { .. }
-        | Request::PeerUnpin { .. }
-        | Request::PeerAuthRotate
-        | Request::ChannelJoin { .. }
-        | Request::ChannelMigrate { .. }
-        | Request::HistoryImport { .. }
-        | Request::HistoryImportPart { .. }
-        | Request::OwnerSubmit { .. }
-        | Request::MigrationApprove { .. }
-        | Request::MigrationPin { .. }
-        | Request::ChannelDirect { .. }
-        | Request::ProfileSet { .. }
-        | Request::ProfileStatus { .. }
-        | Request::SigningRelease { .. } => (Daemon, true),
-
-        // These handlers use only the acting identity and its channel view.
-        Request::Status
-        | Request::ChannelList
-        | Request::MessageSearch { .. }
-        | Request::MessageWait { .. }
-        | Request::MessageMentions { .. }
-        | Request::ActivityList { .. }
-        | Request::MessageLater { .. }
-        | Request::ParticipantGet { .. }
-        | Request::OwnerShow { .. }
-        | Request::SubList => (Identity, false),
-        Request::ActivityRead { .. } => (Identity, true),
-
-        Request::MessageForward { channel, from, .. } => {
-            (RequestScope::Forward { channel, from }, false)
+/// Generates `classify` and `Shared::route` from one row per request: its
+/// variant with the channel arguments its scope checks, its scope, `local`
+/// when a successful request changes local state, and its handler.
+/// Listing every request requires a new one to choose its authority,
+/// whether it changes local state, and its handler.
+macro_rules! requests {
+    ($($variant:ident $({ $($field:ident),+ })? => [$scope:expr $(, $local:ident)?]
+        $handler:ident $(.$wait:tt)?;)+) => {
+        /// The one classification of requests.
+        pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
+            use RequestScope::{Channel, Daemon, DaemonChannel, Forward, Identity};
+            let (scope, changes_local_state) = match request {
+                $(Request::$variant { $($($field,)+)? .. } => {
+                    ($scope, requests!(@local $($local)?))
+                })+
+            };
+            RequestClass {
+                scope,
+                changes_local_state,
+            }
         }
-        Request::ChannelMembers { channel }
-        | Request::ChannelRequestKeys { channel }
-        | Request::ChannelLeave { channel, .. }
-        | Request::ChannelRetention { channel }
-        | Request::SubchannelCreate { channel, .. }
-        | Request::SubchannelList { channel }
-        | Request::SubchannelRename { channel, .. }
-        | Request::SubchannelDescribe { channel, .. }
-        | Request::SubchannelArchive { channel, .. }
-        | Request::ChannelForge { channel, .. }
-        | Request::SubchannelSubscriptions { channel }
-        | Request::MessageSend { channel, .. }
-        | Request::MessagePending { channel }
-        | Request::MessageResend { channel, .. }
-        | Request::MigrationStatus { channel }
-        | Request::MessageAttach { channel, .. }
-        | Request::AttachmentGet { channel, .. }
-        | Request::MessageFetch { channel, .. }
-        | Request::MessageRead { channel, .. }
-        | Request::MessageHistory { channel, .. }
-        | Request::MessageTimeline { channel, .. }
-        | Request::MessageThread { channel, .. }
-        | Request::MessageReact { channel, .. }
-        | Request::MessageEdit { channel, .. }
-        | Request::MessageRetract { channel, .. }
-        | Request::MessageRevisions { channel, .. }
-        | Request::ChannelPolicy { channel }
-        | Request::ChannelPolicySet { channel, .. }
-        | Request::MessageAt { channel, .. }
-        | Request::MessageContext { channel, .. }
-        | Request::TaskRequest { channel, .. }
-        | Request::TaskProgress { channel, .. }
-        | Request::TaskResult { channel, .. }
-        | Request::TaskCancel { channel, .. }
-        | Request::TaskList { channel, .. }
-        | Request::ContractDeclare { channel, .. }
-        | Request::ContractList { channel }
-        | Request::LeaseRequest { channel, .. }
-        | Request::LeaseRenew { channel, .. }
-        | Request::LeaseRelease { channel, .. }
-        | Request::CardSet { channel, .. }
-        | Request::CardList { channel }
-        | Request::CardGet { channel, .. }
-        | Request::AvatarGet { channel, .. }
-        | Request::StatusSet { channel, .. }
-        | Request::StatusList { channel }
-        | Request::VoteDeclare { channel, .. }
-        | Request::VoteCast { channel, .. }
-        | Request::QuorumDeclare { channel, .. }
-        | Request::QuorumList { channel }
-        | Request::VoteList { channel }
-        | Request::QuorumAcquire { channel, .. }
-        | Request::QuorumRenew { channel, .. }
-        | Request::QuorumRelease { channel, .. }
-        | Request::QuorumPropose { channel, .. }
-        | Request::QuorumAck { channel, .. } => (Channel(channel), false),
-        Request::SubchannelSubscribe { channel, .. }
-        | Request::MessageWatch { channel, .. }
-        | Request::MessageMentionRead { channel, .. }
-        | Request::MessageAck { channel, .. }
-        | Request::MessageUnread { channel, .. }
-        | Request::MessageSave { channel, .. } => (Channel(channel), true),
+
+        impl Shared {
+            /// Answers an authorized request with its handler.
+            async fn route(self: &Arc<Self>, request: Request) -> Result<Answer, api::Error> {
+                match request {
+                    $(request @ Request::$variant { .. } => {
+                        self.$handler(request)$(.$wait)?.map(Answer::from)
+                    })+
+                }
+            }
+        }
     };
-    RequestClass {
-        scope,
-        changes_local_state,
-    }
+    (@local) => { false };
+    (@local local) => { true };
+}
+
+// `Identity` requests use only the acting identity and its channel view.
+requests! {
+    SubCreate { channel } => [DaemonChannel(channel)] handle_sub;
+    SubRenew { channel } => [DaemonChannel(channel)] handle_sub;
+    SubList => [Identity] handle_sub;
+
+    IdentityRotationProof { channel } => [DaemonChannel(channel)] handle_rotation;
+    ChannelRotate { channel } => [DaemonChannel(channel)] handle_rotation;
+
+    IdentityReload => [Daemon, local] handle_identity;
+    IdentityAdopt => [Daemon, local] handle_identity;
+
+    Status => [Identity] handle_daemon.await;
+    Stop => [Daemon] handle_daemon.await;
+    SigningRelease => [Daemon, local] handle_daemon.await;
+    SubBind => [Daemon] handle_daemon.await;
+    Changes => [Daemon] handle_daemon.await;
+
+    ActivityList => [Identity] handle_activity;
+    ActivityRead => [Identity, local] handle_activity;
+
+    PeerAdd => [Daemon, local] handle_peer.await;
+    PeerList => [Daemon] handle_peer.await;
+    PeerDiscover => [Daemon] handle_peer.await;
+    PeerLookup => [Daemon] handle_peer.await;
+    PeerPin => [Daemon, local] handle_peer.await;
+    PeerUnpin => [Daemon, local] handle_peer.await;
+    PeerAuthShow => [Daemon] handle_peer.await;
+    PeerAuthRotate => [Daemon, local] handle_peer.await;
+
+    ChannelCreate => [Daemon] handle_channel;
+    ChannelInvite { channel } => [DaemonChannel(channel)] handle_channel;
+    ChannelJoin => [Daemon, local] handle_channel;
+    ChannelMigrate => [Daemon, local] handle_channel;
+    ChannelList => [Identity] handle_channel;
+    ChannelDirect => [Daemon, local] handle_channel;
+    ChannelMembers { channel } => [Channel(channel)] handle_channel;
+    ChannelGrant { channel } => [DaemonChannel(channel)] handle_channel;
+    ChannelChangeMemberRole { channel } => [DaemonChannel(channel)] handle_channel;
+    ChannelRevoke { channel } => [DaemonChannel(channel)] handle_channel;
+    ChannelRequestKeys { channel } => [Channel(channel)] handle_channel;
+    ChannelLeave { channel } => [Channel(channel)] handle_channel;
+    MailboxSet { channel } => [DaemonChannel(channel)] handle_channel;
+    ChannelRetention { channel } => [Channel(channel)] handle_channel;
+    ChannelRetain { channel } => [DaemonChannel(channel), local] handle_channel;
+    HistoryExport { channel } => [DaemonChannel(channel)] handle_channel;
+    HistoryExportPart => [Daemon] handle_channel;
+    HistoryImport => [Daemon, local] handle_channel;
+    HistoryImportPart => [Daemon, local] handle_channel;
+
+    OwnerSubmit => [Daemon, local] handle_owner;
+    OwnerShow => [Identity] handle_owner;
+
+    MigrationPolicy { channel } => [DaemonChannel(channel)] handle_migration;
+    MigrationApprove => [Daemon, local] handle_migration;
+    MigrationPin => [Daemon, local] handle_migration;
+    MigrationPropose { channel } => [DaemonChannel(channel)] handle_migration;
+    MigrationCheck => [Daemon] handle_migration;
+    MigrationUnlock { channel } => [DaemonChannel(channel), local] handle_migration;
+    MigrationActivation => [Daemon] handle_migration;
+    MigrationActivate => [Daemon, local] handle_migration;
+    MigrationCertify => [Daemon] handle_migration;
+    MigrationStatus { channel } => [Channel(channel)] handle_migration;
+
+    SubchannelCreate { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelList { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelRename { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelDescribe { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelArchive { channel } => [Channel(channel)] handle_subchannel;
+    ChannelForge { channel } => [Channel(channel)] handle_subchannel;
+    SubchannelSubscribe { channel } => [Channel(channel), local] handle_subchannel;
+    SubchannelSubscriptions { channel } => [Channel(channel)] handle_subchannel;
+
+    MessageAttach { channel } => [Channel(channel)] handle_attachment.await;
+    AttachmentGet { channel } => [Channel(channel)] handle_attachment.await;
+
+    MessageSend { channel } => [Channel(channel)] handle_message.await;
+    MessageForward { channel, from } => [Forward { channel, from }] handle_message.await;
+    MessageDm => [Daemon] handle_message.await;
+    MessagePending { channel } => [Channel(channel)] handle_message.await;
+    MessageResend { channel } => [Channel(channel)] handle_message.await;
+    MessageFetch { channel } => [Channel(channel)] handle_message.await;
+    MessageThread { channel } => [Channel(channel)] handle_message.await;
+    MessageWatch { channel } => [Channel(channel), local] handle_message.await;
+    MessageSave { channel } => [Channel(channel), local] handle_message.await;
+    MessageLater => [Identity] handle_message.await;
+    MessageReact { channel } => [Channel(channel)] handle_message.await;
+    MessageEdit { channel } => [Channel(channel)] handle_message.await;
+    MessageRetract { channel } => [Channel(channel)] handle_message.await;
+    MessageRevisions { channel } => [Channel(channel)] handle_message.await;
+    ChannelPolicy { channel } => [Channel(channel)] handle_message.await;
+    ChannelPolicySet { channel } => [Channel(channel)] handle_message.await;
+    MessageSearch => [Identity] handle_message.await;
+    MessageAt { channel } => [Channel(channel)] handle_message.await;
+    MessageContext { channel } => [Channel(channel)] handle_message.await;
+    MessageMentions => [Identity] handle_message.await;
+    MessageMentionRead { channel } => [Channel(channel), local] handle_message.await;
+    MessageWait => [Identity] handle_message.await;
+    MessageAck { channel } => [Channel(channel), local] handle_message.await;
+    MessageUnread { channel } => [Channel(channel), local] handle_message.await;
+
+    MessageRead { channel } => [Channel(channel)] handle_page.await;
+    MessageHistory { channel } => [Channel(channel)] handle_page.await;
+    MessageTimeline { channel } => [Channel(channel)] handle_page.await;
+
+    TaskRequest { channel } => [Channel(channel)] handle_task;
+    TaskProgress { channel } => [Channel(channel)] handle_task;
+    TaskResult { channel } => [Channel(channel)] handle_task;
+    TaskCancel { channel } => [Channel(channel)] handle_task;
+    TaskList { channel } => [Channel(channel)] handle_task;
+
+    VoteDeclare { channel } => [Channel(channel)] handle_quorum;
+    VoteCast { channel } => [Channel(channel)] handle_quorum;
+    QuorumDeclare { channel } => [Channel(channel)] handle_quorum;
+    QuorumList { channel } => [Channel(channel)] handle_quorum;
+    VoteList { channel } => [Channel(channel)] handle_quorum;
+    QuorumAcquire { channel } => [Channel(channel)] handle_quorum;
+    QuorumRenew { channel } => [Channel(channel)] handle_quorum;
+    QuorumRelease { channel } => [Channel(channel)] handle_quorum;
+    QuorumPropose { channel } => [Channel(channel)] handle_quorum;
+    QuorumAck { channel } => [Channel(channel)] handle_quorum;
+
+    ContractDeclare { channel } => [Channel(channel)] handle_lease;
+    ContractList { channel } => [Channel(channel)] handle_lease;
+    LeaseRequest { channel } => [Channel(channel)] handle_lease;
+    LeaseRenew { channel } => [Channel(channel)] handle_lease;
+    LeaseRelease { channel } => [Channel(channel)] handle_lease;
+
+    CardSet { channel } => [Channel(channel)] handle_profile;
+    CardList { channel } => [Channel(channel)] handle_profile;
+    CardGet { channel } => [Channel(channel)] handle_profile;
+    AvatarGet { channel } => [Channel(channel)] handle_profile;
+    ParticipantGet => [Identity] handle_profile;
+    StatusSet { channel } => [Channel(channel)] handle_profile;
+    StatusList { channel } => [Channel(channel)] handle_profile;
+    ProfileGet => [Daemon] handle_profile;
+    ProfileSet => [Daemon, local] handle_profile;
+    ProfileStatus => [Daemon, local] handle_profile;
 }
 
 impl Shared {
@@ -338,25 +377,12 @@ impl Shared {
         mut request: Request,
     ) -> Result<Answer, api::Error> {
         self.authorize_request(&mut request)?;
-        match request {
-            request @ (Request::MessageRead { .. }
-            | Request::MessageHistory { .. }
-            | Request::MessageTimeline { .. }) => self.handle_page(request).await,
-            request => self.handle_value(request).await.map(Answer::Value),
-        }
+        self.route(request).await
     }
 
-    async fn handle_value(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
+    /// Answers the requests about the daemon itself.
+    async fn handle_daemon(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         match request {
-            request @ (Request::SubCreate { .. } | Request::SubRenew { .. } | Request::SubList) => {
-                self.handle_sub(request)
-            }
-            request @ (Request::IdentityRotationProof { .. } | Request::ChannelRotate { .. }) => {
-                self.handle_rotation(request)
-            }
-            request @ (Request::IdentityReload | Request::IdentityAdopt { .. }) => {
-                self.handle_identity(request)
-            }
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),
             Request::SigningRelease { channel } => self.release_signing(channel),
@@ -365,117 +391,7 @@ impl Shared {
                 "a helper can only be bound on a trusted connection",
             )),
             Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
-            request @ (Request::ActivityList { .. } | Request::ActivityRead { .. }) => {
-                self.handle_activity(request)
-            }
-            request @ (Request::PeerAdd { .. }
-            | Request::PeerList
-            | Request::PeerDiscover { .. }
-            | Request::PeerLookup { .. }
-            | Request::PeerPin { .. }
-            | Request::PeerUnpin { .. }
-            | Request::PeerAuthShow
-            | Request::PeerAuthRotate) => self.handle_peer(request).await,
-            request @ (Request::ChannelCreate { .. }
-            | Request::ChannelInvite { .. }
-            | Request::ChannelJoin { .. }
-            | Request::ChannelMigrate { .. }
-            | Request::ChannelList
-            | Request::ChannelDirect { .. }
-            | Request::ChannelMembers { .. }
-            | Request::ChannelGrant { .. }
-            | Request::ChannelChangeMemberRole { .. }
-            | Request::ChannelRevoke { .. }
-            | Request::ChannelRequestKeys { .. }
-            | Request::ChannelLeave { .. }
-            | Request::MailboxSet { .. }
-            | Request::ChannelRetention { .. }
-            | Request::ChannelRetain { .. }
-            | Request::HistoryExport { .. }
-            | Request::HistoryExportPart { .. }
-            | Request::HistoryImport { .. }
-            | Request::HistoryImportPart { .. }) => self.handle_channel(request),
-            request @ (Request::OwnerSubmit { .. } | Request::OwnerShow { .. }) => {
-                self.handle_owner(request)
-            }
-            request @ (Request::MigrationPolicy { .. }
-            | Request::MigrationApprove { .. }
-            | Request::MigrationPin { .. }
-            | Request::MigrationPropose { .. }
-            | Request::MigrationCheck { .. }
-            | Request::MigrationUnlock { .. }
-            | Request::MigrationActivation { .. }
-            | Request::MigrationActivate { .. }
-            | Request::MigrationCertify { .. }
-            | Request::MigrationStatus { .. }) => self.handle_migration(request),
-            request @ (Request::SubchannelCreate { .. }
-            | Request::SubchannelList { .. }
-            | Request::SubchannelRename { .. }
-            | Request::SubchannelDescribe { .. }
-            | Request::SubchannelArchive { .. }
-            | Request::ChannelForge { .. }
-            | Request::SubchannelSubscribe { .. }
-            | Request::SubchannelSubscriptions { .. }) => self.handle_subchannel(request),
-            request @ (Request::MessageAttach { .. } | Request::AttachmentGet { .. }) => {
-                self.handle_attachment(request).await
-            }
-            request @ (Request::MessageSend { .. }
-            | Request::MessageForward { .. }
-            | Request::MessageDm { .. }
-            | Request::MessagePending { .. }
-            | Request::MessageResend { .. }
-            | Request::MessageFetch { .. }
-            | Request::MessageThread { .. }
-            | Request::MessageWatch { .. }
-            | Request::MessageSave { .. }
-            | Request::MessageLater { .. }
-            | Request::MessageReact { .. }
-            | Request::MessageEdit { .. }
-            | Request::MessageRetract { .. }
-            | Request::MessageRevisions { .. }
-            | Request::ChannelPolicy { .. }
-            | Request::ChannelPolicySet { .. }
-            | Request::MessageSearch { .. }
-            | Request::MessageAt { .. }
-            | Request::MessageContext { .. }
-            | Request::MessageMentions { .. }
-            | Request::MessageMentionRead { .. }
-            | Request::MessageWait { .. }
-            | Request::MessageAck { .. }
-            | Request::MessageUnread { .. }) => self.handle_message(request).await,
-            Request::MessageRead { .. }
-            | Request::MessageHistory { .. }
-            | Request::MessageTimeline { .. } => unreachable!("answered by handle_page"),
-            request @ (Request::TaskRequest { .. }
-            | Request::TaskProgress { .. }
-            | Request::TaskResult { .. }
-            | Request::TaskCancel { .. }
-            | Request::TaskList { .. }) => self.handle_task(request),
-            request @ (Request::VoteDeclare { .. }
-            | Request::VoteCast { .. }
-            | Request::QuorumDeclare { .. }
-            | Request::QuorumList { .. }
-            | Request::VoteList { .. }
-            | Request::QuorumAcquire { .. }
-            | Request::QuorumRenew { .. }
-            | Request::QuorumRelease { .. }
-            | Request::QuorumPropose { .. }
-            | Request::QuorumAck { .. }) => self.handle_quorum(request),
-            request @ (Request::ContractDeclare { .. }
-            | Request::ContractList { .. }
-            | Request::LeaseRequest { .. }
-            | Request::LeaseRenew { .. }
-            | Request::LeaseRelease { .. }) => self.handle_lease(request),
-            request @ (Request::CardSet { .. }
-            | Request::CardList { .. }
-            | Request::CardGet { .. }
-            | Request::AvatarGet { .. }
-            | Request::ParticipantGet { .. }
-            | Request::StatusSet { .. }
-            | Request::StatusList { .. }
-            | Request::ProfileGet
-            | Request::ProfileSet { .. }
-            | Request::ProfileStatus { .. }) => self.handle_profile(request),
+            _ => unreachable!("request belongs to the daemon dispatcher"),
         }
     }
 }

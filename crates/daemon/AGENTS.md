@@ -2,7 +2,7 @@
 
 Reference: [docs/daemon.md](../../docs/daemon.md).
 
-- The local API's types, client, and transport are in [airc-api](../api/AGENTS.md); request handlers are in `src/server`, one function per operation. A new request gets a row in `classify` (`server/requests.rs`): its authority and whether it changes local state.
+- The local API's types, client, and transport are in [airc-api](../api/AGENTS.md); request handlers are in `src/server`, one function per operation. A new request gets a row in the `requests!` table (`server/requests.rs`): its authority, whether it changes local state, and its handler.
 - Datagrams received and scheduled work outside requests are in `server/background.rs`. Owner contacts, the transportless node for offline checks of owner evidence, and the offline writer of a stopped daemon's journal are in `src/owner_contacts.rs`; `daemon check` is `src/check.rs`; `daemon backup` is `src/backup.rs`; the program check (ADR 0032) is `src/program.rs`.
 - Card and status checks are `airc_proto::Card::check` and `Status::check`; the daemon adds only what needs the identity, such as the delegation's kind.
 - Error codes are stable identifiers. A new failure gets a code and a row in `daemon.md`.
