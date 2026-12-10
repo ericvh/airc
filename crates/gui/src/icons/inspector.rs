@@ -346,7 +346,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
         (Icon::Lock, "Encrypted"),
         (Icon::Branch, "3 replies"),
         (Icon::Check, "Read by 4"),
-        (Icon::Attach, "notes.md"),
+        (Icon::Picture, "diagram.png"),
     ] {
         icon.paint(ui.painter(), pos2(x + 6.0, caption.y), 12.0, MUTED);
         let galley =
@@ -399,7 +399,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
     place(ui, bottom, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         Icon::Send.button(ui, Id::unique("send"), "Send", true, true);
-        Icon::Attach.button(ui, Id::unique("attach"), "Attach", true, false);
+        Icon::Picture.button(ui, Id::unique("attach"), "Attach", true, false);
     });
 }
 

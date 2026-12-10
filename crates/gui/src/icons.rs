@@ -134,7 +134,8 @@ glyphs! {
         ChevronRight,
         Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
         Send,
-        Attach,
+        /// An image, on the control that attaches one.
+        Picture,
         Formatting(FormatIcon) in FormatIcon::sheet(),
     }
 }
@@ -478,7 +479,13 @@ impl Icon {
                 };
                 pen.fill(&points);
             }
-            Self::Attach => pen.paperclip(),
+            Self::Picture => {
+                // A framed view: a sun, and a slope that rises from the
+                // lower left corner to a peak and falls to the right edge.
+                pen.frame((3.5, 3.5), (20.5, 20.5), 4.0);
+                pen.circle(9., 9., 1.75);
+                pen.path_r(&[(6.5, 20.5), (15.5, 11.), (20.5, 15.5)], 1.5);
+            }
             Self::Formatting(kind) => pen.format(kind),
             Self::Send => {
                 // A paper plane flying up and to the right.
@@ -979,34 +986,6 @@ impl<'a> Pen<'a> {
             self.stroke.color,
             Stroke::new(self.stroke.width * 0.5, self.stroke.color),
         ));
-    }
-
-    /// A paper clip lying on the diagonal.
-    fn paperclip(&self) {
-        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-        let point = |across: f32, down: f32| {
-            (
-                12. + (across - down) * diagonal,
-                12. + (across + down) * diagonal,
-            )
-        };
-        // Half turns of radius `|from - to| / 2` at `y`, bulging by `depth`.
-        let bend = |from: f32, to: f32, y: f32, depth: f32| {
-            let center = f32::midpoint(from, to);
-            let radius = (from - to).abs() * 0.5;
-            let flip = if from < to { 180. } else { 0. };
-            let sweep = if depth > 0.0 { 180. } else { -180. };
-            let sweep = if from < to { -sweep } else { sweep };
-            arc((0., 0.), 1., flip, flip + sweep)
-                .into_iter()
-                .map(move |(c, s)| point(center + c * radius, y + s.abs() * depth))
-        };
-        let mut points = vec![point(5., -4.5)];
-        points.extend(bend(5., -5., 4.5, 5.));
-        points.extend(bend(-5., 2., -6., -3.5));
-        points.extend(bend(2., -2., 4.3, 2.));
-        points.push(point(-2., -3.5));
-        self.curve(&points, false);
     }
 
     fn format(&self, kind: FormatIcon) {

@@ -100,7 +100,7 @@ commands! {
     /// Invite a participant to the current group.
     Invite => "invite" in "File" as "Invite Participants…" symbol "person.badge.plus";
     /// Choose an image for the current draft.
-    Attach => "attach" in "File" as "Attach Image…" symbol "paperclip";
+    Attach => "attach" in "File" as "Attach Image…" symbol "photo";
     /// Undo an edit in the focused field.
     Undo => "undo" in "Edit" as "Undo" chord key(Z);
     /// Redo an edit in the focused field.

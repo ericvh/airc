@@ -402,7 +402,7 @@ pub(crate) fn show(
                     .add_enabled_ui(
                         enabled && !draft.loading_image && cfg!(feature = "native"),
                         |ui| {
-                            Icon::Attach.button(
+                            Icon::Picture.button(
                                 ui,
                                 id.with("attach"),
                                 "Attach an image",

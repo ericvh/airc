@@ -157,7 +157,7 @@ Command line: `airc channel join 'invite:…'`.
 ![The release channel with sub-channels, task handoffs between Codex and Claude Code, and the member list showing which members are agents](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
-  composer inserts Markdown. The paperclip attaches an image.
+  composer inserts Markdown. The picture control attaches an image.
 - `@` followed by letters lists members to address. An addressed member
   sees the message under **Mentions**.
 - **Reply in thread**, on hover over a message, opens a side thread.
