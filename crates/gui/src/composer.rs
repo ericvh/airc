@@ -23,15 +23,61 @@ pub(crate) fn has_thread_focus(ctx: &egui::Context) -> bool {
 }
 
 use crate::mention::People;
+use crate::slash::{self, Slash};
 
-/// A name being typed: the `@` and what follows it up to the cursor.
+/// A row of the suggestion list.
+enum Offer<'a> {
+    /// A member to address: identity and display name.
+    Member(&'a (String, String)),
+    /// A slash command to run.
+    Command(&'static Slash),
+}
+
+impl Offer<'_> {
+    /// The row's accessible name: the member's name, or `/` and the
+    /// command's.
+    fn label(&self) -> String {
+        match self {
+            Self::Member((_, name)) => name.clone(),
+            Self::Command(slash) => format!("/{}", slash.name),
+        }
+    }
+
+    /// The text the row writes in place of the typed part.
+    fn typed(&self) -> String {
+        match self {
+            Self::Member((_, name)) => format!("@{name} "),
+            Self::Command(slash) => slash.typed(),
+        }
+    }
+
+    /// Whether `typed` already names this row's command in full. Enter
+    /// then sends the draft, which runs the command.
+    fn is_typed(&self, typed: &str) -> bool {
+        match self {
+            Self::Member(_) => false,
+            Self::Command(slash) => typed[1..].eq_ignore_ascii_case(slash.name),
+        }
+    }
+
+    /// Width of the list that shows rows of this kind.
+    fn width(&self) -> f32 {
+        match self {
+            Self::Member(_) => 240.0,
+            Self::Command(_) => 400.0,
+        }
+    }
+}
+
+/// A name being typed: the `@` or `/` and what follows it up to the
+/// cursor.
 struct Completion<'a> {
-    /// Bytes of the `@` and the typed part of the name.
+    /// Bytes of the `@` or `/` and the typed part of the name.
     typed: std::ops::Range<usize>,
-    /// Characters before the `@`.
+    /// Characters before the `@` or `/`.
     before: usize,
-    /// The members the typed part fits, best first.
-    matches: Vec<&'a (String, String)>,
+    /// The members or commands the typed part fits, best first.
+    matches: Vec<Offer<'a>>,
 }
 
 /// What the suggestion list remembers between frames: the typed part it
@@ -46,8 +92,13 @@ struct Suggesting {
 
 const SUGGESTIONS: usize = 6;
 
+/// Height of a row of the suggestion list.
+const ROW: f32 = 30.0;
+
 /// The name being typed at the cursor of the input `id`, with the members
-/// it fits. The typed part has no white space, and the `@` starts a word.
+/// or commands it fits. A command's `/` starts the text, and the cursor
+/// ends its name. A member's `@` starts a word, and the typed part has no
+/// white space.
 fn completion<'a>(ui: &Ui, id: Id, text: &str, people: &'a People) -> Option<Completion<'a>> {
     let range = TextEdit::load_state(ui.ctx(), id)?.cursor.char_range()?;
     if range.primary != range.secondary {
@@ -58,6 +109,20 @@ fn completion<'a>(ui: &Ui, id: Id, text: &str, people: &'a People) -> Option<Com
         .nth(range.primary.index.0)
         .map_or(text.len(), |(offset, _)| offset);
     let head = &text[..cursor];
+    if text[cursor..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace)
+    {
+        let commands = slash::matching(head);
+        if !commands.is_empty() {
+            return Some(Completion {
+                typed: 0..cursor,
+                before: 0,
+                matches: commands.into_iter().map(Offer::Command).collect(),
+            });
+        }
+    }
     let at = head.rfind('@')?;
     let query = &head[at + 1..];
     if query.chars().any(char::is_whitespace)
@@ -79,23 +144,21 @@ fn completion<'a>(ui: &Ui, id: Id, text: &str, people: &'a People) -> Option<Com
     (!matches.is_empty()).then(|| Completion {
         typed: at..cursor,
         before: head[..at].chars().count(),
-        matches,
+        matches: matches.into_iter().map(Offer::Member).collect(),
     })
 }
 
-/// Replaces the typed part with the name and a space, and puts the cursor
-/// after them.
+/// Replaces the typed part with `insert`, and puts the cursor after it.
 fn complete(
     ui: &Ui,
     id: Id,
     text: &mut String,
     typed: std::ops::Range<usize>,
     before: usize,
-    name: &str,
+    insert: &str,
 ) {
-    let insert = format!("@{name} ");
     let cursor = CCursor::new(before + insert.chars().count());
-    text.replace_range(typed, &insert);
+    text.replace_range(typed, insert);
     let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
     TextEdit::store_state(ui.ctx(), id, state);
@@ -141,9 +204,10 @@ pub(crate) fn show(
                 apply(ui, input_id, &mut draft.text, edit);
                 draft.error = None;
             }
-            // A name being typed after `@` takes the arrow keys, Tab, Enter,
-            // and Escape before the input and the send key see them.
+            // A name being typed after `@` or `/` takes the arrow keys, Tab,
+            // Enter, and Escape before the input and the send key see them.
             let memory = id.with("mention");
+            let mut moved = false;
             let mut suggesting: Suggesting =
                 ui.data(|data| data.get_temp(memory)).unwrap_or_default();
             let focused = ui.memory(|m| m.has_focus(input_id));
@@ -164,22 +228,26 @@ pub(crate) fn show(
                     let count = found.matches.len();
                     if pressed(Key::ArrowDown) {
                         suggesting.chosen = (suggesting.chosen + 1) % count;
+                        moved = true;
                     }
                     if pressed(Key::ArrowUp) {
                         suggesting.chosen = (suggesting.chosen + count - 1) % count;
+                        moved = true;
                     }
                     suggesting.chosen = suggesting.chosen.min(count - 1);
+                    let offer = &found.matches[suggesting.chosen];
+                    let sends = offer.is_typed(typed);
                     if pressed(Key::Escape) {
                         suggesting.closed = true;
-                    } else if pressed(Key::Enter) || pressed(Key::Tab) {
-                        let name = found.matches[suggesting.chosen].1.clone();
+                    } else if pressed(Key::Tab) || (!sends && pressed(Key::Enter)) {
+                        let insert = offer.typed();
                         complete(
                             ui,
                             input_id,
                             &mut draft.text,
                             found.typed,
                             found.before,
-                            &name,
+                            &insert,
                         );
                         suggesting = Suggesting::default();
                     }
@@ -269,55 +337,39 @@ pub(crate) fn show(
                             .corner_radius(8)
                             .inner_margin(4)
                             .show(ui, |ui| {
-                                ui.set_width(240.0);
-                                let mut picked = None;
-                                for (index, (identity, name)) in found.matches.iter().enumerate() {
-                                    let (rect, row) =
-                                        ui.allocate_exact_size(vec2(240.0, 30.0), Sense::click());
-                                    row.widget_info(|| {
-                                        WidgetInfo::selected(
-                                            Role::Button,
-                                            true,
-                                            index == chosen,
-                                            name.as_str(),
-                                        )
-                                    });
-                                    if index == chosen || row.hovered() {
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            6.0,
-                                            crate::theme::selected_fill(),
-                                        );
-                                    }
-                                    let face = egui::Rect::from_min_size(
-                                        rect.left_top() + vec2(5.0, 4.0),
-                                        vec2(22.0, 22.0),
-                                    );
-                                    crate::people::avatar(ui, face, identity, Some(name));
-                                    ui.painter().text(
-                                        egui::pos2(face.right() + 8.0, rect.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        name,
-                                        egui::FontId::proportional(14.0),
-                                        TEXT,
-                                    );
-                                    if row.clicked() {
-                                        picked = Some(name.clone());
-                                    }
-                                }
-                                picked
+                                let width = found.matches[0].width();
+                                ui.set_width(width);
+                                // The commands are more than the rows shown.
+                                egui::ScrollArea::vertical()
+                                    .id_salt("suggestions")
+                                    .max_height(SUGGESTIONS as f32 * ROW)
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        let mut picked = None;
+                                        for (index, offer) in found.matches.iter().enumerate() {
+                                            let row = suggestion(ui, offer, width, index == chosen);
+                                            if moved && index == chosen {
+                                                row.scroll_to_me(None);
+                                            }
+                                            if row.clicked() {
+                                                picked = Some(offer.typed());
+                                            }
+                                        }
+                                        picked
+                                    })
+                                    .inner
                             })
                             .inner
                     })
                     .inner;
-                if let Some(name) = picked {
+                if let Some(insert) = picked {
                     complete(
                         ui,
                         input_id,
                         &mut draft.text,
                         found.typed,
                         found.before,
-                        &name,
+                        &insert,
                     );
                     suggesting = Suggesting::default();
                     response.request_focus();
@@ -442,6 +494,42 @@ pub(crate) fn show(
         data.insert_temp(id.with("drop-area"), (pass, shown.response.rect));
     });
     shown.inner
+}
+
+/// Draws a row of the suggestion list.
+fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui::Response {
+    let (rect, row) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+    row.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, offer.label()));
+    if chosen || row.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, crate::theme::selected_fill());
+    }
+    let middle = rect.center().y;
+    let text = |x: f32, text: &str, size: f32, color: Color32| {
+        ui.painter().text(
+            egui::pos2(x, middle),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(size),
+            color,
+        )
+    };
+    match offer {
+        Offer::Member((identity, name)) => {
+            let face =
+                egui::Rect::from_min_size(rect.left_top() + vec2(5.0, 4.0), vec2(22.0, 22.0));
+            crate::people::avatar(ui, face, identity, Some(name));
+            text(face.right() + 8.0, name, 14.0, TEXT);
+        }
+        Offer::Command(slash) => {
+            let name = text(rect.left() + 10.0, &offer.label(), 14.0, TEXT);
+            if let Some(argument) = slash.argument {
+                text(name.right() + 6.0, argument, 14.0, MUTED);
+            }
+            text(rect.left() + 130.0, slash.summary, 13.0, MUTED);
+        }
+    }
+    row
 }
 
 /// Where the composer `id` was drawn in the current pass, if it was.
@@ -664,13 +752,8 @@ mod tests {
                     .cursor
                     .set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
                 TextEdit::store_state(ui.ctx(), id, state);
-                completion(ui, id, text, &people).map(|found| {
-                    found
-                        .matches
-                        .iter()
-                        .map(|m| m.1.clone())
-                        .collect::<Vec<_>>()
-                })
+                completion(ui, id, text, &people)
+                    .map(|found| found.matches.iter().map(Offer::label).collect::<Vec<_>>())
             };
             assert_eq!(
                 at("Hi @an", 6),
@@ -688,12 +771,28 @@ mod tests {
             let mut text = "Hi @an, there".to_owned();
             at(&text, 6);
             let found = completion(ui, id, &text, &people).unwrap();
-            complete(ui, id, &mut text, found.typed, found.before, "Ann Lee");
+            let insert = found.matches[1].typed();
+            complete(ui, id, &mut text, found.typed, found.before, &insert);
             assert_eq!(text, "Hi @Ann Lee , there");
             let cursor = TextEdit::load_state(ui.ctx(), id)
                 .and_then(|state| state.cursor.char_range())
                 .unwrap();
             assert_eq!(cursor.primary.index.0, "Hi @Ann Lee ".chars().count());
+
+            // A command is listed while the cursor ends the draft's first
+            // word, and is written with the space its argument follows.
+            assert_eq!(at("/jo", 3), Some(vec!["/join".to_owned()]));
+            assert_eq!(at("/jo", 2), None);
+            assert_eq!(at("/jo in", 3), Some(vec!["/join".to_owned()]));
+            assert_eq!(at("say /jo", 7), None);
+            let mut text = "/jo".to_owned();
+            at(&text, 3);
+            let found = completion(ui, id, &text, &people).unwrap();
+            assert!(!found.matches[0].is_typed(&text));
+            assert!(found.matches[0].is_typed("/JOIN"));
+            let insert = found.matches[0].typed();
+            complete(ui, id, &mut text, found.typed, found.before, &insert);
+            assert_eq!(text, "/join ");
         });
         output.textures_delta.clear();
     }

@@ -1,14 +1,20 @@
 //! Composer submissions: a draft sent as a message, with the members it
-//! mentions, or as an image attachment, and images staged from the file
-//! chooser.
+//! mentions, or as an image attachment, a draft run as a slash command,
+//! and images staged from the file chooser.
 
-use airc_api::api::Request;
+use airc_api::api::{Request, StatusText};
 
 use crate::attachment::{self, Destination};
+use crate::commands::Command;
 use crate::composer;
 use crate::daemon::Query;
+use crate::dialog::Content;
+use crate::finder::FinderAction;
 use crate::picker::Pending;
+use crate::settings_window::Pane;
+use crate::slash::{self, Run, Slash};
 
+use super::actions::Action;
 use super::writes::PendingWrite;
 use super::{Chat, Picked};
 
@@ -41,6 +47,24 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                let text = match slash::read(&draft.text) {
+                    slash::Draft::Text(text) => text.to_owned(),
+                    slash::Draft::Refused(reason) => {
+                        draft.error = Some(reason);
+                        return;
+                    }
+                    slash::Draft::Run(slash, argument) => {
+                        let argument = argument.to_owned();
+                        let outcome = self.run_slash(&destination, slash, &argument);
+                        if let Some(draft) = self.app.drafts.get_mut(&destination) {
+                            match outcome {
+                                Ok(()) => draft.text.clear(),
+                                Err(reason) => draft.error = Some(reason),
+                            }
+                        }
+                        return;
+                    }
+                };
                 let target = match routed {
                     Some(Ok(target)) => target,
                     Some(Err(refusal)) => {
@@ -53,22 +77,22 @@ impl Chat {
                     }
                 };
                 let query = if let Some(staged) = &mut draft.image {
-                    staged.retry.key(draft.text.clone()).map(|idem| {
+                    staged.retry.key(text.clone()).map(|idem| {
                         Query::Upload(attachment::Upload {
                             destination: target.clone(),
                             image: staged.image.clone(),
-                            text: draft.text.clone(),
+                            text,
                             idem,
                         })
                     })
-                } else if !draft.text.trim().is_empty() {
+                } else if !text.trim().is_empty() {
                     draft
                         .retry
                         .prepare(Request::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
-                            text: draft.text.clone(),
-                            mentions: crate::mention::mentioned(&draft.text, &people),
+                            mentions: crate::mention::mentioned(&text, &people),
+                            text,
                             reply_to: target.reply_to,
                             idem: None,
                         })
@@ -82,6 +106,66 @@ impl Chat {
                 }
             }
         }
+    }
+
+    /// Runs a slash command sent from the composer of `destination`. The
+    /// error is the reason the command does not apply.
+    fn run_slash(
+        &mut self,
+        destination: &Destination,
+        slash: &Slash,
+        argument: &str,
+    ) -> Result<(), String> {
+        let unavailable = || format!("/{} is not available here.", slash.name);
+        let command = match slash.run {
+            Run::Status => {
+                if argument.is_empty() {
+                    if !self.command_enabled(Command::Profile) {
+                        return Err(unavailable());
+                    }
+                    self.open_settings(Pane::Status);
+                } else {
+                    if !self.app.online {
+                        return Err(unavailable());
+                    }
+                    self.begin_write(
+                        Request::ProfileStatus {
+                            status: StatusText {
+                                text: argument.to_owned(),
+                                ..StatusText::default()
+                            },
+                        },
+                        PendingWrite::Profile,
+                    );
+                }
+                return Ok(());
+            }
+            Run::Desktop(command) => command,
+        };
+        if !self.command_enabled(command) {
+            return Err(unavailable());
+        }
+        let field = argument.to_owned();
+        match command {
+            Command::Join if !field.is_empty() => self.app.open(Content::Join { token: field }),
+            Command::NewChannel if !field.is_empty() => self.app.open(Content::Create {
+                name: field,
+                observers: String::new(),
+            }),
+            Command::NewDirect if !field.is_empty() => self.app.open(Content::NewDirect {
+                contact: field,
+                text: String::new(),
+            }),
+            Command::Search if !field.is_empty() => {
+                self.act(Action::OpenSearch);
+                self.app.finder.set_text(&field);
+                self.act(Action::Finder(FinderAction::Search(field)));
+            }
+            // The composer the command was typed in takes the image.
+            Command::Attach => self.compose(destination.clone(), composer::Action::PickImage),
+            command => self.invoke_command(command),
+        }
+        Ok(())
     }
 
     /// Acts on the open file chooser's choice once it closes.

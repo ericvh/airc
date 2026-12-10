@@ -80,3 +80,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0062](0062-diagramma-diagrams.md) | Draw diagrams from Diagramma definitions with a Rust port | Proposed |
 | [0063](0063-calendar-event-cards.md) | Show iCalendar data as read-only event cards | Proposed |
 | [0064](0064-delimited-text-tables.md) | Show CSV and TSV as bounded tables | Proposed |
+| [0065](0065-composer-slash-commands.md) | Run slash commands from the composer of the desktop client | Proposed |

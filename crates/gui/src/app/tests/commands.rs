@@ -240,3 +240,64 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     });
     assert_eq!(screen.chat.app.stream.as_ref().unwrap().channel, channel);
 }
+
+#[test]
+fn a_draft_that_starts_with_a_slash_runs_a_command_and_is_not_sent() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("slash-commands");
+    let api = fixture.start(&owner);
+    let channel = api.create("Slash");
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #Slash");
+    let draft = |screen: &Screen| {
+        let drafts = &screen.chat.app.drafts;
+        drafts
+            .values()
+            .next()
+            .map_or(String::new(), |draft| draft.text.clone())
+    };
+    let last = |screen: &Screen| {
+        let page = screen.chat.app.timeline.page.as_ref()?;
+        page.items.last().map(|message| message.text.clone())
+    };
+
+    // The typed letters list the commands they start, and Enter writes the
+    // chosen one. A second Enter sends the draft, which runs the command.
+    let created = last(&screen);
+    screen.input("/to");
+    screen.wait_for_label("listed command", |label, _| label == "/token");
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(draft(&screen), "/token");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.wait_for("copied channel token", |screen| {
+        (screen.copied_text.as_deref() == Some(channel.as_str())).then_some(())
+    });
+    assert_eq!(draft(&screen), "");
+    assert_eq!(last(&screen), created);
+
+    // A command's text fills the field of the window it opens.
+    screen.input("/search needle");
+    screen.key(Key::Enter, Modifiers::NONE);
+    assert!(screen.chat.app.finder.open);
+    assert_eq!(draft(&screen), "");
+    screen.chat.act(super::super::actions::Action::Finder(
+        crate::finder::FinderAction::Close,
+    ));
+
+    // An unknown name is refused and stays in the draft.
+    screen.click("Message #Slash");
+    screen.input("/nope");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("There is no command /nope");
+    assert_eq!(draft(&screen), "/nope");
+    assert_eq!(last(&screen), created);
+
+    // A second slash sends the rest as a message.
+    screen.chat.app.drafts.clear();
+    screen.paint(Vec::new());
+    screen.input("//nope");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.wait_for("sent message", |screen| {
+        (last(screen).as_deref() == Some("/nope")).then_some(())
+    });
+}

@@ -266,6 +266,34 @@ identity from the credential store. This is not verified.
   what `message wait` and the mention inbox of that member read. A member
   without a display name cannot be addressed from the composer. An
   addressed name is marked in the message.
+- A draft that starts with `/` and a command name runs the command when
+  it is sent, and is not sent as a message. While the name is typed, the
+  composer lists the commands that start with the typed letters: the arrow
+  keys choose, Tab or Enter writes the name, Escape closes the list. Names
+  are read without regard to case. A draft that starts with `//` is sent
+  as a message that starts with one `/`, and so is a draft such as
+  `/usr/bin`, whose first word is not `/` and letters alone. An unknown
+  name, text after a command that takes none, and a command that does not
+  apply to the conversation are refused above the composer, and the draft
+  is kept. The commands work in the conversation's composer and in a
+  thread's. See [ADR 0065](adr/0065-composer-slash-commands.md).
+
+  | Command | Effect |
+  |---|---|
+  | `/join [token]` | Opens **Join Channel…**, with the invitation or channel token filled in |
+  | `/new [name]` | Opens **New Channel…**, with the name filled in |
+  | `/dm [contact]` | Opens **New Direct Message…**, with the contact filled in |
+  | `/invite` | Opens **Invite Participants…** for the channel |
+  | `/leave` | Asks before leaving the channel |
+  | `/follow` | Opens **Follow Sub-channels…** |
+  | `/search [words]` | Opens the message search, and searches for the words |
+  | `/details` | Shows or hides the channel details |
+  | `/read` | Marks the conversation as read |
+  | `/attach` | Chooses an image for the draft the command was typed in |
+  | `/token` | Copies the channel token |
+  | `/status [text]` | Sets the profile's status to the text, with no emoji and no expiry. Without text, opens the settings window at **Status** |
+  | `/profile`, `/settings`, `/daemon` | Open the settings window at **Profile** and at **Appearance**, and show the daemon |
+  | `/help` | Opens this guide |
 - The thread pane shows the first message and its replies. In a group,
   `Watching` or `Watch` in the header controls whether replies notify this
   identity. Activity lists replies from watched threads under **Threads**

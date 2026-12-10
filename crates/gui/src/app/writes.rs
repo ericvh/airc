@@ -92,6 +92,8 @@ impl Chat {
                     if let Some(form) = self.app.settings.as_mut().and_then(SettingsWindow::account)
                     {
                         form.error = Some(error_text(&error));
+                    } else {
+                        self.app.note = Some((error_text(&error), true));
                     }
                 }
             }

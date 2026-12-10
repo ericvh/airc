@@ -47,6 +47,11 @@ impl Finder {
         self.jump_error = None;
     }
 
+    /// Puts `text` in the search field.
+    pub fn set_text(&mut self, text: &str) {
+        text.clone_into(&mut self.text);
+    }
+
     pub fn begin(&mut self, serial: u64, query: String) {
         self.pending = Some(serial);
         self.submitted = query;
