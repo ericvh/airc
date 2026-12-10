@@ -1,0 +1,107 @@
+# ADR 0054: Show that each scenario can fail with mutation patches and generated mutants
+
+## Status
+
+Proposed on 2026-12-10. Implemented for `airc-store`: fifteen patches in
+[`crates/store/tests/mutations`](../../crates/store/tests/mutations),
+the task `cargo xtask mutate` in [`crates/xtask`](../../crates/xtask/AGENTS.md),
+and one measured run of `cargo-mutants`. No other crate has patches. No
+scheduled or CI run exists.
+
+## Context
+
+A scenario that passes shows that the code meets the scenario. It does
+not show that the scenario states its rule. The native erasure test of
+the store passed with `secure_delete` off, because it searched for a
+whole body and a partial overwrite hid the rest. A hard-link check never
+ran, because the fixture's file mode caused an earlier refusal.
+[Store migration record](../crate-behaviour-migration.md#store)
+
+The [BDD guide](../bdd-best-practices.md#gate-for-each-scenario) requires
+that a scenario fails when its behaviour is taken out of the code under
+test. Until this decision each such check was a manual edit, a test run,
+and a manual restore. The changes were listed in prose and could not be
+run again.
+
+Two sources of mutations exist. A person writes a change that breaks one
+rule of a feature. A tool generates changes from the syntax of the code:
+`cargo-mutants` replaces function bodies with default values and changes
+operators. Much of the store's behaviour is in SQL text and SQLite
+settings, which the tool does not change.
+
+## Decision
+
+Use both sources, each for what the other cannot do.
+
+1. **Patches for rules.** A crate keeps one unified diff per removed
+   behaviour in `tests/mutations/`, named for the behaviour. Each patch
+   changes one behaviour of the code under test and nothing else.
+   `cargo xtask mutate <package> <patch>...` applies each patch, runs the
+   tests of the package, prints the failed steps, and restores the
+   files. A patch under which no test fails is a failure of the run.
+2. **Generated mutants for gaps.** `cargo mutants -p <package>` runs
+   per crate, or per file for a large crate, when a crate's features are
+   written or reviewed. Each missed mutant gets one of three outcomes: a
+   scenario that catches it, a limit in the migration record of the
+   crate, or a note that it is equivalent to the original.
+3. **A patch for a missed mutant only when the tool cannot repeat it
+   cheaply or the rule is in a feature.** The two store mutants that
+   became scenarios also became patches, because each names a rule of
+   the backup feature.
+4. **The feature text does not change to fit a mutation.** A mutant that
+   no scenario catches adds a case that the contract supports, or a
+   limit. It does not add a constraint that the contract lacks.
+   [Order of authority](../bdd-best-practices.md#order-of-authority)
+
+`cargo-mutants` is an installed cargo subcommand and no dependency of
+the workspace. `cargo xtask mutate` has no dependency. A patch that no
+longer applies stops the run; the change that moved the code updates the
+patch.
+
+Alternatives. Patches alone cover only the changes that a person thinks
+of: the tool found an upgrade of the current version that makes a copy,
+which no patch and no reviewer had named as a mutation. Generated
+mutants alone cannot reach `PRAGMA secure_delete`, an `ORDER BY`, or an
+`ON CONFLICT` clause.
+
+## Consequences
+
+Each rule of the store features has a repeatable check that its scenario
+can fail, and the output names the scenario. A scenario that fails under
+a patch for another rule shows a title or a grouping to review.
+
+A patch needs an update when its lines change. A run of
+`cargo xtask mutate` costs one build and one test run per patch, about
+three seconds each for the store. A run that a signal stops leaves the
+patch applied.
+
+`cargo-mutants` costs one build and one test run per mutant. `airc-proto`
+has 1,397 mutants and `airc-node` more; a full run of those crates takes
+hours, so runs are per file or on a diff. Review this decision if such
+runs produce mostly equivalent mutants for a crate.
+
+With more than one job, the copies that `cargo-mutants` builds must not
+share a target directory. A Cargo configuration that sets one absolute
+target directory made four jobs report five store mutants as missed that
+one job catches. Use `-j 1`, or set `CARGO_TARGET_DIR=target` so that
+each copy builds in its own directory.
+
+Neither source shows that all behaviour is covered. A behaviour with no
+patch and no generated mutant has no evidence.
+
+## Verification
+
+Recorded on 2026-12-10, on macOS:
+
+- `cargo xtask mutate airc-store crates/store/tests/mutations/*.patch`:
+  each of the fifteen patches fails at least one scenario, and the
+  source files are byte-identical after the run. A patch that changes
+  only a comment gives `NO TEST FAILED` and a failed exit.
+- `cargo mutants -p airc-store -j 1`: 70 mutants, 55 caught, 7 that do
+  not build, 8 missed. Two became scenarios and patches, one is
+  equivalent, and five are limits in the
+  [store migration record](../crate-behaviour-migration.md#store).
+
+Still required: a run on a crate whose logic is in Rust expressions, to
+measure the yield there; a decision on when the runs happen, since no
+CI job runs either command.

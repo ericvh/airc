@@ -69,4 +69,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0051](0051-api-behaviour-tests.md) | Migrate local API behaviour tests to executable Gherkin | Proposed |
 | [0052](0052-net-behaviour-tests.md) | Migrate network behaviour tests to executable Gherkin | Proposed |
 | [0053](0053-proto-and-crypto-behaviour-tests.md) | Migrate protocol and cryptography behaviour tests to executable Gherkin | Proposed |
+| [0054](0054-mutation-testing.md) | Show that each scenario can fail with mutation patches and generated mutants | Proposed |
 | [0055](0055-cargo-aliases-and-xtask.md) | Run workspace commands through Cargo aliases and an xtask crate | Proposed |
