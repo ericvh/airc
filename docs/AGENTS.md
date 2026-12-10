@@ -23,7 +23,8 @@
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
 | Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |
 | Writing executable BDD examples in Simplified Technical English | [bdd-best-practices.md](bdd-best-practices.md) |
-| Node test migration coverage and integration assessment | [node-behaviour-migration.md](node-behaviour-migration.md) |
+| Node scenario coverage and retained checks | [node-behaviour-migration.md](node-behaviour-migration.md) |
+| CLI pilot and dispositions for workspace test families | [workspace-behaviour-assessment.md](workspace-behaviour-assessment.md) |
 | Test legibility, measured Rust and Gherkin comparison, and proposed adoption | [test-legibility-review.md](test-legibility-review.md) |
 | Responsibility review: misplaced and repeated code, proposed crate splits | [responsibility-review.md](responsibility-review.md) |
 | Procedure and results of testing across networks; running a relay | [network-test.md](network-test.md) |

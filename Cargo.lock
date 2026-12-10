@@ -250,6 +250,8 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_mangen",
+ "cucumber",
+ "futures-lite",
  "insta",
  "jiff",
  "plist",

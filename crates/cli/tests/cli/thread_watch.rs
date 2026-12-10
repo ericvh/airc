@@ -1,0 +1,109 @@
+use crate::common::{Party, pair, text};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+mod gherkin;
+
+struct Channel {
+    parties: BTreeMap<String, Party>,
+    channel: String,
+    messages: BTreeMap<String, String>,
+}
+
+impl Channel {
+    fn new(owner: &str, writer: &str) -> Self {
+        assert_ne!(owner, writer);
+        let (creator, member, channel) = pair((owner, writer));
+        Self {
+            parties: [(owner.to_owned(), creator), (writer.to_owned(), member)].into(),
+            channel,
+            messages: BTreeMap::new(),
+        }
+    }
+
+    fn send(&mut self, sender: &str, body: &str, reply_to: Option<&str>) {
+        assert!(
+            !self.messages.contains_key(body),
+            "use distinct message texts"
+        );
+        let mut args = vec!["message", "send", self.channel.as_str(), body];
+        if let Some(parent) = reply_to {
+            args.extend(["--reply-to", &self.messages[parent]]);
+        }
+        let id = text(&self.parties[sender].json(&args), "id");
+        self.messages.insert(body.to_owned(), id);
+    }
+
+    fn receive(&self, participant: &str, message: &str) {
+        self.parties[participant].until(&["message", "history", &self.channel], |value| {
+            value["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == self.messages[message] && item["text"] == message)
+        });
+    }
+
+    fn check_wait(&self, participant: &str, expected: &[&str]) {
+        let result = self.parties[participant].json(&["message", "wait"]);
+        let actual: Vec<_> = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["message"]["id"].as_str().unwrap())
+            .collect();
+        let ids: Vec<_> = expected
+            .iter()
+            .map(|label| self.messages[*label].as_str())
+            .collect();
+        assert_eq!(
+            actual, ids,
+            "{participant}'s wait for {expected:?}: {result}"
+        );
+    }
+
+    fn check_watched(&self, participant: &str, root: &str, watched: bool) {
+        let result = self.parties[participant].json(&[
+            "message",
+            "thread",
+            &self.channel,
+            &self.messages[root],
+        ]);
+        assert_eq!(
+            result["watched"], watched,
+            "{participant}'s thread of {root:?}"
+        );
+    }
+
+    fn watch(&self, participant: &str, message: &str, flag: Option<&str>) -> Value {
+        let mut args = vec!["message", "watch", &self.channel, &self.messages[message]];
+        args.extend(flag);
+        self.parties[participant].json(&args)
+    }
+
+    fn check_watch_result(&self, result: &Value, root: &str, watched: bool, choice: Option<bool>) {
+        assert_eq!(
+            result["root"], self.messages[root],
+            "watch result: {result}"
+        );
+        assert_eq!(result["watched"], watched, "watch result: {result}");
+        // The default choice may be absent in JSON.
+        assert_eq!(
+            result["choice"],
+            Value::from(choice),
+            "watch result: {result}"
+        );
+    }
+
+    fn restart(&mut self, participant: &str) {
+        let party = self.parties.get_mut(participant).unwrap();
+        party.stop();
+        party.start();
+    }
+
+    fn stop(mut self) {
+        for party in self.parties.values_mut() {
+            party.stop();
+        }
+    }
+}
