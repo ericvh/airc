@@ -485,7 +485,7 @@ fn apply(deltas: Vec<(TextureId, egui::epaint::ImageDelta)>) -> Vec<Texture> {
 }
 
 /// Paints, tessellates, and rasterizes a frame of `size` points.
-pub(super) fn render(
+pub(crate) fn render(
     size: Vec2,
     pointer: Option<Pos2>,
     paint: impl Fn(&mut Ui),
@@ -560,7 +560,10 @@ fn fill_triangle(
     let colors = vertices.map(|v| v.color.to_array().map(|c| f32::from(c) / 255.0));
     for y in low(ys, clip.top())..=high(ys, clip.bottom(), height) {
         for x in low(xs, clip.left())..=high(xs, clip.right(), width) {
-            let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
+            // Sampled a fraction of a pixel off its centre: a centre that
+            // lies on the edge two triangles share would be inside both, and
+            // a translucent stroke would be blended there twice.
+            let at = pos2(x as f32 + 0.5 + 1.0 / 1024.0, y as f32 + 0.5 + 1.0 / 512.0);
             if !clip.contains(at) {
                 continue;
             }

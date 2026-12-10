@@ -24,6 +24,8 @@ const TABS: f32 = 30.0;
 const AVATAR: f32 = 68.0;
 
 mod form;
+#[cfg(test)]
+mod inspector;
 
 use form::{ClearAfter, PRESETS, Picture};
 pub(crate) use form::{ProfilePane, Tab};
