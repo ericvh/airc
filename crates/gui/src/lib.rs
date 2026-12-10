@@ -20,6 +20,7 @@ mod later;
 mod markdown;
 mod mention;
 mod message;
+mod notices;
 mod notify;
 mod panels;
 mod participant;

@@ -523,7 +523,9 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     });
 
     let mut screen = Screen::new(&paths);
-    screen.click("A peer needs to update AiRC");
+    screen.click_control(Id::unique(crate::notices::BUTTON));
+    screen.until("A peer needs to update AiRC");
+    screen.click("View peer updates");
     screen.until("Peers stay saved while offline.");
     screen.until(short(&saved.peer));
     screen.until("Peer needs an update");

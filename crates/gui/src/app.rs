@@ -137,6 +137,8 @@ struct App {
     /// The stream in which a message was marked unread. Its read cursor
     /// stays where that put it until another stream is opened.
     held_unread: Option<Stream>,
+    /// Which notices of the toolbar's list were dismissed.
+    notices: crate::notices::Notices,
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
     /// The participant pane of another participant, while it is open.

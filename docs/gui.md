@@ -657,9 +657,22 @@ name.
 
 ## Daemon window
 
-An incompatible version seen from a known peer displays an update notice
-under the toolbar. Click it to open **Daemon → Peers** and see which
-endpoint or local daemon needs to update. [Version notices](protocol.md#version-notices)
+The **Notices** button, a bell before the toolbar's status button, lists
+what needs attention outside any conversation. A dot on the bell marks
+notices not dismissed. The list scrolls once its rows pass 320 points.
+Each row has a title, a detail, a link to the view that resolves it, and a
+control that dismisses it; **Dismiss all** appears with two or more rows.
+
+| Notice | Shown when | Link |
+|---|---|---|
+| Update needed, by this build or by a peer | A known peer used an incompatible version. Peers with the same recommended action share a row. [Version notices](protocol.md#version-notices) | **Daemon → Peers**, which shows the endpoint or local daemon to update |
+| Unusable successor suite | A channel moved to a suite this build cannot use | Daemon window |
+| Restart needed | The daemon's program file was replaced and it runs in the foreground | Daemon window |
+| Newer release | The update check found one | Daemon window |
+
+A dismissal lasts while its notice stays current and until the application
+quits or attaches to another daemon. A notice that goes and comes back, or
+that concerns another set of peers, is shown again.
 
 The window shows the running daemon, runs it as a service, edits its network
 settings, and sets up a state directory that has no identity. It opens from

@@ -33,26 +33,6 @@ impl Chat {
     pub(super) fn paint_workspace(&mut self, ui: &mut Ui, ctx: &Context) -> Vec<Action> {
         let mut actions = Vec::new();
         self.top_bar(ui, &mut actions);
-        if self.app.online
-            && let Some(notice) = self.app.workspace.as_ref().and_then(|workspace| {
-                workspace
-                    .identity
-                    .version_notices
-                    .iter()
-                    .max_by_key(|notice| notice.version > notice.supported)
-            })
-        {
-            Panel::top("peer-version-notice")
-                .frame(theme::panel(TOOLBAR, 14, 5))
-                .show(ui, |ui| {
-                    if ui
-                        .link(RichText::new(notice.update_message()).color(WARNING))
-                        .clicked()
-                    {
-                        actions.push(Action::PeerVersions);
-                    }
-                });
-        }
         let width = ctx.content_rect().width();
         self.left_navigation(ui, width, &mut actions);
         let activity = self.app.activity.open;
@@ -424,8 +404,30 @@ impl Chat {
                     self.remote.is_some(),
                     self.connections.connecting.is_some(),
                 );
-                if panels::status(ui, status, presence, &chip) {
+                let (clicked, chip) = panels::status(ui, status, presence, &chip);
+                if clicked {
                     actions.push(Action::Daemon);
+                }
+                // The notices button sits before the status button.
+                let status = self
+                    .app
+                    .workspace
+                    .as_ref()
+                    .filter(|_| self.app.online)
+                    .map(|workspace| &workspace.identity);
+                let release = crate::update_check::Release::newer(ui.ctx());
+                let pending = self
+                    .app
+                    .notices
+                    .pending(crate::notices::current(status, release.as_deref()));
+                let button = egui::Rect::from_center_size(
+                    egui::pos2(chip.left() - 6.0 - 14.0, rect.center().y),
+                    egui::vec2(28.0, 22.0),
+                );
+                match self.app.notices.show(ui, button, &pending) {
+                    Some(crate::notices::Open::Peers) => actions.push(Action::PeerVersions),
+                    Some(crate::notices::Open::Daemon) => actions.push(Action::Daemon),
+                    None => {}
                 }
             });
     }
