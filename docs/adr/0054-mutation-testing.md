@@ -102,6 +102,14 @@ Recorded on 2026-12-10, on macOS:
   equivalent, and five are limits in the
   [store migration record](../crate-behaviour-migration.md#store).
 
-Still required: a run on a crate whose logic is in Rust expressions, to
-measure the yield there; a decision on when the runs happen, since no
-CI job runs either command.
+- `CARGO_TARGET_DIR=target cargo mutants -p airc-proto -j 4` on
+  `src/limits.rs` and `src/body/validate.rs`: 248 mutants, 101 caught,
+  1 that does not build, 146 missed (59 in `limits.rs`, 87 in
+  `body/validate.rs`). The run used the tests of `airc-proto` only.
+  The tests of `airc-node` also reach body validation and the limits,
+  so the 146 are missed by the crate's own tests and are not shown to
+  be missed by the workspace. They are not yet classified.
+
+Still required: a run of those two files with the tests of `airc-node`
+(`--test-package`), and the classification of what stays missed; a
+decision on when the runs happen, since no CI job runs either command.
