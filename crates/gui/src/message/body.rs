@@ -53,6 +53,9 @@ struct CodePanel {
     title: Arc<Galley>,
     text: String,
     diff: Option<Arc<crate::patch::Diff>>,
+    /// For a diff, the rows of the lines it adds and removes: where each is
+    /// in the galley, from top to bottom, and its shade.
+    bands: Vec<(egui::Rangef, egui::Color32)>,
 }
 
 /// What the parts of a message body depend on, other than the width.
@@ -451,20 +454,57 @@ impl CodePanel {
         (chrome + text_height).min(max_fence_height.max(chrome + first_line))
     }
 
+    /// The shade of each row of a line a diff adds or removes, for the
+    /// galley of a diff's preview: its first line is the file's name, and
+    /// a line that wraps has several rows.
+    fn bands(galley: &Galley, diff: &crate::patch::Diff) -> Vec<(egui::Rangef, egui::Color32)> {
+        let lines = crate::patch::preview(&diff.files[0]);
+        let mut line = 0_usize;
+        let mut bands = Vec::new();
+        for row in &galley.rows {
+            let fill = line
+                .checked_sub(1)
+                .and_then(|index| lines.get(index))
+                .and_then(|line| crate::patch::row_fill(line.kind));
+            if let Some(fill) = fill {
+                let top = row.pos.y;
+                bands.push((egui::Rangef::new(top, top + row.rect().height()), fill));
+            }
+            line += usize::from(row.ends_with_newline);
+        }
+        bands
+    }
+
+    /// Paints the bands across the panel, inside its border, for a galley
+    /// whose top is at `top`.
+    fn show_bands(&self, painter: &egui::Painter, panel: Rect, top: f32) {
+        for (rows, fill) in &self.bands {
+            let band =
+                Rect::from_x_y_ranges(panel.x_range().shrink(1.0), rows.min + top..=rows.max + top);
+            painter.rect_filled(band, 0.0, *fill);
+        }
+    }
+
     fn show_text(&self, ui: &mut Ui, id: Id, panel: Rect) {
         let top = panel.min + vec2(PADDING, HEADER);
         let label = Label::new(self.galley.clone()).selectable(true);
         let chrome = HEADER + PADDING;
         if panel.height() >= chrome + self.galley.size().y {
+            self.show_bands(ui.painter(), panel, top.y);
             ui.push_id(id, |ui| {
                 ui.put(Rect::from_min_size(top, self.galley.size()), label);
             });
             return;
         }
 
-        // Leave the right padding available to the floating scrollbar.
+        // Leave the right padding available to the floating scrollbar. The
+        // viewport starts at the panel's left side, so that the bands of a
+        // diff reach it; the text keeps its padding.
         let text_height = panel.height() - chrome;
-        let rect = Rect::from_min_max(top, pos2(panel.right() - 1.0, top.y + text_height));
+        let rect = Rect::from_min_max(
+            pos2(panel.left() + 1.0, top.y),
+            pos2(panel.right() - 1.0, top.y + text_height),
+        );
         if ui.is_rect_visible(rect) {
             let mut viewport = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect));
             viewport.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -473,7 +513,14 @@ impl CodePanel {
                 .max_height(text_height)
                 .min_scrolled_height(0.0)
                 .auto_shrink([false, false])
-                .show(&mut viewport, |ui| ui.add(label));
+                .show(&mut viewport, |ui| {
+                    let start = ui.cursor().top();
+                    self.show_bands(ui.painter(), panel, start);
+                    ui.put(
+                        Rect::from_min_size(pos2(top.x, start), self.galley.size()),
+                        label,
+                    );
+                });
         }
     }
 
@@ -485,18 +532,29 @@ impl CodePanel {
         typography: &Typography,
     ) -> Self {
         let controls = if code.diff.is_some() { 2.0 } else { 1.0 };
-        let title = theme::single_line(
-            ui,
-            &code.language,
-            egui::FontId::new(typography.label_size() + 1.0, theme::bold_family()),
-            TEXT,
-            (width - 2.0 * PADDING - controls * CONTROL - 24.0).max(0.0),
-        );
+        let font = egui::FontId::new(typography.label_size() + 1.0, theme::bold_family());
+        let room = (width - 2.0 * PADDING - controls * CONTROL - 24.0).max(0.0);
+        // A diff is titled by its changed lines, other code by its language.
+        let title = match &code.diff {
+            Some(diff) => {
+                let mut job = crate::patch::summary(diff, font);
+                job.wrap.max_width = room.max(1.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                ui.painter().layout_job(job)
+            }
+            None => theme::single_line(ui, &code.language, font, TEXT, room),
+        };
+        let bands = code
+            .diff
+            .as_ref()
+            .map_or_else(Vec::new, |diff| Self::bands(&galley, diff));
         Self {
             galley,
             title,
             text: code.text,
             diff: code.diff,
+            bands,
         }
     }
 
@@ -529,12 +587,12 @@ impl CodePanel {
         let middle = rect.top() + 19.0;
         if self.title.size().x > 0.0 {
             let x = rect.left() + PADDING;
-            Icon::Formatting(FormatIcon::Code).paint(
-                ui.painter(),
-                pos2(x + 8.0, middle),
-                16.0,
-                MUTED,
-            );
+            let icon = if self.diff.is_some() {
+                Icon::Diff
+            } else {
+                Icon::Formatting(FormatIcon::Code)
+            };
+            icon.paint(ui.painter(), pos2(x + 8.0, middle), 16.0, MUTED);
             let title = pos2(x + 24.0, middle - self.title.size().y / 2.0);
             ui.painter().galley(title, self.title.clone(), TEXT);
         }
@@ -943,6 +1001,98 @@ mod tests {
             })
             .count();
         assert_eq!(arcs, 1);
+    }
+
+    #[test]
+    fn a_diff_fence_shades_the_rows_it_adds_and_removes() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let typography = Typography::default();
+        // The removed line is long enough to wrap onto further rows.
+        let long = "word ".repeat(40);
+        let source = format!(
+            "```diff\n--- a/one\n+++ b/one\n@@ -1,2 +1,3 @@\n-{long}\n+new\n+more\n keep\n```"
+        );
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let layout =
+                markdown::layout_message(&ctx, None, None, &source, 300.0, &typography, &[]);
+            let body = BodyLayout::measure(
+                ui,
+                layout.parts,
+                300.0,
+                300.0,
+                2_000.0,
+                &typography,
+                layout.syntax,
+            );
+            let Content::Code(panel) = &body.parts[0].content else {
+                panic!("expected a code panel");
+            };
+            use crate::patch::{Kind, row_fill};
+            let count = |kind| {
+                let fill = row_fill(kind).unwrap();
+                panel.bands.iter().filter(|band| band.1 == fill).count()
+            };
+            assert!(count(Kind::Remove) > 1, "the long line has several rows");
+            assert_eq!(count(Kind::Add), 2);
+            // The bands follow one another down the galley without overlap.
+            for pair in panel.bands.windows(2) {
+                assert!(pair[1].0.min >= pair[0].0.max - 0.5, "{pair:?}");
+            }
+            body.show(ui, Id::unique("bands"), pos2(12.0, 12.0), "message");
+        });
+        output.textures_delta.clear();
+        let shaded = output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, Shape::Rect(rect)
+                    if Some(rect.fill) == crate::patch::row_fill(crate::patch::Kind::Add))
+            })
+            .count();
+        assert_eq!(shaded, 2);
+    }
+
+    /// Writes a message with a diff fence to a PNG: `AIRC_DIFF` names the
+    /// file (default `airc-diff.png` in the temporary directory).
+    ///
+    /// ```sh
+    /// cargo test -p airc-gui --lib diff_sample -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "writes a PNG for visual inspection"]
+    fn diff_sample() {
+        let source = "```diff\n--- a/src/one.rs\n+++ b/src/one.rs\n@@ -1,2 +1,3 @@\n\
+            -let old = 1;\n+let new = 1;\n+let more = 2;\n keep();\n\
+            --- a/src/two.rs\n+++ b/src/two.rs\n@@ -7 +7 @@\n-gone\n+here\n```";
+        let size = vec2(420.0, 230.0);
+        let typography = Typography::default();
+        let sheet = crate::icons::inspector::render(size, None, |ui| {
+            ui.painter().rect_filled(
+                Rect::from_min_size(Pos2::ZERO, size),
+                0.0,
+                theme::BACKGROUND,
+            );
+            let width = size.x - 32.0;
+            let layout =
+                markdown::layout_message(ui.ctx(), None, None, source, width, &typography, &[]);
+            let body = BodyLayout::measure(
+                ui,
+                layout.parts,
+                width,
+                width,
+                200.0,
+                &typography,
+                layout.syntax,
+            );
+            body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
+        });
+        let path = std::env::var_os("AIRC_DIFF").map_or_else(
+            || std::env::temp_dir().join("airc-diff.png"),
+            std::path::PathBuf::from,
+        );
+        sheet.save(&path).expect("write the sample");
+        println!("diff sample: {}", path.display());
     }
 
     /// Writes a message with a checklist to a PNG: `AIRC_CHECKLIST` names

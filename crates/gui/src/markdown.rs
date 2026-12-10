@@ -857,24 +857,42 @@ impl<'a> Renderer<'a> {
 
 fn append_diff(job: &mut LayoutJob, diff: &crate::patch::Diff, style: &TextFormat) {
     let file = &diff.files[0];
+    // The file's name, apart from the lines of the diff by its font. Each
+    // line after it starts with its line break, so the text does not end
+    // with an empty line.
     let heading = crate::patch::path(file);
-    job.append(&format!("{heading}\n"), 0.0, style.clone());
+    job.append(
+        &heading,
+        0.0,
+        TextFormat {
+            font_id: FontId::new(style.font_id.size, theme::bold_family()),
+            color: MUTED,
+            ..style.clone()
+        },
+    );
     if file.binary {
-        job.append("Binary patch\n", 0.0, style.clone());
+        job.append("\nBinary patch", 0.0, style.clone());
     } else {
-        let lines = &file.lines[..file.lines.len().min(18)];
+        // As in the review dialog: the numbers and the sign of a line in
+        // the colour of its kind, and its text in that colour only for a
+        // hunk range or a note. The code panel shades the rows.
+        let lines = crate::patch::preview(file);
         let numbers = crate::patch::LineNumbers::for_preview(lines);
         for line in lines {
+            let kind = TextFormat {
+                color: crate::patch::color(line.kind),
+                ..style.clone()
+            };
+            job.append(&format!("\n{}", numbers.prefix(line)), 0.0, kind.clone());
             let text = crate::patch::display(&line.text);
-            let cells = numbers.prefix(line);
-            job.append(
-                &format!("{cells}{text}\n"),
-                0.0,
-                TextFormat {
-                    color: crate::patch::color(line.kind),
-                    ..style.clone()
-                },
-            );
+            if matches!(
+                line.kind,
+                crate::patch::Kind::Hunk | crate::patch::Kind::Note
+            ) {
+                job.append(&text, 0.0, kind);
+            } else {
+                job.append(&text, 0.0, style.clone());
+            }
         }
     }
 }

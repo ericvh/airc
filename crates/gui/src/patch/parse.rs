@@ -11,6 +11,15 @@ pub(crate) struct Diff {
     pub truncated: bool,
 }
 
+impl Diff {
+    /// The lines its files add and remove.
+    pub(crate) fn changes(&self) -> (usize, usize) {
+        self.files.iter().fold((0, 0), |(added, removed), file| {
+            (added + file.added, removed + file.removed)
+        })
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct File {
     pub old: String,

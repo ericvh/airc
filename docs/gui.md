@@ -355,7 +355,12 @@ identity from the credential store. This is not verified.
   Unrecognized languages and blocks that exceed its limits keep plain
   monospaced text. Search previews remain single-line excerpts.
 - A unified diff in a `diff` or `patch` fence has a compact preview in its
-  code panel. The **Open patch** expand icon opens a review dialog with a file
+  code panel. The panel's header shows, in place of the language, the lines
+  the diff adds and removes over all its files, and the number of files
+  when there are several. The preview names the first file in a heading
+  and shades the rows of added and removed lines as the review dialog does.
+  The review dialog shows the same summary beside its title. The
+  **Open patch** expand icon opens a review dialog with a file
   list and a scrollable view of the selected file. Narrow windows use a file
   picker. The dialog shows hunk ranges, old and new line numbers, shaded rows
   for additions and deletions, and code colouring for supported file extensions. The

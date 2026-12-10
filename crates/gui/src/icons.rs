@@ -130,6 +130,8 @@ glyphs! {
         React,
         Copy,
         Expand,
+        /// A diff or patch, before the count of its changed lines.
+        Diff,
         Check,
         ChevronRight,
         Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
@@ -468,6 +470,13 @@ impl Icon {
                 pen.line((20.5, 3.5), (13.5, 10.5));
                 pen.path(&[(3.5, 14.), (3.5, 20.5), (10., 20.5)]);
                 pen.line((3.5, 20.5), (10.5, 13.5));
+            }
+            Self::Diff => {
+                // A plus over a minus in a frame.
+                pen.frame((3.5, 3.5), (20.5, 20.5), 4.0);
+                pen.line((8.5, 10.), (15.5, 10.));
+                pen.line((12., 6.5), (12., 13.5));
+                pen.line((8.5, 16.75), (15.5, 16.75));
             }
             Self::Check => pen.path(&[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
             Self::ChevronRight => pen.path(&[(9., 5.), (16., 12.), (9., 19.)]),

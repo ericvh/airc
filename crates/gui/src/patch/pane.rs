@@ -3,18 +3,15 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, Color32, ComboBox, Context, FontId, Frame, Id, Label, Layout, Margin, Modal, Rect,
-    RichText, ScrollArea, Sense, Stroke, TextStyle, Ui, pos2, vec2,
+    Align, ComboBox, Context, FontId, Frame, Id, Label, Layout, Margin, Modal, Rect, RichText,
+    ScrollArea, Sense, Stroke, TextStyle, Ui, pos2, vec2,
 };
 
 use crate::icons::{Control, Icon};
 use crate::theme::{self, BACKGROUND, BORDER, ERROR, MUTED, SIDEBAR, TEXT, TOOLBAR, accent};
 
 use super::parse::{File, Line};
-use super::{Diff, Kind, LineNumbers, color, display, path};
-
-const ADDED_ROW: Color32 = Color32::from_rgb(27, 45, 39);
-const REMOVED_ROW: Color32 = Color32::from_rgb(54, 32, 39);
+use super::{Diff, Kind, LineNumbers, color, display, path, row_fill, summary};
 
 pub(crate) struct Pane {
     pub serial: Option<u64>,
@@ -136,7 +133,7 @@ impl Pane {
                     .show_rows(ui, 30.0, diff.files.len(), |ui, visible| {
                         for index in visible {
                             let file = &diff.files[index];
-                            let title = file_path(file);
+                            let title = path(file);
                             if file_button(ui, &title, inner, self.file == index) {
                                 self.file = index;
                             }
@@ -147,12 +144,12 @@ impl Pane {
 
     fn file_picker(&mut self, ui: &mut Ui, diff: &Diff) {
         ComboBox::from_id_salt("patch-file-picker")
-            .selected_text(file_path(&diff.files[self.file]))
+            .selected_text(path(&diff.files[self.file]))
             .width(ui.available_width())
             .truncate()
             .show_ui(ui, |ui| {
                 for (index, file) in diff.files.iter().enumerate() {
-                    ui.selectable_value(&mut self.file, index, file_path(file));
+                    ui.selectable_value(&mut self.file, index, path(file));
                 }
             });
     }
@@ -168,12 +165,26 @@ fn header(ui: &mut Ui, diff: Option<&Diff>, width: f32) {
     let (_, rect) = ui.allocate_space(vec2(width, 31.0));
     let close =
         Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(28.0, 28.0));
+    // The changed lines of the whole patch, before the close control.
+    let mut title_width = (width - 40.0).max(0.0);
+    if let Some(diff) = diff {
+        let changes = ui
+            .painter()
+            .layout_job(summary(diff, FontId::proportional(14.0)));
+        let size = changes.size();
+        let left = close.left() - 12.0 - size.x;
+        let middle = rect.center().y;
+        Icon::Diff.paint(ui.painter(), pos2(left - 14.0, middle), 16.0, MUTED);
+        ui.painter()
+            .galley(pos2(left, middle - size.y * 0.5), changes, TEXT);
+        title_width = (left - 34.0 - rect.left()).max(0.0);
+    }
     let title = theme::single_line(
         ui,
         name,
         FontId::new(21.0, theme::bold_family()),
         TEXT,
-        (width - 40.0).max(0.0),
+        title_width,
     );
     ui.painter().galley(
         pos2(rect.left(), rect.center().y - title.size().y * 0.5),
@@ -307,7 +318,7 @@ fn file_header(ui: &mut Ui, file: &File, width: f32) {
         right -= size.x + 10.0;
     }
     let left = rect.left() + 12.0;
-    let title = file_path(file);
+    let title = path(file);
     let label = theme::single_line(
         ui,
         &title,
@@ -318,15 +329,6 @@ fn file_header(ui: &mut Ui, file: &File, width: f32) {
     ui.painter()
         .galley(pos2(left, middle - label.size().y * 0.5), label, TEXT);
     response.on_hover_text(title);
-}
-
-fn file_path(file: &File) -> String {
-    if let (Some(old), Some(new)) = (file.old.strip_prefix("a/"), file.new.strip_prefix("b/"))
-        && old == new
-    {
-        return display(new);
-    }
-    path(file)
 }
 
 fn language(file: &File) -> &str {
@@ -424,12 +426,10 @@ fn show_line(
     let size = galley.size();
     let (rect, _) =
         ui.allocate_exact_size(vec2(width.max(size.x + 24.0), rows.height), Sense::hover());
-    let fill = match line.kind {
-        Kind::Add => ADDED_ROW,
-        Kind::Remove => REMOVED_ROW,
+    let fill = row_fill(line.kind).unwrap_or(match line.kind {
         Kind::Hunk => SIDEBAR,
         _ => BACKGROUND,
-    };
+    });
     ui.painter().rect_filled(rect, 0.0, fill);
     let start = pos2(
         rect.left() + 12.0,
@@ -446,6 +446,35 @@ mod tests {
     use egui::{RawInput, Shape};
 
     use super::*;
+
+    /// Writes the review dialog of a patch to a PNG: `AIRC_PATCH` names the
+    /// file (default `airc-patch.png` in the temporary directory).
+    ///
+    /// ```sh
+    /// cargo test -p airc-gui --lib patch_sample -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "writes a PNG for visual inspection"]
+    fn patch_sample() {
+        let diff = super::super::parse(
+            "From 0123456789 Mon Sep 17 00:00:00 2001\nFrom: Sender\n\
+             Subject: [PATCH] Count the changed lines\n\
+             --- a/src/one.rs\n+++ b/src/one.rs\n@@ -1,2 +1,3 @@\n\
+             -let old = 1;\n+let new = 1;\n+let more = 2;\n keep();\n\
+             --- a/src/two.rs\n+++ b/src/two.rs\n@@ -7 +7 @@\n-gone\n+here\n",
+        )
+        .unwrap();
+        let diff = Arc::new(diff);
+        let sheet = crate::icons::inspector::render(vec2(760.0, 360.0), None, |ui| {
+            Pane::new(None, Some(Ok(Arc::clone(&diff)))).show(ui.ctx());
+        });
+        let path = std::env::var_os("AIRC_PATCH").map_or_else(
+            || std::env::temp_dir().join("airc-patch.png"),
+            std::path::PathBuf::from,
+        );
+        sheet.save(&path).expect("write the sample");
+        println!("patch sample: {}", path.display());
+    }
 
     #[test]
     fn diff_text_is_centered_and_uses_the_same_baseline_in_each_band() {
@@ -473,7 +502,11 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|shape| match &shape.shape {
-                Shape::Rect(shape) if [ADDED_ROW, REMOVED_ROW].contains(&shape.fill) => {
+                Shape::Rect(shape)
+                    if [Kind::Add, Kind::Remove]
+                        .map(row_fill)
+                        .contains(&Some(shape.fill)) =>
+                {
                     Some(shape.rect)
                 }
                 _ => None,

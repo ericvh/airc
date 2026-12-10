@@ -1,6 +1,6 @@
 //! Read-only unified diff preview for fenced blocks and verified attachments.
 
-use egui::Color32;
+use egui::{Color32, FontId, TextFormat, text::LayoutJob};
 
 mod pane;
 mod parse;
@@ -16,6 +16,45 @@ pub(crate) fn color(kind: Kind) -> Color32 {
         Kind::Context => TEXT,
         Kind::Note => MUTED,
     }
+}
+
+const ADDED_ROW: Color32 = Color32::from_rgb(27, 45, 39);
+const REMOVED_ROW: Color32 = Color32::from_rgb(54, 32, 39);
+
+/// The shade behind a line the diff adds or removes.
+pub(crate) fn row_fill(kind: Kind) -> Option<Color32> {
+    match kind {
+        Kind::Add => Some(ADDED_ROW),
+        Kind::Remove => Some(REMOVED_ROW),
+        _ => None,
+    }
+}
+
+/// The lines of a file that the preview in a code panel shows.
+pub(crate) fn preview(file: &parse::File) -> &[parse::Line] {
+    const LINES: usize = 18;
+    &file.lines[..file.lines.len().min(LINES)]
+}
+
+/// A diff on one line: the lines it adds, then the lines it removes, each
+/// in the colour of such a line. Then the number of files when it changes
+/// several, and whether the counts stop at the preview limit.
+pub(crate) fn summary(diff: &Diff, font: FontId) -> LayoutJob {
+    let (added, removed) = diff.changes();
+    let mut job = LayoutJob::default();
+    let mut write = |text: String, kind| {
+        job.append(&text, 0.0, TextFormat::simple(font.clone(), color(kind)));
+    };
+    write(format!("+{added}"), Kind::Add);
+    // A no-break space: the counts stay together where the line is cut.
+    write(format!("\u{a0}−{removed}"), Kind::Remove);
+    if diff.files.len() > 1 {
+        write(format!("  ·  {} files", diff.files.len()), Kind::Note);
+    }
+    if diff.truncated {
+        write("  ·  truncated".to_owned(), Kind::Note);
+    }
+    job
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +113,14 @@ pub(crate) fn display(text: &str) -> String {
     excerpt
 }
 
+/// The path of a file of a diff: one path where both sides name the same
+/// file, without the `a/` and `b/` that `git` puts before the two sides.
 pub(crate) fn path(file: &parse::File) -> String {
+    if let (Some(old), Some(new)) = (file.old.strip_prefix("a/"), file.new.strip_prefix("b/"))
+        && old == new
+    {
+        return display(new);
+    }
     if file.old.is_empty() || file.old == file.new {
         display(&file.new)
     } else if file.new.is_empty() {
@@ -87,6 +133,30 @@ pub(crate) fn path(file: &parse::File) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_counts_the_changed_lines_of_every_file() {
+        let diff = parse(
+            "--- a/one\n+++ b/one\n@@ -1,2 +1,3 @@\n-old\n+new\n+more\n keep\n\
+             --- a/two\n+++ b/two\n@@ -1 +1 @@\n-gone\n+here\n",
+        )
+        .unwrap();
+        assert_eq!(diff.changes(), (3, 2));
+        let job = summary(&diff, FontId::monospace(12.0));
+        assert_eq!(job.text, "+3\u{a0}−2  ·  2 files");
+        let colors = job
+            .sections
+            .iter()
+            .map(|section| section.format.color)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            colors,
+            [color(Kind::Add), color(Kind::Remove), color(Kind::Note)]
+        );
+
+        let one = parse("--- a/one\n+++ b/one\n@@ -1 +1 @@\n-old\n+new\n").unwrap();
+        assert_eq!(summary(&one, FontId::monospace(12.0)).text, "+1\u{a0}−1");
+    }
 
     #[test]
     fn number_columns_fit_the_visible_range_and_align_the_signs() {
