@@ -141,6 +141,9 @@ The documents that state the rules are linked from each section.
 | Mailbox sponsor | The member that signs a mailbox registration as the daemon's primary identity, with the writer role or higher in the group channel | `sponsor` in `MailboxRegistration` |
 | Mailbox statistics | An authenticated report of sync, storage, and envelope transfer in one sponsored group channel, visible to its active sponsor | `MailboxStatistics`, `airc mailbox list` |
 | Mailbox sync retry | A request by a sponsor to begin another ordinary sync with a mailbox it sponsors | `mailbox_retry`, `airc mailbox retry` |
+| Remote mailbox service | A keyless mailbox started over SSH as a Linux systemd user service | `RemoteMailbox` |
+| Docker mailbox | A keyless mailbox running in a Docker container with a dedicated state volume | `DockerMailbox` |
+| Mailbox startup result | The running mailbox's public peer address and peer authentication key, used by its sponsor to register it | `MailboxReady`, `airc mailbox run --json` |
 | Storage ceiling | The journal size at which a mailbox stores no new entries and keeps serving what it holds; its state is a stall | `max_storage`, `--max-storage`, `stalled_since_ms`, `airc mailbox status` |
 | Endpoint | A transport key and the addresses it is reachable at. Not the local API socket | `PeerId`, `PeerAddr` |
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |

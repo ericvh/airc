@@ -355,6 +355,67 @@ exit 1
 }
 
 #[test]
+#[cfg(unix)]
+fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
+    let fixture = Fixture::new(3);
+    let sponsor = fixture.state("ssh-mailbox-sponsor");
+    let admin = fixture.state("ssh-mailbox-owner");
+    let sponsor_api = fixture.start(&sponsor);
+    let admin_api = fixture.start(&admin);
+    let sponsored = admin_api.create("Writer group");
+    admin_api.share(&sponsor_api, &sponsored);
+    let channel = admin_api.create("Reader group");
+    let invite: api::Invite = admin_api
+        .call_as(&Request::ChannelInvite {
+            channel,
+            role: api::Role::Reader,
+            history: api::History::Full,
+            ttl_ms: 60_000,
+            uses: 1,
+            name: true,
+        })
+        .unwrap();
+    sponsor_api
+        .call(&Request::ChannelJoin {
+            channel: super::loopback_ticket(&invite),
+        })
+        .unwrap();
+    sponsor_api.until(
+        &Request::ChannelList,
+        "reader and writer memberships arrived",
+        |value| {
+            let channels = value["channels"].as_array().unwrap();
+            ["Reader group", "Writer group"].iter().all(|name| {
+                channels
+                    .iter()
+                    .any(|channel| channel["name"] == *name && channel["member"] == true)
+            })
+        },
+    );
+
+    let mut screen = Screen::new(&sponsor);
+    screen.until("Connected");
+    screen.click_control(Id::unique(panels::DAEMON_STATUS));
+    screen.click_top("Peers");
+    screen.click("Set up mailbox…");
+    screen.until("SSH host alias or user@host");
+    screen.until("Channels to sponsor");
+    screen.until("Writer group");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Reader group") && label.starts_with('#'))
+    );
+    screen.click("Linux service over SSH");
+    screen.click("Docker on this computer");
+    screen.until("Docker image");
+    screen.click("Docker on this computer");
+    screen.click("Docker over SSH");
+    screen.until("SSH host alias or user@host");
+}
+
+#[test]
 fn peers_settings_shows_a_mailbox_sponsor_and_revokes_the_endpoint() {
     let fixture = Fixture::new(3);
     let admin = fixture.state("mailbox-admin");

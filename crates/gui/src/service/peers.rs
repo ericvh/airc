@@ -116,6 +116,19 @@ impl DaemonPane {
         }
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if cfg!(unix)
+                    && ui
+                        .add_enabled(
+                            editable && status.is_some(),
+                            egui::Button::new("Set up mailbox…"),
+                        )
+                        .clicked()
+                {
+                    self.sheet = Some(super::Sheet::Mailbox(super::mailbox::MailboxSheet::new(
+                        ui.ctx(),
+                        choices.target.clone(),
+                    )));
+                }
                 if ui
                     .add_enabled(editable && status.is_some(), egui::Button::new("Add peer…"))
                     .clicked()
@@ -140,6 +153,10 @@ impl DaemonPane {
             "Peers stay saved while offline. Sync resumes when both daemons are reachable.",
         ));
         self.mailbox_inventory(ui, editable).or(retry)
+    }
+
+    pub(super) fn refresh_mailboxes(&mut self) {
+        self.peers.next = None;
     }
 
     fn mailbox_inventory(&self, ui: &mut Ui, editable: bool) -> Option<PaneAction> {

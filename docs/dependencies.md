@@ -80,6 +80,13 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 |---|---|---|---|
 | `dmgbuild` 1.6.7, `ds_store` 1.3.3, `mac_alias` 2.2.3 (MIT; Python, pinned by hash in `scripts/macos/dmg-requirements.txt`) | `scripts/package-macos.sh` | Write the disk image's window layout without a Finder session | `cargo-packager`, whose image layout needed Finder and the Automation permission, and which chose the bundle's layout and signing steps itself |
 
+### Optional deployment tools
+
+| Tool or image | Used in | For |
+|---|---|---|
+| Docker CLI and a Linux Docker engine | Desktop mailbox setup and `scripts/mailbox/` | Start and persist a keyless mailbox on the desktop or an SSH host. [ADR 0070](adr/0070-docker-mailboxes.md) |
+| `rust:1.100.1-bookworm`, `debian:bookworm-slim` | `scripts/mailbox/Dockerfile` | Build the locked workspace CLI and run it with Debian's C runtime and CA certificates |
+
 ### Tests
 
 | Library | Used in | For | Replaced |

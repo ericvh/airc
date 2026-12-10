@@ -69,6 +69,64 @@ storage and process status are available on the mailbox host to the
 operator of its state directory through `airc mailbox status`. Restart and
 storage ceiling changes use the operator's ordinary service controls.
 
+### Set up a mailbox over SSH
+
+In the desktop client on macOS or Linux, open **Settings → Peers → Set up
+mailbox…** and choose **Linux service over SSH**. Enter an SSH host alias or
+`user@host`, name the service, and select channels where the attached daemon
+can sponsor a mailbox.
+The remote Linux account needs a compatible `airc` on its executable search
+path, a systemd user manager with lingering enabled, and ordinary SSH access
+with a host key already trusted by OpenSSH.
+
+The desktop starts `airc-mailbox-NAME.service` under the SSH account, with a
+dedicated directory at `~/.local/state/airc-mailboxes/NAME`. The service
+starts at boot and stays active after SSH disconnects. It uses the sponsoring
+daemon's advertised relay if available, or a reachable direct address.
+The desktop registers the returned endpoint and peer authentication key
+through the attached daemon. The remote host receives the sponsor's public
+peer address. The sponsor's identity and channel keys stay on its daemon.
+
+Setup reports any channel registrations that failed after the service
+started. Retry with the same host and service name to reuse the service.
+Use `systemctl --user status airc-mailbox-NAME.service` and
+`journalctl --user -u airc-mailbox-NAME.service` on the host for service
+diagnostics.
+
+### Run a mailbox in Docker
+
+Build the Linux mailbox image on the Docker engine that will run it. From
+the source checkout on that host, run:
+
+```sh
+docker build -f scripts/mailbox/Dockerfile -t airc-mailbox:local .
+```
+
+In **Settings → Peers → Set up mailbox…**, choose **Docker on this
+computer** or **Docker over SSH**. For SSH, enter the host alias or
+`user@host`. Enter the image and mailbox name, and choose the writer
+channels to sponsor. Setup uses the image already on that host and
+registers the mailbox when it connects to a relay advertised by the
+sponsoring daemon. The relay must be reachable from the container.
+
+For command-line setup, start a relay-only container, then run
+`airc mailbox register CHANNEL MAILBOX_ADDR KEY` for each group using the
+address and key printed by `docker logs airc-mailbox-office`:
+
+```sh
+docker run -d --name airc-mailbox-office --restart unless-stopped --init \
+  --stop-timeout 30 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+  --mount type=volume,source=airc-mailbox-office,target=/var/lib/airc-mailbox \
+  airc-mailbox:local --peer SPONSOR_ADDR --relay RELAY_URL --relay-only
+```
+
+Run the same Docker commands on the SSH host for a remote mailbox.
+Keep the named volume when replacing a container so it retains its
+endpoint, key and history. The CLI example creates resources for manual
+operation. Use a distinct name for desktop-managed setup.
+[Docker mailbox decision](adr/0070-docker-mailboxes.md)
+
 ## Members that require peer authentication
 
 A mailbox proves its peer authentication key in every connection, as a

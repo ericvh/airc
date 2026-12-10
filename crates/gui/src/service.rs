@@ -22,6 +22,7 @@ use crate::widgets;
 mod command;
 mod connections;
 mod job;
+mod mailbox;
 mod network;
 mod peers;
 mod status;
@@ -100,6 +101,7 @@ enum Sheet {
     /// Attach to the daemon of a state directory.
     Folder(connections::FolderSheet),
     Ssh(connections::SshSheet),
+    Mailbox(mailbox::MailboxSheet),
     /// Keep or drop unsaved settings before leaving.
     Unsaved(Leave),
 }
@@ -354,6 +356,7 @@ impl DaemonPane {
             Sheet::Stop { at_login } => self.stop_sheet(ctx, status, at_login),
             Sheet::Folder(form) => self.folder_sheet(ctx, form),
             Sheet::Ssh(form) => self.ssh_sheet(ctx, form, choices),
+            Sheet::Mailbox(form) => (self.mailbox_sheet(ctx, form), None),
             Sheet::Unsaved(leave) => match self.unsaved(ctx, &leave, status) {
                 None => (Some(Sheet::Unsaved(leave)), None),
                 Some(None) => (None, None),

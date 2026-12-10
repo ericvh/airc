@@ -926,6 +926,11 @@ network settings, and set up a state directory that has no identity.
   mailbox authorization for the selected channel. The participant
   pane previews membership revocation across channels where the acting
   identity holds the creator seat and reports each result after applying it.
+- On macOS and Linux desktops, **Set up mailbox…** under **Peers** starts
+  a keyless mailbox and registers it for the selected writer channels.
+  Choose a Linux service over SSH, Docker on this computer, or Docker
+  over SSH. [SSH mailbox setup](mailbox.md#set-up-a-mailbox-over-ssh) ·
+  [Docker mailbox setup](mailbox.md#run-a-mailbox-in-docker)
 - On macOS and Linux, **Add SSH connection…** under **Other daemons** takes two
   steps. The first takes a name and an OpenSSH host alias or `user@host`.
   **Continue** finds the remote user's daemons over SSH: the records of the

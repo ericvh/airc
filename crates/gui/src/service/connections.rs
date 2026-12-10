@@ -657,7 +657,7 @@ fn attached(ui: &mut Ui) {
     Icon::Check.paint(ui.painter(), rect.center(), 14.0, theme::accent());
 }
 
-fn field(ui: &mut Ui, title: &str, value: &mut String, hint: Option<&str>, mono: bool) {
+pub(super) fn field(ui: &mut Ui, title: &str, value: &mut String, hint: Option<&str>, mono: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let label = ui.label(RichText::new(title).small().color(MUTED));

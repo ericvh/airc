@@ -1,6 +1,7 @@
 //! Daemons on remote Unix hosts reached through OpenSSH: named targets,
 //! discovery of the remote user's daemon sockets, and a forwarded local
-//! socket pinned to the expected primary identity.
+//! socket pinned to the expected primary identity. The desktop can also
+//! set up a keyless mailbox as a service on a remote host.
 //!
 //! OpenSSH is started as `ssh` with batch mode and strict host key
 //! checking: it never prompts, and a host it does not know is refused.
@@ -9,6 +10,10 @@ use airc_state::Paths;
 use serde::{Deserialize, Serialize};
 
 use crate::connection::Target;
+
+mod mailbox;
+
+pub use mailbox::{DockerMailbox, MailboxReady, RemoteMailbox};
 
 /// A saved desktop connection to a daemon on a remote Unix host.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -50,18 +55,19 @@ impl RemoteDaemon {
         self.name = self.name.trim().to_owned();
         self.host = self.host.trim().to_owned();
         self.socket = self.socket.trim().to_owned();
-        if self.name.is_empty()
-            || self.host.is_empty()
-            || self.host.starts_with('-')
-            || !self
-                .host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-@:[]".contains(&b))
-        {
+        if self.name.is_empty() || !valid_host(&self.host) {
             return Err("Enter a connection name and an SSH host alias or user@host.".into());
         }
         Ok(self)
     }
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-@:[]".contains(&b))
 }
 
 /// Whether `path` can name a remote socket in an OpenSSH forward.
@@ -185,11 +191,28 @@ pub fn discover_with(
     profile: &RemoteDaemon,
     program: &std::path::Path,
 ) -> Result<Vec<Found>, String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
+    let output = run_script(
+        &profile.host,
+        program,
+        &discovery_script(),
+        std::time::Duration::from_secs(10),
+        DISCOVERY_BYTES,
+        "SSH could not reach the host",
+    )?;
+    Ok(found(&output))
+}
 
-    let mut child = Command::new(program)
+#[cfg(unix)]
+fn run_script(
+    host: &str,
+    program: &std::path::Path,
+    script: &str,
+    wait: std::time::Duration,
+    max_bytes: u64,
+    failure: &str,
+) -> Result<String, String> {
+    let mut command = std::process::Command::new(program);
+    command
         .args([
             "-T",
             "-o",
@@ -200,23 +223,41 @@ pub fn discover_with(
             "ConnectTimeout=5",
             "-o",
             "ControlPath=none",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ForwardAgent=no",
             "--",
         ])
-        .arg(&profile.host)
-        .args(["sh", "-s"])
+        .arg(host)
+        .args(["sh", "-s"]);
+    script_output(&mut command, script, wait, max_bytes, failure)
+}
+
+#[cfg(unix)]
+fn script_output(
+    command: &mut std::process::Command,
+    script: &str,
+    wait: std::time::Duration,
+    max_bytes: u64,
+    failure: &str,
+) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Could not start OpenSSH: {error}"))?;
+        .map_err(|error| format!("{failure}: {error}"))?;
     // The script is far smaller than a pipe's buffer.
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(discovery_script().as_bytes());
+        let _ = stdin.write_all(script.as_bytes());
     }
-    let output =
-        crate::process::collect_within(child, Some(Duration::from_secs(10)), DISCOVERY_BYTES)
-            .map_err(|error| error.to_string())?
-            .ok_or("SSH did not answer in time.")?;
+    let output = crate::process::collect_within(child, Some(wait), max_bytes)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("{failure}: The command did not finish in time."))?;
     // Text that is not UTF-8 counts as no text.
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap_or_default();
     let status = output.status;
@@ -224,12 +265,12 @@ pub fn discover_with(
     if !status.success() {
         let reason: String = reason.trim().chars().take(2048).collect();
         return Err(if reason.is_empty() {
-            "SSH could not reach the host.".into()
+            format!("{failure}.")
         } else {
-            format!("SSH could not reach the host: {reason}")
+            format!("{failure}: {reason}")
         });
     }
-    Ok(found(&output))
+    Ok(output)
 }
 
 /// An OpenSSH process forwarding a private local socket to a profile's
