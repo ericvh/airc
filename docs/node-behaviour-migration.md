@@ -173,7 +173,7 @@ text without changing that reference. Empty and populated collections use
 the same checks for each observation. An exact collection of addressed IDs, the parts of a message held by a
 replica, and the text a participant can read remain distinct observations.
 
-The later [feature language review](bdd-best-practices.md#give-the-feature-and-the-scenario-different-jobs)
+The later [feature language review](bdd-scenario-structure.md#give-the-feature-and-the-scenario-different-jobs)
 applied the same distinction across all features. Operator policy remains a
 stateful example, and admin moderation and seat succession now each have a
 separate case. Delegation keeps its own case. Every case still uses the

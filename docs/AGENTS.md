@@ -23,7 +23,8 @@
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
 | Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |
-| Writing executable BDD examples in Simplified Technical English | [bdd-best-practices.md](bdd-best-practices.md) |
+| What a feature states, the order of authority, the review gate, Simplified Technical English | [bdd-best-practices.md](bdd-best-practices.md) |
+| Scenario titles, keywords, fixtures, shared steps, and tables | [bdd-scenario-structure.md](bdd-scenario-structure.md) |
 | Node scenario coverage and retained checks | [node-behaviour-migration.md](node-behaviour-migration.md) |
 | CLI pilot and dispositions for workspace test families | [workspace-behaviour-assessment.md](workspace-behaviour-assessment.md) |
 | MCP and desktop integration behaviour study | [integration-behaviour-study.md](integration-behaviour-study.md) |
