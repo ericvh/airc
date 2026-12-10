@@ -167,6 +167,7 @@ pub(crate) enum Query {
     Ack(Stream, u64),
     Search(u64, String, bool),
     Ignores,
+    MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
     Patch(u64, String, String, api::AttachmentRef),
@@ -193,6 +194,7 @@ pub(crate) enum WriteResult {
     Written(api::Written),
     Profile(api::ProfileState),
     Ignores(api::Ignores),
+    MembershipRevocations(api::MembershipRevocations),
     Updated,
 }
 
@@ -215,6 +217,7 @@ pub(crate) enum Event {
     Alerts(Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
     Participant(String, Result<Box<participant::Participant>, Error>),
+    MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
     /// The message of a countdown that ended, by channel and message.
@@ -651,6 +654,14 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::Countdown(channel, message, result.map(Box::new))
         }
+        Query::MembershipRevocationPlan(identity) => {
+            let result = connection.call(|c| {
+                c.call_as(&Request::ChannelRevokePlan {
+                    identity: identity.clone(),
+                })
+            });
+            Event::MembershipRevocationPlan(identity, result)
+        }
         Query::Revisions(channel, message) => Event::Revisions(
             connection.call(|c| c.call_as(&Request::MessageRevisions { channel, message })),
         ),
@@ -977,6 +988,9 @@ fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
         | Request::ChannelDirect { .. } => client.call_as(request).map(WriteResult::Channel),
         Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
         Request::IgnoreSet { .. } => client.call_as(request).map(WriteResult::Ignores),
+        Request::ChannelRevokeBatch { .. } => client
+            .call_as(request)
+            .map(WriteResult::MembershipRevocations),
         Request::ProfileSet { .. } | Request::ProfileStatus { .. } => {
             client.call_as(request).map(WriteResult::Profile)
         }

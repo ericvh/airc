@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 30;
+pub const VERSION: u32 = 31;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -316,6 +316,9 @@ fn step(
         // migration unlocks. Version 12 checkpoints stay readable and the
         // next checkpoint writes version 13.
         29 => Ok(()),
+        // 31 adds signed mailbox registrations. The version 30 checkpoint
+        // and tail remain readable without rewriting their records.
+        30 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

@@ -168,6 +168,99 @@ source: crates/cli/tests/mcp.rs
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists mailbox registrations, their sponsors, and authorization and connection status.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "mailboxes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Previews membership revocation in tracked groups where this identity holds the creator seat.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "description": "Identity whose admissions to list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity"
+        ],
+        "type": "object"
+      },
+      "name": "revoke_membership_plan"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Applies the admissions from a cross-channel membership revocation preview, reporting each result.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "description": "Identity to remove.",
+            "type": "string"
+          },
+          "targets": {
+            "description": "Admissions from the preview.",
+            "items": {
+              "description": "One admission in a cross-channel membership revocation preview.",
+              "properties": {
+                "admission": {
+                  "description": "Envelope ID of the admission, as a message token.",
+                  "type": "string"
+                },
+                "channel": {
+                  "description": "Group channel token.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Group channel name, when known.",
+                  "type": "string"
+                },
+                "permanent": {
+                  "description": "Whether the member holds a permanent seat.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "channel",
+                "admission",
+                "permanent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "identity",
+          "targets"
+        ],
+        "type": "object"
+      },
+      "name": "revoke_membership_batch"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true,
@@ -1103,72 +1196,38 @@ source: crates/cli/tests/mcp.rs
             "type": "boolean"
           },
           "scope": {
-            "description": "What to ignore or restore.",
-            "oneOf": [
-              {
-                "description": "A message and its thread.",
-                "properties": {
-                  "channel": {
-                    "description": "Channel token.",
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "message",
-                    "type": "string"
-                  },
-                  "message": {
-                    "description": "Message token.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "channel",
-                  "message"
-                ],
-                "type": "object"
+            "additionalProperties": false,
+            "description": "For message, supply channel and message. For identity, supply identity and an optional channel. For owner, supply owner.",
+            "properties": {
+              "channel": {
+                "description": "Channel token.",
+                "type": "string"
               },
-              {
-                "description": "An identity and its helpers in one channel or across channels.",
-                "properties": {
-                  "channel": {
-                    "description": "Restrict the ignore to this channel and its sub-channels.",
-                    "type": "string"
-                  },
-                  "identity": {
-                    "description": "Identity token.",
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "identity",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "identity"
-                ],
-                "type": "object"
+              "identity": {
+                "description": "Identity token.",
+                "type": "string"
               },
-              {
-                "description": "Chat attributed to a stable owner across key rotations.",
-                "properties": {
-                  "kind": {
-                    "const": "owner",
-                    "type": "string"
-                  },
-                  "owner": {
-                    "description": "Owner token.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
+              "kind": {
+                "enum": [
+                  "message",
+                  "identity",
                   "owner"
                 ],
-                "type": "object"
+                "type": "string"
+              },
+              "message": {
+                "description": "Message token.",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Owner token.",
+                "type": "string"
               }
-            ]
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
           }
         },
         "required": [

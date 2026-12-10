@@ -88,7 +88,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 30, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": 31, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -102,7 +102,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 30, "reads_version": 30, "upgrade": false, "backup": null
+        "journal_version": 31, "reads_version": 31, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -113,7 +113,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 30\n"
+        "Local file formats checked\nJournal: format version 31\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -356,7 +356,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     let to_text = to.to_str().unwrap().to_owned();
     let made = carol.json(&["daemon", "backup", "--to", &to_text]);
     assert_eq!(made["dir"], to_text.as_str());
-    assert_eq!(made["journal_version"], 30);
+    assert_eq!(made["journal_version"], 31);
     let files: Vec<String> = made["files"]
         .as_array()
         .unwrap()
@@ -396,7 +396,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         carol.plain(&["daemon", "backup", "--to", &second], None),
         (
             format!(
-                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 30\n",
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 31\n",
                 carol.dir.display(),
                 files.len()
             ),

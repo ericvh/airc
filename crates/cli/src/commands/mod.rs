@@ -157,6 +157,9 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Owner(command) => owner::owner(command, &session, &input),
         Command::Migration(command) => migration::migration(command, &session, &input),
         Command::Peer(command) => peers::execute(command, &session),
+        Command::Channel(crate::args::ChannelCommand::RevokeAll { identity, apply }) => {
+            return channels::revoke_all(identity, apply, &session, mode);
+        }
         Command::Channel(command) => channels::execute(command, &session),
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),

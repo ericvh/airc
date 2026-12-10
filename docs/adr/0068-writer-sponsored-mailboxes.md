@@ -2,14 +2,15 @@
 
 ## Status
 
-Proposed on 2026-12-10. Implementation is pending.
+Accepted on 2026-12-10. Implemented through the node, local API, CLI, MCP,
+and desktop client.
 
 ## Context
 
 A writer in `#arm` wants to run an always-on mailbox on another machine.
 The writer adds that endpoint as a peer and makes it available to the group
-channel while the writer's daemon is offline. Today, a channel admin has to
-authorize the endpoint, and members need a route to it.
+channel while the writer's daemon is offline. Before sponsorship, a channel
+admin had to authorize the endpoint, and members needed a route to it.
 [Keyless mailboxes](0007-keyless-mailbox.md) ·
 [Channel roles](0018-channel-operators.md) · [Setup](../mailbox.md#run-a-mailbox)
 
@@ -93,6 +94,32 @@ content.
   new ones until an admin authorizes the endpoint again. Restart, replay,
   and out-of-order delivery preserve the resolved revocations.
 
+### Sponsor controls and statistics
+
+- In **Settings → Peers** and the CLI, a sponsor can update the peer
+  addresses in its own mailbox registration, including relay URLs, replace
+  the registered peer authentication key through the signed registration
+  and proof described above, retry sync, and withdraw the registration.
+  Routing still follows the daemon's transport policy. Withdrawing one
+  sponsorship leaves any independent authorization in effect.
+- A sponsor with an active registration can see statistics for that mailbox
+  in the registered group channel. Show reachability, the last completed
+  sync for the channel, retained envelope count and ciphertext bytes,
+  recent transfer counts, and whether the mailbox is refusing new entries
+  for the channel. Authenticate remote statistics from the registered
+  endpoint. The mailbox verifies the requesting sponsor and its current
+  registration before serving statistics. Show when cached statistics were
+  last reported and mark them as stale while the endpoint is unreachable.
+  The authenticated mailbox answers ordinary sync summaries with a bounded
+  report addressed to the verified sponsor's exact registration. Reports
+  stay scoped to that group and are cached in the participant daemon's memory.
+- Restarting the mailbox, changing its storage ceiling, and managing an
+  iroh relay require credentials that grant infrastructure operator access.
+  Host-wide mailbox statistics, relay traffic statistics, and statistics
+  for other channels require their own authorization.
+  [Operator and mailbox vocabulary](../vocabulary.md) ·
+  [Storage ceiling](../mailbox.md#storage-ceiling)
+
 ### Cross-channel membership revocation
 
 - Offer membership revocation across tracked group channels in the CLI and
@@ -128,16 +155,35 @@ retain ciphertext after revocation, or omit traffic. Revocation stops future
 content transfer once a peer learns of it. A mailbox cannot guarantee
 delivery of entries no reachable replica has retained.
 
-Bound the work and network activity caused by registrations, including
-signature verification, route candidates, and connection retries. Reuse
-the existing ingress allowances and mailbox storage ceiling. Establish
-registration and dial limits before enabling automatic use.
+Each sponsor has four registration slots per group channel. A daemon
+considers up to 32 sponsored endpoints per sync round. It can use relay
+URLs from its local relay configuration or a loopback address in
+loopback-only mode. Members can add a direct peer address explicitly.
+Registrations use the existing ingress allowances and mailbox storage ceiling.
 [Ingress bounds](0038-bound-node-wide-ingress-and-verification-work.md) ·
 [Storage ceiling](../mailbox.md#storage-ceiling)
 
 ## Verification
 
-Required before implementation is complete:
+The loopback process tests cover writer sponsorship, storage of history
+from before the sponsor's admission, and offline catch-up with required
+peer authentication and no manual mailbox pin. The relay-only variant
+passed through the Debian LAN relay with hybrid transport. A separate
+rehearsal ran the mailbox on Debian and the owner, sponsor, and another
+writer on macOS. The other writer fetched pre-admission history with
+both other participants offline. After the mailbox restarted and the
+other writer stopped, the sponsor caught up and saw one copy after
+another peer reconnected. The sponsor could not fetch the pre-admission
+entry. Only the sponsor received authenticated statistics for the group.
+The mixed-version process test used a binary built at `141febb`,
+then reopened that daemon's version 30 journal with the new build.
+The loopback tests also exercise retry, stale statistics, sponsor
+withdrawal, and the revocation cascade across channels. A separate
+three-channel CLI rehearsal verified that applying a preview skips a
+permanent observer, leaves the independently created group unchanged,
+and reports partial success with a nonzero exit status.
+
+### Verification cases
 
 - Run a mailbox on a separate host or network. A writer who joined after
   an earlier message registers it without admin action and goes offline.
@@ -160,6 +206,13 @@ Required before implementation is complete:
   endpoint as an admin and verify that its sponsors keep their memberships
   and their other mailbox registrations. Check that **Settings → Peers**
   shows the sponsors and resolved status even while the mailbox is offline.
+- From the CLI and **Settings → Peers**, exercise sponsor updates and sync
+  retries. Check that two sponsors can manage their own registrations and
+  that withdrawal ends the former sponsor's access to fresh statistics.
+  Verify that the mailbox refuses statistics for a channel the caller does
+  not sponsor and that infrastructure controls and host-wide statistics
+  require operator credentials. Take the endpoint offline and check that
+  the last report remains timestamped and is marked stale.
 - Exercise cross-channel membership revocation through the CLI and desktop
   client with three group channels. Include one where the acting identity
   holds the creator seat, one where it is an admin by grant, and one where

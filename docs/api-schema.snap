@@ -30,6 +30,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_retain": "Retention",
     "channel_retention": "Retention",
     "channel_revoke": "Written",
+    "channel_revoke_batch": "MembershipRevocations",
+    "channel_revoke_plan": "MembershipRevocationPlan",
     "channel_rotate": "Written",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
@@ -45,6 +47,9 @@ source: crates/cli/tests/cli/output.rs
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
+    "mailbox_list": "MailboxRegistrations",
+    "mailbox_register": "{}",
+    "mailbox_retry": "{}",
     "mailbox_set": "Written",
     "message_ack": "{cursor: integer}",
     "message_at": "MessageAt",
@@ -325,6 +330,36 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           }
         ]
+      },
+      "MembershipRevocationTarget": {
+        "description": "One admission in a cross-channel membership revocation preview.",
+        "properties": {
+          "admission": {
+            "description": "Envelope ID of the admission, as a message token.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Group channel name, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "permanent": {
+            "description": "Whether the member holds a permanent seat.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel",
+          "admission",
+          "permanent"
+        ],
+        "type": "object"
       },
       "MigrationVoter": {
         "description": "One owner's voting authority in a migration policy.",
@@ -1588,6 +1623,117 @@ source: crates/cli/tests/cli/output.rs
           "channel",
           "addr",
           "enabled"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Registers a sponsored mailbox or withdraws the registration.",
+        "properties": {
+          "addr": {
+            "description": "Mailbox address token.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "key": {
+            "default": null,
+            "description": "Verified mailbox peer authentication key; absent to withdraw.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "mailbox_register",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists mailbox registrations. Result: [`MailboxRegistrations`].",
+        "properties": {
+          "op": {
+            "const": "mailbox_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Starts another sync with this identity's sponsored mailbox.",
+        "properties": {
+          "addr": {
+            "description": "Mailbox address token. Only its endpoint identity is used.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "mailbox_retry",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Plans cross-channel membership revocation. Result: [`MembershipRevocationPlan`].",
+        "properties": {
+          "identity": {
+            "description": "Identity whose admissions to list.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_revoke_plan",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Applies a cross-channel membership revocation preview. Result: [`MembershipRevocations`].",
+        "properties": {
+          "identity": {
+            "description": "Identity to remove.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_revoke_batch",
+            "type": "string"
+          },
+          "targets": {
+            "description": "Admissions from the preview.",
+            "items": {
+              "$ref": "#/$defs/MembershipRevocationTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "identity",
+          "targets"
         ],
         "type": "object"
       },
@@ -7701,6 +7847,168 @@ source: crates/cli/tests/cli/output.rs
       "title": "LaterState",
       "type": "object"
     },
+    "MailboxRegistrations": {
+      "$defs": {
+        "MailboxRegistration": {
+          "description": "A mailbox registration known to the daemon.",
+          "properties": {
+            "active": {
+              "description": "Whether the registration currently authorizes the mailbox.",
+              "type": "boolean"
+            },
+            "addr": {
+              "description": "Mailbox peer address token.",
+              "type": "string"
+            },
+            "can_manage": {
+              "default": false,
+              "description": "Whether the acting identity can manage this sponsorship.",
+              "type": "boolean"
+            },
+            "can_revoke": {
+              "description": "Whether the acting identity is an admin of this channel.",
+              "type": "boolean"
+            },
+            "channel": {
+              "description": "Group channel token.",
+              "type": "string"
+            },
+            "channel_name": {
+              "description": "Name of the group channel, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "connected": {
+              "description": "Whether the daemon has a live connection to the mailbox.",
+              "type": "boolean"
+            },
+            "endpoint": {
+              "description": "Mailbox endpoint ID.",
+              "type": "string"
+            },
+            "key": {
+              "default": null,
+              "description": "Expected peer authentication key, when the sponsor can manage it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sponsor": {
+              "description": "Identity of the mailbox sponsor.",
+              "type": "string"
+            },
+            "sponsor_name": {
+              "description": "Sponsor's display name from the group channel card, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "statistics": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MailboxStatistics"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The latest authenticated statistics available to the sponsor."
+            }
+          },
+          "required": [
+            "channel",
+            "sponsor",
+            "endpoint",
+            "addr",
+            "active",
+            "connected",
+            "can_revoke"
+          ],
+          "type": "object"
+        },
+        "MailboxStatistics": {
+          "description": "A report of a mailbox's activity in a single sponsored group.",
+          "properties": {
+            "ciphertext_bytes": {
+              "description": "Ciphertext bytes held for the channel.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_sync_ms": {
+              "description": "When the mailbox last processed a channel sync, on its own clock.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "offered_envelopes": {
+              "description": "Envelopes offered in channel sync in those same two buckets.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "received_envelopes": {
+              "description": "Envelopes accepted in the current and previous minute buckets.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reported_ms": {
+              "description": "When the daemon received the report, in Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "retained_envelopes": {
+              "description": "Retained envelopes with their signature and body.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stale": {
+              "description": "Whether the report is stale due to its age or loss of the connection.",
+              "type": "boolean"
+            },
+            "stalled": {
+              "description": "Whether the mailbox was refusing new content at the storage ceiling.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reported_ms",
+            "stale",
+            "last_sync_ms",
+            "retained_envelopes",
+            "ciphertext_bytes",
+            "received_envelopes",
+            "offered_envelopes",
+            "stalled"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The mailbox registrations visible to the daemon.",
+      "properties": {
+        "registrations": {
+          "description": "The registrations.",
+          "items": {
+            "$ref": "#/$defs/MailboxRegistration"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "registrations"
+      ],
+      "title": "MailboxRegistrations",
+      "type": "object"
+    },
     "Member": {
       "$defs": {
         "History": {
@@ -7857,6 +8165,103 @@ source: crates/cli/tests/cli/output.rs
         "me"
       ],
       "title": "MemberStatus",
+      "type": "object"
+    },
+    "MembershipRevocationPlan": {
+      "$defs": {
+        "MembershipRevocationTarget": {
+          "description": "One admission in a cross-channel membership revocation preview.",
+          "properties": {
+            "admission": {
+              "description": "Envelope ID of the admission, as a message token.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "Group channel token.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Group channel name, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "permanent": {
+              "description": "Whether the member holds a permanent seat.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "channel",
+            "admission",
+            "permanent"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Preview of cross-channel membership revocation.",
+      "properties": {
+        "targets": {
+          "description": "The group admissions in scope.",
+          "items": {
+            "$ref": "#/$defs/MembershipRevocationTarget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "title": "MembershipRevocationPlan",
+      "type": "object"
+    },
+    "MembershipRevocations": {
+      "$defs": {
+        "MembershipRevocation": {
+          "description": "Result of attempting one membership revocation from a preview.",
+          "properties": {
+            "channel": {
+              "description": "Group channel token.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Revocation envelope, as a message token, if written.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Error or reason the admission was skipped, if no envelope was written.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Results of cross-channel membership revocation.",
+      "properties": {
+        "results": {
+          "description": "One result per preview target.",
+          "items": {
+            "$ref": "#/$defs/MembershipRevocation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "title": "MembershipRevocations",
       "type": "object"
     },
     "MentionResults": {

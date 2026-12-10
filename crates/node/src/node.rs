@@ -37,6 +37,7 @@ mod history_keys;
 mod identities;
 mod ingest;
 mod leases;
+mod mailboxes;
 mod membership;
 mod migration;
 mod migration_bootstrap;
@@ -61,6 +62,7 @@ pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
+pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
 pub use quorum::QuorumLeaseRequest;
@@ -151,6 +153,7 @@ pub struct Node {
     transport: TransportKind,
     mailbox: bool,
     mailbox_scope: Option<BTreeSet<ChannelId>>,
+    mailbox_seeds: BTreeSet<PeerId>,
     locals: BTreeMap<PublicKey, Local>,
     kem_secrets: Locals,
     entropy: Box<dyn Entropy + Send>,
@@ -186,6 +189,10 @@ pub struct Node {
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     versions: versions::Observations,
     names: names::Names,
+    mailbox_peer_keys: BTreeMap<PeerId, PublicKey>,
+    mailbox_sync_offsets: BTreeMap<PeerId, usize>,
+    mailbox_stalled: bool,
+    mailbox_reports: hashlink::LruCache<airc_crypto::Digest, mailboxes::MailboxReport>,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<Datagram>,
@@ -226,6 +233,7 @@ impl Node {
             transport,
             mailbox: false,
             mailbox_scope: None,
+            mailbox_seeds: BTreeSet::new(),
             locals: BTreeMap::new(),
             kem_secrets: BTreeMap::new(),
             entropy,
@@ -250,6 +258,10 @@ impl Node {
             sync_offsets: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
+            mailbox_peer_keys: BTreeMap::new(),
+            mailbox_sync_offsets: BTreeMap::new(),
+            mailbox_stalled: false,
+            mailbox_reports: hashlink::LruCache::new(256),
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
@@ -291,6 +303,11 @@ impl Node {
         }
         self.mailbox_scope = Some(channels);
         Ok(())
+    }
+
+    /// Limits automatic mailbox provisioning to explicitly configured seed peers.
+    pub fn set_mailbox_seeds(&mut self, seeds: BTreeSet<PeerId>) {
+        self.mailbox_seeds = seeds;
     }
 
     fn mailbox_tracks(&self, channel: &ChannelId) -> bool {

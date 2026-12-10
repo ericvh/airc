@@ -183,6 +183,20 @@ impl Node {
             self.received_name_frame(datagram, now_ms, known_address);
             return;
         }
+        if airc_proto::MailboxRegistrationFrame::recognizes(&datagram.bytes) {
+            if let Ok(frame) = airc_proto::MailboxRegistrationFrame::from_bytes(&datagram.bytes) {
+                self.receive_mailbox_registration_frame(&datagram.from, frame.0, now_ms);
+            }
+            return;
+        }
+        if airc_proto::MailboxStatisticsFrame::recognizes(&datagram.bytes) {
+            if !self.mailbox
+                && let Ok(report) = airc_proto::MailboxStatisticsFrame::from_bytes(&datagram.bytes)
+            {
+                self.receive_mailbox_statistics(&datagram.from, report, now_ms);
+            }
+            return;
+        }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
             if datagram
                 .bytes
@@ -260,6 +274,7 @@ impl Node {
         }
         let identities: BTreeSet<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
         let mut out = Vec::new();
+        let mut mailbox_reports = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
         let mut offers: Vec<ChannelId> = Vec::new();
@@ -281,10 +296,20 @@ impl Node {
             let Some(replica) = self.channels.get_mut(&summary.channel) else {
                 continue;
             };
-            if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+            if self.mailbox
+                && !replica.allows_authenticated_mailbox(
+                    self.transport,
+                    &self.peer.0,
+                    self.mailbox_peer_keys.get(&self.peer),
+                )
+            {
                 continue;
             }
-            let mailbox = replica.mailbox_access(self.transport, &from.0);
+            let mailbox = replica.authenticated_mailbox_access(
+                self.transport,
+                &from.0,
+                self.mailbox_peer_keys.get(from),
+            );
             // A peer's own summary of a channel it shares, or a mailbox's,
             // is evidence for a signing hold.
             let evidence = index < received
@@ -295,6 +320,19 @@ impl Node {
             }
             let missing =
                 replica.missing_for(summary, version, &identities, seat.as_ref(), mailbox);
+            if self.mailbox {
+                replica.note_mailbox_transfer(0, missing.len() as u64, now_ms);
+                if !reply && summary.main && summary.window.after.is_none() {
+                    mailbox_reports.extend(replica.mailbox_reports(
+                        self.transport,
+                        &self.peer.0,
+                        self.mailbox_peer_keys.get(&self.peer),
+                        &identities,
+                        self.mailbox_stalled,
+                        now_ms,
+                    ));
+                }
+            }
             out.extend(envelope_batches(missing));
             if (mailbox == MailboxAccess::Active
                 || replica.shared_with(&identities)
@@ -326,6 +364,10 @@ impl Node {
                 self.note_hold_evidence(from, summary, mailbox == MailboxAccess::Active);
             }
         }
+        for report in mailbox_reports {
+            self.send_bytes(from, report.to_bytes()?);
+        }
+        self.send_mailbox_registrations(from, &identities);
         for source in offers {
             self.offer_cutovers(from, &source);
         }
@@ -396,7 +438,13 @@ impl Node {
         );
         // Journal replay rebuilds the replica without authorizing transfers.
         let Some(now_ms) = now_ms else { return };
-        if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+        if self.mailbox
+            && !replica.allows_authenticated_mailbox(
+                self.transport,
+                &self.peer.0,
+                self.mailbox_peer_keys.get(&self.peer),
+            )
+        {
             return;
         }
         let mut out = Vec::new();
@@ -404,7 +452,11 @@ impl Node {
             if Some(peer) == source {
                 continue;
             }
-            let mailbox = replica.allows_mailbox(self.transport, &peer.0);
+            let mailbox = replica.authenticated_mailbox_access(
+                self.transport,
+                &peer.0,
+                self.mailbox_peer_keys.get(peer),
+            );
             let interest = self
                 .peer_interest
                 .get(peer)
@@ -430,7 +482,11 @@ impl Node {
                     Body::Acl(airc_proto::AclOp::Mailbox { transport, endpoint, enabled: false })
                         if *transport == self.transport && endpoint == &peer.0
                 );
-                if mailbox
+                // Send the ACL change that withdrew sponsorship before the
+                // driver drops the mailbox's derived route and pin.
+                if mailbox == MailboxAccess::Active
+                    || (mailbox == MailboxAccess::Revoked
+                        && matches!(&entry.envelope.body, Body::Acl(_)))
                     || removes_mailbox
                     || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)))
                 {
@@ -466,7 +522,13 @@ impl Node {
         };
         self.stored
             .push(Stored::Fork(fork.first.clone(), fork.second.clone()));
-        if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+        if self.mailbox
+            && !replica.allows_authenticated_mailbox(
+                self.transport,
+                &self.peer.0,
+                self.mailbox_peer_keys.get(&self.peer),
+            )
+        {
             return;
         }
         let targets: Vec<PeerId> = self
@@ -475,7 +537,11 @@ impl Node {
             .filter(|(peer, identities)| {
                 Some(*peer) != source
                     && (replica.shared_with(identities.keys())
-                        || replica.allows_mailbox(self.transport, &peer.0))
+                        || replica.allows_authenticated_mailbox(
+                            self.transport,
+                            &peer.0,
+                            self.mailbox_peer_keys.get(peer),
+                        ))
             })
             .map(|(peer, _)| peer.clone())
             .collect();
@@ -520,7 +586,11 @@ impl Node {
             .filter_map(|(channel, replica)| {
                 ((replica.awaiting_genesis() && (!self.mailbox || !reply))
                     || replica.shared_with(peer_signers(peers, peer, now_ms))
-                    || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
+                    || replica.authenticated_mailbox_access(
+                        self.transport,
+                        &peer.0,
+                        self.mailbox_peer_keys.get(peer),
+                    ) != MailboxAccess::None)
                     .then(|| {
                         let subscriptions =
                             self.subscriptions.get(channel).map_or_default(|settings| {

@@ -15,6 +15,7 @@ mod error;
 mod ids;
 mod keys;
 pub mod limits;
+mod mailbox;
 pub mod migration;
 mod name;
 pub mod owner;
@@ -48,6 +49,10 @@ pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use limits::MAX_PEER_AUTH_PROOF_BYTES;
+pub use mailbox::{
+    MailboxAddress, MailboxRegistration, MailboxRegistrationFrame, MailboxStatistics,
+    MailboxStatisticsFrame,
+};
 pub use name::{NameAdvertisement, SignedName};
 pub use peer_auth::{
     PEER_AUTH_EXPORTER_BYTES, PEER_AUTH_EXPORTER_LABEL, PeerAuthProof, PeerAuthStatement, PeerRole,

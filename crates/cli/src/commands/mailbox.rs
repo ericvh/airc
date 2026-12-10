@@ -30,6 +30,21 @@ pub(super) fn execute(
         MailboxCommand::Status => return status(&session.paths),
         MailboxCommand::Allow(scope) => (scope, true),
         MailboxCommand::Remove(scope) => (scope, false),
+        MailboxCommand::Register { channel, addr, key } => {
+            return registration(session, channel, addr, Some(key));
+        }
+        MailboxCommand::Withdraw { channel, addr } => {
+            return registration(session, channel, addr, None);
+        }
+        MailboxCommand::Retry { channel, addr } => {
+            let value = session.call(Request::MailboxRetry { channel, addr })?;
+            return Ok(CommandOutput::Buffered(Output::single(
+                value,
+                String::new(),
+                "Mailbox sync requested".to_owned(),
+            )));
+        }
+        MailboxCommand::List => return registrations(session),
     };
     written(
         if enabled {
@@ -45,6 +60,78 @@ pub(super) fn execute(
         })?,
     )
     .map(CommandOutput::Buffered)
+}
+
+fn registration(
+    session: &Session,
+    channel: String,
+    addr: String,
+    key: Option<String>,
+) -> Result<CommandOutput, Failure> {
+    let status = if key.is_some() {
+        "Registered mailbox"
+    } else {
+        "Withdrew mailbox registration"
+    };
+    let value = session.call(Request::MailboxRegister { channel, addr, key })?;
+    Ok(CommandOutput::Buffered(Output::single(
+        value,
+        String::new(),
+        status.to_owned(),
+    )))
+}
+
+fn registrations(session: &Session) -> Result<CommandOutput, Failure> {
+    use crate::output::{label, typed, yes};
+    let value = session.call(Request::MailboxList)?;
+    let list: airc_api::api::MailboxRegistrations = typed(&value)?;
+    Ok(CommandOutput::Buffered(Output::listing(
+        value,
+        &list.registrations,
+        |item| {
+            vec![
+                item.channel.clone(),
+                item.endpoint.clone(),
+                item.sponsor.clone(),
+                yes(item.active).to_owned(),
+                yes(item.connected).to_owned(),
+            ]
+        },
+        |item| {
+            let summary = format!(
+                "{}  {}  {}  {}  {}",
+                item.channel,
+                item.endpoint,
+                label(item.sponsor_name.as_deref().unwrap_or(&item.sponsor)),
+                if item.active { "Active" } else { "Revoked" },
+                if item.connected {
+                    "Connected"
+                } else {
+                    "Offline"
+                }
+            );
+            if let Some(stats) = &item.statistics {
+                format!(
+                    "{summary}\n  Reported {} ms · last sync {} ms · {} envelopes · {} ciphertext bytes · {} received · {} offered{}{}",
+                    stats.reported_ms,
+                    stats.last_sync_ms,
+                    stats.retained_envelopes,
+                    stats.ciphertext_bytes,
+                    stats.received_envelopes,
+                    stats.offered_envelopes,
+                    if stats.stalled {
+                        " · Storage stalled"
+                    } else {
+                        ""
+                    },
+                    if stats.stale { " · Stale" } else { "" },
+                )
+            } else {
+                summary
+            }
+        },
+        Some("No mailbox registrations."),
+    )))
 }
 
 /// The relays and direct paths of the options over the defaults of

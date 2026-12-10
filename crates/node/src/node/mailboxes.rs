@@ -1,0 +1,375 @@
+//! Local mailbox sponsorship and exchange of signed registrations.
+
+use std::collections::BTreeSet;
+
+use airc_crypto::PublicKey;
+use airc_net::{PeerAddr, PeerId};
+use airc_proto::{
+    ChannelId, MailboxAddress, MailboxRegistration, MailboxRegistrationFrame, MailboxStatistics,
+    MailboxStatisticsFrame, Signed, limits,
+};
+
+use super::{Error, Node, Stored};
+use crate::channel::MailboxAccess;
+
+/// A registration and its effective authorization in the channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailboxStatus {
+    /// Signed fields of the mailbox registration.
+    pub registration: MailboxRegistration,
+    /// Whether the registration authorizes the endpoint.
+    pub active: bool,
+    /// Last authenticated report, if the local sponsor may still read it.
+    pub report: Option<MailboxReport>,
+}
+
+/// An authenticated group statistics report and the receiver's clock at receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailboxReport {
+    /// Observations sent by the mailbox.
+    pub statistics: MailboxStatistics,
+    /// Local receipt time in Unix milliseconds.
+    pub reported_ms: u64,
+}
+
+impl Node {
+    /// Sets the current state of the mailbox's storage ceiling.
+    pub fn set_mailbox_stalled(&mut self, stalled: bool) {
+        self.mailbox_stalled = stalled;
+    }
+
+    /// Whether the local identity has an active registration for this endpoint.
+    pub fn sponsors_mailbox(
+        &mut self,
+        sponsor: &PublicKey,
+        channel: &ChannelId,
+        peer: &PeerId,
+    ) -> bool {
+        let Some(replica) = self.channels.get_mut(channel) else {
+            return false;
+        };
+        let registration = replica
+            .mailbox_registrations
+            .values()
+            .find(|record| {
+                record.value.sponsor == *sponsor
+                    && record.value.endpoint == peer.0
+                    && record.value.address.is_some()
+            })
+            .map(|record| record.value.clone());
+        registration.is_some_and(|value| replica.registration_active(&value))
+    }
+
+    pub(super) fn receive_mailbox_statistics(
+        &mut self,
+        from: &PeerId,
+        report: MailboxStatisticsFrame,
+        now_ms: u64,
+    ) {
+        let Some(replica) = self.channels.get_mut(&report.channel) else {
+            return;
+        };
+        let registration = replica
+            .mailbox_registrations
+            .values()
+            .find(|record| {
+                let value = &record.value;
+                record.id == report.registration
+                    && value.transport == self.transport
+                    && value.endpoint == from.0
+                    && self.locals.contains_key(&value.sponsor)
+                    && value.address.as_ref().is_some_and(|address| {
+                        self.mailbox_peer_keys.get(from) == Some(&address.peer_auth_key)
+                    })
+            })
+            .map(|record| record.value.clone());
+        if registration.is_some_and(|value| replica.registration_active(&value)) {
+            self.mailbox_reports.insert(
+                report.registration,
+                MailboxReport {
+                    statistics: report.statistics,
+                    reported_ms: now_ms,
+                },
+            );
+        }
+    }
+
+    /// Records the key proven by an endpoint's current peer connection.
+    /// Removing the proof also removes sponsored exchange authority on that connection.
+    pub fn set_mailbox_peer_key(&mut self, peer: PeerId, key: Option<PublicKey>) {
+        if let Some(key) = key {
+            self.mailbox_peer_keys.insert(peer, key);
+        } else {
+            self.mailbox_peer_keys.remove(&peer);
+        }
+    }
+
+    /// Registers a mailbox, or withdraws the registration for `endpoint`
+    /// when `address` is absent. Repeating the same registration is idempotent.
+    pub fn register_mailbox(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        endpoint: &PeerId,
+        address: Option<MailboxAddress>,
+    ) -> crate::Result<()> {
+        self.check_signing_hold(me, channel)?;
+        if !self.contacts.accepts_signing_key(me) {
+            return Err(Error::UnavailableSigner);
+        }
+        let invalid = |message| airc_proto::Error::Invalid(message);
+        let transport = self.transport;
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let member = replica
+            .members()
+            .remove(me)
+            .filter(|member| member.issuer.is_none())
+            .ok_or_else(|| invalid("a mailbox sponsor must be a group member"))?;
+        let authority = member
+            .writer_since
+            .ok_or_else(|| invalid("mailbox sponsorship requires writer authority"))?;
+        let held = replica
+            .mailbox_registrations
+            .values()
+            .map(|item| &item.value)
+            .filter(|item| {
+                &item.sponsor == me
+                    && item.admission == member.admitted_by
+                    && item.authority == authority
+            })
+            .collect::<Vec<_>>();
+        let existing = held
+            .iter()
+            .copied()
+            .find(|item| item.endpoint == endpoint.0);
+        if existing.is_some_and(|item| item.address == address)
+            || (existing.is_none() && address.is_none())
+        {
+            return Ok(());
+        }
+        let slot = if let Some(existing) = existing {
+            existing.slot
+        } else {
+            (0..limits::MAX_MAILBOX_REGISTRATIONS)
+                .find(|slot| {
+                    held.iter()
+                        .all(|item| item.slot != *slot || item.address.is_none())
+                })
+                .ok_or_else(|| invalid("mailbox registration limit reached"))?
+        };
+        let revision = held
+            .iter()
+            .find(|item| item.slot == slot)
+            .map_or(0, |item| item.revision)
+            .checked_add(1)
+            .ok_or_else(|| invalid("mailbox registration revision exhausted"))?;
+        let value = MailboxRegistration {
+            channel: channel.clone(),
+            sponsor: me.clone(),
+            admission: member.admitted_by,
+            authority,
+            slot,
+            revision,
+            transport,
+            endpoint: endpoint.0.clone(),
+            address,
+        };
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let signed = Signed::seal(&value, &local.secret, &self.registry)?;
+        self.receive_mailbox_registration(signed);
+        Ok(())
+    }
+
+    /// Lists held mailbox registrations and their resolved authorization.
+    pub fn mailbox_registrations(&mut self) -> Vec<MailboxStatus> {
+        let mut result = Vec::new();
+        for replica in self.channels.values_mut() {
+            let values = replica
+                .mailbox_registrations
+                .values()
+                .map(|item| (item.value.clone(), item.id.clone()))
+                .collect::<Vec<_>>();
+            result.extend(values.into_iter().map(|(registration, id)| {
+                let active = replica.registration_active(&registration);
+                let report = active
+                    .then(|| self.mailbox_reports.get(&id).cloned())
+                    .flatten();
+                MailboxStatus {
+                    active,
+                    registration,
+                    report,
+                }
+            }));
+        }
+        result
+    }
+
+    /// Routes and expected authentication keys for active sponsored mailboxes.
+    pub fn sponsored_mailbox_routes(&mut self) -> Vec<(PeerAddr, PublicKey)> {
+        let joined: BTreeSet<_> = self
+            .channels
+            .iter_mut()
+            .filter_map(|(id, replica)| {
+                replica
+                    .shared_with(self.locals.keys())
+                    .then_some(id.clone())
+            })
+            .collect();
+        self.mailbox_registrations()
+            .into_iter()
+            .filter_map(|status| {
+                let value = status.registration;
+                if !status.active
+                    || !joined.contains(&value.channel)
+                    || value.transport != self.transport
+                    || value.endpoint == self.peer.0
+                {
+                    return None;
+                }
+                let address = value.address?;
+                Some((
+                    PeerAddr {
+                        peer: PeerId(value.endpoint),
+                        relays: address.relays,
+                        direct: address.direct,
+                    },
+                    address.peer_auth_key,
+                ))
+            })
+            .collect()
+    }
+
+    pub(super) fn receive_mailbox_registration_frame(
+        &mut self,
+        from: &PeerId,
+        signed: Signed<MailboxRegistration>,
+        now: u64,
+    ) {
+        let Ok(peeked) = signed.peek(&self.registry) else {
+            return;
+        };
+        if self
+            .channels
+            .get(&peeked.value().channel)
+            .is_some_and(|replica| replica.holds_mailbox_registration(peeked.value(), peeked.id()))
+        {
+            return;
+        }
+        // A configured seed can tell a keyless mailbox about a new group.
+        // The group ACL must still arrive before the registration takes effect.
+        if self.mailbox
+            && self.mailbox_scope.is_none()
+            && self.mailbox_seeds.contains(from)
+            && self.channels.len() < limits::MAX_SCOPE_CHANNELS
+            && !self.channels.contains_key(&peeked.value().channel)
+            && let Ok(opened) = signed.open(&self.registry)
+        {
+            let value = opened.value;
+            if value.endpoint == self.peer.0
+                && value.transport == self.transport
+                && value.address.as_ref().is_some_and(|address| {
+                    self.mailbox_peer_keys.get(&self.peer) == Some(&address.peer_auth_key)
+                })
+                && super::sync::peer_signers(&self.peers, from, now)
+                    .any(|identity| *identity == value.sponsor)
+            {
+                self.join(&value.channel);
+            }
+        }
+        self.receive_mailbox_registration(signed);
+    }
+
+    pub(super) fn receive_mailbox_registration(&mut self, signed: Signed<MailboxRegistration>) {
+        if self
+            .apply_mailbox_registration(signed.clone(), false)
+            .unwrap_or(false)
+        {
+            self.stored.push(Stored::MailboxRegistration(signed));
+        }
+    }
+
+    pub(super) fn restore_mailbox_registration(
+        &mut self,
+        signed: Signed<MailboxRegistration>,
+    ) -> crate::Result<bool> {
+        self.apply_mailbox_registration(signed, true)
+    }
+
+    fn apply_mailbox_registration(
+        &mut self,
+        signed: Signed<MailboxRegistration>,
+        replay: bool,
+    ) -> crate::Result<bool> {
+        let opened = signed.open(&self.registry)?;
+        if opened.value.transport != self.transport
+            || (!replay && !self.contacts.accepts_signing_key(&opened.value.sponsor))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .channels
+            .get_mut(&opened.value.channel)
+            .is_some_and(|replica| replica.store_mailbox_registration(signed, opened, replay)))
+    }
+
+    pub(super) fn saved_mailbox_registrations(&self) -> Vec<&Signed<MailboxRegistration>> {
+        self.channels
+            .values()
+            .flat_map(|replica| {
+                replica
+                    .mailbox_registrations
+                    .values()
+                    .map(|item| &item.signed)
+            })
+            .collect()
+    }
+
+    pub(super) fn send_mailbox_registrations(
+        &mut self,
+        to: &PeerId,
+        members: &BTreeSet<PublicKey>,
+    ) {
+        let mut records = Vec::new();
+        for replica in self.channels.values_mut() {
+            if replica.shared_with(members)
+                || replica.authenticated_mailbox_access(
+                    self.transport,
+                    &to.0,
+                    self.mailbox_peer_keys.get(to),
+                ) == MailboxAccess::Active
+            {
+                records.extend(replica.mailbox_registrations.values());
+            } else {
+                // A configured mailbox needs its own registration before it
+                // can receive channel content. Its endpoint proves its key.
+                records.extend(replica.mailbox_registrations.values().filter(|record| {
+                    record.value.endpoint == to.0
+                        && record.value.address.as_ref().is_none_or(|address| {
+                            self.transport == airc_proto::TransportKind::InMemory
+                                || self.mailbox_peer_keys.get(to) == Some(&address.peer_auth_key)
+                        })
+                }));
+            }
+        }
+        if records.is_empty() {
+            return;
+        }
+        let offset = self.mailbox_sync_offsets.entry(to.clone()).or_default();
+        let count = records.len().min(8);
+        let frames: Vec<_> = (0..count)
+            .filter_map(|index| {
+                let record = records[(*offset + index) % records.len()];
+                MailboxRegistrationFrame(record.signed.clone())
+                    .to_bytes()
+                    .ok()
+            })
+            .collect();
+        *offset = (*offset + count) % records.len();
+        for frame in frames {
+            self.send_bytes(to, frame);
+        }
+    }
+}

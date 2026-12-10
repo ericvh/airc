@@ -16,6 +16,7 @@ mod attachments;
 mod checkpoint;
 mod contracts;
 mod epochs;
+pub(crate) mod mailbox;
 mod migration;
 mod quorum;
 mod replication;
@@ -138,6 +139,10 @@ pub(crate) struct Channel {
     slots: BTreeMap<(PublicKey, u64), MsgId>,
     forks: BTreeMap<PublicKey, Fork>,
     acl: AclGraph,
+    #[serde(skip)]
+    pub(crate) mailbox_registrations: mailbox::Registrations,
+    #[serde(skip)]
+    mailbox_statistics: mailbox::Statistics,
     #[serde(skip)]
     pending: Vec<Incoming>,
     /// Entries no held entry refers to.
@@ -300,6 +305,8 @@ impl Channel {
             slots: BTreeMap::new(),
             forks: BTreeMap::new(),
             acl: AclGraph::default(),
+            mailbox_registrations: mailbox::Registrations::default(),
+            mailbox_statistics: mailbox::Statistics::default(),
             pending: Vec::new(),
             tips: BTreeSet::new(),
             idem: BTreeMap::new(),
@@ -501,6 +508,20 @@ impl Channel {
 
     pub fn members(&mut self) -> BTreeMap<PublicKey, Member> {
         self.acl.current().members.clone()
+    }
+
+    /// The subject's admission in a group whose creator seat the caller holds.
+    pub(crate) fn creator_membership(
+        &mut self,
+        creator: &PublicKey,
+        subject: &PublicKey,
+    ) -> Option<(MsgId, bool)> {
+        let resolution = self.acl.current();
+        if resolution.creator.as_ref() != Some(creator) {
+            return None;
+        }
+        let member = resolution.members.get(subject)?;
+        Some((member.admitted_by.clone(), member.permanent))
     }
 
     /// Administratively announced sub-channels visible to this reader.

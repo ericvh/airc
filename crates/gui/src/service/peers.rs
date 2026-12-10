@@ -20,9 +20,9 @@ use crate::widgets::{self, Health};
 
 const REFRESH: Duration = Duration::from_secs(2);
 
-#[derive(Deserialize)]
 struct PeerList {
     peers: Vec<api::Peer>,
+    mailboxes: Vec<api::MailboxRegistration>,
 }
 
 #[derive(Default)]
@@ -59,7 +59,20 @@ impl Inventory {
         std::thread::spawn(move || {
             let result = daemon
                 .connect(REFRESH)
-                .and_then(|mut client| client.call_as(&api::Request::PeerList))
+                .and_then(|mut client| {
+                    #[derive(Deserialize)]
+                    struct Peers {
+                        peers: Vec<api::Peer>,
+                    }
+                    let peers: Peers = client.call_as(&api::Request::PeerList)?;
+                    let mailboxes = client
+                        .call_as::<api::MailboxRegistrations>(&api::Request::MailboxList)
+                        .map_or_else(|_| Vec::new(), |list| list.registrations);
+                    Ok(PeerList {
+                        peers: peers.peers,
+                        mailboxes,
+                    })
+                })
                 .map_err(|error| error.to_string());
             let _ = sender.send(result);
             ctx.request_repaint();
@@ -126,7 +139,105 @@ impl DaemonPane {
         ui.label(caption(
             "Peers stay saved while offline. Sync resumes when both daemons are reachable.",
         ));
-        retry
+        self.mailbox_inventory(ui, editable).or(retry)
+    }
+
+    fn mailbox_inventory(&self, ui: &mut Ui, editable: bool) -> Option<PaneAction> {
+        let Some(Ok(list)) = &self.peers.result else {
+            return None;
+        };
+        if list.mailboxes.is_empty() {
+            return None;
+        }
+        ui.label(RichText::new("Mailboxes").strong());
+        group(ui, |ui| {
+            let mut action = None;
+            for mailbox in &list.mailboxes {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::channel_label(
+                        mailbox.channel_name.as_deref(),
+                        &mailbox.channel,
+                    ));
+                    ui.monospace(theme::short(&mailbox.endpoint));
+                    ui.label(caption(if mailbox.active {
+                        "Authorized"
+                    } else {
+                        "Revoked"
+                    }));
+                    ui.label(caption(if mailbox.connected {
+                        "Connected"
+                    } else {
+                        "Offline"
+                    }));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(caption("Sponsored by"));
+                    ui.label(theme::display_name(
+                        mailbox.sponsor_name.as_deref(),
+                        &mailbox.sponsor,
+                    ));
+                    ui.monospace(theme::short(&mailbox.sponsor));
+                    if mailbox.can_manage {
+                        if ui
+                            .add_enabled(editable, egui::Button::new("Edit registration…"))
+                            .clicked()
+                        {
+                            action = Some(PaneAction::EditMailbox(mailbox.clone()));
+                        }
+                        if ui
+                            .add_enabled(editable, egui::Button::new("Retry sync"))
+                            .clicked()
+                        {
+                            action = Some(PaneAction::RetryMailbox(mailbox.clone()));
+                        }
+                        if ui
+                            .add_enabled(editable, egui::Button::new("Withdraw sponsorship…"))
+                            .clicked()
+                        {
+                            action = Some(PaneAction::WithdrawMailbox(mailbox.clone()));
+                        }
+                    }
+                    if mailbox.can_revoke
+                        && mailbox.active
+                        && ui
+                            .add_enabled(
+                                editable,
+                                egui::Button::new("Revoke mailbox authorization…"),
+                            )
+                            .clicked()
+                    {
+                        action = Some(PaneAction::RevokeMailbox(mailbox.clone()));
+                    }
+                });
+                if let Some(stats) = &mailbox.statistics {
+                    ui.horizontal_wrapped(|ui| {
+                        let freshness = if stats.stale {
+                            "Stale report"
+                        } else {
+                            "Reported"
+                        };
+                        let reported = ago(stats.reported_ms, now_ms());
+                        ui.label(caption(format!("{freshness} {reported}")));
+                        ui.label(caption(format!(
+                            "Last channel sync {}",
+                            ago(stats.last_sync_ms, now_ms())
+                        )));
+                        ui.label(caption(format!(
+                            "{} envelopes · {} ciphertext bytes",
+                            stats.retained_envelopes, stats.ciphertext_bytes
+                        )));
+                        ui.label(caption(format!(
+                            "{} received · {} offered",
+                            stats.received_envelopes, stats.offered_envelopes
+                        )));
+                        if stats.stalled {
+                            ui.label(caption("Storage stalled"));
+                        }
+                    });
+                }
+            }
+            action
+        })
     }
 
     /// The list of peers. Returns a peer to try again.

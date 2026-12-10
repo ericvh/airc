@@ -59,11 +59,14 @@ pub(super) fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
 pub(super) struct AddressBook {
     pub(super) advertised: HashMap<EndpointId, EndpointAddr>,
     pub(super) private: HashMap<EndpointId, EndpointAddr>,
+    pub(super) sponsored: HashMap<EndpointId, EndpointAddr>,
 }
 
 impl AddressBook {
     pub(super) fn contains(&self, peer: &EndpointId) -> bool {
-        self.advertised.contains_key(peer) || self.private.contains_key(peer)
+        self.advertised.contains_key(peer)
+            || self.private.contains_key(peer)
+            || self.sponsored.contains_key(peer)
     }
 
     pub(super) fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
@@ -73,7 +76,7 @@ impl AddressBook {
                 public.addrs.union(&private.addrs).cloned(),
             )),
             (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
-            (None, None) => None,
+            (None, None) => self.sponsored.get(peer).cloned(),
         }
     }
 }

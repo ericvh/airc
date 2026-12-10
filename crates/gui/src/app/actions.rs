@@ -54,6 +54,10 @@ pub(super) enum Action {
     ConnectSsh(crate::RemoteDaemon),
     /// A peer address to add; true when it retries a saved peer.
     AddDirectPeer(String, bool),
+    RetryMailbox {
+        channel: String,
+        addr: String,
+    },
     /// Writes a pending entry of a source channel again in its successor:
     /// the source and the entry.
     Resend(String, String),
@@ -277,6 +281,9 @@ impl Chat {
             }
             Action::Participant(ParticipantAction::Direct(identity, name)) => {
                 self.direct(identity, name)
+            }
+            Action::Participant(ParticipantAction::RevokeMembershipPlan(identity)) => {
+                self.lookup(Query::MembershipRevocationPlan(identity));
             }
             Action::Participant(ParticipantAction::Channel(channel)) => {
                 self.select(Stream::main(channel))
@@ -606,6 +613,12 @@ impl Chat {
             }
             Action::AddDirectPeer(addr, retry) => {
                 self.begin_write(Request::PeerAdd { addr }, PendingWrite::DirectPeer(retry));
+            }
+            Action::RetryMailbox { channel, addr } => {
+                self.begin_write(
+                    Request::MailboxRetry { channel, addr },
+                    PendingWrite::DirectPeer(true),
+                );
             }
             Action::CloseSettings => {
                 self.app.settings = None;

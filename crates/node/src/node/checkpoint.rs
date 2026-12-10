@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
-use airc_proto::{ChannelId, IdemKey, MsgId, decode_strict, encode};
+use airc_proto::{ChannelId, IdemKey, MailboxRegistration, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -47,7 +47,9 @@ const VERSION_WITH_EVIDENCE: u8 = 11;
 const VERSION_WITH_HOLD: u8 = 12;
 /// Version 13 adds the migration proposals this store abandoned and the
 /// unlocks it holds. Earlier versions read as if there were none.
-const VERSION: u8 = 13;
+const VERSION_WITH_ABANDONMENTS: u8 = 13;
+/// Version 14 keeps signed mailbox registrations and withdrawals.
+const VERSION: u8 = 14;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -57,7 +59,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 8] = [
+const EARLIER_VERSIONS: [(u8, Guard); 9] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -77,6 +79,7 @@ const EARLIER_VERSIONS: [(u8, Guard); 8] = [
     }),
     (VERSION_WITH_NOTICES, |_| Ok(())),
     (VERSION_WITH_EVIDENCE, |_| Ok(())),
+    (VERSION_WITH_ABANDONMENTS, |_| Ok(())),
     (VERSION_WITH_HOLD, |node| {
         refuse(
             !node.migrations.abandonments.is_empty(),
@@ -159,6 +162,7 @@ struct Decoded {
     evidence: BootstrapEvidence,
     hold: Option<SigningHold>,
     abandonments: SavedAbandonments,
+    mailbox_registrations: Vec<Signed<MailboxRegistration>>,
 }
 
 impl Decoded {
@@ -175,6 +179,7 @@ impl Decoded {
             evidence: BootstrapEvidence::new(),
             hold: None,
             abandonments: SavedAbandonments::default(),
+            mailbox_registrations: Vec::new(),
         }
     }
 }
@@ -192,6 +197,7 @@ struct Parts<'a, S> {
     evidence: BTreeMap<&'a ChannelId, &'a Vec<u8>>,
     hold: &'a Option<SigningHold>,
     abandonments: SavedAbandonmentsRef<'a>,
+    mailbox_registrations: Vec<&'a Signed<MailboxRegistration>>,
 }
 
 /// Generates `decode_state` and `encode_state` from one list of layouts:
@@ -227,7 +233,8 @@ layouts! {
     VERSION_WITH_NOTICES => (owners, migrations, bootstraps, cutovers, clear_notices);
     VERSION_WITH_EVIDENCE => (owners, migrations, bootstraps, cutovers, clear_notices, evidence);
     VERSION_WITH_HOLD => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold);
-    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
+    VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
+    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
@@ -281,7 +288,7 @@ impl Node {
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 12, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 13, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -310,7 +317,7 @@ impl Node {
             )
             .into());
         }
-        if version < VERSION && !self.migrations.abandonments.is_empty() {
+        if version < VERSION_WITH_ABANDONMENTS && !self.migrations.abandonments.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store abandoned migrations",
             )
@@ -319,6 +326,13 @@ impl Node {
         if version < VERSION_WITH_HOLD && self.hold.is_some() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store a signing hold",
+            )
+            .into());
+        }
+        let mailbox_registrations = self.saved_mailbox_registrations();
+        if version < VERSION && !mailbox_registrations.is_empty() {
+            return Err(airc_proto::Error::Invalid(
+                "earlier checkpoint versions cannot store mailbox registrations",
             )
             .into());
         }
@@ -341,6 +355,7 @@ impl Node {
             evidence: self.migrations.evidence_snapshot(),
             hold: &self.hold,
             abandonments: self.migrations.abandonments.snapshot(),
+            mailbox_registrations,
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
             encode_state(version, &parts)?
@@ -444,6 +459,7 @@ impl Node {
             evidence,
             hold,
             abandonments,
+            mailbox_registrations,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
@@ -490,6 +506,9 @@ impl Node {
             self.restore_sealed_notice(sealed);
         }
         self.restore_signing_hold(hold);
+        for registration in mailbox_registrations {
+            self.restore_mailbox_registration(registration)?;
+        }
         Ok(())
     }
 }

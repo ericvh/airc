@@ -44,7 +44,11 @@ impl Node {
                     return;
                 };
                 if !matches!(verified.envelope.body, Body::Acl(_))
-                    && !replica.allows_mailbox(self.transport, &self.peer.0)
+                    && !replica.allows_authenticated_mailbox(
+                        self.transport,
+                        &self.peer.0,
+                        self.mailbox_peer_keys.get(&self.peer),
+                    )
                 {
                     return;
                 }
@@ -95,6 +99,11 @@ impl Node {
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
         let ingested = replica.ingest(incoming, &self.registry, &self.kem_secrets);
+        if self.mailbox
+            && let Some((_, now_ms)) = network
+        {
+            replica.note_mailbox_transfer(ingested.accepted.len() as u64, 0, now_ms);
+        }
         // Only a stored entry uses up allowance: one that is refused or
         // held back can be sent again by anyone, at no cost to its author.
         if let Some((owner, bytes, now_ms)) = charge

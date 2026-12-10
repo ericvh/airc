@@ -468,7 +468,10 @@ impl DaemonPane {
             }
         });
         match super::settle(decided, &modal) {
-            Some(Some(directory)) => (None, Some(Leave::Act(PaneAction::Switch(directory)))),
+            Some(Some(directory)) => (
+                None,
+                Some(Leave::Act(Box::new(PaneAction::Switch(directory)))),
+            ),
             Some(None) => (None, None),
             None => {
                 let choosing = choosing.or_else(|| choose.then(|| Pending::folder(ctx)).flatten());
@@ -636,7 +639,10 @@ impl DaemonPane {
             }
         });
         if let Some(profile) = connect {
-            return (None, Some(Leave::Act(PaneAction::ConnectSsh(profile))));
+            return (
+                None,
+                Some(Leave::Act(Box::new(PaneAction::ConnectSsh(profile)))),
+            );
         }
         if close || modal.should_close() && form.probing.is_none() {
             return (None, None);

@@ -917,6 +917,13 @@ network settings, and set up a state directory that has no identity.
   pasted text that is not a pairing address, has no direct route, or is
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
+- **Peers** also shows mailbox registrations by channel, with the sponsor's
+  identity and display name, authorization, and connection state. Sponsors
+  can edit a registration, retry sync, withdraw the registration, and view
+  authenticated group statistics with their freshness. An admin can revoke
+  mailbox authorization for the selected channel. The participant
+  pane previews membership revocation across channels where the acting
+  identity holds the creator seat and reports each result after applying it.
 - On macOS and Linux, **Add SSH connection…** under **Other daemons** takes two
   steps. The first takes a name and an OpenSSH host alias or `user@host`.
   **Continue** finds the remote user's daemons over SSH: the records of the

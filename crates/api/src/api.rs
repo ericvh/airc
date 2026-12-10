@@ -42,6 +42,7 @@ macro_rules! mirror {
 mod activity;
 mod channels;
 mod coordination;
+mod mailboxes;
 mod messages;
 mod migration;
 mod owners;
@@ -60,6 +61,10 @@ pub use channels::{
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
     QuorumOptions, QuorumProof, ReleaseReason, Threshold,
+};
+pub use mailboxes::{
+    MailboxRegistration, MailboxRegistrations, MailboxStatistics, MembershipRevocation,
+    MembershipRevocationPlan, MembershipRevocationTarget, MembershipRevocations,
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,

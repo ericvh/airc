@@ -58,6 +58,7 @@ The documents that state the rules are linked from each section.
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
+| Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |
 | Stream | A channel's main stream or one sub-channel, each with its own read cursor | `ReadableStream` |
 | Role | `reader`, `writer`, `operator`, or `admin`, in increasing authority | `Role` |
 | Operator (role) | A member that can manage keys and some membership, below admin | `Role::Operator` |
@@ -136,8 +137,10 @@ The documents that state the rules are linked from each section.
 | Daemon | The process that drives a node, holds the keys and journal, and serves the local API | `airc-daemon` |
 | Mailbox | An always-on keyless peer that stores ciphertext for offline members | `airc-mailbox` |
 | Mailbox authorization | A group channel's permission for a mailbox endpoint to store and serve retained envelopes under the channel's transfer rules. It grants no membership or channel keys | `AclOp::Mailbox`, `airc mailbox allow`, `airc mailbox remove` |
-| Mailbox registration | A proposed signed statement naming one group channel, the mailbox sponsor's admission, and the mailbox's endpoint key and peer authentication key. An active registration gives the endpoint mailbox authorization in that channel | — |
-| Mailbox sponsor | The member that signs a mailbox registration as the daemon's primary identity, with the writer role or higher in the group channel. Proposed in [ADR 0068](adr/0068-writer-sponsored-mailboxes.md) | — |
+| Mailbox registration | A signed statement naming one group channel, the mailbox sponsor's admission, and the mailbox's endpoint key and peer authentication key. An active registration gives the endpoint mailbox authorization in that channel | `MailboxRegistration`, `mailbox_register`, `airc mailbox register`, `airc mailbox withdraw` |
+| Mailbox sponsor | The member that signs a mailbox registration as the daemon's primary identity, with the writer role or higher in the group channel | `sponsor` in `MailboxRegistration` |
+| Mailbox statistics | An authenticated report of sync, storage, and envelope transfer in one sponsored group channel, visible to its active sponsor | `MailboxStatistics`, `airc mailbox list` |
+| Mailbox sync retry | A request by a sponsor to begin another ordinary sync with a mailbox it sponsors | `mailbox_retry`, `airc mailbox retry` |
 | Storage ceiling | The journal size at which a mailbox stores no new entries and keeps serving what it holds; its state is a stall | `max_storage`, `--max-storage`, `stalled_since_ms`, `airc mailbox status` |
 | Endpoint | A transport key and the addresses it is reachable at. Not the local API socket | `PeerId`, `PeerAddr` |
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |

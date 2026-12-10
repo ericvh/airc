@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
-use ::iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
+use ::iroh::{Endpoint, EndpointId, RelayMap, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
 
@@ -167,6 +167,14 @@ pub enum PeerAuth {
 }
 
 impl PeerAuth {
+    /// The key proven on this connection, including a verified unpinned key.
+    pub fn proven_key(&self) -> Option<&PublicKey> {
+        match self {
+            Self::Authenticated(key) | Self::Unpinned(key) => Some(key),
+            Self::Absent | Self::Failed(_) => None,
+        }
+    }
+
     /// The result's name in diagnostics: `authenticated`, `unpinned`,
     /// `absent`, or `failed`.
     pub fn name(&self) -> &'static str {
@@ -193,6 +201,7 @@ struct Shared {
     peer_auth_key: Mutex<Arc<PeerAuthKey>>,
     /// Peer authentication keys trusted for each endpoint.
     pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
+    mailbox_pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
     /// Admitted connections by stable ID.
     admitted: Mutex<HashMap<usize, Arc<Admitted>>>,
     /// One admitted connection per peer, used for sending. Datagrams are
@@ -275,11 +284,18 @@ impl Shared {
 
     /// Whether a pin names `key` for `remote`.
     fn pinned(&self, remote: &EndpointId, key: &PublicKey) -> bool {
-        self.pins
+        if let Some(keys) = self.pins.lock().expect("lock").get(remote) {
+            return keys.contains(key);
+        }
+        self.mailbox_pins
             .lock()
             .expect("lock")
             .get(remote)
             .is_some_and(|keys| keys.contains(key))
+    }
+
+    fn requires_peer_auth(&self, remote: &EndpointId) -> bool {
+        self.require_peer_auth || self.mailbox_pins.lock().expect("lock").contains_key(remote)
     }
 
     /// The result of peer authentication for `verdict` on a connection
@@ -347,7 +363,7 @@ impl Shared {
                         // a pin names receives this endpoint's proof.
                         let remote = connection.remote_id();
                         let answers = |key: Option<&PublicKey>| {
-                            let answers = !shared.require_peer_auth
+                            let answers = !shared.requires_peer_auth(&remote)
                                 || key.is_some_and(|key| shared.pinned(&remote, key));
                             answered.store(answers, Ordering::Relaxed);
                             answers
@@ -382,7 +398,8 @@ impl Shared {
         }
         let remote = connection.remote_id();
         let v2 = !self.v1_only && connection.alpn() == ALPN;
-        if self.require_peer_auth && !v2 {
+        let require_peer_auth = self.requires_peer_auth(&remote);
+        if require_peer_auth && !v2 {
             return Err(self.refuse(&connection, Error::PeerAuthAbsent));
         }
         let verdict = if v2 {
@@ -422,7 +439,7 @@ impl Shared {
         } else {
             None
         };
-        if self.require_peer_auth {
+        if require_peer_auth {
             let (verdict, answered) = authentication
                 .expect("required mode admits airc/2 only")
                 .await;
@@ -526,6 +543,8 @@ pub struct Transport {
     shared: Arc<Shared>,
     relayed: bool,
     direct: bool,
+    loopback: bool,
+    relay_map: RelayMap,
 }
 
 impl Transport {
@@ -561,6 +580,7 @@ impl Transport {
         } else {
             vec![ALPN.to_vec(), ALPN_V1.to_vec()]
         };
+        let relay_map = relay_mode.relay_map();
         let mut builder = Endpoint::builder(presets::Empty)
             .crypto_provider(tls::provider())
             .alpns(alpns)
@@ -604,6 +624,7 @@ impl Transport {
             registry: Registry::default(),
             peer_auth_key: Mutex::new(peer_auth_key),
             pins: Mutex::default(),
+            mailbox_pins: Mutex::default(),
             admitted: Mutex::default(),
             connections: Mutex::default(),
             dialing: Mutex::default(),
@@ -631,6 +652,8 @@ impl Transport {
             shared,
             relayed: config.relays != Relays::Disabled,
             direct: config.direct,
+            loopback: config.loopback,
+            relay_map,
         })
     }
 
@@ -657,9 +680,7 @@ impl Transport {
     /// and forgets earlier failures to connect: the next attempt uses it.
     pub fn add_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
         let addr = addr.to_iroh()?;
-        if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(&addr.id) {
-            contact.clear_failure();
-        }
+        self.clear_peer_failure(&addr.id);
         self.shared
             .addresses
             .lock()
@@ -667,6 +688,19 @@ impl Transport {
             .advertised
             .insert(addr.id, addr);
         Ok(())
+    }
+
+    /// Clears dial backoff for a peer without changing its saved routes.
+    pub fn retry_peer(&self, peer: &PeerId) {
+        if let Ok(id) = endpoint_id(peer) {
+            self.clear_peer_failure(&id);
+        }
+    }
+
+    fn clear_peer_failure(&self, endpoint: &EndpointId) {
+        if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(endpoint) {
+            contact.clear_failure();
+        }
     }
 
     /// Adds a route for dialing that is withheld from peer discovery.
@@ -727,6 +761,11 @@ impl Transport {
         self.connection_of(&endpoint_id(peer).ok()?)
     }
 
+    /// Key proven on the current connection to this endpoint.
+    pub fn proven_peer_key(&self, peer: &PeerId) -> Option<PublicKey> {
+        self.peer_connection(peer)?.peer_auth?.proven_key().cloned()
+    }
+
     /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
     /// its endpoint ID once: reading one decompresses its key, which costs
     /// more than both lookups.
@@ -781,9 +820,10 @@ impl Transport {
             }
         }
         *self.shared.pins.lock().expect("lock") = map;
-        if !self.shared.require_peer_auth {
-            return;
-        }
+        self.enforce_current_pins();
+    }
+
+    fn enforce_current_pins(&self) {
         let refused: Vec<_> = self
             .shared
             .admitted
@@ -792,7 +832,8 @@ impl Transport {
             .values()
             .filter(|admitted| {
                 let verdict = admitted.verdict();
-                matches!(verdict, Verdict::Verified(_))
+                self.shared.requires_peer_auth(&admitted.remote)
+                    && !matches!(verdict, Verdict::Pending)
                     && self.shared.admissible(&admitted.remote, &verdict).is_err()
             })
             .map(|admitted| (admitted.remote, admitted.connection.clone()))
@@ -801,6 +842,43 @@ impl Transport {
             self.shared.forget(remote, &connection);
             self.shared.refuse(&connection, Error::PeerAuthUnpinned);
         }
+    }
+
+    /// Installs channel-authorized mailbox routes without publishing them
+    /// through peer discovery. Automatically dial only configured relay URLs
+    /// or a loopback address on a loopback-only transport.
+    pub fn set_mailbox_routes(&self, mailboxes: Vec<(PeerAddr, PublicKey)>) -> Vec<PeerId> {
+        let mut routes = HashMap::new();
+        let mut pins = HashMap::<EndpointId, BTreeSet<PublicKey>>::new();
+        let local_pins = self.shared.pins.lock().expect("lock");
+        for (mut addr, key) in mailboxes.into_iter().take(32) {
+            let Ok(id) = endpoint_id(&addr.peer) else {
+                continue;
+            };
+            if local_pins.get(&id).is_some_and(|keys| !keys.contains(&key)) {
+                continue;
+            }
+            addr.relays
+                .retain(|url| relay_url(url).is_ok_and(|url| self.relay_map.contains(&url)));
+            addr.direct
+                .retain(|address| self.loopback && address.ip().is_loopback());
+            if (!addr.relays.is_empty() || !addr.direct.is_empty())
+                && let Ok(route) = addr.to_iroh()
+            {
+                routes.insert(id, route);
+            }
+            pins.entry(id).or_default().insert(key);
+        }
+        drop(local_pins);
+        let peers = pins.keys().map(peer_id).collect();
+        self.shared.addresses.lock().expect("lock").sponsored = routes;
+        let mut previous = self.shared.mailbox_pins.lock().expect("lock");
+        if *previous != pins {
+            *previous = pins;
+            drop(previous);
+            self.enforce_current_pins();
+        }
+        peers
     }
 
     /// Sends `bytes` to `to`, connecting first if needed. One further

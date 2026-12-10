@@ -329,6 +329,14 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Preview membership revocation across channels where you hold the creator seat.
+    RevokeAll {
+        /// Identity key of the participant to remove.
+        identity: String,
+        /// Apply the plan. Without this flag the command only previews it.
+        #[arg(long)]
+        apply: bool,
+    },
     /// Ask the operators and admins of a channel to send the channel keys
     /// again.
     ///

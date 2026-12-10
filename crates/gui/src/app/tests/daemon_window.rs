@@ -355,6 +355,44 @@ exit 1
 }
 
 #[test]
+fn peers_settings_shows_a_mailbox_sponsor_and_revokes_the_endpoint() {
+    let fixture = Fixture::new(3);
+    let admin = fixture.state("mailbox-admin");
+    let endpoint = fixture.state("mailbox-endpoint");
+    let admin_api = fixture.start(&admin);
+    let endpoint_api = fixture.start(&endpoint);
+    let mine: Status = admin_api.call_as(&Request::Status).unwrap();
+    let remote: Status = endpoint_api.call_as(&Request::Status).unwrap();
+    let auth: api::PeerAuthKey = endpoint_api.call_as(&Request::PeerAuthShow).unwrap();
+    let mut address = airc_api::text::parse_peer_addr(&remote.addr).unwrap();
+    address.direct.clear();
+    address.relays.clear();
+    let channel = admin_api.create("Mailbox channel");
+    admin_api
+        .call(&Request::MailboxRegister {
+            channel,
+            addr: airc_api::text::peer_addr(&address),
+            key: Some(auth.key),
+        })
+        .unwrap();
+
+    let mut screen = Screen::new(&admin);
+    screen.until("Connected");
+    screen.click_control(Id::unique(panels::DAEMON_STATUS));
+    screen.click_top("Peers");
+    screen.until("Sponsored by");
+    screen.until(short(&mine.identity));
+    screen.click("Revoke mailbox authorization…");
+    screen.click("Revoke mailbox authorization");
+    admin_api.until(
+        &Request::MailboxList,
+        "mailbox authorization revoked",
+        |value| value["registrations"][0]["active"] == false,
+    );
+    screen.until("Revoked");
+}
+
+#[test]
 fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_lost() {
     use airc_state::settings::Daemon;
 

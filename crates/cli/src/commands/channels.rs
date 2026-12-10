@@ -307,6 +307,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 idem: idem.idem,
             })?,
         ),
+        ChannelCommand::RevokeAll { .. } => unreachable!("bulk revocation has its own output"),
         ChannelCommand::Demote {
             channel,
             identity,
@@ -544,4 +545,74 @@ fn channel_line(channel: &api::Channel) -> String {
         "{name}  {} unread{member}  {}{succession}",
         channel.unread, channel.channel
     )
+}
+
+pub(super) fn revoke_all(
+    identity: String,
+    apply: bool,
+    session: &Session,
+    mode: crate::output::Mode,
+) -> Result<crate::output::CommandOutput, Failure> {
+    use crate::output::{CommandOutput, finish};
+    let preview = session.call(Request::ChannelRevokePlan {
+        identity: identity.clone(),
+    })?;
+    let plan: api::MembershipRevocationPlan = typed(&preview)?;
+    if !apply {
+        return Ok(CommandOutput::Buffered(Output::listing(
+            preview,
+            &plan.targets,
+            |item| {
+                vec![
+                    item.channel.clone(),
+                    item.admission.clone(),
+                    yes(item.permanent).to_owned(),
+                ]
+            },
+            |item| {
+                format!(
+                    "{}  {}  {}",
+                    item.channel,
+                    label(item.name.as_deref().unwrap_or("")),
+                    if item.permanent {
+                        "Permanent seat"
+                    } else {
+                        "Would revoke"
+                    }
+                )
+            },
+            Some("No memberships in channels where you hold the creator seat."),
+        )));
+    }
+    let value = session.call(Request::ChannelRevokeBatch {
+        identity,
+        targets: plan.targets,
+    })?;
+    let applied: api::MembershipRevocations = typed(&value)?;
+    let failed = applied.results.iter().any(|item| item.reason.is_some());
+    let output = Output::listing(
+        value,
+        &applied.results,
+        |item| {
+            vec![
+                item.channel.clone(),
+                optional(item.id.as_deref()),
+                optional(item.reason.as_deref()),
+            ]
+        },
+        |item| {
+            format!(
+                "{}  {}",
+                item.channel,
+                label(item.reason.as_deref().or(item.id.as_deref()).unwrap_or(""))
+            )
+        },
+        Some("No memberships to revoke."),
+    );
+    let status = finish(mode, Ok(CommandOutput::Buffered(output)));
+    Ok(CommandOutput::Streamed(if failed {
+        std::process::ExitCode::FAILURE
+    } else {
+        status
+    }))
 }

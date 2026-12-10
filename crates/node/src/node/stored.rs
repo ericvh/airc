@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use airc_crypto::PublicKey;
 use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId};
 use airc_proto::owner::OwnerId;
-use airc_proto::{ChannelId, Envelope, IdemKey, MsgId, Signed};
+use airc_proto::{ChannelId, Envelope, IdemKey, MailboxRegistration, MsgId, Signed};
 
 use super::ingest::Arrival;
 use super::{CutoverEvidence, Node};
@@ -137,6 +137,8 @@ pub enum Stored {
         /// The encoded unlock.
         unlock: Vec<u8>,
     },
+    /// A writer's signed mailbox registration or withdrawal. Journal 31.
+    MailboxRegistration(Signed<MailboxRegistration>),
 }
 
 impl Stored {
@@ -225,6 +227,9 @@ impl Node {
             Stored::MigrationUnlock { unlock } => {
                 self.require_migration_authority()?;
                 self.restore_unlock(unlock)?;
+            }
+            Stored::MailboxRegistration(signed) => {
+                self.restore_mailbox_registration(signed)?;
             }
             Stored::MigrationBootstrapPin { bootstrap } => {
                 self.require_migration_authority()?;

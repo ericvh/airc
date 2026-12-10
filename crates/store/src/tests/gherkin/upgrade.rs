@@ -55,7 +55,7 @@ fn version_17(path: &Path, checkpoint: Option<&[u8]>, records: &[Vec<u8>]) {
     make_private(path);
 }
 
-/// Writes a database in the layout that versions 18 to 30 share: a
+/// Writes a database in the layout that versions 18 to 31 share: a
 /// compressed checkpoint, rows, and records.
 fn version_with_rows(
     path: &Path,
@@ -163,7 +163,7 @@ fn empty_stamped(s: &mut Journal, version: u32, name: String) {
 }
 
 #[given(
-    regex = r#"^a database of version (\d+) with the layout of version (17|30)(?: at "([^"]+)")?$"#
+    regex = r#"^a database of version (\d+) with the layout of version (17|30|31)(?: at "([^"]+)")?$"#
 )]
 fn layout_stamped(s: &mut Journal, version: u32, layout: u32, name: String) {
     let path = s.at(&name);

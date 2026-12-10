@@ -108,6 +108,11 @@ requests! {
     ChannelRequestKeys { channel } => [Channel(channel)] handle_channel;
     ChannelLeave { channel } => [Channel(channel)] handle_channel;
     MailboxSet { channel } => [DaemonChannel(channel)] handle_channel;
+    MailboxRegister { channel } => [DaemonChannel(channel)] handle_mailboxes;
+    MailboxList => [Daemon] handle_mailboxes;
+    MailboxRetry { channel } => [DaemonChannel(channel)] handle_mailboxes;
+    ChannelRevokePlan => [Daemon] handle_mailboxes;
+    ChannelRevokeBatch => [Daemon] handle_mailboxes;
     ChannelRetention { channel } => [Channel(channel)] handle_channel;
     ChannelRetain { channel } => [DaemonChannel(channel), local] handle_channel;
     HistoryExport { channel } => [DaemonChannel(channel)] handle_channel;

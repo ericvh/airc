@@ -308,7 +308,7 @@ fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     assert_eq!(
         ignores.items,
         [api::IgnoreScope::Message {
-            channel: shared.clone(),
+            channel: shared,
             message: ignored
         }]
     );

@@ -464,6 +464,37 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Registers a sponsored mailbox or withdraws the registration.
+    MailboxRegister {
+        /// Group channel token.
+        channel: String,
+        /// Mailbox address token.
+        addr: String,
+        /// Verified mailbox peer authentication key; absent to withdraw.
+        #[serde(default)]
+        key: Option<String>,
+    },
+    /// Lists mailbox registrations. Result: [`MailboxRegistrations`].
+    MailboxList,
+    /// Starts another sync with this identity's sponsored mailbox.
+    MailboxRetry {
+        /// Group channel token.
+        channel: String,
+        /// Mailbox address token. Only its endpoint identity is used.
+        addr: String,
+    },
+    /// Plans cross-channel membership revocation. Result: [`MembershipRevocationPlan`].
+    ChannelRevokePlan {
+        /// Identity whose admissions to list.
+        identity: String,
+    },
+    /// Applies a cross-channel membership revocation preview. Result: [`MembershipRevocations`].
+    ChannelRevokeBatch {
+        /// Identity to remove.
+        identity: String,
+        /// Admissions from the preview.
+        targets: Vec<MembershipRevocationTarget>,
+    },
     /// Reads this peer's storage policy. Result: [`Retention`].
     ChannelRetention {
         /// Channel token.

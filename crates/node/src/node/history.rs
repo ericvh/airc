@@ -110,7 +110,13 @@ impl Node {
         let Some(replica) = self.channels.get_mut(channel) else {
             return Ok(());
         };
-        if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+        if self.mailbox
+            && !replica.allows_authenticated_mailbox(
+                self.transport,
+                &self.peer.0,
+                self.mailbox_peer_keys.get(&self.peer),
+            )
+        {
             return Ok(());
         }
         let allowed = super::sync::peer_signers(&self.peers, from, now_ms)

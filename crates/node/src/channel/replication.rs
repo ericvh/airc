@@ -19,11 +19,6 @@ pub(crate) enum MailboxAccess {
 }
 
 impl Channel {
-    /// Whether this transport endpoint is authorized to store the channel.
-    pub fn allows_mailbox(&mut self, transport: TransportKind, endpoint: &[u8]) -> bool {
-        self.mailbox_access(transport, endpoint) == MailboxAccess::Active
-    }
-
     /// Former mailbox endpoints can still obtain the ACL, including revocations.
     pub fn mailbox_access(&mut self, transport: TransportKind, endpoint: &[u8]) -> MailboxAccess {
         let state = self.acl.current();

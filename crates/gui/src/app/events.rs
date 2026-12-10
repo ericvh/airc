@@ -420,6 +420,25 @@ impl Chat {
                     self.request_participant_face();
                 }
             }
+            Event::MembershipRevocationPlan(identity, result) => {
+                if let Some(view) = self
+                    .app
+                    .participant
+                    .as_mut()
+                    .filter(|view| view.identity == identity)
+                {
+                    match result {
+                        Ok(plan) => {
+                            self.app
+                                .open(crate::dialog::Content::MembershipRevocationPlan {
+                                    identity,
+                                    plan,
+                                })
+                        }
+                        Err(error) => view.error = Some(error_text(&error)),
+                    }
+                }
+            }
             Event::Write(result) => self.finish_write(result),
             Event::DirectNames(peers, result) => match result {
                 Ok(cards) => {

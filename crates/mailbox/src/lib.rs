@@ -203,8 +203,12 @@ fn admitted_while_stalled(datagram: Datagram, registry: &Registry) -> Option<Dat
 /// once the journal holds less than nine tenths of the ceiling, or after a
 /// restart with a higher one.
 pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Error> {
-    if options.channels.is_empty() || options.channels.iter().any(ChannelId::is_direct) {
-        return Err(Error::Options("mailbox needs at least one group channel"));
+    if options.channels.iter().any(ChannelId::is_direct)
+        || (options.channels.is_empty() && options.peers.is_empty())
+    {
+        return Err(Error::Options(
+            "mailbox needs a group channel or a sponsor peer",
+        ));
     }
     if options.max_storage == 0 {
         return Err(Error::Options("the storage ceiling must be above zero"));
@@ -245,7 +249,12 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         node.restore(record)?;
     }
     node.restored();
-    node.set_mailbox_scope(options.channels.into_iter().collect())?;
+    node.set_mailbox_peer_key(transport.peer_id(), Some(peer_auth_key.clone()));
+    if options.channels.is_empty() {
+        node.set_mailbox_seeds(options.peers.iter().map(|addr| addr.peer.clone()).collect());
+    } else {
+        node.set_mailbox_scope(options.channels.into_iter().collect())?;
+    }
     let mut ceiling = storage::Ceiling::new(&paths, options.max_storage)?;
     ceiling.check(&paths, now())?;
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
@@ -279,6 +288,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     let mut peers = dial.clone();
                     peers.extend(transport.connected());
                     for peer in peers {
+                        node.set_mailbox_peer_key(peer.clone(), transport.proven_peer_key(&peer));
                         node.sync(&peer, now)?;
                     }
                 }
@@ -292,12 +302,14 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                 let Some(datagram) = datagram else { break; };
                 let started = Instant::now();
                 let from = datagram.from.clone();
+                node.set_mailbox_stalled(ceiling.stalled());
                 let admitted = if ceiling.stalled() {
                     admitted_while_stalled(datagram, &registry)
                 } else {
                     Some(datagram)
                 };
                 if let Some(datagram) = admitted {
+                    node.set_mailbox_peer_key(from.clone(), transport.proven_peer_key(&from));
                     node.handle_with_address_check(&datagram, now(), || {
                         transport.has_address(&datagram.from)
                     });

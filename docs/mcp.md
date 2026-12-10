@@ -178,6 +178,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `renew_sub` | `sub_renew` | entry |
 | `subs` | `sub_list` | |
 | `set_mailbox` | `mailbox_set` | endpoint storage authorization |
+| `mailboxes` | `mailbox_list` | mailbox registrations, sponsors, authorization, connection state, and statistics available to the acting sponsor |
+| `revoke_membership_plan` | `channel_revoke_plan` | preview the participant's admissions in groups where this identity holds the creator seat |
+| `revoke_membership_batch` | `channel_revoke_batch` | revoke the admissions supplied from the preview and report each result |
 | `retention` | `channel_retention` | |
 | `set_retention` | `channel_retain` | local retention; can discard ciphertext |
 | `fetch_message` | `message_fetch` | |

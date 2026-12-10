@@ -299,7 +299,8 @@ ACL operations in a group channel:
 Roles are ordered `Reader` < `Writer` < `Operator` < `Admin`. An operator
 can grant reader or writer access from admission, revoke ordinary members,
 and create or deliver channel keys. An admin can grant elevated roles and
-full history. Mailbox changes require an admin. A member can admit, renew,
+full history. Admins can grant or disable mailbox authorization directly.
+Writers and higher roles can sponsor a mailbox. A member can admit, renew,
 and remove its own sub-identities within the rules below. A grant only
 raises a role. A demotion lowers an existing non-permanent member's role.
 
@@ -564,6 +565,33 @@ authorized endpoint receives the full set of retained envelopes and no
 key deliveries addressed to it. Authorization changes no membership or
 epoch. A mailbox validates stored envelopes and serves authenticated
 members using the normal transfer rules.
+
+A writer can also give a mailbox authorization through a signed
+`MailboxRegistration`. Its channel, sponsor admission, and the first ACL
+operation of the sponsor's current period of writer authority bind its
+scope. It names the endpoint key and includes the peer authentication key
+and peer addresses for an active registration. An absent address withdraws
+the registration. Each sponsor has four slots per channel. The greatest
+revision in a slot wins, with withdrawal preceding registration on ties
+and the signed statement's digest breaking any remaining tie. An admin
+disable takes precedence over sponsored registrations. The node resolves
+the registration against the current ACL, so membership revocation or a
+demotion below writer ends sponsorship in the same resolution step.
+
+The registration travels in control frame family `06`, version `1`,
+outside the channel's author logs. An earlier node can ignore this frame
+and continue ordinary sync at its existing version. Journal 31 and replica
+checkpoint 14 keep signed registrations. Earlier checkpoints and journal
+records retain their encoding. [Writer-sponsored mailboxes](adr/0068-writer-sponsored-mailboxes.md)
+
+The mailbox statistics frame family `00 41 49 52 43 07` uses version 1
+and a 512-byte bound. A mailbox can answer a group's ordinary sync
+summary with a report naming the group and the digest of the sponsor's
+exact active registration. The requesting endpoint must have a live
+signed transport binding for the current sponsor. The receiving daemon
+accepts a report only from the registered endpoint after its connection
+proves the expected key. It displays the latest report to the local
+sponsor while that registration remains active.
 
 ## Peer authentication
 

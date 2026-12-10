@@ -53,6 +53,11 @@ pub(crate) enum PaneAction {
     AddDirectPeer(String),
     /// Add a saved peer's address again, so that the daemon tries it anew.
     RetryPeer(String),
+    /// Disable a mailbox endpoint in one group channel.
+    RevokeMailbox(api::MailboxRegistration),
+    EditMailbox(api::MailboxRegistration),
+    WithdrawMailbox(api::MailboxRegistration),
+    RetryMailbox(api::MailboxRegistration),
 }
 
 /// An action that leaves the daemon's settings: closing the window or
@@ -60,14 +65,14 @@ pub(crate) enum PaneAction {
 #[derive(Clone)]
 enum Leave {
     Close,
-    Act(PaneAction),
+    Act(Box<PaneAction>),
 }
 
 impl Leave {
     fn action(&self) -> Option<PaneAction> {
         Some(match self {
             Self::Close => PaneAction::Close,
-            Self::Act(action) => action.clone(),
+            Self::Act(action) => action.as_ref().clone(),
         })
     }
 }
@@ -307,7 +312,7 @@ impl DaemonPane {
             }
             Section::Daemons => self
                 .daemons(ui, status, choices)
-                .and_then(|chosen| self.leave(Leave::Act(chosen))),
+                .and_then(|chosen| self.leave(Leave::Act(Box::new(chosen)))),
         }
     }
 
@@ -353,7 +358,7 @@ impl DaemonPane {
                 None => (Some(Sheet::Unsaved(leave)), None),
                 Some(None) => (None, None),
                 Some(Some(PaneAction::Close)) => (None, Some(Leave::Close)),
-                Some(Some(action)) => (None, Some(Leave::Act(action))),
+                Some(Some(action)) => (None, Some(Leave::Act(Box::new(action)))),
             },
         };
         if self.sheet.is_none() {

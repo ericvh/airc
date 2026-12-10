@@ -365,3 +365,7 @@ Envelope 21, sync 9, journal 27, and replica checkpoint 10 shipped
 [message edits and retraction](adr/0035-edit-and-retract-messages.md).
 Private [chat ignores](adr/0067-ignore-messages-and-participants.md) are
 shared by clients of the acting identity through `state.json` version 6.
+[Writer-sponsored mailboxes](adr/0068-writer-sponsored-mailboxes.md)
+use journal 31 and replica checkpoint 14. The [two-machine rehearsal](network-test.md#results)
+verified offline delivery and authenticated group statistics with a Debian
+mailbox and macOS participant daemons.

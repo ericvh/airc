@@ -210,6 +210,42 @@ impl Node {
         Ok(id)
     }
 
+    /// The subject's admission and permanence in each group where `me`
+    /// holds the creator seat.
+    pub fn creator_memberships(
+        &mut self,
+        me: &PublicKey,
+        subject: &PublicKey,
+    ) -> Vec<(ChannelId, MsgId, bool)> {
+        self.channels
+            .iter_mut()
+            .filter_map(|(channel, replica)| {
+                let (admission, permanent) = replica.creator_membership(me, subject)?;
+                Some((channel.clone(), admission, permanent))
+            })
+            .collect()
+    }
+
+    /// Revokes the specified admission if `me` still holds the creator seat.
+    pub fn revoke_creator_membership(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        subject: &PublicKey,
+        admission: &MsgId,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<Option<MsgId>> {
+        let Some((current, permanent)) = self.replica(channel)?.creator_membership(me, subject)
+        else {
+            return Ok(None);
+        };
+        if &current != admission || permanent {
+            return Ok(None);
+        }
+        self.revoke(me, channel, subject, idem, now_ms).map(Some)
+    }
+
     /// Removes `subject` and creates a key epoch without it. The subject's
     /// entries held by this node stay valid; later ones that do not
     /// acknowledge the revoke are void.

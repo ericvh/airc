@@ -82,6 +82,8 @@ pub(crate) enum PaneAction {
     Direct(String, Option<String>),
     /// Opens a shared channel.
     Channel(String),
+    /// Previews the participant's admissions in groups whose creator seat is ours.
+    RevokeMembershipPlan(String),
 }
 
 const AVATAR: f32 = 56.0;
@@ -239,6 +241,10 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
                 )));
             }
         }
+    }
+
+    if !profile.me && reachable && ui.link("Revoke membership across channels…").clicked() {
+        action = Some(PaneAction::RevokeMembershipPlan(profile.identity.clone()));
     }
 
     if !profile.channels.is_empty() {

@@ -33,6 +33,7 @@ mod identity;
 mod ignores;
 mod later;
 mod leases;
+mod mailboxes;
 mod mentions;
 mod messages;
 mod migration;

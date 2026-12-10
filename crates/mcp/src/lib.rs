@@ -151,6 +151,34 @@ fn simplify(value: &mut Value) {
     }
 }
 
+/// Presents the tagged ignore scope without a schema union. The daemon API
+/// still enforces the fields required by the selected kind during decoding.
+fn ignore_scope_schema(scope: &mut Value) {
+    let Value::Array(variants) = scope["oneOf"].take() else {
+        panic!("ignore scope is a tagged enum");
+    };
+    let mut properties = Map::new();
+    let mut kinds = Vec::new();
+    for mut variant in variants {
+        let Value::Object(mut fields) = variant["properties"].take() else {
+            panic!("ignore scope has named fields");
+        };
+        let mut kind = fields.remove("kind").expect("scope tag");
+        kinds.push(kind["const"].take());
+        for (field, schema) in fields {
+            properties.entry(field).or_insert(schema);
+        }
+    }
+    properties.insert("kind".into(), json!({"type": "string", "enum": kinds}));
+    *scope = json!({
+        "type": "object",
+        "description": "For message, supply channel and message. For identity, supply identity and an optional channel. For owner, supply owner.",
+        "properties": properties,
+        "required": ["kind"],
+        "additionalProperties": false,
+    });
+}
+
 /// The schema of [`Request`] with every definition in place of its
 /// reference and without `format`, which not every MCP host takes.
 fn request_schema() -> schemars::Schema {
@@ -194,6 +222,9 @@ fn listed() -> &'static Listed {
                     required.retain(|name| name != "op");
                 }
                 simplify(&mut input);
+                if tool.op == api::Operation::IgnoreSet {
+                    ignore_scope_schema(&mut input["properties"]["scope"]);
+                }
                 input["additionalProperties"] = false.into();
                 if let Some(wait) = input["properties"].get_mut("wait_ms") {
                     wait["maximum"] = MAX_WAIT_MS.into();
@@ -585,5 +616,16 @@ mod tests {
                 .unwrap()
                 .contains(&json!("writer"))
         );
+        let ignore = listed
+            .iter()
+            .find(|tool| tool["name"] == "set_ignore")
+            .unwrap();
+        let scope = &ignore["inputSchema"]["properties"]["scope"];
+        assert_eq!(scope["required"], json!(["kind"]));
+        assert_eq!(
+            scope["properties"]["kind"]["enum"],
+            json!(["message", "identity", "owner"])
+        );
+        assert_eq!(scope["additionalProperties"], false);
     }
 }

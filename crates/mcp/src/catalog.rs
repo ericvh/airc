@@ -63,6 +63,12 @@ tools! {
         "Helper identities this identity created, with channel, expiry, and whether each is still a member.";
     "members" => ChannelMembers [Reads]
         "Current members of a channel with owner, kind, role, and history access.";
+    "mailboxes" => MailboxList [Reads, peer_text]
+        "Lists mailbox registrations, their sponsors, and authorization and connection status.";
+    "revoke_membership_plan" => ChannelRevokePlan [Reads, peer_text]
+        "Previews membership revocation in tracked groups where this identity holds the creator seat.";
+    "revoke_membership_batch" => ChannelRevokeBatch [Membership]
+        "Applies the admissions from a cross-channel membership revocation preview, reporting each result.";
     "set_mailbox" => MailboxSet [Membership]
         "Authorizes or removes a ciphertext storage endpoint. Does not dial its address.";
     "retention" => ChannelRetention [Reads]
@@ -265,6 +271,8 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         IdentityAdopt,
         IdentityRotationProof,
         PeerAdd,
+        MailboxRegister,
+        MailboxRetry,
         PeerList,
         PeerDiscover,
         PeerLookup,

@@ -63,6 +63,17 @@ pub(crate) enum Content {
         identity: String,
         name: String,
     },
+    RevokeMailbox(airc_api::api::MailboxRegistration),
+    EditMailbox {
+        mailbox: airc_api::api::MailboxRegistration,
+        address: String,
+        key: String,
+    },
+    WithdrawMailbox(airc_api::api::MailboxRegistration),
+    MembershipRevocationPlan {
+        identity: String,
+        plan: airc_api::api::MembershipRevocationPlan,
+    },
     Info {
         title: String,
         body: String,
@@ -114,6 +125,10 @@ impl Content {
             Self::Subscriptions(_) => "Follow sub-channels",
             Self::Leave { .. } => "Leave channel",
             Self::Revoke { .. } => "Remove a member",
+            Self::RevokeMailbox(_) => "Revoke mailbox authorization",
+            Self::EditMailbox { .. } => "Edit mailbox registration",
+            Self::WithdrawMailbox(_) => "Withdraw mailbox sponsorship",
+            Self::MembershipRevocationPlan { .. } => "Revoke membership across channels",
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
@@ -417,6 +432,95 @@ impl Dialog {
                     }),
                 )
             }
+            Content::RevokeMailbox(mailbox) => {
+                ui.label(theme::channel_label(
+                    mailbox.channel_name.as_deref(),
+                    &mailbox.channel,
+                ));
+                ui.monospace(&mailbox.endpoint);
+                ui.label(caption(
+                    "This endpoint will stop serving this channel. Its sponsors stay members.",
+                ));
+                (
+                    "Revoke mailbox authorization",
+                    Some(Request::MailboxSet {
+                        channel: mailbox.channel.clone(),
+                        addr: mailbox.addr.clone(),
+                        enabled: false,
+                        idem: None,
+                    }),
+                )
+            }
+            Content::EditMailbox {
+                mailbox,
+                address,
+                key,
+            } => {
+                ui.monospace(&mailbox.endpoint);
+                ui.label("Mailbox address");
+                ui.text_edit_singleline(address);
+                ui.label("Peer authentication key");
+                ui.text_edit_singleline(key);
+                let endpoint_matches = airc_api::text::parse_peer_addr(address.trim())
+                    .is_some_and(|addr| airc_api::text::peer(&addr.peer) == mailbox.endpoint);
+                if !endpoint_matches {
+                    ui.label(caption("Enter an address for this mailbox endpoint."));
+                }
+                let key_valid = airc_api::text::parse_peer_auth_key(key.trim()).is_some();
+                if !key_valid {
+                    ui.label(caption("Enter a mailbox peer authentication key."));
+                }
+                (
+                    "Save registration",
+                    (endpoint_matches && key_valid).then(|| Request::MailboxRegister {
+                        channel: mailbox.channel.clone(),
+                        addr: address.trim().to_owned(),
+                        key: Some(key.trim().to_owned()),
+                    }),
+                )
+            }
+            Content::WithdrawMailbox(mailbox) => {
+                ui.label(theme::channel_label(
+                    mailbox.channel_name.as_deref(),
+                    &mailbox.channel,
+                ));
+                ui.monospace(&mailbox.endpoint);
+                (
+                    "Withdraw sponsorship",
+                    Some(Request::MailboxRegister {
+                        channel: mailbox.channel.clone(),
+                        addr: mailbox.addr.clone(),
+                        key: None,
+                    }),
+                )
+            }
+            Content::MembershipRevocationPlan { identity, plan } => {
+                ui.monospace(identity.as_str());
+                if plan.targets.is_empty() {
+                    ui.label(caption("This participant has no memberships in channels where you hold the creator seat."));
+                }
+                for target in &plan.targets {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::channel_label(
+                            target.name.as_deref(),
+                            &target.channel,
+                        ));
+                        if target.permanent {
+                            ui.label(caption("Permanent seat"));
+                        }
+                    });
+                }
+                (
+                    "Revoke membership",
+                    plan.targets
+                        .iter()
+                        .any(|target| !target.permanent)
+                        .then(|| Request::ChannelRevokeBatch {
+                            identity: identity.clone(),
+                            targets: plan.targets.clone(),
+                        }),
+                )
+            }
             Content::Info { body, .. } => {
                 ui.label(crate::identifiers::label(body, 14.0, crate::theme::TEXT));
                 return None;
@@ -510,6 +614,7 @@ impl Retry {
         | Request::ChannelGrant { idem: key, .. }
         | Request::ChannelChangeMemberRole { idem: key, .. }
         | Request::ChannelRevoke { idem: key, .. }
+        | Request::MailboxSet { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }
         | Request::SubchannelCreate { idem: key, .. }
         | Request::SubchannelRename { idem: key, .. }

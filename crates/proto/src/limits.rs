@@ -158,6 +158,14 @@ pub const MAX_STATUS_BYTES: usize = 128;
 pub const MAX_LABEL_BYTES: usize = 255;
 /// Maximum transport node ID, in bytes.
 pub const MAX_NODE_ID_BYTES: usize = 64;
+/// Maximum number of mailbox registration slots per group member.
+pub const MAX_MAILBOX_REGISTRATIONS: u8 = 4;
+/// Maximum direct addresses or relay addresses in one mailbox registration.
+pub const MAX_MAILBOX_ADDRESSES: usize = 4;
+/// Maximum bytes in a mailbox relay URL.
+pub const MAX_MAILBOX_RELAY_BYTES: usize = 512;
+/// Maximum size of a mailbox registration frame.
+pub const MAX_MAILBOX_FRAME_BYTES: usize = 16 * 1024;
 /// Most path components of a sub-channel. Resolution places no child
 /// below a sub-channel at this depth, and a subscription pattern names at
 /// most this many components.

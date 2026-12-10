@@ -234,6 +234,24 @@ impl Chat {
                 }
                 _ => {}
             },
+            WriteResult::MembershipRevocations(result) => {
+                let body = result
+                    .results
+                    .into_iter()
+                    .map(|item| {
+                        format!(
+                            "{}  {}",
+                            item.channel,
+                            item.reason.as_deref().unwrap_or("Revoked")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.app.open(Content::Info {
+                    title: "Membership revocation".into(),
+                    body,
+                });
+            }
             WriteResult::Profile(_) | WriteResult::Ignores(_) | WriteResult::Updated => {}
         }
         self.workspace_poll.invalidate();

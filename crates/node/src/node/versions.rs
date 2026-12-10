@@ -301,7 +301,11 @@ impl Node {
         let peers = &self.peers;
         self.channels.values_mut().any(|replica| {
             replica.shared_with(super::sync::peer_signers(peers, peer, now_ms))
-                || replica.allows_mailbox(self.transport, &peer.0)
+                || replica.allows_authenticated_mailbox(
+                    self.transport,
+                    &peer.0,
+                    self.mailbox_peer_keys.get(peer),
+                )
         })
     }
 

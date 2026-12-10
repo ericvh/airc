@@ -152,9 +152,9 @@ pub(crate) enum MailboxCommand {
     /// A mailbox stores and forwards the encrypted entries of group
     /// channels. It has no channel keys and cannot read the content.
     Run {
-        /// A group channel token (ch:…) to store. You can repeat this
-        /// option.
-        #[arg(long, value_name = "CHANNEL", required = true)]
+        /// A group channel token (ch:…) to store. Repeat for more channels.
+        /// Omit it to accept channel registrations from configured sponsor peers.
+        #[arg(long, value_name = "CHANNEL", required_unless_present = "peer")]
         channel: Vec<String>,
         /// The peer:… address token of a peer to sync with. You can repeat
         /// this option.
@@ -186,6 +186,31 @@ pub(crate) enum MailboxCommand {
     Allow(MailboxAction),
     /// Stop a mailbox from storing a group channel. You must be an admin.
     Remove(MailboxAction),
+    /// Register a mailbox or update its address and key. Requires the writer role or higher.
+    Register {
+        /// Group channel token or name.
+        channel: String,
+        /// Mailbox address token from 'mailbox run'.
+        addr: String,
+        /// Mailbox peer authentication key from 'mailbox status'.
+        key: String,
+    },
+    /// Withdraw your mailbox registration in a group channel.
+    Withdraw {
+        /// Group channel token or name.
+        channel: String,
+        /// Mailbox address token.
+        addr: String,
+    },
+    /// Retry sync with a mailbox you sponsor in a group channel.
+    Retry {
+        /// Group channel token or name.
+        channel: String,
+        /// Mailbox address token.
+        addr: String,
+    },
+    /// List mailbox registrations, sponsors, and available channel statistics.
+    List,
 }
 
 #[derive(Args)]
@@ -220,6 +245,7 @@ impl DaemonRunArgs {
     /// The options as structured fields: `relay`, `no_relay`, `relay_only`,
     /// `require_hybrid`, `require_peer_auth`, `share_known_peers`,
     /// `discover_lan`, `dns_discovery`, `loopback`, and `advertise_name`.
+    #[cfg(target_os = "macos")]
     pub(crate) fn fields(&self) -> serde_json::Value {
         serde_json::json!({
             "relay": self.transport.relay,

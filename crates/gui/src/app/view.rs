@@ -155,6 +155,27 @@ impl Chat {
                     WindowAction::Daemon(PaneAction::RetryPeer(address)) => {
                         Action::AddDirectPeer(address, true)
                     }
+                    WindowAction::Daemon(PaneAction::RevokeMailbox(mailbox)) => {
+                        Action::Dialog(crate::dialog::Content::RevokeMailbox(mailbox))
+                    }
+                    WindowAction::Daemon(PaneAction::EditMailbox(mailbox)) => {
+                        let address = mailbox.addr.clone();
+                        let key = mailbox.key.clone().unwrap_or_default();
+                        Action::Dialog(crate::dialog::Content::EditMailbox {
+                            mailbox,
+                            address,
+                            key,
+                        })
+                    }
+                    WindowAction::Daemon(PaneAction::WithdrawMailbox(mailbox)) => {
+                        Action::Dialog(crate::dialog::Content::WithdrawMailbox(mailbox))
+                    }
+                    WindowAction::Daemon(PaneAction::RetryMailbox(mailbox)) => {
+                        Action::RetryMailbox {
+                            channel: mailbox.channel,
+                            addr: mailbox.addr,
+                        }
+                    }
                 });
             }
         }

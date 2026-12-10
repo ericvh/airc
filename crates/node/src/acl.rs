@@ -46,6 +46,8 @@ pub struct Member {
     pub(crate) admitted_by: MsgId,
     /// Operation that last changed the member's role.
     pub(crate) role_by: MsgId,
+    /// Operation that began the current period of uninterrupted writer authority.
+    pub(crate) writer_since: Option<MsgId>,
     /// Earlier keys of this same seat, for history delivery.
     prior_identities: BTreeSet<PublicKey>,
 }
@@ -65,6 +67,7 @@ impl Member {
             expires_ms: None,
             admitted_by: by.clone(),
             role_by: by.clone(),
+            writer_since: (role >= Role::Writer).then(|| by.clone()),
             prior_identities: BTreeSet::new(),
         }
     }
@@ -183,6 +186,8 @@ pub(crate) struct Resolution {
     pub members: BTreeMap<PublicKey, Member>,
     pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
+    /// Endpoints disabled by an admin, including those without a prior admin grant.
+    pub blocked_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Effective removals, per subject.
     pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
     /// Effective demotions, per subject or helper whose role was lowered.
@@ -1025,6 +1030,9 @@ impl<'a> Pass {
         match state.members.get_mut(subject) {
             Some(member) => {
                 if *granted > member.role {
+                    if member.role < Role::Writer && *granted >= Role::Writer {
+                        member.writer_since = Some(id.clone());
+                    }
                     member.role = *granted;
                     member.role_by = id.clone();
                 }
@@ -1092,6 +1100,9 @@ impl<'a> Pass {
                 .or_default()
                 .push((id.clone(), member.role));
             member.role = *lower;
+            if *lower < Role::Writer {
+                member.writer_since = None;
+            }
             member.role_by = id.clone();
             self.state
                 .role_cutoffs
@@ -1130,6 +1141,11 @@ impl<'a> Pass {
             }
             allowed.insert(endpoint.clone());
             self.state
+                .blocked_mailboxes
+                .entry(*transport)
+                .or_default()
+                .remove(endpoint);
+            self.state
                 .known_mailboxes
                 .entry(*transport)
                 .or_default()
@@ -1137,6 +1153,11 @@ impl<'a> Pass {
         } else {
             removed.insert(at.id.clone());
             allowed.remove(endpoint);
+            self.state
+                .blocked_mailboxes
+                .entry(*transport)
+                .or_default()
+                .insert(endpoint.clone());
         }
         Step::Apply(None)
     }
@@ -1180,6 +1201,7 @@ impl<'a> Pass {
         previous.kem_key = kem_key.clone();
         previous.admitted_by = at.id.clone();
         previous.role_by = at.id.clone();
+        previous.writer_since = (previous.role >= Role::Writer).then(|| at.id.clone());
         state.members.insert(successor.clone(), previous);
         Step::Apply(Some((&entry.author, Some(entry.seq))))
     }

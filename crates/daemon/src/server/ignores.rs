@@ -179,8 +179,7 @@ impl Shared {
                                     .ok()
                                     .flatten()
                                     .as_ref()
-                                    .map(text::message)
-                                    .unwrap_or_default()
+                                    .map_or_default(text::message)
                             })
                     {
                         return true;
@@ -202,14 +201,14 @@ impl Shared {
                         return true;
                     }
                 }
-                IgnoreScope::Owner { owner } => {
+                IgnoreScope::Owner { owner }
                     if text::parse_owner(owner).is_some_and(|owner| {
                         node.owner_paths(&owner)
                             .iter()
                             .any(|(path, _)| path.signing_keys().any(|key| key == &item.owner))
-                    }) {
-                        return true;
-                    }
+                    }) =>
+                {
+                    return true;
                 }
                 _ => {}
             }

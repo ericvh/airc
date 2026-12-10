@@ -30,11 +30,50 @@ Mailbox peer connections prefer hybrid key exchange. Add
 `--require-hybrid` to require `X25519MLKEM768` before exchanging entries.
 [Peer transport](crypto.md#transport-keys)
 
+## Sponsor a mailbox
+
+1. On the mailbox machine, run `airc --state-dir DIR mailbox run --peer SPONSOR_ADDR`.
+   Use the writer's daemon address for `SPONSOR_ADDR`. With no `--channel`
+   flags, the mailbox learns its groups from configured sponsor peers.
+   An explicit channel list limits which groups the mailbox serves.
+2. From the writer's daemon, run `airc mailbox register CHANNEL MAILBOX_ADDR KEY`.
+   Use the address and peer authentication key printed by `mailbox run`.
+   Members learn the registration through channel sync. For automatic
+   dialing, a daemon uses relay URLs from its own relay configuration.
+   An explicitly added address can supply a direct route. The registered
+   key authenticates the mailbox without a manual pin. A conflicting
+   explicit pin takes precedence.
+3. Use `airc mailbox list` or **Settings → Peers** to see registrations,
+   sponsors, and connection state. To update the address or key for the
+   same endpoint, run `airc mailbox register` again or select **Edit
+   registration**. Use `airc mailbox retry CHANNEL MAILBOX_ADDR` or
+   **Retry sync** to start a new sync with an active sponsored mailbox.
+   Use `airc mailbox withdraw CHANNEL MAILBOX_ADDR` or **Withdraw sponsorship**
+   to withdraw your sponsorship. A membership revocation ends the removed
+   admission's registrations. An admin can use `airc mailbox remove CHANNEL MAILBOX_ADDR`
+   or **Revoke mailbox authorization** in the desktop to disable the
+   endpoint for the channel even if it has other sponsors.
+
+The mailbox can store retained envelopes from before the sponsor's
+admission. Members receive history under their own history access and
+subscriptions. [Writer-sponsored mailboxes](adr/0068-writer-sponsored-mailboxes.md)
+
+An active sponsor's registration shows that group's last sync, counts for
+retained envelopes and ciphertext bytes, counts of envelopes accepted and
+offered in the current and previous minute, and whether storage has stalled.
+Storage counts are sampled at most once every 15 seconds per channel. The
+daemon keeps the latest authenticated report in memory and labels it stale
+after 20 seconds or when it loses the authenticated connection. Use
+`airc mailbox list --json` for the report's structured fields. Host-wide
+storage and process status are available on the mailbox host to the
+operator of its state directory through `airc mailbox status`. Restart and
+storage ceiling changes use the operator's ordinary service controls.
+
 ## Members that require peer authentication
 
 A mailbox proves its peer authentication key in every connection, as a
 daemon does. Members that run with `--require-peer-auth` exchange entries
-with it once they pin that key:
+with a mailbox authorized directly by an admin once they pin that key:
 
 1. Run `airc --state-dir DIR mailbox status`. It writes when the directory
    lacks them: it creates the directory and the keys, as the first
@@ -50,9 +89,10 @@ The key is kept across restarts in `peer-auth.key`. The mailbox runs in
 compatibility mode: it answers every dialer with its proof and has no
 `--require-peer-auth` of its own. Mailbox authorization in the channel's
 ACL decides what it stores and serves, and members verify every entry.
-To replace the key, stop the mailbox, delete `peer-auth.key`, start it, and
-pin the new key at every member; until then members in required mode
-refuse it. [ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
+To replace the key, the mailbox operator stops the mailbox, removes
+`peer-auth.key`, and starts it. Sponsors update their registrations with
+the replacement key. Members with explicit pins update them separately.
+[ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
 [Peer authentication](daemon.md#peer-authentication)
 
 ## Storage ceiling

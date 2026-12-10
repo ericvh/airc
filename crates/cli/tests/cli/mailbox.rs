@@ -538,3 +538,255 @@ fn a_mailbox_discards_the_body_of_a_retracted_message() {
     mailbox.stop();
     alice.stop();
 }
+
+#[test]
+fn writer_sponsored_mailbox_discovers_group_and_stores_history_before_admission() {
+    sponsored_mailbox_delivery(None);
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_RELAY pointing at a running iroh relay"]
+fn writer_sponsored_mailbox_discovers_and_recovers_over_a_self_hosted_relay() {
+    let relay = std::env::var("AIRC_TEST_RELAY").expect("give the relay URL");
+    sponsored_mailbox_delivery(Some(&relay));
+}
+
+fn sponsored_mailbox_delivery(relay: Option<&str>) {
+    let transport = relay.map_or_else(Vec::new, |url| {
+        vec!["--relay", url, "--relay-only", "--require-hybrid"]
+    });
+    let mut member_options = if relay.is_some() {
+        transport.clone()
+    } else {
+        vec!["--no-relay", "--loopback"]
+    };
+    member_options.push("--require-peer-auth");
+    let suite = relay.map_or(Classic::ID, |_| Hybrid::ID);
+    let mut admin = Party::new_with_suite("mailbox-admin", suite);
+    let mut writer = Party::new_with_suite("mailbox-sponsor", suite);
+    let mut mailbox = Mailbox::new();
+    admin.start_daemon(&member_options);
+    writer.start_daemon(&member_options);
+
+    let admin_addr = text(&admin.json(&["daemon", "status"]), "addr");
+    let writer_addr = text(&writer.json(&["daemon", "status"]), "addr");
+    for (member, other) in [(&admin, &writer), (&writer, &admin)] {
+        let proof = other.json(&["peer", "auth", "show"]);
+        member.json(&[
+            "peer",
+            "pin",
+            &text(&proof, "endpoint"),
+            &text(&proof, "key"),
+        ]);
+    }
+    let channel = text(&admin.json(&["channel", "create", "sponsored"]), "channel");
+    let early = text(
+        &admin.json(&["message", "send", &channel, "Before the sponsor joined"]),
+        "id",
+    );
+    let contact = text(&writer.json(&["identity", "show"]), "contact");
+    admin.json(&["channel", "grant", &channel, &contact, "--role", "writer"]);
+    writer.json(&["peer", "add", &admin_addr]);
+    writer.json(&["channel", "join", &channel]);
+    let present = text(
+        &admin.json(&["message", "send", &channel, "After the sponsor joined"]),
+        "id",
+    );
+    writer.sees(&channel, &["After the sponsor joined"]);
+    let ready = mailbox.start_with(&[], &writer_addr, &transport);
+    let key = text(&ready, "peer_auth_key");
+    let mut endpoint = parse_peer_addr(&text(&ready, "addr")).unwrap();
+    if relay.is_none() {
+        let port = endpoint
+            .direct
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .unwrap()
+            .port();
+        endpoint.direct = vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))];
+    }
+    let addr = airc_api::text::peer_addr(&endpoint);
+    writer.json(&["mailbox", "register", &channel, &addr, &key]);
+    mailbox.holds(&addr, &channel, &early);
+    mailbox.holds(&addr, &channel, &present);
+    writer.json(&["mailbox", "retry", &channel, &addr]);
+    let reports = writer.until(&["mailbox", "list"], |value| {
+        value["registrations"][0]["statistics"]["stale"] == false
+    });
+    let stats = &reports["registrations"][0]["statistics"];
+    assert_eq!(stats["stalled"], false);
+    assert!(stats["last_sync_ms"].is_u64());
+    eventually(
+        "admin discovers the writer's mailbox",
+        || {
+            admin.json(&["mailbox", "list"])["registrations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|registration| {
+                    registration["active"] == true
+                        && registration["connected"] == true
+                        && registration["statistics"].is_null()
+                })
+        },
+        String::new,
+    );
+    writer.stop();
+    let offline = text(
+        &admin.json(&["message", "send", &channel, "While the sponsor was offline"]),
+        "id",
+    );
+    mailbox.holds(&addr, &channel, &offline);
+    admin.stop();
+    if relay.is_some() {
+        mailbox.stop();
+        let restarted = mailbox.start_with(&[], &writer_addr, &transport);
+        assert_eq!(text(&restarted, "peer_auth_key"), key);
+        assert_eq!(text(&restarted, "endpoint"), text(&ready, "endpoint"));
+    }
+    writer.start_daemon(&member_options);
+    writer.sees(
+        &channel,
+        &["After the sponsor joined", "While the sponsor was offline"],
+    );
+    writer.until(&["mailbox", "list"], |value| {
+        value["registrations"][0]["statistics"]["stale"] == false
+    });
+    mailbox.stop();
+    writer.until(&["mailbox", "list"], |value| {
+        value["registrations"][0]["statistics"]["stale"] == true
+    });
+    writer.json(&["mailbox", "withdraw", &channel, &addr]);
+    let withdrawn = writer.json(&["mailbox", "list"]);
+    assert_eq!(withdrawn["registrations"][0]["active"], false);
+    assert!(withdrawn["registrations"][0]["statistics"].is_null());
+    writer.stop();
+}
+
+#[test]
+fn cross_channel_membership_revocation_previews_creator_seats_and_cascades() {
+    let mut admin = Party::new("revoking-creator");
+    let mut writer = Party::new("revoked-sponsor");
+    admin.start();
+    writer.start();
+    let addr = text(&admin.json(&["daemon", "status"]), "addr");
+    writer.json(&["peer", "add", &addr]);
+    let contact = text(&writer.json(&["identity", "show"]), "contact");
+    let identity = text(&writer.json(&["daemon", "status"]), "identity");
+    let mut channels = Vec::new();
+    for name in ["first", "second"] {
+        let channel = text(&admin.json(&["channel", "create", name]), "channel");
+        admin.json(&["channel", "grant", &channel, &contact, "--role", "writer"]);
+        writer.json(&["channel", "join", &channel]);
+        admin.json(&["message", "send", &channel, "Membership is synced"]);
+        writer.sees(&channel, &["Membership is synced"]);
+        channels.push(channel);
+    }
+    let mut mailbox = Mailbox::new();
+    let ready = mailbox.start_with(&[&channels[0], &channels[1]], &addr, &[]);
+    for channel in &channels {
+        writer.json(&[
+            "mailbox",
+            "register",
+            channel,
+            &text(&ready, "addr"),
+            &text(&ready, "peer_auth_key"),
+        ]);
+    }
+    admin.json(&[
+        "mailbox",
+        "register",
+        &channels[0],
+        &text(&ready, "addr"),
+        &text(&ready, "peer_auth_key"),
+    ]);
+    eventually(
+        "all sponsorships appear",
+        || {
+            admin.json(&["mailbox", "list"])["registrations"]
+                .as_array()
+                .unwrap()
+                .len()
+                == 3
+        },
+        String::new,
+    );
+    let preview = admin.json(&["channel", "revoke-all", &identity]);
+    assert_eq!(preview["targets"].as_array().unwrap().len(), 2);
+    let applied = admin.json(&["channel", "revoke-all", &identity, "--apply"]);
+    assert_eq!(
+        applied["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| result["id"].is_string())
+            .count(),
+        2
+    );
+    let result = admin.json(&["mailbox", "list"]);
+    let registrations = result["registrations"].as_array().unwrap();
+    assert_eq!(registrations.len(), 3);
+    assert!(registrations.iter().all(|registration| {
+        registration["active"] == (registration["sponsor"] != identity.as_str())
+    }));
+    admin.json(&["mailbox", "remove", &channels[0], &text(&ready, "addr")]);
+    admin.stop();
+    admin.start();
+    let result = admin.json(&["mailbox", "list"]);
+    let registrations = result["registrations"].as_array().unwrap();
+    assert_eq!(registrations.len(), 3);
+    assert!(
+        registrations
+            .iter()
+            .all(|registration| registration["active"] == false)
+    );
+    let retry = admin.json(&["channel", "revoke-all", &identity, "--apply"]);
+    assert!(retry["results"].as_array().unwrap().is_empty());
+    mailbox.stop();
+    writer.stop();
+    admin.stop();
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_MAILBOX pointing to a pre-registration AiRC binary"]
+fn earlier_daemon_syncs_ordinary_history_and_upgrades_its_journal() {
+    let previous = std::path::PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_MAILBOX").expect("supply a pre-registration binary"),
+    );
+    let mut admin = Party::new("old-mailbox-admin");
+    let mut writer = Party::new("new-mailbox-sponsor");
+    admin.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    writer.start();
+    let addr = text(&admin.json(&["daemon", "status"]), "addr");
+    let channel = text(&admin.json(&["channel", "create", "mixed"]), "channel");
+    let contact = text(&writer.json(&["identity", "show"]), "contact");
+    admin.json(&["channel", "grant", &channel, &contact, "--role", "writer"]);
+    writer.json(&["peer", "add", &addr]);
+    writer.json(&["channel", "join", &channel]);
+    admin.json(&["message", "send", &channel, "Previous build"]);
+    writer.sees(&channel, &["Previous build"]);
+
+    let mut mailbox = Mailbox::new();
+    let ready = mailbox.start_with(&[&channel], &addr, &[]);
+    let mailbox_addr = text(&ready, "addr");
+    admin.json(&["mailbox", "allow", &channel, &mailbox_addr]);
+    writer.json(&[
+        "mailbox",
+        "register",
+        &channel,
+        &mailbox_addr,
+        &text(&ready, "peer_auth_key"),
+    ]);
+    let message = text(
+        &writer.json(&["message", "send", &channel, "After registration"]),
+        "id",
+    );
+    admin.sees(&channel, &["Previous build", "After registration"]);
+    mailbox.holds(&mailbox_addr, &channel, &message);
+    admin.stop();
+    admin.start();
+    admin.sees(&channel, &["Previous build", "After registration"]);
+    mailbox.stop();
+    writer.stop();
+    admin.stop();
+}
