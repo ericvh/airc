@@ -76,10 +76,12 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments.as_slice() {
-        ["check"] => check(),
-        ["scenario", target] => scenario(target, None),
-        ["scenario", target, tag] => scenario(target, Some(tag)),
-        ["mutate", package, patches @ ..] if !patches.is_empty() => mutate(package, patches),
+        ["check"] => in_workspace(|root, _| check(root)),
+        ["scenario", target] => in_workspace(|root, _| scenario(root, target, None)),
+        ["scenario", target, tag] => in_workspace(|root, _| scenario(root, target, Some(tag))),
+        ["mutate", package, patches @ ..] if !patches.is_empty() => {
+            in_workspace(|root, directory| mutate(root, directory, package, patches))
+        }
         _ => Err(usage()),
     };
     match result {
@@ -91,19 +93,42 @@ fn main() -> ExitCode {
     }
 }
 
-/// The root of the workspace: two levels above this crate.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("the crate is in crates/xtask")
-        .to_owned()
+fn in_workspace(task: impl FnOnce(&Path, &Path) -> Result<(), String>) -> Result<(), String> {
+    let directory = std::env::current_dir().map_err(|error| error.to_string())?;
+    let root = workspace_root(&directory)?;
+    task(&root, &directory)
+}
+
+/// Uses Cargo's workspace discovery from the invocation directory. A
+/// compiled xtask can be shared by checkouts through a common build cache.
+fn workspace_root(directory: &Path) -> Result<PathBuf, String> {
+    let output = Command::new(env!("CARGO"))
+        .args(["locate-project", "--workspace", "--message-format", "plain"])
+        .current_dir(directory)
+        .output()
+        .map_err(|error| format!("cargo locate-project: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .trim_end()
+            .to_owned());
+    }
+    let manifest = String::from_utf8(output.stdout)
+        .map_err(|error| format!("reading the workspace manifest path: {error}"))?;
+    let root = Path::new(manifest.trim_end_matches(['\r', '\n']))
+        .parent()
+        .ok_or_else(|| "Cargo did not report a workspace manifest.".to_owned())?;
+    let airc = std::fs::read_to_string(root.join("crates/cli/Cargo.toml"))
+        .is_ok_and(|cli| cli.contains("\"airc-cli\""));
+    if !airc {
+        return Err(format!("{} is not an AiRC workspace.", root.display()));
+    }
+    Ok(root.to_owned())
 }
 
 /// `cargo` with `arguments`, run in the workspace root without inherited selectors.
-fn cargo(arguments: &[&str]) -> Command {
+fn cargo(root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO"));
-    command.args(arguments).current_dir(root());
+    command.args(arguments).current_dir(root);
     for features in FEATURES {
         command.env_remove(features.selector);
     }
@@ -123,22 +148,22 @@ fn run(mut command: Command) -> Result<(), String> {
     }
 }
 
-fn check() -> Result<(), String> {
+fn check(root: &Path) -> Result<(), String> {
     let steps: [&[&str]; 4] = [
         &["fmt", "--all", "--", "--check"],
         &["lint"],
         &["build-all"],
         &["test-all"],
     ];
-    steps.iter().try_for_each(|step| run(cargo(step)))
+    steps.iter().try_for_each(|step| run(cargo(root, step)))
 }
 
-fn scenario(target: &str, tag: Option<&str>) -> Result<(), String> {
+fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
     let features = FEATURES
         .iter()
         .find(|features| features.name == target)
         .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
-    let mut command = cargo(&["test", "--locked"]);
+    let mut command = cargo(root, &["test", "--locked"]);
     command
         .args(features.test)
         .args(["--", "--exact", "--color", "never"])
@@ -248,8 +273,8 @@ fn failures(output: &str) -> Option<Vec<String>> {
     failure_summary.then_some(failed)
 }
 
-fn test_package(package: &str) -> Result<Outcome, String> {
-    let output = cargo(&["test", "--locked", "-p", package])
+fn test_package(root: &Path, package: &str) -> Result<Outcome, String> {
+    let output = cargo(root, &["test", "--locked", "-p", package])
         .env("CARGO_TERM_COLOR", "never")
         .output()
         .map_err(|error| format!("cargo test: {error}"))?;
@@ -269,15 +294,13 @@ fn test_package(package: &str) -> Result<Outcome, String> {
     ))
 }
 
-fn mutate(package: &str, patches: &[&str]) -> Result<(), String> {
-    let directory = std::env::current_dir().map_err(|error| error.to_string())?;
-    let workspace = root();
+fn mutate(root: &Path, directory: &Path, package: &str, patches: &[&str]) -> Result<(), String> {
     let mut undetected = 0_usize;
     for patch in patches {
         // Cargo runs this program in the directory of the caller.
         let path = directory.join(patch);
         println!("== {patch}");
-        match with_patch(&workspace, &path, || test_package(package))
+        match with_patch(root, &path, || test_package(root, package))
             .map_err(|error| format!("{patch}: {error}"))?
         {
             Outcome::Failed(lines) if lines.is_empty() => {
@@ -310,7 +333,7 @@ mod tests {
 
     #[test]
     fn cargo_commands_clear_every_scenario_selector() {
-        let command = cargo(&["test"]);
+        let command = cargo(Path::new("."), &["test"]);
         for features in FEATURES {
             assert_eq!(
                 command
@@ -319,6 +342,15 @@ mod tests {
                 Some((features.selector.as_ref(), None))
             );
         }
+    }
+
+    #[test]
+    fn resolves_the_workspace_from_a_crate_subdirectory() {
+        let directory = std::env::current_dir().unwrap();
+        let workspace = workspace_root(&directory).unwrap();
+        let crate_dir = workspace.join("crates/xtask/src");
+        assert_eq!(workspace_root(&crate_dir).unwrap(), workspace);
+        assert!(directory.starts_with(&workspace));
     }
 
     #[test]
