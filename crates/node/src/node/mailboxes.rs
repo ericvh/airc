@@ -1,6 +1,6 @@
 //! Local mailbox sponsorship and exchange of signed registrations.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_net::{PeerAddr, PeerId};
@@ -94,14 +94,15 @@ impl Node {
         }
     }
 
-    /// Records the key proven by an endpoint's current peer connection.
-    /// Removing the proof also removes sponsored exchange authority on that connection.
-    pub fn set_mailbox_peer_key(&mut self, peer: PeerId, key: Option<PublicKey>) {
-        if let Some(key) = key {
-            self.mailbox_peer_keys.insert(peer, key);
-        } else {
-            self.mailbox_peer_keys.remove(&peer);
-        }
+    /// Sets this mailbox's own peer authentication key.
+    pub fn set_mailbox_key(&mut self, key: PublicKey) {
+        self.mailbox_key = Some(key);
+    }
+
+    /// Replaces the proofs held for outgoing mailbox transfers with a
+    /// snapshot of keys from the transport's current outbound connections.
+    pub fn set_mailbox_peer_keys(&mut self, keys: BTreeMap<PeerId, PublicKey>) {
+        self.mailbox_peer_keys = keys;
     }
 
     /// Registers a mailbox, or withdraws the registration for `endpoint`
@@ -271,7 +272,7 @@ impl Node {
             if value.endpoint == self.peer.0
                 && value.transport == self.transport
                 && value.address.as_ref().is_some_and(|address| {
-                    self.mailbox_peer_keys.get(&self.peer) == Some(&address.peer_auth_key)
+                    self.mailbox_key.as_ref() == Some(&address.peer_auth_key)
                 })
                 && super::sync::peer_signers(&self.peers, from, now)
                     .any(|identity| *identity == value.sponsor)
@@ -371,5 +372,47 @@ impl Node {
         for frame in frames {
             self.send_bytes(to, frame);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::{OsEntropy, Registry, SuiteId};
+    use airc_net::Datagram;
+    use airc_proto::TransportKind;
+
+    use super::*;
+
+    #[test]
+    fn incoming_proofs_leave_the_local_key_and_outbound_snapshot_unchanged() {
+        let own = PeerId(vec![1]);
+        let from = PeerId(vec![2]);
+        let other = PeerId(vec![3]);
+        let key = |byte| PublicKey::new(SuiteId(3), vec![byte]);
+        let mut node = Node::new_mailbox(
+            Registry::default(),
+            own.clone(),
+            TransportKind::Iroh,
+            Box::new(OsEntropy),
+        );
+        node.set_mailbox_key(key(1));
+        let snapshot = BTreeMap::from([(from.clone(), key(2)), (other.clone(), key(3))]);
+        node.set_mailbox_peer_keys(snapshot.clone());
+
+        let datagram = Datagram {
+            from,
+            to: own,
+            bytes: Vec::new(),
+        };
+        node.handle_with_peer_key(&datagram, Some(key(4)), 0, || false);
+        assert_eq!(node.mailbox_peer_keys, snapshot);
+        node.handle(&datagram, 0);
+        assert_eq!(node.mailbox_peer_keys, snapshot);
+
+        let snapshot = BTreeMap::from([(other, key(3))]);
+        node.set_mailbox_peer_keys(snapshot.clone());
+        node.handle_with_peer_key(&datagram, Some(key(4)), 0, || false);
+        assert_eq!(node.mailbox_peer_keys, snapshot);
+        assert_eq!(node.mailbox_key, Some(key(1)));
     }
 }

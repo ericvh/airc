@@ -189,6 +189,10 @@ pub struct Node {
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     versions: versions::Observations,
     names: names::Names,
+    /// The mailbox process's own key, independent of live connections.
+    mailbox_key: Option<PublicKey>,
+    /// Proofs for current outbound connections, with the source temporarily
+    /// overridden by the inbound connection while handling a datagram.
     mailbox_peer_keys: BTreeMap<PeerId, PublicKey>,
     mailbox_sync_offsets: BTreeMap<PeerId, usize>,
     mailbox_stalled: bool,
@@ -258,6 +262,7 @@ impl Node {
             sync_offsets: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
+            mailbox_key: None,
             mailbox_peer_keys: BTreeMap::new(),
             mailbox_sync_offsets: BTreeMap::new(),
             mailbox_stalled: false,

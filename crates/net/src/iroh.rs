@@ -27,7 +27,7 @@
 //! [`Transport::add_peer`] or by replying on a connection the peer opened.
 //! Local address advertisements and DNS lookups are configurable.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -157,6 +157,15 @@ enum Verdict {
     Absent,
     /// The peer's proof was refused, or none arrived in time.
     Failed(String),
+}
+
+impl Verdict {
+    fn proven_key(&self) -> Option<&PublicKey> {
+        match self {
+            Self::Verified(key) => Some(key),
+            Self::Pending | Self::Absent | Self::Failed(_) => None,
+        }
+    }
 }
 
 /// The result of peer authentication on a connection.
@@ -801,7 +810,24 @@ impl Transport {
 
     /// Key proven on the current connection to this endpoint.
     pub fn proven_peer_key(&self, peer: &PeerId) -> Option<PublicKey> {
-        self.peer_connection(peer)?.peer_auth?.proven_key().cloned()
+        let remote = endpoint_id(peer).ok()?;
+        self.shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)?
+            .proven_key()
+    }
+
+    /// Keys proven on the open connections currently selected for sending.
+    pub fn proven_peer_keys(&self) -> BTreeMap<PeerId, PublicKey> {
+        self.shared
+            .connections
+            .lock()
+            .expect("lock")
+            .values()
+            .filter_map(|held| Some((peer_id(&held.remote), held.proven_key()?)))
+            .collect()
     }
 
     /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
@@ -972,10 +998,7 @@ impl Transport {
     /// pending, when it failed, or when the connection gave no proof.
     pub async fn recv_with_peer_key(&self) -> Option<(Datagram, Option<PublicKey>)> {
         let queued = self.shared.ingress.recv().await?;
-        let key = match &*queued.verdict.lock().expect("lock") {
-            Verdict::Verified(key) => Some(key.clone()),
-            Verdict::Pending | Verdict::Absent | Verdict::Failed(_) => None,
-        };
+        let key = queued.verdict.lock().expect("lock").proven_key().cloned();
         Some((queued.datagram, key))
     }
 

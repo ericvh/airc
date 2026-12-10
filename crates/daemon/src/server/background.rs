@@ -31,14 +31,13 @@ impl Shared {
         let mut core = self.core();
         let started = Instant::now();
         let revision = revisions(&core.node);
-        core.node
-            .set_mailbox_peer_key(datagram.from.clone(), peer_key);
         if self.owner_only(&core, &datagram.from) {
             core.node.handle_owner_contact(datagram, now());
         } else {
-            core.node.handle_with_address_check(datagram, now(), || {
-                self.transport.has_address(&datagram.from)
-            });
+            core.node
+                .handle_with_peer_key(datagram, peer_key, now(), || {
+                    self.transport.has_address(&datagram.from)
+                });
         }
         if revisions(&core.node) != revision {
             self.touch();
@@ -68,9 +67,9 @@ impl Shared {
                 self.transport
                     .set_mailbox_routes(core.node.sponsored_mailbox_routes()),
             );
+            core.node
+                .set_mailbox_peer_keys(self.transport.proven_peer_keys());
             for peer in &peers {
-                core.node
-                    .set_mailbox_peer_key(peer.clone(), self.transport.proven_peer_key(peer));
                 let _ = core.node.sync(peer, now());
             }
             let Core {

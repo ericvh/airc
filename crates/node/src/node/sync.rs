@@ -166,6 +166,36 @@ impl Node {
         now_ms: u64,
         known_address: impl FnOnce() -> bool,
     ) {
+        self.handle_with_peer_key(datagram, None, now_ms, known_address);
+    }
+
+    /// Processes a datagram using the proof on its receiving connection for
+    /// that endpoint. Fanout to other peers uses the outbound proof snapshot.
+    pub fn handle_with_peer_key(
+        &mut self,
+        datagram: &Datagram,
+        peer_key: Option<PublicKey>,
+        now_ms: u64,
+        known_address: impl FnOnce() -> bool,
+    ) {
+        let from = &datagram.from;
+        let original = match peer_key {
+            Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
+            None => self.mailbox_peer_keys.remove(from),
+        };
+        self.dispatch_datagram(datagram, now_ms, known_address);
+        match original {
+            Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
+            None => self.mailbox_peer_keys.remove(from),
+        };
+    }
+
+    fn dispatch_datagram(
+        &mut self,
+        datagram: &Datagram,
+        now_ms: u64,
+        known_address: impl FnOnce() -> bool,
+    ) {
         if datagram.bytes.len() > MAX_DATAGRAM_BYTES {
             return;
         }
@@ -300,7 +330,7 @@ impl Node {
                 && !replica.allows_authenticated_mailbox(
                     self.transport,
                     &self.peer.0,
-                    self.mailbox_peer_keys.get(&self.peer),
+                    self.mailbox_key.as_ref(),
                 )
             {
                 continue;
@@ -326,7 +356,7 @@ impl Node {
                     mailbox_reports.extend(replica.mailbox_reports(
                         self.transport,
                         &self.peer.0,
-                        self.mailbox_peer_keys.get(&self.peer),
+                        self.mailbox_key.as_ref(),
                         &identities,
                         self.mailbox_stalled,
                         now_ms,
@@ -442,7 +472,7 @@ impl Node {
             && !replica.allows_authenticated_mailbox(
                 self.transport,
                 &self.peer.0,
-                self.mailbox_peer_keys.get(&self.peer),
+                self.mailbox_key.as_ref(),
             )
         {
             return;
@@ -526,7 +556,7 @@ impl Node {
             && !replica.allows_authenticated_mailbox(
                 self.transport,
                 &self.peer.0,
-                self.mailbox_peer_keys.get(&self.peer),
+                self.mailbox_key.as_ref(),
             )
         {
             return;

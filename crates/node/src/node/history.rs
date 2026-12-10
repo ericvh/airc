@@ -114,7 +114,7 @@ impl Node {
             && !replica.allows_authenticated_mailbox(
                 self.transport,
                 &self.peer.0,
-                self.mailbox_peer_keys.get(&self.peer),
+                self.mailbox_key.as_ref(),
             )
         {
             return Ok(());

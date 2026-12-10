@@ -249,7 +249,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         node.restore(record)?;
     }
     node.restored();
-    node.set_mailbox_peer_key(transport.peer_id(), Some(peer_auth_key.clone()));
+    node.set_mailbox_key(peer_auth_key.clone());
     if options.channels.is_empty() {
         node.set_mailbox_seeds(options.peers.iter().map(|addr| addr.peer.clone()).collect());
     } else {
@@ -284,11 +284,11 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                 tick = tick.wrapping_add(1);
                 ceiling.check(&paths, now)?;
                 node.expire_version_observations(now);
+                node.set_mailbox_peer_keys(transport.proven_peer_keys());
                 if !ceiling.stalled() || tick.is_multiple_of(STALLED_SYNC_EVERY) {
                     let mut peers = dial.clone();
                     peers.extend(transport.connected());
                     for peer in peers {
-                        node.set_mailbox_peer_key(peer.clone(), transport.proven_peer_key(&peer));
                         node.sync(&peer, now)?;
                     }
                 }
@@ -309,8 +309,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     Some(datagram)
                 };
                 if let Some(datagram) = admitted {
-                    node.set_mailbox_peer_key(from.clone(), peer_key);
-                    node.handle_with_address_check(&datagram, now(), || {
+                    node.handle_with_peer_key(&datagram, peer_key, now(), || {
                         transport.has_address(&datagram.from)
                     });
                 }

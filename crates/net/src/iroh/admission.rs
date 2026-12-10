@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
+use airc_crypto::PublicKey;
 
 use super::{Shared, Verdict};
 use crate::Limits;
@@ -22,6 +23,14 @@ impl Admitted {
     /// Peer authentication on the connection, as far as it went.
     pub(super) fn verdict(&self) -> Verdict {
         self.verdict.lock().expect("lock").clone()
+    }
+
+    /// The key proven on this connection while it is still open.
+    pub(super) fn proven_key(&self) -> Option<PublicKey> {
+        if self.connection.close_reason().is_some() {
+            return None;
+        }
+        self.verdict.lock().expect("lock").proven_key().cloned()
     }
 
     /// Records the end of peer authentication on the connection.
