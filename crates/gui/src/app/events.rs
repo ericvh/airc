@@ -557,18 +557,18 @@ impl Chat {
                         .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
             }
-            Event::Countdown(channel, message, result) => {
+            Event::Countdown(channel, message, read) => {
                 let ended = self.countdowns.ended(
                     &channel,
                     &message,
-                    result.as_deref().ok(),
+                    read.as_deref(),
                     airc_api::text::now_ms(),
                 );
                 self.notify_ended(ended.as_slice());
                 // An answer for a countdown that runs still follows an
                 // edit or a retraction made here.
-                if let Ok(read) = &result {
-                    self.countdowns.follow(std::slice::from_ref(&**read));
+                if let Some(read) = read.as_deref() {
+                    self.countdowns.follow(std::slice::from_ref(read));
                 }
                 self.save_countdowns();
             }

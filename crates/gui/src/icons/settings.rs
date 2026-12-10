@@ -86,16 +86,7 @@ impl Glyph {
                 fill(&arc((12., 12.), 6., -90., 90.));
                 pen.circle(12., 12., 9.);
             }
-            // A bell: the dome is the body, the clapper the detail.
-            Self::Notifications => {
-                let mut dome = arc((12., 9.5), 6., 180., 360.);
-                dome.extend([(18., 15.), (6., 15.)]);
-                body(&dome);
-                body(&[(6., 14.), (18., 14.), (19.5, 17.), (4.5, 17.)]);
-                let mut clapper = arc((12., 19.), 2.5, 0., 180.);
-                clapper.push((14.5, 19.));
-                fill(&clapper);
-            }
+            Self::Notifications => Icon::Bell.paint_duotone(painter, center, size, tones),
             // An eye crossed out: what leaves the device. The eye is the
             // body, its pupil and the slash the details.
             Self::Privacy => {

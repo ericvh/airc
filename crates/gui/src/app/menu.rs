@@ -18,27 +18,35 @@ use crate::{
 use super::{Chat, actions::Action};
 
 impl Chat {
-    /// Whether the command applies to the current workspace.
-    pub fn command_enabled(&self, command: Command) -> bool {
-        let overlay = self.app.modal.is_some()
+    fn has_overlay(&self) -> bool {
+        self.app.modal.is_some()
             || self.app.settings.is_some()
             || self.app.patch.is_some()
-            || self.app.reaction_menu.is_some();
+            || self.app.reaction_menu.is_some()
+    }
+
+    /// Whether this composer can attach an image.
+    pub(super) fn attachment_enabled(&self, destination: &Destination) -> bool {
+        !self.has_overlay()
+            && self.app.can_write()
+            && self.app.pending_write.is_none()
+            && self
+                .app
+                .drafts
+                .get(destination)
+                .is_some_and(|draft| !draft.loading_image)
+    }
+
+    /// Whether the command applies to the current workspace.
+    pub fn command_enabled(&self, command: Command) -> bool {
+        let overlay = self.has_overlay();
         match command {
             Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
             Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
             Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
-            Command::Attach => {
-                !overlay
-                    && self.app.can_write()
-                    && self.app.pending_write.is_none()
-                    && self.composer_destination().is_some_and(|destination| {
-                        self.app
-                            .drafts
-                            .get(&destination)
-                            .is_some_and(|draft| !draft.loading_image)
-                    })
-            }
+            Command::Attach => self
+                .composer_destination()
+                .is_some_and(|destination| self.attachment_enabled(&destination)),
             Command::Details => self.app.is_group() && !overlay,
             Command::Reply | Command::Reaction => {
                 !overlay && self.app.can_write() && self.message_target().is_some()

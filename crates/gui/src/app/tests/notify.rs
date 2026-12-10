@@ -249,6 +249,108 @@ fn an_addressed_countdown_reuses_its_write_when_the_answer_is_lost() {
 }
 
 #[test]
+fn a_channel_countdown_without_other_members_stays_local() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("countdown-alone");
+    let daemon = fixture.start(&owner);
+    let channel = daemon.create("One participant");
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #One participant");
+    screen.input("/countdown 10m @channel tea");
+    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+    let countdown = screen.wait_for("kept countdown", |_| {
+        Settings::load(&owner).unwrap().countdowns.pop()
+    });
+    assert_eq!(countdown.text, "@channel tea");
+    assert_eq!(countdown.channel, None);
+    assert_eq!(countdown.message, None);
+    let history: api::HistoryPage = daemon
+        .call_as(&Request::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    assert!(
+        history
+            .items
+            .iter()
+            .all(|item| crate::countdown::read(&item.text).is_none())
+    );
+}
+
+#[test]
+fn an_out_of_view_countdown_ends_according_to_its_revised_message() {
+    use crate::countdown::{Countdown, message};
+
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("countdown-revision");
+    let daemon = fixture.start(&owner);
+    let channel = daemon.create("Revised countdowns");
+    let quiet = daemon.create("Other conversation");
+    let now = airc_api::text::now_ms();
+    let due = (now / 1_000 - 1) * 1_000;
+    let later = (now / 1_000 + 600) * 1_000;
+    let retracted = daemon.send(&channel, &message(due, "retract me"), &[]);
+    let edited = daemon.send(&channel, &message(due, "edit me"), &[]);
+    daemon
+        .call(&Request::MessageRetract {
+            channel: channel.clone(),
+            message: retracted.clone(),
+            visibility: api::Visibility::default(),
+            reason: None,
+            reason_text: None,
+            public: false,
+            idem: None,
+        })
+        .unwrap();
+    daemon
+        .call(&Request::MessageEdit {
+            channel: channel.clone(),
+            message: edited.clone(),
+            text: message(later, "new text and deadline"),
+            mentions: Vec::new(),
+            idem: None,
+        })
+        .unwrap();
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(quiet));
+    screen.until("Message #Other conversation");
+    for (id, text) in [(retracted, "retract me"), (edited.clone(), "edit me")] {
+        // The client still holds the original countdowns, whose due
+        // messages are only read when the countdowns end.
+        screen
+            .chat
+            .keep_countdown(Countdown {
+                at_ms: due,
+                text: text.into(),
+                channel: Some(channel.clone()),
+                message: Some(id),
+            })
+            .unwrap();
+    }
+    let kept = screen.wait_for("both end-time reads", |_| {
+        let kept = Settings::load(&owner).unwrap().countdowns;
+        kept.iter().all(|timer| timer.at_ms != due).then_some(kept)
+    });
+    assert_eq!(
+        kept,
+        [Countdown {
+            at_ms: later,
+            text: "new text and deadline".into(),
+            channel: Some(channel),
+            message: Some(edited),
+        }]
+    );
+    let recording = Recording::of(&screen.ctx);
+    assert!(recording.lock().unwrap().shown.is_empty());
+}
+
+#[test]
 fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     let fixture = Fixture::new(2);
     let owner = fixture.state("owner");

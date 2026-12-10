@@ -6,8 +6,8 @@ use egui::{Color32, Context, Id};
 use crate::preferences::Preferences;
 use crate::theme::{self, Palette};
 
-/// What is known of the system's accent: the colour last read, and whether
-/// the window had focus then. It is read again when the window gains focus,
+/// What is known of the system's accent: the colour last read and the last
+/// observed focus state. It is read again when the window gains focus,
 /// since the setting changes in another application.
 #[derive(Clone, Copy, Default)]
 struct SystemAccent {
@@ -21,7 +21,7 @@ pub(crate) fn follow(ctx: &Context) {
     let accent = Preferences::get(ctx).accent;
     let source = match accent.colour() {
         Some([r, g, b]) => Color32::from_rgb(r, g, b),
-        None => system(ctx).unwrap_or(Palette::MINT.accent),
+        None => system(ctx, platform_accent).unwrap_or(Palette::MINT.accent),
     };
     let palette = Palette::from_accent(source);
     if theme::set_palette(palette) {
@@ -67,18 +67,19 @@ pub(crate) fn readable(fill: Color32) -> Color32 {
 
 /// The system's accent, read when first asked and whenever the window gains
 /// focus. `None` where the platform has none to offer.
-fn system(ctx: &Context) -> Option<Color32> {
+fn system(ctx: &Context, sample: impl FnOnce() -> Option<Color32>) -> Option<Color32> {
     let id = Id::unique("system-accent");
     let focused = ctx.input(|input| input.viewport().focused);
     let known = ctx.data(|data| data.get_temp::<SystemAccent>(id));
-    let stale = match known {
-        None => true,
-        Some(known) => focused == Some(true) && known.focused != Some(true),
-    };
-    if !stale {
-        return known.and_then(|known| known.colour);
+    if let Some(known) = known
+        && known.focused == focused
+    {
+        return known.colour;
     }
-    let colour = platform_accent();
+    let colour = match known {
+        Some(known) if focused != Some(true) => known.colour,
+        _ => sample(),
+    };
     ctx.data_mut(|data| data.insert_temp(id, SystemAccent { colour, focused }));
     colour
 }
@@ -110,6 +111,26 @@ pub(crate) const SYSTEM_AVAILABLE: bool = cfg!(all(target_os = "macos", feature 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_accent_is_sampled_again_when_focus_returns() {
+        let ctx = Context::default();
+        let frame = |focused, sample: Option<Color32>, expected| {
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&input.viewport_id).unwrap().focused = Some(focused);
+            let mut frame = ctx.run_ui(input, |ui| {
+                assert_eq!(
+                    system(ui.ctx(), || Some(sample.expect("unexpected sample"))),
+                    Some(expected)
+                );
+            });
+            frame.textures_delta.clear();
+        };
+        frame(true, Some(Color32::RED), Color32::RED);
+        frame(true, None, Color32::RED);
+        frame(false, None, Color32::RED);
+        frame(true, Some(Color32::BLUE), Color32::BLUE);
+    }
     use crate::preferences::Accent;
 
     #[test]

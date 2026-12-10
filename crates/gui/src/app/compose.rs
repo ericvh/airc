@@ -40,11 +40,7 @@ impl Chat {
             return;
         }
         let people = self.app.people();
-        // Whom `@channel` addresses: the other members of the open channel.
-        let others: Vec<String> = self.app.group.as_ref().map_or_else(Vec::new, |group| {
-            let others = group.members.iter().filter(|member| !member.me);
-            others.map(|member| member.identity.clone()).collect()
-        });
+        let group = self.app.group.as_ref();
         // A message written in a source channel goes to its successor.
         let routed = self
             .app
@@ -84,8 +80,8 @@ impl Chat {
                 }
                 draft.countdown_send = None;
                 let mut countdown = None;
-                let text = match slash::read(&draft.text) {
-                    slash::Draft::Text(text) => text.to_owned(),
+                let (text, countdown_mentions) = match slash::read(&draft.text) {
+                    slash::Draft::Text(text) => (text.to_owned(), None),
                     slash::Draft::Refused(reason) => {
                         draft.error = Some(reason);
                         return;
@@ -103,9 +99,17 @@ impl Chat {
                                 return;
                             }
                         };
-                        if countdown::addresses_channel(&start.text)
-                            || !crate::mention::mentioned(&start.text, &people).is_empty()
-                        {
+                        let mentions = if countdown::addresses_channel(&start.text) {
+                            group
+                                .into_iter()
+                                .flat_map(|group| &group.members)
+                                .filter(|member| !member.me)
+                                .map(|member| member.identity.clone())
+                                .collect()
+                        } else {
+                            crate::mention::mentioned(&start.text, &people)
+                        };
+                        if !mentions.is_empty() {
                             if draft.image.is_some() {
                                 draft.error = Some(COUNTDOWN_ATTACHMENT.to_owned());
                                 return;
@@ -118,7 +122,7 @@ impl Chat {
                             };
                             let text = countdown::message(start.at_ms, &start.text);
                             countdown = Some(start);
-                            text
+                            (text, Some(mentions))
                         } else {
                             // It addresses nobody: this client keeps it.
                             let kept = self.keep_countdown(Countdown {
@@ -174,12 +178,8 @@ impl Chat {
                         .prepare(Request::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
-                            mentions: if countdown.is_some() && countdown::addresses_channel(&text)
-                            {
-                                others
-                            } else {
-                                crate::mention::mentioned(&text, &people)
-                            },
+                            mentions: countdown_mentions
+                                .unwrap_or_else(|| crate::mention::mentioned(&text, &people)),
                             text,
                             reply_to: target.reply_to,
                             idem: None,
@@ -247,6 +247,13 @@ impl Chat {
             Run::Countdown => return Err(unavailable()),
             Run::Desktop(command) => command,
         };
+        if command == Command::Attach {
+            if !self.attachment_enabled(destination) {
+                return Err(unavailable());
+            }
+            self.compose(destination.clone(), composer::Action::PickImage);
+            return Ok(());
+        }
         if !self.command_enabled(command) {
             return Err(unavailable());
         }
@@ -266,8 +273,6 @@ impl Chat {
                 self.app.finder.set_text(&field);
                 self.act(Action::Finder(FinderAction::Search(field)));
             }
-            // The composer the command was typed in takes the image.
-            Command::Attach => self.compose(destination.clone(), composer::Action::PickImage),
             command => self.invoke_command(command),
         }
         Ok(())

@@ -6,6 +6,7 @@ use airc_daemon::state::Keys;
 use egui::{Event, Id, Key, Modifiers};
 
 use crate::{
+    attachment::Destination,
     commands::Command,
     daemon::{Anchor, Stream},
     panels,
@@ -13,6 +14,30 @@ use crate::{
 };
 
 use super::fixture::{Fixture, Screen};
+
+#[test]
+fn attachment_availability_uses_the_composer_that_submitted_the_command() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("attachment-command");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Attachment destinations");
+    let root = daemon.send(&channel, "A thread root", &[]);
+    let mut screen = Screen::new(&paths);
+    screen.until("A thread root");
+    screen.chat.open_thread(root.clone(), false, None);
+    screen.until("Reply in thread");
+    let main = Destination {
+        stream: Stream::main(channel),
+        reply_to: None,
+    };
+    let thread = Destination {
+        stream: main.stream.clone(),
+        reply_to: Some(root),
+    };
+    screen.chat.app.drafts.get_mut(&main).unwrap().loading_image = true;
+    assert!(!screen.chat.command_enabled(Command::Attach));
+    assert!(screen.chat.attachment_enabled(&thread));
+}
 
 #[test]
 fn settings_navigation_shows_the_selected_connection_pane_on_the_click_frame() {

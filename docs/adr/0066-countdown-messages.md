@@ -63,10 +63,11 @@ participant. That text is data and is never acted on
   when its message is retracted, by anyone, or edited so that it carries
   no countdown; an edit of its time or text changes it. A client applies
   this when a conversation shows the message, and, before it notifies,
-  reads the message once more from the daemon's local history
-  (`message_fetch` without waiting for a peer). It notifies only of a
-  countdown the message still carries and whose time has passed. A message
-  that cannot be read then does not hold the notification back.
+  reads the message once more with `message_context` in the daemon's
+  local history, which includes effective edits and retractions. It
+  notifies only of a countdown the message still carries and whose time
+  has passed. A message that cannot be read then does not hold the
+  notification back.
 - Cancelling depends on whose countdown it is. The author cancels a sent
   countdown by retracting its message, which ends it for everyone. A
   reader mutes a received countdown by ignoring its message thread. The

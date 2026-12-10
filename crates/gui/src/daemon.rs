@@ -223,8 +223,8 @@ pub(crate) enum Event {
     MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
-    /// The message of a countdown that ended, by channel and message.
-    Countdown(String, String, Result<Box<api::Message>, Error>),
+    /// The current local view of a countdown's message, if readable.
+    Countdown(String, String, Option<Box<api::Message>>),
     Revisions(Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
@@ -648,15 +648,19 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Original(key, result.map(Box::new))
         }
         Query::Countdown(channel, message) => {
-            let result = connection.call(|c| {
-                c.call_as(&Request::MessageFetch {
-                    include_ignored: true,
-                    channel: channel.clone(),
-                    message: message.clone(),
-                    wait_ms: Some(0),
+            // A stream read projects effective edits and retracted placeholders.
+            let read = connection
+                .call(|client| context(client, &channel, &message, Some(0), true))
+                .ok()
+                .and_then(|context| {
+                    context
+                        .page
+                        .items
+                        .into_iter()
+                        .find(|item| item.id == message)
                 })
-            });
-            Event::Countdown(channel, message, result.map(Box::new))
+                .map(Box::new);
+            Event::Countdown(channel, message, read)
         }
         Query::MembershipRevocationPlan(identity) => {
             let result = connection.call(|c| {
@@ -739,13 +743,14 @@ fn context(
     client: &mut Client,
     channel: &str,
     message: &str,
+    radius: Option<usize>,
     include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
     client.call_as(&Request::MessageContext {
         include_ignored,
         channel: channel.to_owned(),
         message: message.to_owned(),
-        radius: None,
+        radius,
     })
 }
 
@@ -754,7 +759,13 @@ fn jump(
     target: &Target,
     include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
-    let local = context(client, &target.channel, &target.message, include_ignored);
+    let local = context(
+        client,
+        &target.channel,
+        &target.message,
+        None,
+        include_ignored,
+    );
     if !target.fetch || !matches!(&local, Err(Error::Api(error)) if error.code == "not_found") {
         return local;
     }
@@ -765,7 +776,13 @@ fn jump(
         wait_ms: Some(2500),
     })?;
     // Sync may have filled the stream during the explicit fetch.
-    if let Ok(context) = context(client, &target.channel, &target.message, include_ignored) {
+    if let Ok(context) = context(
+        client,
+        &target.channel,
+        &target.message,
+        None,
+        include_ignored,
+    ) {
         return Ok(context);
     }
     let sub = if message.kind == api::MessageKind::SubMention {
@@ -789,7 +806,7 @@ fn jump(
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     let Stream { channel, sub } = &key.stream;
     if let Anchor::Around(message) | Anchor::Detached(message) = &key.anchor {
-        let mut context = context(client, channel, message, key.include_ignored)?;
+        let mut context = context(client, channel, message, None, key.include_ignored)?;
         if &context.sub != sub {
             return Err(Error::Protocol);
         }

@@ -107,13 +107,22 @@ pub(crate) enum CheckState {
     Done,
 }
 
-/// What an item starts with, after its bullet or number, when it is in
-/// progress. CommonMark's task list extension has only `[ ]` and `[x]`.
 /// The height of the first line of a checklist item, in body lines: room
 /// between the glyphs of adjacent items.
 const CHECK_LEADING: f32 = 1.12;
 
+/// The literal text after an item marker for a task in progress.
 const ACTIVE_MARKS: [&str; 2] = ["[~] ", "[/] "];
+
+fn active_mark(source: &str, first_text: usize) -> Option<&'static str> {
+    // The parser's text range starts after an escape's backslash.
+    if source[..first_text].ends_with('\\') {
+        return None;
+    }
+    ACTIVE_MARKS
+        .into_iter()
+        .find(|mark| source[first_text..].starts_with(mark))
+}
 
 #[derive(Clone)]
 pub(crate) struct Table {
@@ -165,12 +174,14 @@ fn render<'a>(
 ) -> Renderer<'a> {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    let checklists = if highlighting.is_some() && text.contains('[') {
+        checklists(text, options)
+    } else {
+        Checklists::default()
+    };
+    let mut progress = checklists.progress.into_iter().peekable();
     let mut view = Renderer {
-        checklists: if highlighting.is_some() {
-            checklists(text, options)
-        } else {
-            Vec::new()
-        },
+        checklists: checklists.lists,
         highlighting,
         forge,
         typography: *typography,
@@ -181,10 +192,10 @@ fn render<'a>(
     // The parser splits one run of text at characters it considers as
     // markup, such as an underscore or a bracket inside a web address.
     // The pieces are joined before they are written.
-    let mut run = (String::new(), false);
+    let mut run = TextRun::default();
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         if !matches!(event, Event::Text(_)) || view.block_code.is_some() {
-            view.inline(&std::mem::take(&mut run.0), std::mem::take(&mut run.1));
+            run.flush(&mut view);
         }
         match event {
             Event::Start(tag) => view.start(tag),
@@ -193,8 +204,10 @@ fn render<'a>(
                 if let Some(block) = &mut view.block_code {
                     block.text.push_str(&value);
                 } else {
-                    run.0.push_str(&value);
-                    run.1 |= text.get(range).is_some_and(|source| source.contains("\\+"));
+                    let mark = progress
+                        .next_if(|(start, _)| *start == range.start)
+                        .map(|(_, mark)| mark);
+                    run.push(&value, text.get(range).unwrap_or_default(), mark);
                 }
             }
             Event::Code(value) => view.write_code(&value),
@@ -216,42 +229,69 @@ fn render<'a>(
             }
         }
     }
-    view.inline(&run.0, run.1);
+    run.flush(&mut view);
     view
 }
 
-/// For each list of `text` in the order they open, whether one of its own
-/// items is a checklist item.
-fn checklists(text: &str, options: Options) -> Vec<bool> {
-    let mut found = Vec::new();
+#[derive(Default)]
+struct TextRun {
+    text: String,
+    active_mark: Option<&'static str>,
+    escaped_underline: bool,
+}
+
+impl TextRun {
+    fn push(&mut self, value: &str, source: &str, active_mark: Option<&'static str>) {
+        self.text.push_str(value);
+        self.active_mark = self.active_mark.or(active_mark);
+        self.escaped_underline |= source.contains("\\+");
+    }
+
+    fn flush(&mut self, view: &mut Renderer<'_>) {
+        view.inline(
+            &self.text,
+            self.active_mark.take(),
+            std::mem::take(&mut self.escaped_underline),
+        );
+        self.text.clear();
+    }
+}
+
+#[derive(Default)]
+struct Checklists {
+    /// For each list in opening order, whether it contains a checklist item.
+    lists: Vec<bool>,
+    /// The source offset and spelling of each recognized progress mark.
+    progress: Vec<(usize, &'static str)>,
+}
+
+fn checklists(text: &str, options: Options) -> Checklists {
+    let mut found = Checklists::default();
     let mut open = Vec::new();
-    // The text an item starts with, while only text has followed its start.
-    let mut start: Option<String> = None;
-    for event in Parser::new_ext(text, options) {
-        let active = match (&event, &mut start) {
-            (Event::Text(value), Some(start)) => {
-                start.push_str(value);
-                continue;
+    let mut item_start = false;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        let task = match event {
+            Event::Start(Tag::Paragraph) if item_start => continue,
+            Event::TaskListMarker(_) => true,
+            Event::Text(_) if item_start => {
+                let mark = active_mark(text, range.start);
+                found.progress.extend(mark.map(|mark| (range.start, mark)));
+                mark.is_some()
             }
-            (Event::Start(Tag::Paragraph), Some(_)) => continue,
-            (_, start) => start
-                .take()
-                .is_some_and(|start| ACTIVE_MARKS.iter().any(|mark| start.starts_with(mark))),
+            _ => false,
         };
-        if (active || matches!(event, Event::TaskListMarker(_)))
-            && let Some(&list) = open.last()
-        {
-            found[list] = true;
+        if task && let Some(&list) = open.last() {
+            found.lists[list] = true;
         }
+        item_start = matches!(event, Event::Start(Tag::Item));
         match event {
             Event::Start(Tag::List(_)) => {
-                open.push(found.len());
-                found.push(false);
+                open.push(found.lists.len());
+                found.lists.push(false);
             }
             Event::End(TagEnd::List(_)) => {
                 open.pop();
             }
-            Event::Start(Tag::Item) => start = Some(String::new()),
             _ => {}
         }
     }
@@ -708,11 +748,8 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn inline(&mut self, mut text: &str, escaped: bool) {
-        if self.marker.is_some()
-            && self.highlighting.is_some()
-            && let Some(rest) = ACTIVE_MARKS.iter().find_map(|mark| text.strip_prefix(mark))
-        {
+    fn inline(&mut self, mut text: &str, progress: Option<&str>, escaped: bool) {
+        if let Some(rest) = progress.and_then(|mark| text.strip_prefix(mark)) {
             self.check(CheckState::Active);
             text = rest;
         }
@@ -989,6 +1026,43 @@ mod tests {
         };
         assert!(text.checks.is_empty());
         assert_eq!(text.job.text.matches("[~]").count(), 3);
+    }
+
+    #[test]
+    fn a_mark_of_progress_must_be_literal_in_the_source() {
+        let ctx = egui::Context::default();
+        let source = r"- \[~] escaped opening
+- [/\] escaped closing
+- &#91;~] entity opening
+- [/&#93; entity closing
+- *[~] emphasized marker*
+
+Another list:
+
+- [~] literal progress
+- \[/] still text";
+        let layout = layout_message(&ctx, None, None, source, 400.0, &Typography::default(), &[]);
+        let [Part::Text(text)] = layout.parts.as_slice() else {
+            panic!("expected one text part");
+        };
+        assert_eq!(
+            text.job.text.lines().take(5).collect::<Vec<_>>(),
+            [
+                "•  [~] escaped opening",
+                "•  [/] escaped closing",
+                "•  [~] entity opening",
+                "•  [/] entity closing",
+                "•  [~] emphasized marker",
+            ]
+        );
+        assert_eq!(
+            text.checks
+                .iter()
+                .map(|check| check.state)
+                .collect::<Vec<_>>(),
+            [Some(CheckState::Active), None]
+        );
+        assert!(text.job.text.ends_with("[/] still text"));
     }
 
     #[test]
