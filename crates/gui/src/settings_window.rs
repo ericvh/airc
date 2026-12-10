@@ -242,12 +242,16 @@ impl SettingsWindow {
             ignores_visible: false,
         };
         window.follow(workspace);
+        window.show_pane(pane);
         window
     }
 
     /// Shows `pane`.
     pub(crate) fn show_pane(&mut self, pane: Pane) {
         self.pane = pane;
+        if let Some(section) = pane.section() {
+            self.daemon.show_section(section);
+        }
     }
 
     /// The form of the account panes, once a daemon has answered.
@@ -297,12 +301,8 @@ impl SettingsWindow {
         self.follow(shown.workspace);
         let workspace = shown.workspace.filter(|_| self.account.is_some());
         if self.pane.account() && workspace.is_none() {
-            self.pane = Pane::Daemon;
+            self.show_pane(Pane::Daemon);
         }
-        if let Some(section) = self.pane.section() {
-            self.daemon.show_section(section);
-        }
-        let before = self.daemon.section();
         let status = workspace
             .map(|workspace| &workspace.identity)
             .filter(|_| shown.online);
@@ -321,7 +321,6 @@ impl SettingsWindow {
                     .inner_margin(Margin::same(0))
                     .corner_radius(14),
             );
-        let mut close = false;
         let result = modal.show(ctx, |ui| {
             ui.set_min_size(size);
             ui.set_max_size(size);
@@ -346,8 +345,11 @@ impl SettingsWindow {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.navigation(ui, workspace, shown.face));
             });
-            close = self.content(ui, content, workspace, status, shown, &mut actions);
+            let before = self.daemon.section();
+            let close = self.content(ui, content, workspace, status, shown, &mut actions);
+            (close, before)
         });
+        let (close, before) = result.inner;
         if let Some(action) = self.daemon.sheets(ctx, status, &shown.choices) {
             actions.push(daemon_action(action));
         }
@@ -365,7 +367,7 @@ impl SettingsWindow {
         // A sheet, and a pane the connection panes turned to themselves,
         // belong to a connection pane.
         if self.daemon.sheet_open() || self.daemon.section() != before {
-            self.pane = Pane::of(self.daemon.section());
+            self.show_pane(Pane::of(self.daemon.section()));
         }
         let ignores_visible = self.pane == Pane::IgnoredChat && shown.online;
         if ignores_visible && !self.ignores_visible {
@@ -445,7 +447,7 @@ impl SettingsWindow {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
-            self.pane = Pane::Profile;
+            self.show_pane(Pane::Profile);
         }
         for (title, panes) in Pane::GROUPS {
             ui.add_space(gap);
@@ -506,7 +508,7 @@ impl SettingsWindow {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
-                    self.pane = pane;
+                    self.show_pane(pane);
                     self.error = None;
                     if let Some(form) = self.account() {
                         form.clear_message();

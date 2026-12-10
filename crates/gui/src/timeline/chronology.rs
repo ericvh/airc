@@ -61,7 +61,10 @@ pub(super) fn first_new(
     let at = order
         .iter()
         .position(|&index| items[index].position > after)?;
-    (at > 0 || !older).then(|| order[at])
+    // Display order follows timestamps, so the first displayed unread
+    // message can precede read messages later in the same page.
+    let all_unread = at == 0 && order.iter().all(|&index| items[index].position > after);
+    (!older || !all_unread).then(|| order[at])
 }
 
 /// Groups consecutive displayed messages by local day and author, with the

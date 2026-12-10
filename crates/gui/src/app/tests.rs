@@ -148,6 +148,48 @@ fn ignored_chat_uses_settings_and_contextual_header_controls() {
 }
 
 #[test]
+fn hiding_ignored_chat_discards_revealed_search_results() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("ignore-search");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Ignore and search");
+    let hidden = daemon.send(&channel, "A private search result", &[]);
+    daemon.send(&channel, "A visible message", &[]);
+    daemon
+        .call(&Request::IgnoreSet {
+            scope: api::IgnoreScope::Message {
+                channel,
+                message: hidden,
+            },
+            active: true,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("A visible message");
+    let search = Id::unique("global-search");
+    screen.click_control(search);
+    screen.until("Search across conversations");
+    screen.input("private search result");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.click("Show 1 ignored matches");
+    screen.until("[Ignored] A private search result");
+    screen.click_control(Id::unique("close-search"));
+    screen.click_control(Id::unique("conversation-ignored"));
+    assert!(!screen.chat.app.include_ignored);
+
+    screen.click_control(search);
+    screen.until("Search messages");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("[Ignored] A private search result"))
+    );
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("Show 1 ignored matches");
+}
+
+#[test]
 fn known_owner_actions_reveal_on_hover_and_focus_and_write_an_owner_ignore() {
     use airc_daemon::owner_history::{draft_enrollment, endorse, submit};
     use egui::{Event, pos2};

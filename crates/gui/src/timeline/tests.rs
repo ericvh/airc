@@ -194,6 +194,16 @@ fn the_new_line_follows_a_cursor_moved_back() {
 }
 
 #[test]
+fn the_new_line_can_precede_read_messages_in_display_order() {
+    let mut page = fixture(4);
+    page.cursor = 2;
+    page.items[3].timestamp_ms -= 1;
+    let mut timeline = Timeline::default();
+    timeline.accept(page);
+    assert_eq!(new_line(&timeline), Some(4));
+}
+
+#[test]
 fn the_new_line_is_left_to_an_earlier_page_and_to_displayed_messages() {
     // Every message of the page is unread and older ones may be too.
     let mut timeline = Timeline::default();

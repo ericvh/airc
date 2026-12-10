@@ -9,9 +9,31 @@ use crate::{
     commands::Command,
     daemon::{Anchor, Stream},
     panels,
+    settings_window::Pane,
 };
 
 use super::fixture::{Fixture, Screen};
+
+#[test]
+fn settings_navigation_shows_the_selected_connection_pane_on_the_click_frame() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("settings-navigation");
+    let mut screen = Screen::new(&paths);
+    screen.chat.open_settings(Pane::Daemon);
+    let pos = screen.wait_for_label("Network pane navigation", |label, _| label == "Network");
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    screen.paint(vec![Event::PointerMoved(pos), button(true)]);
+    screen.paint(vec![button(false)]);
+    assert!(
+        screen.labels.iter().any(|(label, _)| label == "Routing"),
+        "the Network body must appear in the same frame as its heading"
+    );
+}
 
 #[test]
 fn channel_header_reveals_actions_and_collapses_the_group_list() {

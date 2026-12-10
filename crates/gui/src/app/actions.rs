@@ -402,6 +402,7 @@ impl Chat {
                 if !self.app.include_ignored {
                     self.app.pending_jump = None;
                     self.app.timeline.hide_ignored();
+                    self.app.finder.hide_ignored();
                 }
                 if let Some(thread) = &mut self.app.thread {
                     thread.key.include_ignored = self.app.include_ignored;
@@ -593,12 +594,9 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;
                 let serial = self.lookup_serial;
-                if self.lookup(Query::Search(
-                    serial,
-                    query.clone(),
-                    self.app.include_ignored,
-                )) {
-                    self.app.finder.begin(serial, query);
+                let include_ignored = self.app.include_ignored;
+                if self.lookup(Query::Search(serial, query.clone(), include_ignored)) {
+                    self.app.finder.begin(serial, query, include_ignored);
                 }
             }
             Action::Finder(FinderAction::RevealIgnored(query)) => {
