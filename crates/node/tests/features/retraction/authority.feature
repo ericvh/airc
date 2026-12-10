@@ -27,17 +27,17 @@ Feature: Authority to retract a channel message
       Then the node rejects the retraction request
 
       When Alice enables operator retraction
-      Then the node gives these results for retraction requests:
+      And the replicas synchronize
+      And these participants make retraction requests and get these results:
         | Participant | Message       | Request | Result     |
         | Opal        | Writer report | retract | Moderation |
         | Opal        | Admin report  | retract | Rejected   |
-
-      When the replicas synchronize
-      Then the message bodies have these states:
-        | Replica | Message       | Body    |
-        | Alice   | Writer report | Absent  |
-        | Dana    | Writer report | Absent  |
-        | Alice   | Admin report  | Present |
+      And the replicas synchronize
+      Then the replicas hold these parts of the messages:
+        | Replica | Message       | Parts           |
+        | Alice   | Writer report | Header only     |
+        | Dana    | Writer report | Header only     |
+        | Alice   | Admin report  | Header and body |
 
     @disable
     Scenario: Disabling operator retraction keeps the earlier moderation in effect
@@ -47,25 +47,30 @@ Feature: Authority to retract a channel message
         | Participant | Message       |
         | Kit         | Agent report  |
         | Ben         | Writer report |
-      And the replicas synchronize
       When Alice enables operator retraction
+      And the replicas synchronize
       And Opal asks the node to retract "Agent report"
       Then the node reports moderation
 
       When Alice disables operator retraction
+      And the replicas synchronize
       And Opal asks the node to retract "Writer report"
       Then the node rejects the retraction request
+      And the replicas hold these parts of the messages:
+        | Replica | Message       | Parts           |
+        | Dana    | Agent report  | Header only     |
+        | Dana    | Writer report | Header and body |
 
-      When the replicas synchronize
-      Then the message bodies have these states:
-        | Replica | Message       | Body    |
-        | Dana    | Agent report  | Absent  |
-        | Dana    | Writer report | Present |
-
-      When Ben asks the node to retract "Writer report"
+    @author_retraction
+    Scenario: Ben can retract his own message after Alice disables operator moderation
+      Given Ben sends "Writer report"
+      When Alice enables operator retraction
+      And Alice disables operator retraction
+      And the replicas synchronize
+      And Ben asks the node to retract "Writer report"
       Then the node reports a self retraction
       When the replicas synchronize
-      Then the replica for Dana has no message body for "Writer report"
+      Then the replica for Dana holds only the header of "Writer report"
 
   Rule: Delegation and seat transfer can give self retraction authority
 
@@ -78,31 +83,30 @@ Feature: Authority to retract a channel message
         | Kit         | Agent report  |
         | Ben         | Writer report |
       And the replicas synchronize
-      Then the node gives these results for retraction requests:
+      When these participants make retraction requests and get these results:
         | Participant | Message       | Request | Result          |
         | Kit         | Writer report | retract | Rejected        |
         | Ben         | Agent report  | retract | Self retraction |
-
-      When the replicas synchronize
-      Then the message bodies have these states:
-        | Replica | Message       | Body    |
-        | Alice   | Writer report | Present |
-        | Dana    | Writer report | Present |
-        | Alice   | Agent report  | Absent  |
-        | Dana    | Agent report  | Absent  |
+      And the replicas synchronize
+      Then the replicas hold these parts of the messages:
+        | Replica | Message       | Parts           |
+        | Alice   | Writer report | Header and body |
+        | Dana    | Writer report | Header and body |
+        | Alice   | Agent report  | Header only     |
+        | Dana    | Agent report  | Header only     |
 
     @seat_successor
     Scenario: Kim can retract a message that Lee sent before the seat transfer
       Given Lee sends "Handover"
-      And the replicas synchronize
       And Lee transfers the seat to Kim
+      And the replicas synchronize
       When Kim asks the node to retract "Handover"
       Then the node reports a self retraction
       When the replicas synchronize
-      Then the message bodies have these states:
-        | Replica | Message  | Body   |
-        | Alice   | Handover | Absent |
-        | Dana    | Handover | Absent |
+      Then the replicas hold these parts of the messages:
+        | Replica | Message  | Parts           |
+        | Alice   | Handover | Header only     |
+        | Dana    | Handover | Header only     |
 
   Rule: Admin moderation protects messages from other admins
 
@@ -113,14 +117,13 @@ Feature: Authority to retract a channel message
         | Opal        | Operator report |
         | Dana        | Admin report    |
       And the replicas synchronize
-      Then the node gives these results for retraction requests:
+      When these participants make retraction requests and get these results:
         | Participant | Message         | Request | Result     |
         | Alice       | Admin report    | retract | Rejected   |
         | Alice       | Operator report | hide    | Moderation |
-
-      When the replicas synchronize
-      Then the message bodies have these states:
-        | Replica | Message         | Body    |
-        | Alice   | Operator report | Absent  |
-        | Dana    | Operator report | Absent  |
-        | Alice   | Admin report    | Present |
+      And the replicas synchronize
+      Then the replicas hold these parts of the messages:
+        | Replica | Message         | Parts           |
+        | Alice   | Operator report | Header only     |
+        | Dana    | Operator report | Header only     |
+        | Alice   | Admin report    | Header and body |

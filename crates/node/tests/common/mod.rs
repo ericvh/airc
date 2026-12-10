@@ -5,6 +5,7 @@
 #![allow(dead_code, reason = "each test target uses a subset")]
 
 pub mod bench;
+pub mod served_source;
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId, suites};
 use airc_net::{Datagram, PeerId};

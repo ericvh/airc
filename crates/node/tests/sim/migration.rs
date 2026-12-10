@@ -19,11 +19,20 @@ fn terms(name: &str) -> SuccessorTerms {
 
 use super::*;
 
-fn held_head(world: &World, peer: &PeerId, channel: &ChannelId, id: &MsgId) -> MigrationHead {
+pub(super) fn held_head(
+    world: &World,
+    peer: &PeerId,
+    channel: &ChannelId,
+    id: &MsgId,
+) -> MigrationHead {
     super::common::head_of(&world.nodes[peer], channel, id, &world.registry)
 }
 
-fn electorate(world: &World, source: &ChannelId, owners: &[&PublicKey]) -> MigrationPolicy {
+pub(super) fn electorate(
+    world: &World,
+    source: &ChannelId,
+    owners: &[&PublicKey],
+) -> MigrationPolicy {
     let voters = owners
         .iter()
         .map(|owner| MigrationVoter {
@@ -67,7 +76,7 @@ fn proposal(
     }
 }
 
-fn pin(world: &mut World, peer: &PeerId, policy: &MigrationPolicy) {
+pub(super) fn pin(world: &mut World, peer: &PeerId, policy: &MigrationPolicy) {
     let node = world.nodes.get_mut(peer).unwrap();
     super::common::pin_policy(node, policy, &world.registry);
 }
@@ -478,7 +487,11 @@ fn direct_bootstrap_chooses_both_original_contacts() {
     }
 }
 
-fn legacy_seat(world: &World, key: &PublicKey, standing: MigrationStanding) -> MigrationSeat {
+pub(super) fn legacy_seat(
+    world: &World,
+    key: &PublicKey,
+    standing: MigrationStanding,
+) -> MigrationSeat {
     MigrationSeat {
         owner: MigrationOwner::Legacy(key.clone()),
         identity: key.clone(),
@@ -944,7 +957,7 @@ fn a_peer_learns_an_applied_cutover_and_its_first_policy_while_syncing() {
 
 /// Certifies a cutover of `source` by the single legacy voter `voter` to a
 /// group successor seating `seats`, and applies it on `peer`.
-fn certify_group(
+pub(super) fn certify_group(
     world: &World,
     policy: &MigrationPolicy,
     history: &MigrationHistory,
@@ -961,7 +974,7 @@ fn certify_group(
     (certificate, roster)
 }
 
-fn apply(
+pub(super) fn apply(
     world: &mut World,
     peer: &PeerId,
     certificate: &MigrationCertificate,

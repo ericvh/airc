@@ -546,3 +546,84 @@ fn an_agents_sub_identity_is_an_agent_under_the_agents_owner() {
         (owner, Some(ParticipantKind::Agent), Some(xavier))
     );
 }
+
+#[test]
+fn helper_renewal_checks_issuer_and_retry_key() {
+    let mut world = World::new(1005);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let helper = admit(&mut world, b, bob, &channel, "helper", NOW);
+    world.settle();
+
+    let half = NOW + HOUR / 2;
+    let key = world.fresh();
+    assert!(matches!(
+        world
+            .node(a)
+            .renew_sub(alice, &channel, &helper, HOUR, key, half),
+        Err(Error::SubLimit(_))
+    ));
+    let key = world.fresh();
+    let grant = world
+        .node(b)
+        .renew_sub(bob, &channel, &helper, HOUR, key, half)
+        .unwrap();
+    assert_eq!(grant.expires_ms, half + HOUR);
+    world.node(b).take_stored();
+    assert_eq!(
+        world
+            .node(b)
+            .renew_sub(bob, &channel, &helper, HOUR, key, half + 5),
+        Ok(grant)
+    );
+    assert!(world.node(b).take_stored().is_empty());
+    world.settle();
+    for peer in [a, b] {
+        assert_eq!(
+            world.node(peer).members(&channel).unwrap()[&helper].expires_ms,
+            Some(half + HOUR)
+        );
+    }
+}
+
+#[test]
+fn expiry_uses_the_deadline_and_preserves_earlier_messages() {
+    let mut world = World::new(1005);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let lapsed = admit(&mut world, b, bob, &channel, "lapsed", NOW);
+    let renewed = admit(&mut world, b, bob, &channel, "renewed", NOW);
+    world.settle();
+    let half = NOW + HOUR / 2;
+    let key = world.fresh();
+    world
+        .node(b)
+        .renew_sub(bob, &channel, &renewed, HOUR, key, half)
+        .unwrap();
+
+    world.node(b).tick(NOW + HOUR - 1);
+    world.settle();
+    assert!(member(&mut world, a, &channel, &lapsed));
+    world.node(b).tick(NOW + HOUR);
+    world.settle();
+    for peer in [a, b] {
+        assert!(!member(&mut world, peer, &channel, &lapsed));
+    }
+    world.say(b, &renewed, &channel, "still here");
+    world.settle();
+    assert_eq!(world.chats(a, alice, &channel), ["still here"]);
+
+    world.node(a).tick(half + HOUR + 1_000);
+    world.settle();
+    assert!(member(&mut world, b, &channel, &renewed));
+    world.node(a).tick(half + HOUR + 30_000);
+    world.settle();
+    for peer in [a, b] {
+        assert!(!member(&mut world, peer, &channel, &renewed));
+    }
+    assert_eq!(world.chats(a, alice, &channel), ["still here"]);
+}

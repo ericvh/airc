@@ -4,11 +4,12 @@
 
 Accepted on 2026-12-09. The initial node migration covers editing,
 retraction, membership, history access, helper lifecycle, thread watching,
-Activity, forge links, and a quorum vote deadline. Other node behaviour
-families remain pending. The initial
-workspace assessment identifies candidates for later boundary-specific
-experiments. [Implementation record](../node-behaviour-migration.md) ·
-[Feature gap review](../node-behaviour-migration.md#feature-gap-review)
+Activity, forge links, and a quorum vote deadline.
+The follow-up Node inventory adds examples for the remaining 31 source
+tests and preserves lower-level coverage in Rust. Assessment and
+migration outside Node remain separate work.
+[Implementation record](../node-behaviour-migration.md) ·
+[Migration of the remaining Node source tests](../node-behaviour-migration.md#migration-of-the-remaining-31-source-tests)
 
 ## Context
 

@@ -209,7 +209,7 @@ fn the_edit_with_the_highest_log_position_is_the_effective_revision() {
 }
 
 #[test]
-fn edits_are_refused_outside_their_rules() {
+fn edits_require_a_chat_message_inside_the_edit_window() {
     let mut world = World::new(3502);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
     let [(a, alice), (b, bob)] = parties.as_slice() else {
@@ -217,10 +217,6 @@ fn edits_are_refused_outside_their_rules() {
     };
     let message = world.say(a, alice, &channel, "mine");
     world.settle();
-    assert_eq!(
-        edit(&mut world, b, bob, &channel, &message, "theirs", Vec::new()),
-        Err(Error::NotEditable("only the author can edit a message"))
-    );
     let key = world.fresh();
     let late = world.node(a).edit(
         alice,
@@ -243,7 +239,7 @@ fn edits_are_refused_outside_their_rules() {
             bob,
             &channel,
             ReactionUpdate {
-                target: message.clone(),
+                target: message,
                 emoji: "👍".into(),
                 active: true,
             },
@@ -254,54 +250,6 @@ fn edits_are_refused_outside_their_rules() {
     assert_eq!(
         edit(&mut world, b, bob, &channel, &reaction, "x", Vec::new()),
         Err(Error::NotEditable("only a chat message can be edited"))
-    );
-
-    // Bob cannot set the policy; Alice disables edits.
-    assert!(
-        set_policy(
-            &mut world,
-            b,
-            bob,
-            &channel,
-            Policy {
-                edits: false,
-                operator_retraction: false
-            }
-        )
-        .is_err()
-    );
-    set_policy(
-        &mut world,
-        a,
-        alice,
-        &channel,
-        Policy {
-            edits: false,
-            operator_retraction: false,
-        },
-    )
-    .unwrap();
-    world.settle();
-    assert_eq!(
-        world.node(b).channel_policy(&channel).unwrap(),
-        Some(Policy {
-            edits: false,
-            operator_retraction: false
-        })
-    );
-    assert_eq!(
-        edit(
-            &mut world,
-            a,
-            alice,
-            &channel,
-            &message,
-            "again",
-            Vec::new()
-        ),
-        Err(Error::NotEditable(
-            "the channel policy does not allow edits"
-        ))
     );
 }
 
@@ -340,6 +288,13 @@ fn a_policy_concurrent_with_an_edit_resolves_alike_on_every_peer() {
             }
         })
         .collect();
+    assert_eq!(
+        world.node(b).channel_policy(&channel).unwrap(),
+        Some(Policy {
+            edits: false,
+            operator_retraction: false,
+        })
+    );
     // The edit is judged under the policy its cited membership holds.
     assert_eq!(texts, ["final", "final", "final"]);
 }
@@ -436,98 +391,6 @@ fn a_retraction_held_before_its_target_keeps_the_target_from_surfacing() {
             .iter()
             .all(|text| text != "oops")
     );
-}
-
-#[test]
-fn a_helpers_issuer_retracts_its_entries_and_is_told_of_moderation() {
-    let mut world = World::new(3508);
-    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
-    let [(a, admin), (b, bob)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let (kem_secret, kem_public) = kem("helper");
-    let key = world.fresh();
-    let helper = world
-        .node(b)
-        .admit_sub(
-            bob,
-            &channel,
-            SubIdentityAdmission {
-                secret: super::key("helper").0,
-                kem_secret,
-                kind: ParticipantKind::Agent,
-                role: Role::Writer,
-                lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
-            },
-            key,
-            NOW,
-        )
-        .unwrap()
-        .subject;
-    world.kems.insert(helper.clone(), kem_public);
-    world.settle();
-    let first = world.say(b, &helper, &channel, "misbehaving");
-    let second = world.say(b, &helper, &channel, "again");
-    world.settle();
-    assert_eq!(
-        retract(&mut world, b, bob, &channel, &first, Visibility::Shown)
-            .unwrap()
-            .kind,
-        RetractionKind::SelfRetraction
-    );
-    let moderation = retract(&mut world, a, admin, &channel, &second, Visibility::Shown).unwrap();
-    assert_eq!(moderation.kind, RetractionKind::Moderation);
-    // The notice goes to the helper's issuer.
-    assert_eq!(moderation.notice.unwrap().0, *bob);
-    world.settle();
-    assert!(!holds_body(&mut world, a, &channel, &first));
-    assert!(!holds_body(&mut world, a, &channel, &second));
-}
-
-#[test]
-fn a_removed_member_cannot_retract_and_a_mailbox_discards_the_body() {
-    let mut world = World::new(3509);
-    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
-    let [(a, admin), (b, bob)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let m = PeerId(b"mailbox".to_vec());
-    world.nodes.insert(
-        m.clone(),
-        Node::new_mailbox(
-            world.registry.clone(),
-            m.clone(),
-            TransportKind::InMemory,
-            Box::new(SeededEntropy::new(b"mailbox")),
-        ),
-    );
-    world.node(&m).join(&channel);
-    let key = world.fresh();
-    world
-        .node(a)
-        .set_mailbox(admin, &channel, &m, true, key, NOW)
-        .unwrap();
-    let message = world.say(b, bob, &channel, "spam");
-    world.settle();
-    assert!(holds_body(&mut world, &m, &channel, &message));
-    retract(&mut world, a, admin, &channel, &message, Visibility::Hidden).unwrap();
-    world.settle();
-    // The mailbox holds no key and checks the retractor's authority from
-    // the membership alone.
-    assert!(!holds_body(&mut world, &m, &channel, &message));
-    assert!(world.node(&m).export(&channel, &message).is_some());
-
-    let own = world.say(b, bob, &channel, "keep");
-    world.settle();
-    let key = world.fresh();
-    world
-        .node(a)
-        .revoke(admin, &channel, bob, key, NOW)
-        .unwrap();
-    world.settle();
-    assert!(retract(&mut world, b, bob, &channel, &own, Visibility::Shown).is_err());
-    world.settle();
-    assert!(holds_body(&mut world, a, &channel, &own));
 }
 
 #[test]
@@ -648,7 +511,12 @@ fn crafted_retraction(
 }
 
 /// Adds a keyless mailbox to `world`, authorized for `channel` by `admin`.
-fn add_mailbox(world: &mut World, a: &PeerId, admin: &PublicKey, channel: &ChannelId) -> PeerId {
+pub(super) fn add_mailbox(
+    world: &mut World,
+    a: &PeerId,
+    admin: &PublicKey,
+    channel: &ChannelId,
+) -> PeerId {
     let m = PeerId(b"mailbox".to_vec());
     world.nodes.insert(
         m.clone(),
@@ -1370,87 +1238,6 @@ fn a_retraction_whose_authors_promotion_loses_effect_gives_the_body_back() {
         assert_eq!(read.body.content().unwrap().text, "keep me");
         assert!(read.revision.retraction.is_none());
     }
-}
-
-#[test]
-fn a_hidden_retraction_is_reported_to_a_reader_that_read_the_message() {
-    let mut world = World::new(3519);
-    let (channel, parties) = shared_channel(&mut world, &["admin", "bob", "carol"]);
-    let [(a, admin), (b, bob), (c, carol)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let message = world.say(b, bob, &channel, "token=secret");
-    world.settle();
-    assert!(item(&mut world, c, carol, &channel, &message).is_some());
-    let after = world.node(c).stream_len(carol, &channel, None).unwrap();
-    retract(&mut world, a, admin, &channel, &message, Visibility::Hidden).unwrap();
-    world.settle();
-    // No placeholder in the timeline.
-    assert!(item(&mut world, c, carol, &channel, &message).is_none());
-    let through = world.node(c).stream_len(carol, &channel, None).unwrap();
-    let revised = world
-        .node(c)
-        .revised_in(carol, &channel, None, after, through)
-        .unwrap();
-    let change = revised.iter().find(|item| item.id == message).unwrap();
-    assert!(change.body.content().is_none());
-    let retraction = change.revision.retraction.as_ref().unwrap();
-    assert_eq!(retraction.visibility, Visibility::Hidden);
-}
-
-#[test]
-fn a_retraction_in_a_subchannel_is_reported_to_its_readers() {
-    let mut world = World::new(3520);
-    let (channel, parties) = shared_channel(&mut world, &["admin", "bob"]);
-    let [(a, admin), _] = parties.as_slice() else {
-        unreachable!()
-    };
-    let key = world.fresh();
-    let sub = world
-        .node(a)
-        .create_subchannel(
-            admin,
-            &channel,
-            SubchannelDraft {
-                parent: None,
-                name: "side".into(),
-                description: String::new(),
-            },
-            key,
-            NOW,
-        )
-        .unwrap();
-    let key = world.fresh();
-    let message = world
-        .node(a)
-        .author_in(
-            admin,
-            &channel,
-            Some(&sub),
-            Body::Chat {
-                content: Content::text("in the side room"),
-                reply_to: None,
-            },
-            Some(key),
-            NOW,
-        )
-        .unwrap();
-    let after = world
-        .node(a)
-        .stream_len(admin, &channel, Some(&sub))
-        .unwrap();
-    assert!(after > 0);
-    retract(&mut world, a, admin, &channel, &message, Visibility::Shown).unwrap();
-    let through = world
-        .node(a)
-        .stream_len(admin, &channel, Some(&sub))
-        .unwrap();
-    let revised = world
-        .node(a)
-        .revised_in(admin, &channel, Some(&sub), after, through)
-        .unwrap();
-    let change = revised.iter().find(|item| item.id == message).unwrap();
-    assert!(change.revision.retraction.is_some());
 }
 
 #[test]

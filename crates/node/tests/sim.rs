@@ -104,6 +104,7 @@ struct World {
     /// would.
     sync9: BTreeSet<PeerId>,
     next_idem: u64,
+    now_ms: u64,
 }
 
 impl World {
@@ -125,6 +126,7 @@ impl World {
             sent: Vec::new(),
             sync9: BTreeSet::new(),
             next_idem: 1 << 32,
+            now_ms: NOW,
         }
     }
 
@@ -161,6 +163,11 @@ impl World {
         idem(self.next_idem)
     }
 
+    fn advance_to(&mut self, now_ms: u64) {
+        assert!(now_ms >= self.now_ms, "the simulator clock cannot go back");
+        self.now_ms = now_ms;
+    }
+
     fn flush(&mut self) {
         for node in self.nodes.values_mut() {
             for mut datagram in node.take_outbox() {
@@ -188,7 +195,7 @@ impl World {
         self.flush();
         while let Some(datagram) = self.net.deliver() {
             if let Some(node) = self.nodes.get_mut(&datagram.to) {
-                node.handle(&datagram, NOW);
+                node.handle(&datagram, self.now_ms);
             }
             self.flush();
         }
@@ -197,12 +204,13 @@ impl World {
     /// Every node advertises its release to every other node, as daemons
     /// do periodically, and starts a round with it.
     fn round(&mut self) {
+        let now_ms = self.now_ms;
         let peers: Vec<PeerId> = self.nodes.keys().cloned().collect();
         for a in &peers {
             for b in &peers {
                 if a != b {
                     self.node(a).announce_release(b);
-                    self.node(a).sync(b, NOW).unwrap();
+                    self.node(a).sync(b, now_ms).unwrap();
                 }
             }
         }
@@ -217,8 +225,9 @@ impl World {
 
     fn say(&mut self, peer: &PeerId, me: &PublicKey, channel: &ChannelId, text: &str) -> MsgId {
         let key = self.fresh();
+        let now_ms = self.now_ms;
         self.node(peer)
-            .send(me, channel, Content::text(text), None, key, NOW)
+            .send(me, channel, Content::text(text), None, key, now_ms)
             .unwrap()
     }
 
@@ -547,6 +556,86 @@ fn direct_message_exchange(mut world: World) {
         .unwrap();
     assert_eq!(activity[0].watched, None);
     assert_eq!(world.node(&c).channels().count(), 0);
+}
+
+#[test]
+fn creating_a_channel_with_an_observer_reuses_only_the_same_retry_key() {
+    let mut world = World::new(11);
+    let (a, alice) = world.add("alice");
+    let (_, observer) = world.add("helen");
+    let observers = [Observer {
+        kem_key: world.kems[&observer].clone(),
+        identity: observer,
+    }];
+    let node = world.node(&a);
+    let mut create = |key| {
+        node.create_channel(&alice, "ops", &observers, idem(key), NOW)
+            .unwrap()
+    };
+    let channel = create(1);
+    assert_eq!(create(1), channel);
+    assert_ne!(create(2), channel);
+}
+
+#[test]
+fn limited_history_preserves_membership_and_accepts_new_writes() {
+    let mut world = World::new(3);
+    let (a, alice) = world.add("alice");
+    let (b, newcomer) = world.add("new-only");
+    let (c, veteran) = world.add("full-history");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    let earlier = [
+        world.say(&a, &alice, &channel, "one"),
+        world.say(&a, &alice, &channel, "two"),
+    ];
+
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &newcomer,
+        Role::Writer,
+        HistoryAccess::FromGrant,
+    );
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &veteran,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.node(&b).join(&channel);
+    world.node(&c).join(&channel);
+    world.say(&a, &alice, &channel, "three");
+    world.settle();
+
+    assert_eq!(world.chats(&c, &veteran, &channel), ["one", "two", "three"]);
+    assert_eq!(world.chats(&b, &newcomer, &channel), ["three"]);
+    // The limited replica omits the earlier envelopes and resolves the
+    // same membership.
+    for id in earlier {
+        assert!(world.node(&b).export(&channel, &id).is_none());
+        assert!(world.node(&c).export(&channel, &id).is_some());
+    }
+    assert_eq!(
+        world.node(&b).held(&channel) + 2,
+        world.node(&c).held(&channel)
+    );
+    assert_eq!(
+        world.node(&b).members(&channel).unwrap(),
+        world.node(&a).members(&channel).unwrap()
+    );
+    // It can post, and full members accept the post.
+    world.say(&b, &newcomer, &channel, "four");
+    world.settle();
+    assert_eq!(
+        world.chats(&c, &veteran, &channel),
+        ["one", "two", "three", "four"]
+    );
 }
 
 #[test]
@@ -1046,8 +1135,17 @@ fn add_agent(
     name: &str,
     honest: bool,
 ) -> (PeerId, PublicKey, Vec<Signed<Delegation>>) {
-    let registry = Registry::default();
-    let (owner_secret, owner) = key(&format!("owner of {name}"));
+    add_owned_agent(world, &format!("owner of {name}"), name, honest)
+}
+
+fn add_owned_agent(
+    world: &mut World,
+    owner_name: &str,
+    name: &str,
+    honest: bool,
+) -> (PeerId, PublicKey, Vec<Signed<Delegation>>) {
+    let registry = world.registry.clone();
+    let (owner_secret, owner) = key(owner_name);
     let (secret, identity) = key(name);
     let delegation = Delegation {
         issuer: owner,

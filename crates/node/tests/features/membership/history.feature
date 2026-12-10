@@ -5,40 +5,21 @@ Feature: Access to channel history
   A helper can read messages from the time of admission.
   An operator cannot give its helper full history or the operator role.
 
-  # Review whether the example should name the withheld messages and keep entry counts in Rust.
-  @history_access @manual_review
-  Scenario: A member with access to new messages gains earlier history after a new grant
+  @history_access
+  Scenario: Ben can read earlier messages after Alice grants full history
     Given Alice creates a channel
-    And Alice sends "one"
-    And Alice sends "two"
+    And Alice sends "Earlier message"
     And Ben joins as a writer with access to new messages
-    And Cara joins as a writer
-    When Alice sends "three"
+    When Alice sends "New message"
     And the replicas synchronize
-    Then Cara reads these messages in order:
-      | Message |
-      | one     |
-      | two     |
-      | three   |
-    And Ben reads these messages in order: "three"
-    And the replica for Ben has 2 fewer entries than the replica for Cara
-    And the replicas for Ben and Alice have the same members
-    When Ben sends "four"
-    And the replicas synchronize
-    Then Cara reads these messages in order:
-      | Message |
-      | one     |
-      | two     |
-      | three   |
-      | four    |
-    When Alice gives Ben the writer role with access to the full history
+    Then Ben reads these messages: "New message"
+
+    When Alice gives Ben access to the full history
     And the replicas synchronize
     Then Ben reads these messages:
-      | Message |
-      | one     |
-      | two     |
-      | three   |
-      | four    |
+      | Message         |
+      | Earlier message |
+      | New message     |
 
   @helper_history
   Scenario: A helper can read messages from the time of its admission
@@ -75,3 +56,15 @@ Feature: Access to channel history
     When Ben tries to give helper Kit full history
     Then the node rejects the grant because of the role and stores no entry
     And Kit reads no messages
+
+  @shared_node_history
+  Scenario: Two identities on the same node can read different histories
+    Given Alice creates a channel
+    And Alice sends "Earlier message"
+    And Alice adds Kit as a helper
+    When Alice sends "New message"
+    Then Alice reads these messages:
+      | Message         |
+      | Earlier message |
+      | New message     |
+    And Kit reads these messages: "New message"

@@ -3,23 +3,39 @@ use cucumber::{StatsWriter as _, World as _, given, then, when};
 use std::fmt;
 
 mod activity;
+mod cutover;
+mod delivery;
+mod leases;
 mod membership;
+mod notices;
 mod quorum;
+mod recovery;
 mod subchannels;
 mod threads;
 
 #[derive(cucumber::World, Default)]
 struct Scenario {
     channel: Option<Channel>,
+    mailbox: Option<PeerId>,
+    direct: Option<ChannelId>,
+    direct_open: Option<Result<ChannelId, Error>>,
+    channels: BTreeMap<String, ChannelId>,
+    offline: BTreeMap<String, Node>,
+    revision_cursor: Option<u64>,
+    recovery: Option<Box<recovery::HistoryExample>>,
+    suite_upgrade: Option<Box<suite_migration::SuiteUpgrade>>,
+    delegation: Option<Box<recovery::DelegationExample>>,
     retraction: Option<(String, Result<RetractionKind, Error>)>,
     edit: Option<Result<MsgId, Error>>,
     unread: BTreeMap<String, usize>,
     grant: Option<(Result<MsgId, Error>, bool)>,
     role_request: Option<(&'static str, Result<MsgId, Error>)>,
     mark_unread: Option<Option<(Option<MsgId>, u64)>>,
-    renewal: Option<Result<airc_node::SubGrant, Error>>,
     votes: BTreeMap<String, MsgId>,
+    contracts: BTreeMap<String, MsgId>,
+    quorum_deadline: Option<u64>,
     subchannels: BTreeMap<String, MsgId>,
+    thread_roots: BTreeMap<u64, String>,
 }
 
 impl fmt::Debug for Scenario {
@@ -34,6 +50,19 @@ impl Scenario {
     fn channel(&mut self) -> &mut Channel {
         self.channel.as_mut().expect("create a channel first")
     }
+
+    fn thread_root_label(&self, message: String, thread: &str) -> String {
+        if thread.is_empty() {
+            return message;
+        }
+        let number = thread
+            .parse::<u64>()
+            .expect("thread number is out of range");
+        self.thread_roots
+            .get(&number)
+            .unwrap_or_else(|| panic!("define the root of thread {number} first"))
+            .clone()
+    }
 }
 
 fn names(list: &str) -> Vec<&str> {
@@ -42,10 +71,14 @@ fn names(list: &str) -> Vec<&str> {
         .collect()
 }
 
-#[given(regex = r"^(\w+) creates a channel$")]
-fn create(s: &mut Scenario, admin: String) {
+#[given(regex = r"^(\w+) creates a channel(?: with a reply limit of (\d+))?$")]
+fn create(s: &mut Scenario, admin: String, hops: String) {
     assert!(s.channel.is_none(), "channel already created");
-    s.channel = Some(Channel::new(&admin));
+    let mut terms = airc_node::ChannelTerms::default();
+    if !hops.is_empty() {
+        terms.max_hops = hops.parse().unwrap();
+    }
+    s.channel = Some(Channel::new(&admin, terms));
 }
 
 fn member_role(role: &str) -> Role {
@@ -88,8 +121,32 @@ fn delegate(s: &mut Scenario, issuer: String, agent: String) {
 }
 
 #[given(regex = r"^(\w+) transfers the seat to (\w+)$")]
+#[when(regex = r"^(\w+) transfers the seat to (\w+)$")]
 fn rotate(s: &mut Scenario, former: String, successor: String) {
-    s.channel().rotate(&former, &successor);
+    s.channel().rotate(&former, &successor).unwrap();
+}
+
+#[when(regex = r"^(\w+) tries to transfer the seat to (\w+)$")]
+fn try_rotate(s: &mut Scenario, former: String, successor: String) {
+    let result = s.channel().rotate(&former, &successor);
+    s.role_request = Some(("seat transfer", result));
+}
+
+#[then(
+    regex = r"^the node refuses the transfer because (the arbiter has a live contract|the active vote needs its signer)$"
+)]
+fn refused_transfer(s: &mut Scenario, reason: String) {
+    let error = match reason.as_str() {
+        "the arbiter has a live contract" => "the member is a named arbiter for a live contract",
+        _ => "the current electorate needs this signer to certify its replacement",
+    };
+    assert_eq!(
+        s.role_request.take(),
+        Some((
+            "seat transfer",
+            Err(airc_proto::Error::Invalid(error).into())
+        ))
+    );
 }
 
 #[when(regex = r"^(\w+) (enables|disables) operator retraction$")]
@@ -104,11 +161,12 @@ fn request(s: &mut Scenario, actor: String, action: String, message: String) {
 }
 
 #[then(
-    regex = r"^the node (rejects the retraction request|reports moderation|reports a self retraction)$"
+    regex = r"^the node (rejects the retraction request(?: because there is no usable key)?|reports moderation|reports a self retraction)$"
 )]
 fn retraction_result(s: &mut Scenario, outcome: String) {
     let expected = match outcome.as_str() {
         "rejects the retraction request" => "Rejected",
+        "rejects the retraction request because there is no usable key" => "No usable key",
         "reports moderation" => "Moderation",
         "reports a self retraction" => "Self retraction",
         _ => unreachable!("outcome restricted by the step pattern"),
@@ -135,13 +193,14 @@ fn retract_message(
 fn expected_retraction(outcome: &str) -> Result<RetractionKind, Error> {
     match outcome {
         "Rejected" => denied(),
+        "No usable key" => Err(Error::NoKey),
         "Moderation" => Ok(RetractionKind::Moderation),
         "Self retraction" => Ok(RetractionKind::SelfRetraction),
         _ => panic!("unknown retraction result {outcome:?}"),
     }
 }
 
-#[then("the node gives these results for retraction requests:")]
+#[when("these participants make retraction requests and get these results:")]
 fn retraction_requests(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
     for [actor, message, action, outcome] in
@@ -153,40 +212,73 @@ fn retraction_requests(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step)
     }
 }
 
-#[then("the message bodies have these states:")]
-fn body_states(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
-    let channel = s.channel();
-    for [replica, message, state] in table_rows(step, ["Replica", "Message", "Body"]) {
-        let present = match state.as_str() {
-            "Present" => true,
-            "Absent" => false,
-            _ => panic!("unknown body state {state:?}"),
-        };
-        channel.check_bodies(&[replica.as_str()], &[message.as_str()], present);
-    }
-}
-
-#[given("the replicas synchronize")]
-#[when("the replicas synchronize")]
-fn sync(s: &mut Scenario) {
-    s.channel().world.settle();
+#[given(regex = r"^(\w+) authorizes the mailbox$")]
+fn authorize_mailbox(s: &mut Scenario, actor: String) {
+    assert!(s.mailbox.is_none(), "the mailbox is already authorized");
+    let c = s.channel();
+    let (peer, key) = &c.participants[&actor];
+    s.mailbox = Some(revisions::add_mailbox(&mut c.world, peer, key, &c.id));
 }
 
 #[then(
-    regex = r"^the replicas? for (.+) (?:has|have) (no|the) message (?:body|bodies) for (?:these messages:|(.+))$"
+    regex = r#"^the (?:mailbox|replica for (\w+)) holds (the header and body|only the header) of "([^"]+)"$"#
 )]
-fn bodies(
-    s: &mut Scenario,
-    readers: String,
-    state: String,
-    messages: String,
-    #[step] step: &cucumber::gherkin::Step,
-) {
-    s.channel().check_bodies(
-        &names(&readers),
-        &expected_messages(step, &messages),
-        state == "the",
-    );
+fn entry_parts(s: &mut Scenario, replica: String, parts: String, message: String) {
+    let (peer, replica) = if replica.is_empty() {
+        (
+            s.mailbox.clone().expect("authorize a mailbox first"),
+            "mailbox".to_owned(),
+        )
+    } else {
+        (s.channel().participants[&replica].0.clone(), replica)
+    };
+    s.channel()
+        .check_entry_parts(&peer, &replica, &message, parts == "the header and body");
+}
+
+#[then("the replicas hold these parts of the messages:")]
+fn replica_entry_parts(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
+    let channel = s.channel();
+    for [replica, message, parts] in table_rows(step, ["Replica", "Message", "Parts"]) {
+        let body = match parts.as_str() {
+            "Header and body" => true,
+            "Header only" => false,
+            _ => panic!("unknown message parts {parts:?}"),
+        };
+        let peer = channel.participants[replica].0.clone();
+        channel.check_entry_parts(&peer, replica, message, body);
+    }
+}
+
+#[given(regex = r"^the replicas synchronize(?: at (\d+) seconds? after setup)?$")]
+#[when(regex = r"^the replicas synchronize(?: at (\d+) seconds? after setup)?$")]
+fn sync(s: &mut Scenario, seconds: String) {
+    let world = &mut s.channel().world;
+    if !seconds.is_empty() {
+        world.advance_to(NOW + seconds.parse::<u64>().unwrap() * 1_000);
+    }
+    world.settle();
+}
+
+#[when(regex = r"^(\w+) loses contact with the other replicas$")]
+fn partition(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    let (peer, _) = &c.participants[&actor];
+    let remaining: Vec<_> = c
+        .world
+        .nodes
+        .keys()
+        .filter(|other| *other != peer)
+        .cloned()
+        .collect();
+    c.world
+        .net
+        .partition(std::slice::from_ref(peer), &remaining);
+}
+
+#[when("the network reconnects")]
+fn reconnect(s: &mut Scenario) {
+    s.channel().world.net.heal();
 }
 
 #[when(regex = r#"^(\w+) changes the text of "([^"]+)" to "([^"]*)"$"#)]
@@ -204,12 +296,39 @@ fn edit_accepted(s: &mut Scenario) {
     s.edit.take().expect("edit a message first").unwrap();
 }
 
-#[then("the node rejects the edit because of the retraction")]
-fn edit_refused(s: &mut Scenario) {
+#[then(
+    regex = r"^the node rejects the edit because (of the retraction|only the author can edit|the channel policy disables edits)$"
+)]
+fn edit_refused(s: &mut Scenario, cause: String) {
+    let reason = match cause.as_str() {
+        "of the retraction" => "the message was retracted",
+        "only the author can edit" => "only the author can edit a message",
+        "the channel policy disables edits" => "the channel policy does not allow edits",
+        _ => unreachable!("cause restricted by the step pattern"),
+    };
     assert_eq!(
         s.edit.take().expect("edit a message first"),
-        Err(Error::NotEditable("the message was retracted"))
+        Err(Error::NotEditable(reason))
     );
+}
+
+#[when(regex = r"^(\w+) (disables|tries to disable) edits$")]
+fn disable_edits(s: &mut Scenario, actor: String, action: String) {
+    let c = s.channel();
+    let (peer, key) = &c.participants[&actor];
+    let mut policy = c
+        .world
+        .node(peer)
+        .channel_policy(&c.id)
+        .unwrap()
+        .unwrap_or_default();
+    policy.edits = false;
+    let result = set_policy(&mut c.world, peer, key, &c.id, policy);
+    if action == "disables" {
+        result.unwrap();
+    } else {
+        s.role_request = Some(("policy change", result));
+    }
 }
 
 #[tokio::test]
@@ -232,13 +351,28 @@ async fn scenarios() {
 }
 
 #[given(
-    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+)| without a mention)?$"#
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+)| without a mention)?(?: (\d+) minutes after admission)?$"#
 )]
 #[when(
-    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+)| without a mention)?$"#
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"| to thread (\d+))?(?: with a mention of (\w+)| without a mention)?(?: (\d+) minutes after admission)?$"#
 )]
-fn send(s: &mut Scenario, sender: String, text: String, parent: String, target: String) {
-    s.channel()
+fn send(
+    s: &mut Scenario,
+    sender: String,
+    text: String,
+    parent: String,
+    thread: String,
+    target: String,
+    minutes: String,
+) {
+    let parent = s.thread_root_label(parent, &thread);
+    let channel = s.channel();
+    if !minutes.is_empty() {
+        channel
+            .world
+            .advance_to(NOW + minutes.parse::<u64>().unwrap() * 60_000);
+    }
+    channel
         .send(
             &sender,
             &text,
@@ -256,16 +390,25 @@ fn send_from_roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     }
 }
 
-#[when(regex = r"^(\w+) sends these messages:$")]
-fn send_messages(s: &mut Scenario, sender: String, #[step] step: &cucumber::gherkin::Step) {
+#[when(regex = r"^(\w+) sends these messages(?: to thread (\d+))?:$")]
+fn send_messages(
+    s: &mut Scenario,
+    sender: String,
+    thread: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    let parent = s.thread_root_label(String::new(), &thread);
+    let reply_to = (!parent.is_empty()).then_some(parent.as_str());
     let channel = s.channel();
     for [text, mention] in table_rows(step, ["Message", "Mention"]) {
         let mention = (mention != "No mention").then_some(mention.as_str());
-        channel.send(&sender, text, mention, None).unwrap();
+        channel.send(&sender, text, mention, reply_to).unwrap();
     }
 }
 
-#[then(regex = r"^the node rejects the (send request|revocation|link change) because of the role$")]
+#[then(
+    regex = r"^the node rejects the (send request|revocation|link change|policy change) because of the role$"
+)]
 fn rejected_role(s: &mut Scenario, expected: String) {
     let (operation, result) = s.role_request.take().expect("make the request first");
     assert_eq!(operation, expected);
@@ -315,4 +458,34 @@ fn quoted_messages(list: &str) -> Vec<&str> {
             );
         })
         .collect()
+}
+
+#[when(regex = r#"^(\w+) tries to send "([^"]+)" as a reply to "([^"]+)"$"#)]
+fn try_reply(s: &mut Scenario, actor: String, message: String, parent: String) {
+    let result = s.channel().send(&actor, &message, None, Some(&parent));
+    s.role_request = Some(("reply", result));
+}
+
+#[then("the node rejects the reply because the chain reached its limit")]
+fn rejected_hops(s: &mut Scenario) {
+    assert_eq!(s.role_request.take(), Some(("reply", Err(Error::HopLimit))));
+}
+
+#[given(regex = r"^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$")]
+fn set_message_quota(s: &mut Scenario, actor: String, burst: u64, rate: u64) {
+    let c = s.channel();
+    let (peer, _) = &c.participants[&actor];
+    c.world.node(peer).set_quota(Some(Quota {
+        burst_entries: burst,
+        entries_per_second: rate,
+        burst_bytes: 1 << 20,
+        bytes_per_second: 1 << 20,
+    }));
+}
+
+#[then(regex = r"^(\w+) reads (\d+) messages$")]
+fn chat_count(s: &mut Scenario, actor: String, count: usize) {
+    let c = s.channel();
+    let (peer, key) = &c.participants[&actor];
+    assert_eq!(c.world.chats(peer, key, &c.id).len(), count);
 }

@@ -221,43 +221,6 @@ fn a_rotation_keeps_the_owner_id_and_waits_for_an_active_vote() {
 }
 
 #[test]
-fn a_named_arbiter_keeps_its_seat_for_the_contract() {
-    let mut world = World::new(904);
-    let (channel, parties) = shared_channel(&mut world, &["owner"]);
-    let [(a, owner)] = parties.as_slice() else {
-        unreachable!()
-    };
-    let (b, successor) = world.add("successor");
-    world
-        .node(a)
-        .declare(
-            owner,
-            &channel,
-            Declaration {
-                name: "work".into(),
-                arbiter: owner.clone(),
-                slots: 1,
-                lease_ms: 5_000,
-                margin_ms: 50,
-            },
-            idem(2),
-            NOW,
-        )
-        .unwrap();
-    let proof = world
-        .node(&b)
-        .rotation_proof(&successor, &channel, owner, NOW)
-        .unwrap();
-    assert!(
-        world
-            .node(a)
-            .rotate_identity(owner, &channel, proof, idem(3), NOW)
-            .is_err()
-    );
-    assert!(world.node(a).members(&channel).unwrap().contains_key(owner));
-}
-
-#[test]
 fn another_members_declarations_alone_do_not_pin_a_signing_identity() {
     use airc_proto::{Consistency, Electorate, QuorumDeclaration, QuorumKind, Threshold};
 

@@ -1,34 +1,5 @@
 use super::*;
 
-#[then(regex = r"^Activity for (\w+) shows (a watch|no watch) for these messages:(?: (.+))?$")]
-fn activity_watch(
-    s: &mut Scenario,
-    reader: String,
-    watch: String,
-    messages: String,
-    #[step] step: &cucumber::gherkin::Step,
-) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    let messages: Vec<_> = expected_messages(step, &messages)
-        .into_iter()
-        .map(|text| c.messages[text].clone())
-        .collect();
-    let rows = c
-        .world
-        .node(peer)
-        .activity(key, &c.id, None, &messages)
-        .unwrap();
-    assert_eq!(rows.len(), messages.len());
-    for row in rows {
-        assert_eq!(
-            row.watched,
-            Some(watch == "a watch"),
-            "activity for {reader}"
-        );
-    }
-}
-
 #[given(regex = r"^(\w+) records the unread count$")]
 fn record_unread(s: &mut Scenario, reader: String) {
     let c = s.channel();
@@ -92,30 +63,45 @@ fn empty_activity(s: &mut Scenario, reader: String) {
     assert!(s.channel().activity(&reader).is_empty());
 }
 
-#[then(regex = r"^Activity for (\w+) lists the newest entries first$")]
-fn activity_order(s: &mut Scenario, reader: String) {
-    assert!(
-        s.channel()
-            .activity(&reader)
-            .windows(2)
-            .all(|pair| pair[0].order > pair[1].order)
-    );
-}
-
-#[then(regex = r#"^Activity for (\w+) shows a (mention|reply) for "([^"]+)"$"#)]
-fn activity_entry(s: &mut Scenario, reader: String, kind: String, message: String) {
+#[then(regex = r"^Activity for (\w+) shows these entries( in order)?:$")]
+fn activity_entries(
+    s: &mut Scenario,
+    reader: String,
+    order: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    use airc_node::ActivityKind;
     let c = s.channel();
-    let target = c.messages[&message].clone();
-    let kind = if kind == "mention" {
-        airc_node::ActivityKind::Mention
-    } else {
-        airc_node::ActivityKind::Thread
-    };
-    assert!(
-        c.activity(&reader)
+    let expected: Vec<_> = table_rows(step, ["Message", "Type"])
+        .map(|[message, kind]| {
+            let kind = match kind.as_str() {
+                "Reply" => ActivityKind::Thread,
+                "Mention" => ActivityKind::Mention,
+                "Reaction" => ActivityKind::Reaction,
+                _ => panic!("unknown Activity entry type {kind:?}"),
+            };
+            (c.messages[message].clone(), kind)
+        })
+        .collect();
+    let mut actual: Vec<_> = c
+        .activity(&reader)
+        .into_iter()
+        .map(|row| (row.target, row.kind))
+        .collect();
+    if !order.is_empty() {
+        assert_eq!(actual, expected, "Activity entries for {reader}");
+        return;
+    }
+    for entry in expected {
+        let index = actual
             .iter()
-            .any(|row| row.target == target && row.kind == kind),
-        "Activity for {reader} has no {kind:?} for {message:?}"
+            .position(|row| *row == entry)
+            .unwrap_or_else(|| panic!("Activity for {reader} has no entry {entry:?}"));
+        actual.swap_remove(index);
+    }
+    assert!(
+        actual.is_empty(),
+        "extra Activity entries for {reader}: {actual:?}"
     );
 }
 
@@ -219,4 +205,98 @@ fn read_after_cursor(
 #[then("the node does not move the read cursor for a message in a different channel")]
 fn no_cursor_change(s: &mut Scenario) {
     assert_eq!(s.mark_unread.take(), Some(None));
+}
+
+#[when(regex = r#"^(\w+) assigns "([^"]+)" to (\w+)$"#)]
+fn assign_task(s: &mut Scenario, requester: String, task: String, worker: String) {
+    let c = s.channel();
+    let content = Content {
+        text: task.clone(),
+        mentions: vec![Mention {
+            target: MentionTarget::Identity(c.participants[&worker].1.clone()),
+            span: None,
+        }],
+        attachments: Vec::new(),
+    };
+    let (peer, key) = &c.participants[&requester];
+    let retry = c.world.fresh();
+    let id = c
+        .world
+        .node(peer)
+        .author(
+            key,
+            &c.id,
+            Body::Request {
+                content,
+                deadline_ms: None,
+            },
+            Some(retry),
+            NOW,
+        )
+        .unwrap();
+    assert!(c.messages.insert(task, id).is_none());
+}
+
+#[when(
+    regex = r#"^(\w+) (updates|completes) "([^"]+)" with "([^"]+)" at (\d+) seconds? after setup$"#
+)]
+fn task_update(
+    s: &mut Scenario,
+    worker: String,
+    action: String,
+    task: String,
+    text: String,
+    seconds: u64,
+) {
+    let c = s.channel();
+    let now = NOW + seconds * 1_000;
+    c.world.advance_to(now);
+    let task = c.messages[&task].clone();
+    let content = Content::text(text);
+    let body = if action == "updates" {
+        Body::Progress { task, content }
+    } else {
+        Body::Result {
+            task,
+            outcome: airc_proto::Outcome::Success,
+            content,
+        }
+    };
+    let (peer, key) = &c.participants[&worker];
+    let retry = c.world.fresh();
+    c.world
+        .node(peer)
+        .author(key, &c.id, body, Some(retry), now)
+        .unwrap();
+}
+
+#[then(regex = r#"^Activity for (\w+) shows these updates for "([^"]+)":$"#)]
+fn task_activity(
+    s: &mut Scenario,
+    reader: String,
+    task: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    let mut expected = expected_messages(step, "");
+    expected.sort_unstable();
+    let c = s.channel();
+    let target = c.messages[&task].clone();
+    let rows = c.activity(&reader);
+    let (peer, key) = &c.participants[&reader];
+    let mut actual: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.kind == airc_node::ActivityKind::Task)
+        .filter_map(|row| {
+            let update = item(&mut c.world, peer, key, &c.id, &row.order.event)?;
+            if update.body.refers_to() != Some(&target) {
+                return None;
+            }
+            match row.preview {
+                ActivityPreview::Text(text) => Some(text),
+                other => panic!("unexpected task preview {other:?}"),
+            }
+        })
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected, "task activity for {reader}");
 }

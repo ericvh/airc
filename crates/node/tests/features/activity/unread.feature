@@ -11,32 +11,23 @@ Feature: Unread counts and the read cursor
     And Ben joins as a writer
     And the replicas synchronize
     And Alice records the unread count
-    And Ben records the unread count
     When Alice sends "Mine"
-    And the replicas synchronize
     Then the unread count for Alice stays the same
+
     When Ben sends "Theirs"
     And the replicas synchronize
     Then the unread count for Alice increases by 1
-    And the unread count for Ben increases by 1
-    When Alice marks all entries as read
-    Then Alice has no unread entries
 
   @read_cursor
   Scenario: Marking a message as unread can move the read cursor back
     Given Alice creates a channel
     And Ben joins as a reader
-    When Alice sends "one"
+    And these participants send messages:
+      | Participant | Message |
+      | Alice       | one     |
+      | Alice       | two     |
+      | Alice       | three   |
     And the replicas synchronize
-    And Alice sends "two"
-    And the replicas synchronize
-    And Alice sends "three"
-    And the replicas synchronize
-    Then Ben reads these messages in order:
-      | Message |
-      | one     |
-      | two     |
-      | three   |
     When Ben marks all entries as read
     Then Ben has no unread entries
 

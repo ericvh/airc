@@ -23,10 +23,10 @@ Feature: Message edits before and after retraction
     When Mara asks the node to retract "Meeting time"
     Then the node reports moderation
     When the replicas synchronize
-    Then the message bodies have these states:
-      | Replica | Message      | Body   |
-      | Rue     | Meeting time | Absent |
-      | Eli     | Meeting time | Absent |
+    Then the replicas hold these parts of the messages:
+      | Replica | Message      | Parts           |
+      | Rue     | Meeting time | Header only     |
+      | Eli     | Meeting time | Header only     |
 
     When Eli changes the text of "Meeting time" to "Restored meeting time"
     Then the node rejects the edit because of the retraction

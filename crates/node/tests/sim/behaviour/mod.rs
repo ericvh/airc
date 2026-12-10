@@ -4,7 +4,7 @@ use super::*;
 mod gherkin;
 use airc_node::{Policy, RetractionKind};
 use airc_proto::Visibility;
-use revisions::{edit, holds_body, item, retract, set_policy};
+use revisions::{edit, item, retract, set_policy};
 
 struct Channel {
     world: World,
@@ -15,12 +15,12 @@ struct Channel {
 }
 
 impl Channel {
-    fn new(creator: &str) -> Self {
+    fn new(creator: &str, terms: airc_node::ChannelTerms) -> Self {
         let mut world = World::new(3507);
         let admin = world.add(creator);
         let id = world
             .node(&admin.0)
-            .create_channel(&admin.1, "moderated", &[], idem(1), NOW)
+            .create_channel_with(&admin.1, "moderated", &[], terms, idem(1), NOW)
             .unwrap();
         Self::from_created(world, id, creator, admin)
     }
@@ -114,6 +114,17 @@ impl Channel {
         mention: Option<&str>,
         reply_to: Option<&str>,
     ) -> Result<MsgId, Error> {
+        self.send_in(author, text, mention, reply_to, None)
+    }
+
+    fn send_in(
+        &mut self,
+        author: &str,
+        text: &str,
+        mention: Option<&str>,
+        reply_to: Option<&str>,
+        sub: Option<&MsgId>,
+    ) -> Result<MsgId, Error> {
         assert!(
             !self.messages.contains_key(text),
             "duplicate message label {text:?}"
@@ -128,17 +139,26 @@ impl Channel {
         }
         let parent = reply_to.map(|name| self.messages[name].clone());
         let retry = self.world.fresh();
-        let id = self
-            .world
-            .node(peer)
-            .send(key, &self.id, content, parent, retry, NOW)?;
+        let now_ms = self.world.now_ms;
+        let id = self.world.node(peer).author_in(
+            key,
+            &self.id,
+            sub,
+            Body::Chat {
+                content,
+                reply_to: parent,
+            },
+            Some(retry),
+            now_ms,
+        )?;
         self.messages.insert(text.to_owned(), id.clone());
         Ok(id)
     }
 
     fn activity(&mut self, reader: &str) -> Vec<airc_node::ActivityEntry> {
         let (peer, key) = &self.participants[reader];
-        self.world.node(peer).activity_entries(key, NOW).unwrap()
+        let now_ms = self.world.now_ms;
+        self.world.node(peer).activity_entries(key, now_ms).unwrap()
     }
 
     fn addressed(&mut self, reader: &str) -> Vec<MsgId> {
@@ -161,9 +181,15 @@ impl Channel {
         indexed
     }
 
-    fn rotate(&mut self, former: &str, successor: &str) {
-        let (peer, key) = self.add(successor);
-        self.world.node(&peer).join(&self.id);
+    fn rotate(&mut self, former: &str, successor: &str) -> Result<MsgId, Error> {
+        let (peer, key) = match self.participants.get(successor) {
+            Some(existing) => existing.clone(),
+            None => {
+                let (peer, key) = self.add(successor);
+                self.world.node(&peer).join(&self.id);
+                (peer, key)
+            }
+        };
         let (source, old_key) = &self.participants[former];
         let proof = self
             .world
@@ -174,8 +200,6 @@ impl Channel {
         self.world
             .node(source)
             .rotate_identity(old_key, &self.id, proof, retry, NOW)
-            .unwrap();
-        self.world.settle();
     }
 
     fn operator_retraction(&mut self, actor: &str, enabled: bool) {
@@ -191,7 +215,6 @@ impl Channel {
             },
         )
         .unwrap();
-        self.world.settle();
     }
 
     fn edit_message(&mut self, author: &str, message: &str, text: &str) -> Result<MsgId, Error> {
@@ -235,17 +258,16 @@ impl Channel {
     }
 
     #[track_caller]
-    fn check_bodies(&mut self, readers: &[&str], messages: &[&str], held: bool) {
-        for &reader in readers {
-            for &message in messages {
-                let (peer, _) = &self.participants[reader];
-                assert_eq!(
-                    holds_body(&mut self.world, peer, &self.id, &self.messages[message]),
-                    held,
-                    "{reader} holding {message}'s body"
-                );
-            }
-        }
+    fn check_entry_parts(&mut self, peer: &PeerId, replica: &str, message: &str, body: bool) {
+        let entry = self
+            .world
+            .node(peer)
+            .export(&self.id, &self.messages[message])
+            .unwrap_or_else(|| panic!("{replica} has no header for {message:?}"));
+        let envelope = Envelope::open(&entry, &self.world.registry)
+            .unwrap()
+            .envelope;
+        assert_eq!(envelope.has_body(), body, "{replica}: body for {message:?}");
     }
 }
 

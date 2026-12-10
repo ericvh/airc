@@ -8,22 +8,24 @@ normal test target. [Node scenarios](../crates/node/tests/features) ·
 
 ## Assertions carried over
 
-| Replaced Rust example or pilot case | Scenario tag | Assertions exercised by the new scenario and its steps |
+| Replaced Rust example or pilot case | Scenario tags and Rust checks | Assertions exercised |
 |---|---|---|
-| Retraction authority matrix and four Rust pilot counterparts | `enable`, `disable`, `delegation`, `operators`, `edit_then_retract` | Exact authority and moderation outcomes, retained and discarded bodies, corrected remote text before retraction, and the exact reason the node refuses a later edit. |
-| `a_new_member_gets_full_history_or_new_messages_only` | `history_access` | Exact texts and order before and after admission, difference in held entry counts, membership agreement, successful posting by the restricted member, and earlier history after the grant changes. |
-| `an_observer_reads_everything_and_cannot_be_removed` | `observer` | Channel creation retains the old same-key and different-key checks. The observer retains readable history and its permanent reader role after revocation. The node refuses a send with the role error and accepts a send after a writer grant. |
+| Retraction authority matrix and four Rust pilot counterparts | `enable`, `disable`, `author_retraction`, `delegation`, `operators`, `edit_then_retract` | Exact authority and moderation outcomes, retained and discarded bodies, corrected remote text before retraction, and the exact reason the node refuses a later edit. |
+| `a_removed_member_cannot_retract_and_a_mailbox_discards_the_body` | `retraction_after_removal`, `mailbox_retraction` | The removed writer's retraction fails for lack of a usable key. Alice can still read the exact message. Separately, an authorized moderation removes the body held by the mailbox and preserves the header of the same entry. [Removal](../crates/node/tests/features/retraction/removal.feature) · [Mailbox](../crates/node/tests/features/retraction/mailbox.feature) |
+| `edits_are_refused_outside_their_rules` | `edit_author`, `edit_policy_admin`, `edit_policy`, and the native edit checks | The node refuses an edit from another writer, a writer's policy change, and the author's edit after the admin's policy reaches the replica. The native checks retain the reaction-target error, exact edit-window boundary, and both settings in the replicated policy. [Edit permissions](../crates/node/tests/features/edits/permissions.feature) · [Native revisions](../crates/node/tests/sim/revisions.rs) |
+| `a_new_member_gets_full_history_or_new_messages_only` | `history_access` and `limited_history_preserves_membership_and_accepts_new_writes` | The scenario compares the new member’s exact readable history before and after the full history grant. The native test checks the two earlier envelope IDs, held entry counts, membership agreement, and delivery of the restricted writer’s new message. [Native simulator test](../crates/node/tests/sim.rs) |
+| `an_observer_reads_everything_and_cannot_be_removed` | `observer`, `observer_writer`, and the native creation retry test | The native test checks same-key retries and different-key channel creation. The observer retains readable history and its permanent reader role after revocation. The node refuses a send with the role error and accepts a send after a writer grant. |
 | `a_writer_admits_a_sub_identity_that_reads_from_its_admission_on` | `helper_history` | Helper key and expiration returned by admission, role and history at both replicas, issuer, owner, participant kind, and exact channel history visible to each identity. |
 | `an_operator_cannot_grant_its_helper_full_history_or_an_elevated_role` | `helper_grant` | Both grant attempts use the signed chain and return the role error, neither emits a stored record, and the helper still has no readable history. |
-| `a_member_removes_its_own_sub_identity_and_leaving_removes_them_all` | `helper_removal` | The non-issuer receives the role error, the issuer can remove one helper, leaving removes the other helper, earlier history remains, and the replicas agree on the valid entry set. |
-| `a_sub_identity_is_removed_when_its_sub_delegation_ends_unless_renewed` | `helper_expiry` | The renewal returns the new expiration and the same grant on retry. The non-issuer receives the sub-identity limit error. The unrenewed helper survives until its expiration. The renewed helper can write and survives until the backup admin acts after the grace period. |
-| `replies_address_the_identities_that_watch_their_thread` | `thread_watch` | Exact addressed message IDs, equality of indexed and scanned addressed reads, root resolution from a nested reply, implicit and explicit watch states, mention after opting out, Activity flags, and resetting to the default. |
+| `a_member_removes_its_own_sub_identity_and_leaving_removes_them_all` | `helper_revocation`, `helper_removal` | The non-issuer receives the role error, the issuer can remove its helper, leaving removes the issuer and its helper, earlier history remains, and the replicas agree on the valid entry set. |
+| `a_sub_identity_is_removed_when_its_sub_delegation_ends_unless_renewed` | `helper_expiry`, `helper_unrenewed_expiry`, `helper_grace_period`, and the native expiry tests | The renewal returns the new expiration and the same grant on retry. The non-issuer receives the sub-identity limit error. The issuer removes an unrenewed helper at its deadline. A renewed helper can write at 61 minutes after admission, past its original deadline. The admin can remove an expired helper after the grace period. The native expiry tests check the millisecond boundary and retained history. [Expiry tests](../crates/node/tests/sim/subs.rs) |
+| `replies_address_the_identities_that_watch_their_thread` | `thread_default_watch`, `thread_start_watch`, `thread_watch`, and the native watch choice test | Exact addressed message IDs, equality of indexed and scanned addressed reads, root resolution from a nested reply, implicit and explicit watch states, mention after opting out, Activity flags, and resetting to the default. [Watch choice test](../crates/node/tests/sim/social.rs) |
 | `a_hidden_retraction_shows_a_placeholder_only_for_a_thread_head` | `thread_placeholder` | A standalone hidden message disappears, a hidden thread root has a placeholder without content, and the thread still has the same root ID and one reply. |
-| `activity_groups_other_reactors_and_keeps_mentions_and_watched_replies` | `activity_reactions` | Empty initial Activity, descending order, exact reply and mention targets, one group for two reactions, and the remaining reactor and summary after removal. |
-| `an_identity_s_own_entries_are_never_unread_to_it` | `unread` | The participant's own message leaves its baseline count unchanged, the other participant's message adds one, and acknowledging resets the count to zero. Both directions are checked against baselines. |
+| `activity_groups_other_reactors_and_keeps_mentions_and_watched_replies` | `activity_reactions`, `activity_addresses`, `activity_order` | The examples check grouped reactions, exact event membership, and the named order of entries delivered at different times. The native Activity test checks descending composite keys. |
+| `an_identity_s_own_entries_are_never_unread_to_it` | `unread` | The participant's own message leaves its baseline count unchanged, and the other participant's message adds one. The cursor example checks the reset after a participant marks all entries as read. |
 | `marking_a_message_unread_moves_the_cursor_back_to_just_before_it` | `read_cursor` | The cursor and method result identify the position before the target, the read suffix has the exact IDs in order, a later target keeps the cursor in place, and a message in a different channel causes no change. Acknowledging again clears the count. |
 | `an_owner_counted_vote_finishes_without_more_input_after_the_deadline` | `quorum_deadline` | The vote is open after the single ballot. Processing the deadline over the same replica ticks and sync rounds decides against the vote on all four replicas, with the same declaration ID. |
-| `administrators_alone_set_the_forge_of_a_channel_and_its_subchannels` | `forge_links` | An operator creates a sub-channel. Both link changes receive the role error from the operator. A remote participant reads the administrator's exact provider, address, and repository values, then sees both links removed. |
+| `administrators_alone_set_the_forge_of_a_channel_and_its_subchannels` | `forge_links`, `forge_link_scope` | An operator creates a sub-channel. Both link changes receive the role error from the operator. A remote participant reads the administrator's exact provider, address, and repository values, then sees each link removed. With both links present, clearing the sub-channel link leaves the channel link in place. |
 
 Run all node targets or select one scenario.
 
@@ -96,9 +98,8 @@ One registry holds message IDs for reads, edits, retractions, replies,
 Activity, and cursor checks. The original text identifies a message within
 a scenario. Sending registers the returned ID. Editing changes the visible
 text without changing that reference. Empty and populated collections use
-the same checks for each observation. An exact list of addressed IDs, a
-message body held by a replica, and the text a participant can read remain
-distinct observations.
+the same checks for each observation. An exact collection of addressed IDs, the parts of a message held by a
+replica, and the text a participant can read remain distinct observations.
 
 The later [feature language review](bdd-best-practices.md#give-the-feature-and-the-scenario-different-jobs)
 applied the same distinction across all features. Operator policy remains a
@@ -115,26 +116,135 @@ agreement and the count and equality of valid entries separately.
 [Explicit mentions](../crates/node/tests/features/threads/mentions.feature) ·
 [Replica agreement](../crates/node/tests/sim.rs)
 
+## Scenario focus review
+
+The history example uses nine steps to show the change in Ben's readable
+history. The earlier example used seventeen steps. The thread watching
+example had thirty-six steps. The example for explicit mentions after
+stopping the watch has six steps after the shared background. Default
+watching and starting a watch from a reply have separate scenarios.
+
+The scenario focus pass ran 29 scenarios and 350 steps. Compared with the
+previous feature language review, the feature files gained five lines,
+the runner and bindings lost 100 lines, and focused Rust tests gained 229
+lines. The test source grew by 134 lines in total. Rust tests retain the
+exact helper expiry boundary, thread watch state, and history replication
+checks described above.
+
+## Synchronization review
+
+The synchronization pass reduced the same 29 scenarios to 340 executed
+steps. Policy changes and seat transfers now use the same explicit
+synchronization step as other replica writes. The admin moderation
+scenario keeps one synchronization to deliver the original messages to
+Alice and another to deliver Alice's retraction to Dana. Removing either
+in a temporary copy makes the scenario fail. In the quorum example,
+Alice checks for Ben's yes vote before the deadline. [Admin moderation](../crates/node/tests/features/retraction/authority.feature) · [Vote deadline](../crates/node/tests/features/coordination/vote.feature)
+
+## Revision permissions migration
+
+Five scenarios replaced the combined removal and mailbox test and the
+participant-visible assertions of the native edit rules test. The native
+suite retains the exact edit-window boundary and non-chat target. This
+batch removed 86 lines from the native tests, added 57 lines of bindings
+and added 67 lines of feature text. The total test source grew by 38
+lines. The simulator executes 35 scenarios and 390 steps.
+
+Temporary copies failed at the expected step when the mailbox assertion
+asked for the body, the retraction scenario omitted removal, or the edit
+scenario omitted the policy change.
+
+## Scenario review changes
+
+Modern retraction examples require the exact signed header when the body
+is gone. The two replies after a watch stops share one message and mention
+table. The addressed read checks their membership without specifying
+order. Helper renewal uses the simulated time for both the send and its
+delivery. The Activity order example uses distinct delivery times and a
+named sequence. The permanent observer feature separates revocation from
+the writer grant and keeps channel creation retry assertions in Rust.
+The node simulator executes 37 scenarios and 398 steps. Temporary
+changes failed when a replica had never received the required header,
+the Activity order was reversed, a reply gained an extra mention, the
+helper renewal was omitted, or the observer did not get a writer grant.
+[Authoring guide](bdd-best-practices.md)
+
+## Migration of the remaining 31 source tests
+
+Four Rust tests were replaced. The other 27 supply behaviour examples and
+retain lower-level checks in their native targets. The scenarios use
+the simulated network or the shared signed recovery fixtures. The real
+iroh relay tests remain in their own target. The simulator runs 71
+scenarios across 38 features, up from 37 scenarios across 18 features.
+All 33 added scenario tags also pass individually. Six deliberately
+changed examples fail at the target assertions for revocation,
+subscription delivery, renewal, cutover, recovered history, and upgrade.
+
+| Source test | Scenario tag | Native coverage |
+|---|---|---|
+| `history_is_filtered_per_identity_on_a_shared_node` [sim.rs](../crates/node/tests/sim.rs) | `shared_node_history` | Exact delegation chain, expired grant and participant metadata |
+| `entries_written_after_a_revoke_are_void` [sim.rs](../crates/node/tests/sim.rs) | `late_write_after_revocation` | Replica convergence and the refusal after the offline sender learns the revoke |
+| `outsiders_receive_nothing_and_cannot_write` [sim.rs](../crates/node/tests/sim.rs) | `outsider_history` | Endpoint replay, forged entry rejection and malformed datagrams |
+| `a_delegated_creator_is_recorded_under_its_owner` [sim.rs](../crates/node/tests/sim.rs) | `delegated_creator` | Retry after delegation renewal and channel-scoped delegation refusal |
+| `demotion_preserves_helpers_history_and_rejects_late_writes` [subs.rs](../crates/node/tests/sim/subs.rs) | `demotion_to_reader` | Concurrent writes, key metadata, valid entries and checkpoint restore |
+| `removing_an_issuer_removes_its_sub_identities_in_the_same_epoch` [subs.rs](../crates/node/tests/sim/subs.rs) | `issuer_revocation` | Epoch recipients, a late write and validity convergence |
+| `a_helpers_issuer_retracts_its_entries_and_is_told_of_moderation` [revisions.rs](../crates/node/tests/sim/revisions.rs) | `helper_issuer_retraction`, `helper_moderation_notice` | Replaced |
+| `a_hidden_retraction_is_reported_to_a_reader_that_read_the_message` [revisions.rs](../crates/node/tests/sim/revisions.rs) | `hidden_retraction_update` | Replaced |
+| `a_retraction_in_a_subchannel_is_reported_to_its_readers` [revisions.rs](../crates/node/tests/sim/revisions.rs) | `subchannel_retraction_update` | Replaced |
+| `a_notice_waits_until_its_direct_channel_can_be_written` [revisions.rs](../crates/node/tests/sim/revisions.rs) | `pending_moderation_notice` | Pending notice records and checkpoint versions |
+| `a_hidden_placeholder_kept_by_a_forward_survives_a_restart` [revisions.rs](../crates/node/tests/sim/revisions.rs) | `forward_placeholder_restart` | Checkpoint-specific restore and revision metadata |
+| `a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel` [social.rs](../crates/node/tests/sim/social.rs) | `forward_access` | Wire version, retry identity and refusal to forward non-chat entries |
+| `activity_keeps_only_task_updates_that_affect_a_readable_request` [social.rs](../crates/node/tests/sim/social.rs) | `task_activity` | Invalid update targets, authorization and composite order |
+| `a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_first_entry` [sim.rs](../crates/node/tests/sim.rs) | `direct_confirmed_key` | Legacy envelope key proof and channel ID allocation |
+| `direct_messages_reach_only_the_two_members` [sim.rs](../crates/node/tests/sim.rs) | `direct_privacy` | Suite parity, exact entry IDs and addressing flags |
+| `a_mailbox_forwards_ciphertext_between_non_overlapping_members` [mailbox.rs](../crates/node/tests/sim/mailbox.rs) | `mailbox_offline_delivery` | Ciphertext, mailbox authorization, epoch transfer and removal effects |
+| `a_node_restored_from_its_stored_envelopes_reads_the_same` [restart.rs](../crates/node/tests/sim/restart.rs) | `journal_history` | Restored entry identity, direct history and journal output |
+| `a_named_arbiter_keeps_its_seat_for_the_contract` [rotation.rs](../crates/node/tests/sim/rotation.rs) | `arbiter_seat` | Replaced |
+| `an_arbiter_reassigns_an_expired_lease_and_readers_converge` [contracts.rs](../crates/node/tests/sim/contracts.rs) | `lease_reassignment` | Fencing, partitions and unaccepted lease control entries |
+| `a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request` [contracts.rs](../crates/node/tests/sim/contracts.rs) | `lease_restart_renewal` | Exact journal contents, release and retry identity |
+| `quorum_leases_renew_at_half_life_only_when_requested` [quorum.rs](../crates/node/tests/sim/quorum.rs) | `quorum_auto_renew` | Signed renewal, fencing identity and certified clock samples |
+| `subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up` [subchannels.rs](../crates/node/tests/sim/subchannels.rs) | `subscription_delivery`, `subscription_mention` | Subscription metadata, cursor isolation, request identity and archive behavior |
+| `agents_stop_replying_to_each_other_at_the_hop_limit` [sim.rs](../crates/node/tests/sim.rs) | `agent_reply_limit` | Incorrect hop claims, identity-specific reads and chain reset |
+| `an_owner_over_its_quota_is_accepted_at_the_quota_rate` [sim.rs](../crates/node/tests/sim.rs) | `delivery_quota` | Throttle counters, the separate local allowance and valid entries |
+| `a_rotation_keeps_the_owner_id_and_waits_for_an_active_vote` [rotation.rs](../crates/node/tests/sim/rotation.rs) | `vote_seat` | Stable owner identity, role and retry key |
+| `retired_delegations_cannot_create_grants_but_existing_grants_replay` [owner_history.rs](../crates/node/tests/owner_history.rs) | `retired_delegation` | Raw admission, signed history replay and retry identity |
+| `a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor` [owner_migration.rs](../crates/node/tests/owner_migration.rs) | `recovered_owner_history` | Delegated setup, exact roster entitlement and exclusion of later members |
+| `a_device_holding_only_a_new_key_is_served_the_source_and_checks_delivered_keys` [owner_migration.rs](../crates/node/tests/owner_migration.rs) | `new_key_source_delivery` | Exact source frontier, retention and key validation |
+| `a_history_archive_gives_a_new_key_the_source_keys_it_can_check` [owner_migration.rs](../crates/node/tests/owner_migration.rs) | `recovered_history_archive` | Fresh encapsulation, damaged archive, retry and partial epoch validation |
+| `an_applied_cutover_closes_its_source_survives_restart_and_a_second_one_disputes_it` [migration.rs](../crates/node/tests/sim/migration.rs) | `channel_cutover` | Cutoff evidence, repeated application, restart and disputed successors |
+| `a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading` [suite_migration.rs](../crates/node/tests/sim/suite_migration.rs) | `successor_suite_upgrade` | Offer counts, warning expiry, certificate identity and old-source history |
+
+## Review of the new Node scenarios
+
+The offline revocation example attempts delivery during the partition.
+The vote, lease, and quota examples observe the boundary before the final
+outcome. The vote and quorum lease steps advance the same simulator clock
+for ticks and delivery. In Activity, a message written first arrives last.
+
+The recovered device must hold the encrypted body and return no readable
+history immediately before key delivery. The forwarding example observes
+the same placeholder before and after journal replay. The cutover examples
+show application and delivery, including the upgraded node learning the
+successor before it follows the channel. The sub-channel notice example
+checks an unmentioned reader too. The 71 scenarios now execute 754
+steps. Nine temporary variants failed at their expected steps.
+[BDD guide](bdd-best-practices.md)
+
 ## Feature gap review
 
-The following are gaps in the executable specification. Each listed rule
-has an existing Rust witness. The review prioritises cases where a reader
-could otherwise infer a broader rule from the current features.
+The following gaps drove the next simulator batch. The migration table
+records the new scenarios and the native checks that cover the rest.
 
 | Priority and missing example | What should the feature prove? | Existing witness and reusable steps |
 |---|---|---|
-| 1. Retracting an entry after membership changes | A removed writer cannot retract an earlier entry. An authorised moderator can retract an eligible entry. Verify a member's readable view and the mailbox's header and body separately. The current authority table covers roles and delegation but only an active membership state. | Reuse revoke, retract, synchronization, and body observations. Add mailbox authorization and a header-presence observation. [Removal and mailbox retraction](../crates/node/tests/sim/revisions.rs) |
-| 2. Sub-channel subscription and mention delivery | A subscriber receives the exact message. A mentioned non-subscriber receives an addressed notice and no message body. A later subscription fetches the missed message. The forge feature exercises configuration alone. | Reuse participant setup, sub-channel creation, sends, and synchronization. Add subscription and notice-target steps. Keep tagged replay and pathless-ID checks in Rust. [Subscription tests](../crates/node/tests/sim/subchannels.rs) |
-| 3. Lease reassignment and fencing | An arbiter assigns the next requester after the holder expires. The old token can no longer finish the work, and another replica reads the same holder. The quorum feature only covers a vote deadline. | Reuse actor, sync, and explicit deadline language. Add named requests and grants. Preserve generated arrival-order and fencing properties. [Lease tests](../crates/node/tests/sim/contracts.rs) |
-| 4. Permanent membership after demotion or departure | A demoted member stays in the channel, keeps its old messages and helpers, and loses the ability to make new writes. The observer and helper features cover related actions with different outcomes. | Reuse admission, named histories, role refusals, and membership observations. Add the demotion operation and define the cutoff explicitly. [Demotion and helper tests](../crates/node/tests/sim/subs.rs) |
-| 5. Recovery and successor history | A recovered owner can open entitled history after cutover. A newly admitted successor member cannot read the predecessor's history. Show who serves the history and at what point the successor becomes writable. | Reuse named participants and history observations. Use the existing signed enrollment, cutover, and archive fixtures to add recovery actions. Keep byte-level archive and compatibility checks in Rust. [Recovery and history delivery](../crates/node/tests/owner_migration.rs) |
-| 6. Offline delivery through a keyless mailbox | A sender and recipient can be online at different times and still exchange a message. The mailbox holds encrypted entries and lacks a participant identity. | Reuse sends and named replica observations. Add a mailbox fixture and explicit online intervals. Preserve encrypted envelope and per-peer retention checks. [Mailbox simulator tests](../crates/node/tests/sim/mailbox.rs) |
-| 7. Direct-channel privacy and restart | The peers reuse the same direct channel and a third party receives nothing. A restarted replica can still read its entitled history. | Reuse participants, reads, and sync. Add named direct channels and a journal-backed restart. Keep the suite matrix, replay and recovery mechanics, and real relay separate. [Direct exchange](../crates/node/tests/sim.rs) · [Restore tests](../crates/node/tests/sim/restart.rs) |
+| 1. Sub-channel subscription and mention delivery | A subscriber receives the exact message. A mentioned non-subscriber receives an addressed notice and no message body. A later subscription fetches the missed message. The forge feature exercises configuration alone. | Reuse participant setup, sub-channel creation, sends, and synchronization. Add subscription and notice-target steps. Keep tagged replay and pathless-ID checks in Rust. [Subscription tests](../crates/node/tests/sim/subchannels.rs) |
+| 2. Lease reassignment and fencing | An arbiter assigns the next requester after the holder expires. The old token can no longer finish the work, and another replica reads the same holder. The quorum feature only covers a vote deadline. | Reuse actor, sync, and explicit deadline language. Add named requests and grants. Preserve generated arrival-order and fencing properties. [Lease tests](../crates/node/tests/sim/contracts.rs) |
+| 3. Permanent membership after demotion or departure | A demoted member stays in the channel, keeps its old messages and helpers, and loses the ability to make new writes. The observer and helper features cover related actions with different outcomes. | Reuse admission, named histories, role refusals, and membership observations. Add the demotion operation and define the cutoff explicitly. [Demotion and helper tests](../crates/node/tests/sim/subs.rs) |
+| 4. Recovery and successor history | A recovered owner can open entitled history after cutover. A newly admitted successor member cannot read the predecessor's history. Show who serves the history and at what point the successor becomes writable. | Reuse named participants and history observations. Use the existing signed enrollment, cutover, and archive fixtures to add recovery actions. Keep byte-level archive and compatibility checks in Rust. [Recovery and history delivery](../crates/node/tests/owner_migration.rs) |
+| 5. Offline delivery through a keyless mailbox | A sender and recipient can be online at different times and still exchange a message. The mailbox holds encrypted entries and lacks a participant identity. | Reuse sends and named replica observations. Add a mailbox fixture and explicit online intervals. Preserve encrypted envelope and per-peer retention checks. [Mailbox simulator tests](../crates/node/tests/sim/mailbox.rs) |
+| 6. Direct-channel privacy and restart | The peers reuse the same direct channel and a third party receives nothing. A restarted replica can still read its entitled history. | Reuse participants, reads, and sync. Add named direct channels and a journal-backed restart. Keep the suite matrix, replay and recovery mechanics, and real relay separate. [Direct exchange](../crates/node/tests/sim.rs) · [Restore tests](../crates/node/tests/sim/restart.rs) |
 
-A separate edit-policy example would improve the edit feature's scope.
-The current feature proves that the author can edit and that retraction
-prevents further edits. Exact refusals for another author, an expired edit
-window, a reaction, and disabled edits are in
-[the native revision tests](../crates/node/tests/sim/revisions.rs).
-An outline can share the author and channel setup for independent cases.
-The clock boundary and non-chat envelope setup warrant distinct actions.
+The [edit permission feature](../crates/node/tests/features/edits/permissions.feature)
+covers author authority and the effect of the channel policy. The
+[native revision tests](../crates/node/tests/sim/revisions.rs) cover
+the edit-window boundary, non-chat targets, and concurrent changes.

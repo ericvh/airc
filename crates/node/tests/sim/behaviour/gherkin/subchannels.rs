@@ -1,8 +1,10 @@
 use super::*;
 use airc_proto::{ChannelChange, ForgeLink, ForgeProvider, SubChange};
 
-#[when(regex = r#"^(\w+) creates the sub-channel "([^"]+)"$"#)]
-fn create_subchannel(s: &mut Scenario, actor: String, name: String) {
+#[given(regex = r#"^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$"#)]
+#[when(regex = r#"^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$"#)]
+fn create_subchannel(s: &mut Scenario, actor: String, name: String, parent: String) {
+    let parent_id = (!parent.is_empty()).then(|| s.subchannels[&parent].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
     let retry = c.world.fresh();
@@ -13,7 +15,7 @@ fn create_subchannel(s: &mut Scenario, actor: String, name: String) {
             key,
             &c.id,
             SubchannelDraft {
-                parent: None,
+                parent: parent_id,
                 name: name.clone(),
                 description: String::new(),
             },
@@ -21,7 +23,12 @@ fn create_subchannel(s: &mut Scenario, actor: String, name: String) {
             NOW,
         )
         .unwrap();
-    assert!(s.subchannels.insert(name, id).is_none());
+    let path = if parent.is_empty() {
+        name
+    } else {
+        format!("{parent}.{name}")
+    };
+    assert!(s.subchannels.insert(path, id).is_none());
 }
 
 fn forge(provider: &str, url: String, repository: String) -> ForgeLink {
@@ -113,4 +120,88 @@ fn remove_link(s: &mut Scenario, actor: String, sub: String) {
 #[then(regex = r#"^(\w+) reads no link on the (?:channel|sub-channel "([^"]+)")$"#)]
 fn absent_link(s: &mut Scenario, reader: String, sub: String) {
     assert!(s.forge(&reader, &sub).is_none());
+}
+
+#[given(regex = r#"^(\w+) subscribes to "([^"]+)"$"#)]
+#[when(regex = r#"^(\w+) subscribes to "([^"]+)"$"#)]
+fn subscribe(s: &mut Scenario, reader: String, path: String) {
+    let c = s.channel();
+    let (peer, key) = &c.participants[&reader];
+    let retry = c.world.fresh();
+    c.world
+        .node(peer)
+        .set_subscriptions(
+            key,
+            &c.id,
+            retry,
+            [airc_node::Subscription::Pattern(path)].into(),
+        )
+        .unwrap();
+}
+
+#[given(regex = r#"^(\w+) sends "([^"]+)" in sub-channel "([^"]+)"(?: with a mention of (\w+))?$"#)]
+#[when(regex = r#"^(\w+) sends "([^"]+)" in sub-channel "([^"]+)"(?: with a mention of (\w+))?$"#)]
+fn send_in(s: &mut Scenario, actor: String, message: String, sub: String, mention: String) {
+    let sub = s.subchannels[&sub].clone();
+    let mention = (!mention.is_empty()).then_some(mention.as_str());
+    s.channel()
+        .send_in(&actor, &message, mention, None, Some(&sub))
+        .unwrap();
+}
+
+#[then(regex = r#"^(\w+) reads "([^"]+)" in sub-channel "([^"]+)"$"#)]
+fn read_in(s: &mut Scenario, reader: String, message: String, sub: String) {
+    let sub = s.subchannels[&sub].clone();
+    let c = s.channel();
+    let (peer, key) = &c.participants[&reader];
+    let messages = c
+        .world
+        .node(peer)
+        .read_in(key, &c.id, Some(&sub), 0, usize::MAX)
+        .unwrap();
+    let actual: Vec<_> = messages
+        .iter()
+        .filter(|item| matches!(&item.body, Body::Chat { .. }))
+        .map(|item| &item.id)
+        .collect();
+    assert_eq!(
+        actual,
+        [&c.messages[&message]],
+        "{reader}: sub-channel messages"
+    );
+}
+
+#[then(regex = r#"^the replica for (\w+) has no copy of "([^"]+)"$"#)]
+fn no_copy(s: &mut Scenario, reader: String, message: String) {
+    let c = s.channel();
+    let (peer, _) = &c.participants[&reader];
+    assert!(
+        c.world
+            .node(peer)
+            .export(&c.id, &c.messages[&message])
+            .is_none()
+    );
+}
+
+#[then(regex = r#"^(\w+) receives an addressed sub-channel notice for "([^"]+)"$"#)]
+fn mention_notice(s: &mut Scenario, reader: String, message: String) {
+    let c = s.channel();
+    let (peer, key) = &c.participants[&reader];
+    let messages = c
+        .world
+        .node(peer)
+        .read_addressed(key, &c.id, 0, usize::MAX)
+        .unwrap();
+    let notices: Vec<_> = messages
+        .iter()
+        .filter_map(|item| match &item.body {
+            Body::SubMention { source, .. } => Some(source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [&c.messages[&message]],
+        "{reader}: sub-channel notices"
+    );
 }

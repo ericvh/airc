@@ -12,12 +12,14 @@ Feature: Quorum vote deadlines
       | Ben         | writer |
       | Cara        | writer |
       | Dan         | writer |
-    When the replicas synchronize
-    And Alice opens the vote "Publish?" for writers with a two-thirds threshold and a 1000 millisecond deadline
+    When Alice opens the vote "Publish?" for writers with a two-thirds threshold and a 1000 millisecond deadline
     And the replicas synchronize
     And Ben votes yes on "Publish?"
     And the replicas synchronize
-    Then Alice sees that "Publish?" is open
+    Then Alice sees that "Publish?" is open with 1 yes vote
 
-    When the replicas process the vote deadline at 1000 milliseconds
+    When the replicas process votes at 999 milliseconds after setup
+    Then Alice sees that "Publish?" is open with 1 yes vote
+
+    When the replicas process votes at 1000 milliseconds after setup
     Then Alice, Ben, Cara and Dan see that "Publish?" is rejected

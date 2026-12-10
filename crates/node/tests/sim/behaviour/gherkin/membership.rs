@@ -1,18 +1,17 @@
 use super::*;
 
-#[when(regex = r"^(\w+) gives (\w+) the writer role with access to the full history$")]
-fn full_history(s: &mut Scenario, admin: String, reader: String) {
+#[when(regex = r"^(\w+) gives (\w+) (the writer role with )?access to the full history$")]
+fn full_history(s: &mut Scenario, admin: String, reader: String, writer_role: String) {
     let c = s.channel();
     let (peer, issuer) = &c.participants[&admin];
     let (_, recipient) = &c.participants[&reader];
-    c.world.grant(
-        peer,
-        issuer,
-        &c.id,
-        recipient,
-        Role::Writer,
-        HistoryAccess::Full,
-    );
+    let role = if writer_role.is_empty() {
+        c.world.node(peer).members(&c.id).unwrap()[recipient].role
+    } else {
+        Role::Writer
+    };
+    c.world
+        .grant(peer, issuer, &c.id, recipient, role, HistoryAccess::Full);
 }
 
 #[given(regex = r"^(\w+) adds (\w+) as a helper$")]
@@ -76,33 +75,6 @@ fn chat_history(
     assert_eq!(actual, expected, "history for {reader}");
 }
 
-#[then(regex = r"^the replica for (\w+) has (\d+) fewer entries than the replica for (\w+)$")]
-fn held_count(s: &mut Scenario, reader: String, difference: usize, other: String) {
-    let c = s.channel();
-    let count = c.world.node(&c.participants[&reader].0).held(&c.id);
-    assert_eq!(
-        count + difference,
-        c.world.node(&c.participants[&other].0).held(&c.id)
-    );
-}
-
-#[then(regex = r"^the replicas for (\w+) and (\w+) have the same members$")]
-fn same_members(s: &mut Scenario, reader: String, other: String) {
-    let c = s.channel();
-    let first = c
-        .world
-        .node(&c.participants[&reader].0)
-        .members(&c.id)
-        .unwrap();
-    assert_eq!(
-        first,
-        c.world
-            .node(&c.participants[&other].0)
-            .members(&c.id)
-            .unwrap()
-    );
-}
-
 #[when(regex = r"^(\w+) tries to give helper (\w+) (the operator role|full history)$")]
 fn helper_grant(s: &mut Scenario, operator: String, helper: String, change: String) {
     let c = s.channel();
@@ -160,14 +132,6 @@ fn with_observer(s: &mut Scenario, creator: String, observer: String) {
     let id = node
         .create_channel(&admin.1, "ops", &observers, idem(1), NOW)
         .unwrap();
-    let retried = node
-        .create_channel(&admin.1, "ops", &observers, idem(1), NOW)
-        .unwrap();
-    let other = node
-        .create_channel(&admin.1, "ops", &observers, idem(2), NOW)
-        .unwrap();
-    assert_eq!(id, retried);
-    assert_ne!(id, other);
     world.node(&peer).join(&id);
     let mut channel = Channel::from_created(world, id, &creator, admin);
     channel.participants.insert(observer, (peer, identity));
@@ -244,65 +208,96 @@ fn try_send(s: &mut Scenario, sender: String, message: String) {
     s.role_request = Some(("send request", result));
 }
 
-#[when(regex = r"^(\w+) checks for expiry at (\d+) milliseconds after admission$")]
-fn expire(s: &mut Scenario, actor: String, elapsed: u64) {
-    let c = s.channel();
-    c.world.node(&c.participants[&actor].0).tick(NOW + elapsed);
-}
-
-#[when(regex = r"^(\w+) renews (\w+) at (\d+) milliseconds after admission$")]
-fn renew(s: &mut Scenario, actor: String, helper: String, elapsed: u64) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    let (_, subject) = &c.participants[&helper];
-    let retry = c.world.fresh();
-    let lifetime = airc_proto::limits::DEFAULT_SUB_LIFETIME_MS;
-    let node = c.world.node(peer);
-    let grant = node
-        .renew_sub(key, &c.id, subject, lifetime, retry, NOW + elapsed)
-        .unwrap();
-    assert_eq!(grant.expires_ms, NOW + elapsed + lifetime);
-    assert_eq!(
-        node.renew_sub(key, &c.id, subject, lifetime, retry, NOW + elapsed + 5),
-        Ok(grant)
-    );
-}
-
-#[when(regex = r"^(\w+) tries to renew (\w+) at (\d+) milliseconds after admission$")]
-fn unrelated_renewal(s: &mut Scenario, actor: String, helper: String, elapsed: u64) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&actor];
-    let (_, subject) = &c.participants[&helper];
-    let retry = c.world.fresh();
-    let result = c.world.node(peer).renew_sub(
-        key,
-        &c.id,
-        subject,
-        airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
-        retry,
-        NOW + elapsed,
-    );
-    s.renewal = Some(result);
-}
-
-#[then("the node rejects the renewal because the member did not issue the helper")]
-fn renewal_rejected(s: &mut Scenario) {
-    assert!(matches!(s.renewal.take(), Some(Err(Error::SubLimit(_)))));
-}
-
-#[then(
-    regex = r"^the replicas for (.+) show that (\w+) expires at (\d+) milliseconds after admission$"
+#[when(
+    regex = r"^(\w+) checks for expiry (?:(\d+) minutes after admission|(\d+) seconds? after the default lifetime)$"
 )]
-fn expiry(s: &mut Scenario, replicas: String, helper: String, elapsed: u64) {
+fn expire(s: &mut Scenario, actor: String, minutes: String, grace_seconds: String) {
+    let elapsed = if minutes.is_empty() {
+        airc_proto::limits::DEFAULT_SUB_LIFETIME_MS + grace_seconds.parse::<u64>().unwrap() * 1_000
+    } else {
+        minutes.parse::<u64>().unwrap() * 60_000
+    };
+    let now_ms = NOW + elapsed;
     let c = s.channel();
-    let (_, identity) = &c.participants[&helper];
-    for replica in names(&replicas) {
-        let (peer, _) = &c.participants[replica];
-        let members = c.world.node(peer).members(&c.id).unwrap();
-        assert_eq!(
-            members[identity].expires_ms,
-            Some(NOW + elapsed),
-            "{replica}: {helper}"
-        );
-    }
+    c.world.advance_to(now_ms);
+    c.world.node(&c.participants[&actor].0).tick(now_ms);
+}
+
+#[when(regex = r"^(\w+) renews (\w+) (\d+) minutes after admission$")]
+fn renew(s: &mut Scenario, actor: String, helper: String, minutes: u64) {
+    let now_ms = NOW + minutes * 60_000;
+    let c = s.channel();
+    c.world.advance_to(now_ms);
+    let (peer, key) = &c.participants[&actor];
+    let (_, subject) = &c.participants[&helper];
+    let retry = c.world.fresh();
+    c.world
+        .node(peer)
+        .renew_sub(
+            key,
+            &c.id,
+            subject,
+            airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
+            retry,
+            now_ms,
+        )
+        .unwrap();
+}
+
+#[given(regex = r"^(\w+)'s agent (\w+) creates a channel$")]
+fn agent_creates_channel(s: &mut Scenario, owner: String, agent: String) {
+    assert!(s.channel.is_none(), "channel already created");
+    let mut world = World::new(40);
+    let (peer, identity, _) = add_owned_agent(&mut world, &owner, &agent, true);
+    let id = world
+        .node(&peer)
+        .create_channel(&identity, "ops", &[], idem(1), NOW)
+        .unwrap();
+    s.channel = Some(Channel::from_created(world, id, &agent, (peer, identity)));
+}
+
+#[then(regex = r"^the replica for (\w+) shows (\w+) as an agent of (\w+)$")]
+fn agent_owner(s: &mut Scenario, reader: String, agent: String, owner: String) {
+    let c = s.channel();
+    let (peer, _) = &c.participants[&reader];
+    let (_, agent) = &c.participants[&agent];
+    let members = c.world.node(peer).members(&c.id).unwrap();
+    let member = &members[agent];
+    assert_eq!(member.kind, Some(ParticipantKind::Agent));
+    assert_eq!(member.owner, key(&owner).1);
+}
+
+#[when(regex = r"^(\w+) follows the channel without a grant$")]
+fn follow_without_grant(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    let (peer, _) = c.add(&actor);
+    c.world.node(&peer).join(&c.id);
+}
+
+#[then(regex = r"^the replica for (\w+) holds no channel entries$")]
+fn no_channel_entries(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    assert_eq!(c.world.node(&c.participants[&actor].0).held(&c.id), 0);
+}
+
+#[when(regex = r"^(\w+) demotes (\w+) to a reader$")]
+fn demote(s: &mut Scenario, actor: String, subject: String) {
+    let c = s.channel();
+    let (peer, admin) = &c.participants[&actor];
+    let (_, subject) = &c.participants[&subject];
+    let retry = c.world.fresh();
+    let node = c.world.node(peer);
+    let previous = node.members(&c.id).unwrap()[subject].role;
+    node.change_member_role(
+        admin,
+        &c.id,
+        airc_node::MemberRoleUpdate {
+            subject,
+            role: Role::Reader,
+            change: airc_node::MemberRoleChange::Demote { previous },
+        },
+        retry,
+        NOW,
+    )
+    .unwrap();
 }

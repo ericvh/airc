@@ -18,20 +18,19 @@ Feature: Moderation between operators
       | Pat         | Morning report |
       | Blair       | Evening report |
       | Ren         | Work report    |
-    And the replicas synchronize
     When Noor enables operator retraction
-    Then the node gives these results for retraction requests:
+    And the replicas synchronize
+    And these participants make retraction requests and get these results:
       | Participant | Message        | Request | Result     |
       | Pat         | Evening report | hide    | Rejected   |
       | Blair       | Morning report | hide    | Rejected   |
       | Blair       | Work report    | hide    | Moderation |
-
-    When the replicas synchronize
-    Then the message bodies have these states:
-      | Replica | Message        | Body    |
-      | Pat     | Morning report | Present |
-      | Blair   | Morning report | Present |
-      | Pat     | Evening report | Present |
-      | Blair   | Evening report | Present |
-      | Pat     | Work report    | Absent  |
-      | Blair   | Work report    | Absent  |
+    And the replicas synchronize
+    Then the replicas hold these parts of the messages:
+      | Replica | Message        | Parts           |
+      | Pat     | Morning report | Header and body |
+      | Blair   | Morning report | Header and body |
+      | Pat     | Evening report | Header and body |
+      | Blair   | Evening report | Header and body |
+      | Pat     | Work report    | Header only     |
+      | Blair   | Work report    | Header only     |

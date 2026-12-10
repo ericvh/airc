@@ -625,113 +625,188 @@ fn a_classic_direct_channel_migrates_to_hybrid_across_a_restart() {
     }
 }
 
-#[test]
-fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
-    let names = ["creator", "writer", "stale"];
-    let parties: Vec<Participant> = names
-        .iter()
-        .map(|name| Participant::new(name, airc_crypto::suites::Classic::ID, Hybrid::ID, true))
-        .collect();
-    let [creator, writer, stale] = parties.as_slice() else {
-        unreachable!()
-    };
-    let mut world = World::new(3_104);
-    let mut stale_journal = Vec::new();
-    for party in &parties {
-        let registry = if party.peer == stale.peer {
-            registry_without_hybrid()
-        } else {
-            Registry::default()
-        };
-        let mut node = party.node(registry, &format!("stale test {:?}", party.peer));
-        for other in &parties {
-            node.pin_owner(other.pin.clone(), std::slice::from_ref(&other.root))
-                .unwrap();
+/// A source channel with an enrolled writer whose build lacks Hybrid.
+pub(super) struct SuiteUpgrade {
+    world: World,
+    parties: [Participant; 3],
+    source: ChannelId,
+    stale_journal: Vec<Stored>,
+}
+
+impl SuiteUpgrade {
+    pub(super) fn new() -> Self {
+        let parties = ["creator", "writer", "stale"]
+            .map(|name| Participant::new(name, Classic::ID, Hybrid::ID, true));
+        let [creator, writer, stale] = &parties;
+        let mut world = World::new(3_104);
+        for party in &parties {
+            let registry = if party.peer == stale.peer {
+                registry_without_hybrid()
+            } else {
+                Registry::default()
+            };
+            let mut node = party.node(registry, &format!("stale test {:?}", party.peer));
+            for other in &parties {
+                node.pin_owner(other.pin.clone(), std::slice::from_ref(&other.root))
+                    .unwrap();
+            }
+            world.kems.insert(
+                party.device.keys.signing.clone(),
+                party.device.keys.encapsulation.clone(),
+            );
+            world.nodes.insert(party.peer.clone(), node);
         }
-        world.kems.insert(
-            party.device.keys.signing.clone(),
-            party.device.keys.encapsulation.clone(),
-        );
-        world.nodes.insert(party.peer.clone(), node);
-    }
-    let source = world
-        .node(&creator.peer)
-        .create_channel(&creator.device.keys.signing, "source", &[], idem(1), NOW)
-        .unwrap();
-    for (n, member) in [writer, stale].into_iter().enumerate() {
-        world
+        let source = world
             .node(&creator.peer)
-            .grant(
+            .create_channel(&creator.device.keys.signing, "source", &[], idem(1), NOW)
+            .unwrap();
+        for (n, member) in [writer, stale].into_iter().enumerate() {
+            world
+                .node(&creator.peer)
+                .grant(
+                    &creator.device.keys.signing,
+                    &source,
+                    MemberAdmission {
+                        subject: &member.device.keys.signing,
+                        kem_key: &member.device.keys.encapsulation,
+                        chain: &member.chain,
+                        role: Role::Writer,
+                        history: HistoryAccess::Full,
+                    },
+                    idem(10 + n as u64),
+                    NOW,
+                )
+                .unwrap();
+            world.node(&member.peer).join(&source);
+        }
+        world.settle();
+        world.say(
+            &stale.peer,
+            &stale.device.keys.signing,
+            &source,
+            "From the stale build",
+        );
+        world.settle();
+
+        Self {
+            world,
+            parties,
+            source,
+            stale_journal: Vec::new(),
+        }
+    }
+
+    pub(super) fn cutover(&mut self) -> (ChannelId, airc_proto::migration::MigrationId) {
+        let parties = &self.parties;
+        let [creator, writer, stale] = parties;
+        let source = &self.source;
+        let world = &mut self.world;
+        // The owners rotate to hybrid keys. The stale build cannot verify the
+        // rotations; the owner of the stale node made its new key elsewhere.
+        let policy = policy(source, &[creator, writer, stale]);
+        for party in parties {
+            if party.peer == stale.peer {
+                journal(world, &stale.peer, &mut self.stale_journal);
+            }
+            let pinned = pin_policy(world.node(&party.peer), &policy);
+            if party.peer == stale.peer {
+                self.stale_journal.extend(pinned);
+            }
+            for other in parties {
+                let pinned = world.node(&party.peer).pin_owner(
+                    other.pin.clone(),
+                    &[other.root.clone(), other.rotation.clone()],
+                );
+                assert_eq!(pinned.is_ok(), party.peer != stale.peer);
+            }
+            if party.peer != stale.peer {
+                party.holds_next(world.node(&party.peer));
+            }
+        }
+        let draft = world
+            .node(&creator.peer)
+            .propose_migration(
                 &creator.device.keys.signing,
-                &source,
-                MemberAdmission {
-                    subject: &member.device.keys.signing,
-                    kem_key: &member.device.keys.encapsulation,
-                    chain: &member.chain,
-                    role: Role::Writer,
-                    history: HistoryAccess::Full,
+                source,
+                &SuccessorDraft {
+                    suite: Hybrid::ID,
+                    name: "successor".into(),
+                    terms: ChannelTerms::default(),
                 },
-                idem(10 + n as u64),
-                NOW,
             )
             .unwrap();
-        world.node(&member.peer).join(&source);
-    }
-    world.settle();
-    world.say(
-        &stale.peer,
-        &stale.device.keys.signing,
-        &source,
-        "From the stale build",
-    );
-    world.settle();
+        let successor = draft.roster.successor().clone();
+        assert!(draft.roster.seated(&stale.next.keys.signing).is_some());
+        let certificate = certify(&draft, &policy, &[creator, writer]);
+        let migration = certificate.proposal().id(&world.registry).unwrap();
+        apply(world.node(&creator.peer), &certificate, &draft);
+        world
+            .node(&creator.peer)
+            .activate_successor(&creator.next.keys.signing, source, NOW)
+            .unwrap();
+        world.node(&writer.peer).join(&successor);
 
-    // The owners rotate to hybrid keys. The stale build cannot verify the
-    // rotations; the owner of the stale node made its new key elsewhere.
-    let policy = policy(&source, &[creator, writer, stale]);
-    for party in &parties {
-        if party.peer == stale.peer {
-            journal(&mut world, &stale.peer, &mut stale_journal);
-        }
-        let pinned = pin_policy(world.node(&party.peer), &policy);
-        if party.peer == stale.peer {
-            stale_journal.extend(pinned);
-        }
-        for other in &parties {
-            let pinned = world.node(&party.peer).pin_owner(
-                other.pin.clone(),
-                &[other.root.clone(), other.rotation.clone()],
-            );
-            assert_eq!(pinned.is_ok(), party.peer != stale.peer);
-        }
-        if party.peer != stale.peer {
-            party.holds_next(world.node(&party.peer));
-        }
+        (successor, migration)
     }
-    let draft = world
-        .node(&creator.peer)
-        .propose_migration(
-            &creator.device.keys.signing,
-            &source,
-            &SuccessorDraft {
-                suite: Hybrid::ID,
-                name: "successor".into(),
-                terms: ChannelTerms::default(),
-            },
-        )
-        .unwrap();
-    let successor = draft.roster.successor().clone();
-    assert!(draft.roster.seated(&stale.next.keys.signing).is_some());
-    let certificate = certify(&draft, &policy, &[creator, writer]);
-    let migration = certificate.proposal().id(&world.registry).unwrap();
-    apply(world.node(&creator.peer), &certificate, &draft);
-    world
-        .node(&creator.peer)
-        .activate_successor(&creator.next.keys.signing, &source, NOW)
-        .unwrap();
-    world.node(&writer.peer).join(&successor);
-    world.settle();
 
+    pub(super) fn older_node(&mut self) -> &mut Node {
+        self.world.node(&self.parties[2].peer)
+    }
+
+    pub(super) fn source(&self) -> &ChannelId {
+        &self.source
+    }
+
+    pub(super) fn write_in_successor(&mut self, successor: &ChannelId, text: &str) {
+        let creator = &self.parties[0];
+        self.world
+            .say(&creator.peer, &creator.next.keys.signing, successor, text);
+    }
+
+    pub(super) fn upgrade(&mut self) {
+        let stale = &self.parties[2];
+        let world = &mut self.world;
+        journal(world, &stale.peer, &mut self.stale_journal);
+        world.nodes.remove(&stale.peer);
+        let mut upgraded = stale.node(Registry::default(), "stale upgraded");
+        for record in self.stale_journal.drain(..) {
+            upgraded.restore(record).unwrap();
+        }
+        upgraded.restored();
+        for other in &self.parties {
+            upgraded
+                .pin_owner(
+                    other.pin.clone(),
+                    &[other.root.clone(), other.rotation.clone()],
+                )
+                .unwrap();
+        }
+        stale.holds_next(&mut upgraded);
+        world.nodes.insert(stale.peer.clone(), upgraded);
+    }
+
+    pub(super) fn join_successor(&mut self, successor: &ChannelId) {
+        self.older_node().join(successor);
+    }
+
+    pub(super) fn synchronize(&mut self) {
+        self.world.settle();
+    }
+
+    pub(super) fn read_successor(&mut self, successor: &ChannelId) -> Vec<String> {
+        let stale_key = self.parties[2].next.keys.signing.clone();
+        readable(self.older_node(), &stale_key, successor)
+    }
+}
+
+#[test]
+fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
+    let mut fixture = SuiteUpgrade::new();
+    let (successor, migration) = fixture.cutover();
+    fixture.synchronize();
+    let [_, writer, stale] = &fixture.parties;
+    let source = fixture.source.clone();
+    let world = &mut fixture.world;
     // The stale node verified the certificate and the boundary, refused the
     // successor, and reports its suite. The source stays open there.
     let stale_node = world.node(&stale.peer);
@@ -763,34 +838,12 @@ fn a_peer_without_the_successor_suite_reports_it_and_joins_after_upgrading() {
     assert_eq!(world.node(&stale.peer).unsupported_successors().count(), 0);
     assert_ne!(world.node(&stale.peer).version_revision(), revision);
 
-    // Upgrading: the node restarts with the hybrid suite from its journal,
-    // pins the rotations, and holds its owner's new key. It applies the
-    // cutover a peer offers and joins the successor.
-    world.say(
-        &creator.peer,
-        &creator.next.keys.signing,
-        &successor,
-        "Written before the upgrade",
-    );
-    world.settle();
-    journal(&mut world, &stale.peer, &mut stale_journal);
-    world.nodes.remove(&stale.peer);
-    let mut upgraded = stale.node(Registry::default(), "stale upgraded");
-    for record in stale_journal {
-        upgraded.restore(record).unwrap();
-    }
-    upgraded.restored();
-    for other in &parties {
-        upgraded
-            .pin_owner(
-                other.pin.clone(),
-                &[other.root.clone(), other.rotation.clone()],
-            )
-            .unwrap();
-    }
-    stale.holds_next(&mut upgraded);
-    world.nodes.insert(stale.peer.clone(), upgraded);
-    world.settle();
+    fixture.write_in_successor(&successor, "Written before the upgrade");
+    fixture.synchronize();
+    fixture.upgrade();
+    fixture.synchronize();
+    let stale = &fixture.parties[2];
+    let world = &mut fixture.world;
     let upgraded = world.node(&stale.peer);
     assert_eq!(upgraded.succession(&source).unwrap().successor, successor);
     assert_eq!(upgraded.unsupported_successors().count(), 0);

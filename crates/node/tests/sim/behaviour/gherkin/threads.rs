@@ -1,7 +1,19 @@
 use super::*;
 
+#[given(regex = r#"^"([^"]+)" is the root of thread (\d+)$"#)]
+fn define_thread(s: &mut Scenario, message: String, thread: u64) {
+    assert!(
+        s.channel().messages.contains_key(&message),
+        "send the root message {message:?} first"
+    );
+    assert!(
+        s.thread_roots.insert(thread, message).is_none(),
+        "thread {thread} already has a root"
+    );
+}
+
 #[then(
-    regex = r"^the addressed read for (\w+) returns (no messages|only|these messages in order:)(?: (.+))?$"
+    regex = r"^the addressed read for (\w+) returns (no messages|only|these messages(?: in order)?:)(?: (.+))?$"
 )]
 fn addressed(
     s: &mut Scenario,
@@ -20,31 +32,23 @@ fn addressed(
         expected_messages(step, &inline)
     };
     let c = s.channel();
-    let expected: Vec<_> = messages
+    let mut expected: Vec<_> = messages
         .into_iter()
         .map(|text| c.messages[text].clone())
         .collect();
-    assert_eq!(
-        c.addressed(&reader),
-        expected,
-        "addressed messages for {reader}"
-    );
-}
-
-#[then(regex = r#"^"([^"]+)" does not address (\w+)$"#)]
-fn does_not_address(s: &mut Scenario, message: String, reader: String) {
-    let c = s.channel();
-    let id = c.messages[&message].clone();
-    assert!(
-        !c.addressed(&reader).contains(&id),
-        "{message} addressed {reader}"
-    );
+    let mut actual = c.addressed(&reader);
+    if mode == "these messages:" {
+        actual.sort_unstable();
+        expected.sort_unstable();
+    }
+    assert_eq!(actual, expected, "addressed messages for {reader}");
 }
 
 #[when(
-    regex = r#"^(\w+) (starts watching|stops watching|restores the default watch for) the thread at "([^"]+)"$"#
+    regex = r#"^(\w+) (starts watching|stops watching|restores the default watch for) (?:the thread at "([^"]+)"|thread (\d+))$"#
 )]
-fn watch(s: &mut Scenario, reader: String, action: String, message: String) {
+fn watch(s: &mut Scenario, reader: String, action: String, message: String, thread: String) {
+    let message = s.thread_root_label(message, &thread);
     let c = s.channel();
     let (peer, key) = &c.participants[&reader];
     let choice = match action.as_str() {
@@ -77,23 +81,6 @@ fn watch_state(s: &mut Scenario, reader: String, message: String, root: String, 
     assert_eq!(watch.root, c.messages[&root]);
     assert!(watch.watched);
     assert_eq!(watch.choice, (mode == "an explicit watch").then_some(true));
-}
-
-#[then(regex = r#"^(\w+) has only the choice to stop watching "([^"]+)"$"#)]
-fn stopped(s: &mut Scenario, reader: String, root: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    assert_eq!(
-        c.world.node(peer).thread_choices(key, &c.id),
-        [(c.messages[&root].clone(), false)].into_iter().collect()
-    );
-}
-
-#[then(regex = r"^(\w+) has no explicit watch choices$")]
-fn no_choices(s: &mut Scenario, reader: String) {
-    let c = s.channel();
-    let (peer, key) = &c.participants[&reader];
-    assert!(c.world.node(peer).thread_choices(key, &c.id).is_empty());
 }
 
 #[then(regex = r#"^(\w+) does not read "([^"]+)"$"#)]

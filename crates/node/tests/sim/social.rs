@@ -357,6 +357,7 @@ fn activity_keeps_only_task_updates_that_affect_a_readable_request() {
         })
         .collect();
     assert_eq!(previews, BTreeSet::from(["valid progress", "valid result"]));
+    assert!(feed.windows(2).all(|pair| pair[0].order > pair[1].order));
 }
 
 #[test]
@@ -418,4 +419,91 @@ fn date_anchor_uses_author_time_then_position_and_excludes_thread_replies() {
         sent[2]
     );
     assert_eq!(node.cursor_in(reader, &channel, None), 0);
+}
+
+#[test]
+fn explicit_thread_watch_choices_update_activity_and_clear_to_default() {
+    let mut world = World::new(3);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let [(a, alice), (b, bob), (c, carol)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let mut content = Content::text("topic");
+    content.mentions.push(Mention {
+        target: MentionTarget::Identity(bob.clone()),
+        span: None,
+    });
+    let root = world
+        .node(a)
+        .send(alice, &channel, content, None, idem(100), NOW)
+        .unwrap();
+    world.settle();
+    let reply = world
+        .node(a)
+        .send(
+            alice,
+            &channel,
+            Content::text("reply"),
+            Some(root.clone()),
+            idem(101),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let default = world
+        .node(b)
+        .thread_watch(bob, &channel, &root)
+        .unwrap()
+        .unwrap();
+    assert_eq!((default.watched, default.choice), (true, None));
+
+    world
+        .node(c)
+        .watch_thread(carol, &channel, &reply, Some(true))
+        .unwrap()
+        .unwrap();
+    world
+        .node(b)
+        .watch_thread(bob, &channel, &root, Some(false))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        world.node(b).thread_choices(bob, &channel),
+        [(root.clone(), false)].into_iter().collect()
+    );
+    let messages = [root.clone(), reply];
+    for (peer, reader, expected) in [(b, bob, false), (c, carol, true)] {
+        let activity = world
+            .node(peer)
+            .activity(reader, &channel, None, &messages)
+            .unwrap();
+        assert_eq!(
+            activity.iter().map(|item| item.watched).collect::<Vec<_>>(),
+            [Some(expected); 2]
+        );
+    }
+
+    let restored = world
+        .node(b)
+        .watch_thread(bob, &channel, &root, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored, default);
+    assert!(world.node(b).thread_choices(bob, &channel).is_empty());
+
+    let aside = world.say(c, carol, &channel, "outside the thread");
+    world.settle();
+    let node = world.node(a);
+    assert!(
+        node.read(alice, &channel, 0, usize::MAX)
+            .unwrap()
+            .iter()
+            .any(|item| item.id == aside && !item.addressed)
+    );
+    assert!(
+        node.read_addressed(alice, &channel, 0, usize::MAX)
+            .unwrap()
+            .iter()
+            .all(|item| item.id != aside)
+    );
 }

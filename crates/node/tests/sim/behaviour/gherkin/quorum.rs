@@ -13,14 +13,15 @@ fn declare(s: &mut Scenario, actor: String, name: String, duration: u64) {
         threshold: Threshold::TwoThirds,
         consistency: Consistency::Strict,
         kind: QuorumKind::Vote {
-            deadline_ms: NOW + duration,
+            deadline_ms: c.world.now_ms + duration,
         },
     };
     let retry = c.world.fresh();
+    let now = c.world.now_ms;
     let vote = c
         .world
         .node(peer)
-        .declare_quorum(key, &c.id, declaration, retry, NOW)
+        .declare_quorum(key, &c.id, declaration, retry, now)
         .unwrap();
     assert!(s.votes.insert(name, vote).is_none());
 }
@@ -31,21 +32,26 @@ fn ballot(s: &mut Scenario, actor: String, decision: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
     let retry = c.world.fresh();
+    let now = c.world.now_ms;
     c.world
         .node(peer)
-        .cast_ballot(key, &c.id, &vote, decision == "yes", retry, NOW)
+        .cast_ballot(key, &c.id, &vote, decision == "yes", retry, now)
         .unwrap();
 }
 
-#[when(regex = r"^the replicas process the vote deadline at (\d+) milliseconds$")]
-fn deadline(s: &mut Scenario, elapsed: u64) {
+#[when(regex = r"^the replicas process (?:votes|quorum leases) at (\d+) milliseconds after setup$")]
+fn process_quorum(s: &mut Scenario, elapsed: u64) {
     let c = s.channel();
     let parties: Vec<_> = c.participants.values().cloned().collect();
-    super::super::super::quorum::drive_quorum(&mut c.world, &parties, NOW + elapsed);
+    let now = NOW + elapsed;
+    c.world.advance_to(now);
+    super::super::super::quorum::drive_quorum(&mut c.world, &parties, now);
 }
 
-#[then(regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open|is rejected)$"#)]
-fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String) {
+#[then(
+    regex = r#"^(.+) (?:sees|see) that "([^"]+)" (is open|is rejected|is approved)(?: with (\d+) yes votes?)?$"#
+)]
+fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String, yes: String) {
     let id = s.votes[&vote].clone();
     let c = s.channel();
     for reader in names(&readers) {
@@ -55,8 +61,20 @@ fn vote_result(s: &mut Scenario, readers: String, vote: String, state: String) {
         assert_eq!(votes[0].id, id, "vote for {reader}");
         assert_eq!(
             votes[0].outcome,
-            (state == "is rejected").then_some(false),
+            match state.as_str() {
+                "is rejected" => Some(false),
+                "is approved" => Some(true),
+                _ => None,
+            },
             "{reader}: {vote}"
         );
+        if !yes.is_empty() {
+            let actual = votes[0].ballots.values().filter(|&&ballot| ballot).count();
+            assert_eq!(
+                actual,
+                yes.parse::<usize>().unwrap(),
+                "{reader}: yes votes on {vote}"
+            );
+        }
     }
 }

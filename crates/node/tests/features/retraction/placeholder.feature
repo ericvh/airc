@@ -15,13 +15,11 @@ Feature: Hidden retractions and thread roots
       | Thread topic    | No mention |
     And the replicas synchronize
     And Alice sends "Reply" as a reply to "Thread topic"
-    And the replicas synchronize
-    Then the node gives these results for retraction requests:
+    And these participants make retraction requests and get these results:
       | Participant | Message         | Request | Result     |
       | Alice       | Standalone note | hide    | Moderation |
       | Alice       | Thread topic    | hide    | Moderation |
-
-    When the replicas synchronize
+    And the replicas synchronize
     Then Ben does not read "Standalone note"
     And Ben sees a placeholder for "Thread topic"
     And the thread for Ben at "Thread topic" keeps its root and one reply

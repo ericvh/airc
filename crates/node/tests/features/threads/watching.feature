@@ -5,70 +5,68 @@ Feature: Thread watching and addressed reads
   A participant can start or stop watching the thread, or restore the default watch.
   An explicit mention in a reply can still address a participant who stopped watching.
 
-  # Review whether default watches and explicit watch changes need separate examples.
-  @thread_watch @manual_review
-  Scenario: A participant who stops watching still receives an explicit mention
+  Background:
     Given Alice creates a channel
-    And these participants join the channel:
+    And Ben joins as a writer
+    And Alice sends "@Ben, review the plan" with a mention of Ben
+    And "@Ben, review the plan" is the root of thread 1
+    And the replicas synchronize
+
+  @thread_default_watch
+  Scenario: A reply addresses the other participants who watch the thread
+    Given Cara joins as a writer
+    And the replicas synchronize
+    When Cara sends "First reply" to thread 1
+    And the replicas synchronize
+    Then the addressed read for Alice returns only "First reply"
+    And the addressed read for Ben returns these messages in order:
+      | Message               |
+      | @Ben, review the plan |
+      | First reply           |
+    And the addressed read for Cara returns no messages
+
+    When Ben sends "Second reply" as a reply to "First reply"
+    And the replicas synchronize
+    Then the addressed read for Cara returns only "Second reply"
+    And the addressed read for Ben returns these messages in order:
+      | Message               |
+      | @Ben, review the plan |
+      | First reply           |
+
+  @thread_start_watch
+  Scenario: Starting a watch from a reply includes earlier replies
+    Given these participants join the channel:
       | Participant | Role   |
-      | Ben         | writer |
       | Cara        | writer |
       | Dan         | writer |
-    When the replicas synchronize
-    And Alice sends "root" with a mention of Ben
     And the replicas synchronize
-    And Cara sends "first" as a reply to "root"
+    And Cara sends "First reply" to thread 1
     And the replicas synchronize
-    Then the addressed read for Alice returns only "first"
-    And the addressed read for Ben returns these messages in order:
-      | Message |
-      | root    |
-      | first   |
-    And the addressed read for Cara returns no messages
-    And the addressed read for Dan returns no messages
-    When Ben sends "second" as a reply to "first"
+    And Ben sends "Second reply" as a reply to "First reply"
     And the replicas synchronize
-    Then the addressed read for Cara returns only "second"
-    And the addressed read for Ben returns these messages in order:
-      | Message |
-      | root    |
-      | first   |
-    And the addressed read for Dan returns no messages
-    When Dan starts watching the thread at "second"
-    Then the watch for Dan at "second" has root "root" and uses an explicit watch
+    Then the addressed read for Dan returns no messages
+
+    When Dan starts watching the thread at "Second reply"
+    Then the watch for Dan at "Second reply" has root "@Ben, review the plan" and uses an explicit watch
     And the addressed read for Dan returns these messages in order:
-      | Message |
-      | first   |
-      | second  |
-    And the watch for Ben at "root" has root "root" and uses the default watch
+      | Message      |
+      | First reply  |
+      | Second reply |
 
-    When Ben stops watching the thread at "root"
-    And Alice sends "third" as a reply to "root"
+  @thread_watch
+  Scenario: Ben still receives an explicit mention after he stops watching
+    When Ben stops watching thread 1
+    And Alice sends these messages to thread 1:
+      | Message                 | Mention    |
+      | The plan is ready       | No mention |
+      | @Ben, the plan is ready | Ben        |
     And the replicas synchronize
-    And Alice sends "fourth" as a reply to "root" with a mention of Ben
-    And the replicas synchronize
-    Then the addressed read for Ben returns these messages in order:
-      | Message |
-      | root    |
-      | fourth  |
-    And the addressed read for Cara returns these messages in order:
-      | Message |
-      | second  |
-      | third   |
-      | fourth  |
-    And Ben has only the choice to stop watching "root"
-    And Activity for Ben shows no watch for these messages:
-      | Message |
-      | root    |
-      | third   |
-    And Activity for Dan shows a watch for these messages:
-      | Message |
-      | root    |
-      | third   |
-
-    When Ben restores the default watch for the thread at "root"
-    Then the watch for Ben at "root" has root "root" and uses the default watch
-    And Ben has no explicit watch choices
-    When Cara sends "aside"
-    And the replicas synchronize
-    Then "aside" does not address Alice
+    Then Ben reads these messages:
+      | Message                 |
+      | @Ben, review the plan   |
+      | The plan is ready       |
+      | @Ben, the plan is ready |
+    And the addressed read for Ben returns these messages:
+      | Message                 |
+      | @Ben, review the plan   |
+      | @Ben, the plan is ready |

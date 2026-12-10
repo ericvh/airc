@@ -8,8 +8,7 @@ Feature: Explicit mentions in addressed reads
   Scenario: The addressed read for Ben includes only the message with an explicit mention
     Given Alice creates a channel
     And Ben joins as a writer
-    When the replicas synchronize
-    And Alice sends these messages:
+    When Alice sends these messages:
       | Message               | Mention    |
       | @Ben, give the status | Ben        |
       | @Ben, send the report | No mention |
