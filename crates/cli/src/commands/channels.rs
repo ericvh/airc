@@ -5,7 +5,7 @@ use airc_api::text;
 use serde_json::Value;
 
 use super::Session;
-use crate::args::{ChannelCommand, HistoryCommand};
+use crate::args::{ChannelCommand, ContactCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
@@ -127,6 +127,15 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             ))
         }
         ChannelCommand::Join { channel } => {
+            let channel = if channel == "-" {
+                crate::output::token_from_stdin()?
+            } else if channel.starts_with("invite:v") {
+                return Err(crate::output::usage(
+                    "use 'airc channel join -' and pipe the compact invitation through stdin",
+                ));
+            } else {
+                channel
+            };
             let inviter = text::parse_invite(&channel)
                 .and_then(|invite| invite.name)
                 .map(|name| {
@@ -146,6 +155,15 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                     channel.channel,
                     inviter.unwrap_or_default()
                 ),
+            ))
+        }
+        ChannelCommand::JoinResume { channel } => {
+            let value = session.call(Request::ChannelJoinResume { channel })?;
+            let channel: api::Channel = typed(&value)?;
+            Ok(Output::single(
+                value,
+                channel.channel.clone(),
+                format!("Tracking channel {}", channel.channel),
             ))
         }
         ChannelCommand::Migrate {
@@ -185,15 +203,28 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             ttl,
             uses,
             no_name,
+            compact,
         } => {
-            let value = session.call(Request::ChannelInvite {
-                channel,
-                role: role.into(),
-                history: history.into(),
-                ttl_ms: ttl.saturating_mul(1000),
-                uses,
-                name: !no_name,
-            })?;
+            let ttl_ms = ttl.saturating_mul(1000);
+            let request = if compact {
+                Request::ChannelInviteCompact {
+                    channel,
+                    role: role.into(),
+                    history: history.into(),
+                    ttl_ms,
+                    uses,
+                }
+            } else {
+                Request::ChannelInvite {
+                    channel,
+                    role: role.into(),
+                    history: history.into(),
+                    ttl_ms,
+                    uses,
+                    name: !no_name,
+                }
+            };
+            let value = session.call(request)?;
             let invite: api::Invite = typed(&value)?;
             Ok(Output {
                 plain: None,
@@ -336,6 +367,27 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             })?,
         ),
     }
+}
+
+pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Output, Failure> {
+    let value = match command {
+        ContactCommand::Issue { ttl } => session.call(Request::ContactIssue {
+            ttl_ms: ttl.saturating_mul(1000),
+        })?,
+        ContactCommand::Resolve => session.call(Request::ContactResolve {
+            token: crate::output::token_from_stdin()?,
+        })?,
+        ContactCommand::Withdraw { reference } => {
+            let value = session.call(Request::ContactWithdraw { reference })?;
+            return Ok(Output::single(
+                value,
+                String::new(),
+                "Contact withdrawn".to_owned(),
+            ));
+        }
+    };
+    let contact: String = typed(&value["contact"])?;
+    Ok(Output::single(value, contact.clone(), contact))
 }
 
 /// The file of part `index` of the multi-part archive whose manifest is

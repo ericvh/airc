@@ -33,6 +33,7 @@ pub(super) fn prepare_core(
     registry: Registry,
     keys: Keys,
     loaded: Loaded,
+    restored: bool,
 ) -> Result<(PublicKey, Core), Error> {
     let Loaded {
         profile,
@@ -112,7 +113,14 @@ pub(super) fn prepare_core(
     }
 
     let marker = state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
-    journal.append(&node.take_stored())?;
+    let mut compact = super::compact::State::load(&journal, paths)?;
+    let stored = node.take_stored();
+    if restored || marker.restored {
+        compact.after_restore();
+        compact.store(&mut journal, &stored)?;
+    } else {
+        journal.append(&stored)?;
+    }
     marker.write(paths)?;
     journal.replace_clear_notices(&mut node)?;
     node.prepare_addressing();
@@ -129,6 +137,9 @@ pub(super) fn prepare_core(
             profile,
             token_name: None,
             journal,
+            compact,
+            compact_running: Default::default(),
+            compact_retry_cursor: None,
             journal_failed: false,
             signing_recorded: None,
             signing_due: false,

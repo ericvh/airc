@@ -7,6 +7,7 @@
 
 mod binding;
 mod body;
+pub mod compact;
 mod delegation;
 mod emoji;
 mod encoding;

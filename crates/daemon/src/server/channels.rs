@@ -37,16 +37,12 @@ impl Shared {
                 uses,
                 name,
             } => self.channel_invite(&channel, role, history, ttl_ms, uses, name),
-            Request::ChannelJoin { channel } if text::is_invite(&channel) => {
-                self.channel_join_invited(channel)
-            }
             Request::ChannelMigrate {
                 certificate,
                 history,
                 roster,
                 bootstrap,
             } => result(self.migrate(&certificate, &history, &roster, bootstrap.as_deref())?),
-            Request::ChannelJoin { channel } => self.channel_join(channel),
             Request::ChannelList => self.channel_list(),
             Request::ChannelDirect { identity } => self.channel_direct(&identity),
             Request::ChannelMembers { channel } => self.channel_members(&channel),
@@ -163,24 +159,7 @@ impl Shared {
         }
         let addr = self.transport.addr();
         let mut core = self.core();
-        let actor = core
-            .node
-            .members(&id)
-            .map_err(super::node_error)?
-            .get(me)
-            .map(|m| api::Role::from(m.role));
-        if !actor.is_some_and(api::Role::manages_channel) {
-            return Err(api::Error::new(
-                "rejected",
-                "only an operator or admin of the channel can invite",
-            ));
-        }
-        if actor == Some(api::Role::Operator) && matches!(history, api::History::Full) {
-            return Err(api::Error::new(
-                "rejected",
-                "only an admin can invite with full history",
-            ));
-        }
+        Self::check_inviter(&mut core, me, &id, history)?;
         let mut secret = [0u8; 16];
         OsEntropy.fill(&mut secret).map_err(api::Error::internal)?;
         let expires_ms = now().saturating_add(ttl_ms);
@@ -215,6 +194,46 @@ impl Shared {
             expires_ms,
             uses,
         })
+    }
+
+    pub(super) fn check_inviter(
+        core: &mut Core,
+        me: &airc_crypto::PublicKey,
+        id: &ChannelId,
+        history: api::History,
+    ) -> Result<(), api::Error> {
+        let actor = core
+            .node
+            .members(id)
+            .map_err(super::node_error)?
+            .get(me)
+            .map(|m| api::Role::from(m.role));
+        if !actor.is_some_and(api::Role::manages_channel) {
+            return Err(api::Error::new(
+                "rejected",
+                "only an operator or admin of the channel can invite",
+            ));
+        }
+        if actor == Some(api::Role::Operator) && matches!(history, api::History::Full) {
+            return Err(api::Error::new(
+                "rejected",
+                "only an admin can invite with full history",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn handle_join(&self, request: Request) -> Result<Value, api::Error> {
+        let Request::ChannelJoin { channel } = request else {
+            unreachable!()
+        };
+        if channel.starts_with("invite:v") {
+            self.join_compact(&channel).await
+        } else if text::is_invite(&channel) {
+            self.channel_join_invited(channel)
+        } else {
+            self.channel_join(channel)
+        }
     }
 
     /// Joins with an invitation token: asks the inviter to be admitted.

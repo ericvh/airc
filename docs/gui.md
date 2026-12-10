@@ -785,6 +785,13 @@ name.
 
 ## Settings window
 
+The Identity pane offers **Create compact contact** for hybrid identities.
+The generated token can be copied or withdrawn from its dialog. Paste a
+compact contact in the grant or direct-message form to resolve it before
+submitting. In a hybrid group, the invitation form selects **Compact
+invitation** by default. Clear the option to share a full invitation with
+an earlier build. [Compact key sharing](daemon.md#compact-key-sharing)
+
 The **Notices** button, a bell before the toolbar's status button, lists
 what needs attention outside any conversation. A dot on the bell marks
 notices not dismissed. The list scrolls once its rows pass 320 points.

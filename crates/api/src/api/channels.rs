@@ -16,6 +16,26 @@ pub struct Invite {
     pub uses: u32,
 }
 
+/// A compact contact returned by an explicit issuance operation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CompactContactIssued {
+    /// Bearer token to share privately.
+    pub contact: String,
+    /// Issuer-local reference used to withdraw the contact.
+    pub reference: String,
+    /// When the token expires, Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+/// Public keys verified against a compact contact token.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct CompactContactResolved {
+    /// The full contact token for membership and direct messaging.
+    pub contact: String,
+    /// Signing identity of the contact.
+    pub identity: String,
+}
+
 /// Permission level in a channel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

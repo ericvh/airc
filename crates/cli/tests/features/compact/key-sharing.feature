@@ -1,0 +1,67 @@
+@compact
+Feature: Compact hybrid key sharing through the command line
+
+  A compact invitation requests admission from an authenticated issuer.
+  A compact contact resolves to a verified bundle of public keys.
+
+  Background:
+    Given Alice, Bob and Carol run hybrid daemons
+
+  Rule: A compact invitation admits each recipient at most once and preserves its use count across restart.
+
+    Scenario: A one-use invitation survives a restart after redemption
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      Then the compact invitation fits in 320 characters
+      When Bob redeems the compact invitation
+      Then Bob becomes a member
+      When Alice restarts her hybrid daemon
+      And Bob and Carol update Alice's direct route
+      And Bob redeems the compact invitation again
+      Then Bob remains a member
+      When Carol presents the same compact invitation
+      Then the issuer refuses compact redemption
+
+    Scenario: Restoring a backup invalidates the saved compact invitation
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And Alice backs up the hybrid daemon
+      And Bob redeems the compact invitation
+      Then Bob becomes a member
+      When Alice restores the backed-up hybrid daemon
+      And Alice releases the signing hold
+      And Bob and Carol update Alice's direct route
+      And Carol presents the same compact invitation
+      Then the issuer refuses compact redemption
+
+    Scenario: A conflicting explicit pin leaves the invitation available
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And Bob pins Carol's fingerprint for Alice's endpoint
+      And Bob presents the same compact invitation
+      Then Bob's daemon refuses the peer proof
+      When Carol redeems the compact invitation
+      Then Carol becomes a member
+
+    Scenario: A strict issuer requires the holder's peer pin
+      Given Alice starts requiring peer authentication
+      And Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And Bob presents the same compact invitation
+      Then Bob's daemon refuses the peer proof
+      When Alice pins Bob's fingerprint
+      And Bob redeems the compact invitation
+      Then Bob becomes a member
+
+  Rule: A contact lookup resolves the issuer's exact keys until withdrawn.
+    The verified public keys can still be used after withdrawal.
+
+    Scenario: A verified contact supports a grant after the token is withdrawn
+      Given Alice creates a hybrid group
+      When Bob issues a compact contact
+      And Alice resolves the compact contact
+      Then the resolved contact identifies Bob
+      When Bob withdraws the compact contact
+      Then Carol cannot resolve the compact contact
+      When Alice grants Bob membership using the resolved contact
+      Then Alice sees Bob as a member

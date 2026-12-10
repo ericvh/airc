@@ -224,6 +224,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` | tracks a group channel by token |
+| `join_resume` | `channel_join_resume` | retries an imported compact invitation using only its channel token |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `change_member_role` | `channel_change_member_role` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |

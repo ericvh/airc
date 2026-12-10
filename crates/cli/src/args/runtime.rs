@@ -143,6 +143,9 @@ pub(crate) struct DaemonRunArgs {
     /// an address.
     #[arg(long)]
     pub(crate) advertise_name: bool,
+    /// Start from restored state and invalidate outstanding compact capabilities.
+    #[arg(long)]
+    pub(crate) restored: bool,
 }
 
 #[derive(Subcommand)]
@@ -272,6 +275,7 @@ impl DaemonRunArgs {
             loopback: _,
             require_peer_auth: _,
             advertise_name,
+            restored: _,
         } = self;
         settings.advertise_name |= advertise_name;
         settings.apply_relay_flags(transport.relay_flags());
@@ -351,6 +355,8 @@ pub(crate) enum PeerAuthCommand {
     ///
     /// Give it to the owner of a peer, who pins it with 'airc peer pin'.
     Show,
+    /// Print this daemon's endpoint and compact peer authentication fingerprint.
+    Fingerprint,
     /// Replace this daemon's peer authentication key with a fresh one.
     ///
     /// Pins of the former key on other daemons then fail. Give the new key

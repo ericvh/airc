@@ -83,6 +83,9 @@ fn version_with_rows(
              ) STRICT;",
         )
         .unwrap();
+    if version >= 32 {
+        connection.execute_batch(crate::PRIVATE_TABLE).unwrap();
+    }
     connection
         .pragma_update(None, "user_version", version)
         .unwrap();
@@ -163,12 +166,14 @@ fn empty_stamped(s: &mut Journal, version: u32, name: String) {
 }
 
 #[given(
-    regex = r#"^a database of version (\d+) with the layout of version (17|30|31)(?: at "([^"]+)")?$"#
+    regex = r#"^a database of version (\d+) with the layout of version (17|30|31|32)(?: at "([^"]+)")?$"#
 )]
 fn layout_stamped(s: &mut Journal, version: u32, layout: u32, name: String) {
     let path = s.at(&name);
     if layout == 17 {
         version_17(&path, None, &[]);
+    } else if layout < 32 {
+        version_with_rows(&path, layout, b"state", (b"key", b"value"), &[]);
     } else {
         drop(crate::Log::open(&path).unwrap());
     }

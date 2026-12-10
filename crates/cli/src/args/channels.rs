@@ -208,8 +208,13 @@ pub(crate) enum ChannelCommand {
     /// and asks for admission. The membership starts when the daemon of
     /// the inviter answers.
     Join {
-        /// A channel token (ch:…) or an invitation token (invite:…). A
-        /// channel name is not accepted.
+        /// A channel token, a full invitation, or '-' to read an invitation
+        /// from stdin. Use stdin for compact invitations.
+        channel: String,
+    },
+    /// Retry a compact invitation previously supplied to this daemon.
+    JoinResume {
+        /// The channel token.
         channel: String,
     },
     /// Apply a certified cutover to a successor channel.
@@ -268,6 +273,9 @@ pub(crate) enum ChannelCommand {
         /// advertised names refuse a token that carries one.
         #[arg(long)]
         no_name: bool,
+        /// Issue a compact invitation for an upgraded hybrid peer.
+        #[arg(long, conflicts_with = "no_name")]
+        compact: bool,
     },
     /// List the channels that this daemon tracks.
     List,
@@ -351,6 +359,23 @@ pub(crate) enum ChannelCommand {
         channel: String,
         #[command(flatten)]
         idem: Idem,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ContactCommand {
+    /// Issue a compact bearer token for this daemon's hybrid identity.
+    Issue {
+        /// Lifetime in seconds, up to seven days.
+        #[arg(long, default_value_t = 86400, value_name = "SECONDS")]
+        ttl: u64,
+    },
+    /// Read a compact token from stdin and return its verified full contact.
+    Resolve,
+    /// Withdraw a compact contact. The reference is in the JSON issue result.
+    Withdraw {
+        /// The issuance reference.
+        reference: String,
     },
 }
 

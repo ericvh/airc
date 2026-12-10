@@ -97,7 +97,12 @@ requests! {
 
     ChannelCreate => [Daemon] handle_channel;
     ChannelInvite { channel } => [DaemonChannel(channel)] handle_channel;
-    ChannelJoin => [Daemon, local] handle_channel;
+    ChannelJoin => [Daemon, local] handle_join.await;
+    ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
+    ContactIssue => [Daemon, local] handle_compact.await;
+    ContactResolve => [Daemon, local] handle_compact.await;
+    ContactWithdraw => [Daemon, local] handle_compact.await;
+    ChannelJoinResume => [Daemon, local] handle_compact.await;
     ChannelMigrate => [Daemon, local] handle_channel;
     ChannelList => [Identity] handle_channel;
     ChannelDirect => [Daemon, local] handle_channel;

@@ -26,6 +26,7 @@ mod activity;
 mod attachments;
 mod background;
 mod channels;
+mod compact;
 mod connection;
 mod cursors;
 mod history;
@@ -105,6 +106,8 @@ pub struct Options {
     /// name to each connected endpoint: `advertise_name` in `daemon.yaml`
     /// or `--advertise-name`.
     pub advertise_name: bool,
+    /// Treat this startup as a restore when invalidating compact capabilities.
+    pub restored: bool,
     /// Follow the program file and restart when it is replaced. `None`
     /// for a daemon embedded in another process.
     pub program_check: Option<crate::program::ProgramCheck>,
@@ -195,6 +198,9 @@ struct Core {
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
     journal: Journal,
+    compact: compact::State,
+    compact_running: BTreeSet<ChannelId>,
+    compact_retry_cursor: Option<ChannelId>,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
     /// The own positions last written to `signing.json`.
@@ -714,13 +720,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         &loaded.pairings.peer_auth_pins(),
         &loaded.saved.current().peer_pins,
     ));
-    let (me, mut core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
-        Ok(ready) => ready,
-        Err(error) => {
-            transport.close().await;
-            return Err(error);
-        }
-    };
+    let (me, mut core) =
+        match prepare_core(&paths, &transport, registry, keys, loaded, options.restored) {
+            Ok(ready) => ready,
+            Err(error) => {
+                transport.close().await;
+                return Err(error);
+            }
+        };
     core.advertise_name(&me, advertise_name);
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let (accepted, mut restart_needed) = watch::channel(None);
@@ -745,6 +752,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             restart_needed: restart_needed.clone(),
         }),
     });
+    shared.install_pins(&shared.core());
+    let mut compact_requests = shared.transport.compact_requests();
     let service = program.as_ref().is_some_and(|program| program.service);
     let drain = program
         .as_ref()
@@ -788,9 +797,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                 }
                 None => break,
             },
+            Some(exchange) = compact_requests.recv() => shared.receive_compact(exchange),
             _ = timer.tick() => {
                 ticks += 1;
                 sweep_helpers = shared.tick(ticks);
+                if ticks.is_multiple_of(4) {
+                    shared.retry_compact();
+                }
             }
             changed = restart_needed.changed(), if following && draining.is_none() => {
                 if changed.is_err() {

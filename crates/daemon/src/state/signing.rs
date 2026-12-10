@@ -147,6 +147,8 @@ fn node_heads(node: &Node) -> Heads {
 pub(crate) struct Pending {
     journal: Option<Location>,
     heads: Heads,
+    /// Whether this startup detected a move or rollback of the journal.
+    pub(crate) restored: bool,
 }
 
 impl Pending {
@@ -175,6 +177,7 @@ pub(crate) fn check(
         (Some((_, recorded)), Scope::Location) => recorded.clone(),
         _ => current.clone(),
     };
+    let mut restored = false;
     if let Some((recorded_location, recorded)) = marker {
         let moved = recorded_location
             .zip(here)
@@ -187,7 +190,8 @@ pub(crate) fn check(
                         .get(&(identity.clone(), channel.clone()))
                         .is_none_or(|held| held < seq)
             });
-        if node.signing_hold().is_none() && (moved || older) {
+        restored = moved || older;
+        if node.signing_hold().is_none() && restored {
             let reason = if moved {
                 HoldReason::Moved
             } else {
@@ -216,6 +220,7 @@ pub(crate) fn check(
     Ok(Pending {
         journal: here,
         heads,
+        restored,
     })
 }
 

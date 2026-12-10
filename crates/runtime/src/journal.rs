@@ -244,16 +244,31 @@ impl Journal {
 
     /// Appends records and flushes them to the device.
     pub fn append(&mut self, records: &[Stored]) -> Result<(), Error> {
-        if records.is_empty() {
+        self.append_with_private(records, None)
+    }
+
+    /// Commits a private local update and node records together.
+    pub fn append_with_private(
+        &mut self,
+        records: &[Stored],
+        private: Option<airc_store::Change<'_>>,
+    ) -> Result<(), Error> {
+        if records.is_empty() && private.is_none() {
             return Ok(());
         }
         let encoded = records
             .iter()
             .map(|record| encode(record).map_err(|_| Error::Malformed(self.path.clone())))
             .collect::<Result<Vec<Vec<u8>>, Error>>()?;
-        self.log().append(encoded.iter().map(Vec::as_slice))?;
+        self.log()
+            .append_with_private(encoded.iter().map(Vec::as_slice), private)?;
         self.tail_len = self.tail_len.saturating_add(records.len());
         Ok(())
+    }
+
+    /// Looks up state held alongside the journal for its local driver.
+    pub fn private(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self.log().private(key)?)
     }
 
     /// After a restore from a journal an earlier build wrote: when it held

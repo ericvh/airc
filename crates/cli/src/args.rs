@@ -13,7 +13,7 @@ mod recovery;
 mod runtime;
 
 pub(crate) use activity::{ActivityArgs, ActivityCommand};
-pub(crate) use channels::{ChannelCommand, HistoryCommand, SubchannelCommand};
+pub(crate) use channels::{ChannelCommand, ContactCommand, HistoryCommand, SubchannelCommand};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
     AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, TaskCommand,
@@ -184,6 +184,9 @@ pub(crate) enum Command {
     /// Create channels and control their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
+    /// Issue, resolve, and withdraw compact contact tokens.
+    #[command(subcommand)]
+    Contact(ContactCommand),
     /// Run or allow mailboxes: keyless store-and-forward peers.
     #[command(subcommand)]
     Mailbox(MailboxCommand),

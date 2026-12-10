@@ -10,6 +10,7 @@
 pub mod bytes;
 mod entropy;
 mod error;
+mod fingerprint;
 mod registry;
 mod suite;
 pub mod suites;
@@ -19,6 +20,7 @@ mod types;
 pub use entropy::SeededEntropy;
 pub use entropy::{Entropy, OsEntropy};
 pub use error::Error;
+pub use fingerprint::{CompactSecret, KeyFingerprint};
 pub use registry::Registry;
 pub use suite::Suite;
 pub use types::{

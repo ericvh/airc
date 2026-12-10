@@ -109,7 +109,7 @@ impl GrantForm {
         field(ui, "Contact token", &mut self.contact, "contact:…", focus);
         let token = self.contact.trim();
         let contact = text::parse_contact(token);
-        let valid_contact = contact.is_some();
+        let valid_contact = contact.is_some() || text::compact::parse_contact(token).is_some();
         if !valid_contact && !token.is_empty() {
             ui.label(caption("Paste a valid contact token."));
         }

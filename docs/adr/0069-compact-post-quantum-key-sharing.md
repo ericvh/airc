@@ -1,0 +1,291 @@
+# ADR 0069: Share post-quantum keys through compact fingerprints
+
+## Status
+
+Proposed on 2026-12-10. Revised after security review on 2026-12-10.
+Compact invitations, contacts, and fingerprint pins are implemented.
+The verification items below include checks still required.
+
+## Context
+
+CLI measurements from two temporary daemons put the loopback invitation
+at 19,379 characters with a hybrid identity and a signed name, and
+8,433 characters with `--no-name`. The classic identity produced 4,611
+and 4,397 characters respectively. These measurements depend on the
+address and signed name. The token hex-encodes the inviter's identity and
+hybrid peer authentication keys. The optional signed name carries its
+own identity key and signature. A full contact token also carries a
+signature key, a KEM key, and any required delegation evidence.
+[Invitation encoding](../../crates/api/src/text.rs) ·
+[Peer authentication](0031-hybrid-post-quantum-cryptography.md#peer-authentication)
+
+The inviter already has to be online to redeem an invitation. A full
+contact, by contrast, supplies the keys needed for a grant or direct
+message before its holder connects to the contact's daemon. Compact
+sharing can use an online exchange if the recipient can authenticate
+the keys it receives and keep them for later use.
+[Invitations](../protocol.md#invitations) ·
+[Member KEM key confirmation](0019-confirm-member-kem-keys.md)
+
+## Decision
+
+### Fingerprints and token format
+
+Share a fingerprint of the key material through the same trusted route
+as a full token. Use all 48 bytes of SHA-384 over a fixed AiRC domain
+and a canonical, purpose-specific statement. Use separate versioned
+domains for a peer authentication key and a contact bundle. The
+statements include the suite identifiers and full key bytes. For a peer
+pin, the recipient also supplies the exact endpoint ID that the pin
+names. A match requires the full fingerprint. A shortened display form
+serves only to identify an item in the interface. SHA-384 collision
+resistance exceeds the NIST category 3 benchmark used for ML-DSA-65
+and ML-KEM-768. That benchmark applies to the fingerprint. The peer
+proof establishes possession, and the transport and channel retain
+their own security assumptions.
+[RFC 9958, security levels](https://www.rfc-editor.org/rfc/rfc9958.html#section-11) ·
+[Canonical encoding](../../crates/proto/src/encoding.rs)
+
+Use `invite:v4.` for compact invitations and `contact:v3.` for compact
+contacts. The version marker separates both from the legacy hex form.
+Use canonical unpadded base64url over the bounded payload. The payload
+carries the endpoint ID, its peer authentication fingerprint, expiry,
+a 32-byte random secret, and any route hints needed by the issuer.
+An invitation adds its group channel ID. A contact adds its contact
+bundle fingerprint. Use the configured default relay set when both
+sides' route policies allow it.
+Carry explicit routes for self-hosted and direct-only deployments. Use
+only relay URLs configured or explicitly approved by the recipient.
+Apply the recipient's direct-address policy before dialing, and require
+approval for a direct address outside that policy. DNS and public
+discovery remain subject to the existing opt-ins. Keep tentative routes
+private to the exchange. A route learned from a token enters the address
+book or peer discovery only after verification and authorization under
+the corresponding local policy.
+
+Refuse oversized or noncanonical compact tokens before key verification.
+The target is at most 320 characters for either form with the default
+route and no explicit hints. The compact format has a 1,024-character
+input ceiling including hints. For route lists that exceed the ceiling,
+offer full-format export as an explicit choice.
+[Base64url](https://www.rfc-editor.org/rfc/rfc4648.html#section-5) ·
+[Relay and discovery policy](0011-relays-and-discovery.md)
+
+### Authenticate the connection at both ends
+
+1. The daemon parses the token locally, checks expiry and pin policy,
+   and opens a connection to the named endpoint. Both peers require
+   a completed `airc/compact/1` handshake with `X25519MLKEM768` and valid
+   `airc/2`-format peer proofs bound to that connection's TLS exporter, endpoint IDs, and
+   roles. The holder checks the issuer's proven key against the token
+   fingerprint. The issuer verifies the holder's proof even in
+   compatibility mode, and requires a holder pin when configured to
+   require one.
+2. The ALPN selects the compact exchange version. The issuer acknowledges
+   support over the authenticated connection before the holder sends any secret.
+   Supporting `airc/2` alone is insufficient.
+3. The transport sends and accepts compact requests and replies only on
+   that exact connection. It retains the connection identity and proof
+   result through dispatch. Compact exchanges exclude TLS early data
+   and the ordinary endpoint-addressed datagram queue. A reused
+   connection must meet the same checks. A retry on another connection
+   repeats authentication and capability negotiation. The signed grant
+   produced by successful redemption replicates normally.
+4. Recheck expiry and pin policy at dispatch on both peers. The issuer
+   checks expiry and authorization against its issuance record before
+   committing redemption or releasing a contact. Missing proofs,
+   classical-only key exchange, unsupported compact operations, wrong
+   fingerprints, conflicting pins, and expiry close the exchange.
+   A secret can leave the holder only after the connection and dispatch
+   checks pass. Legacy export requires a separate action.
+[Transport proof and pin policy](../protocol.md#peer-authentication) ·
+[TLS early data and replay](https://www.rfc-editor.org/rfc/rfc8446.html#section-8)
+
+### Pin scope and changes
+
+Bind an explicitly shared peer authentication fingerprint to the
+endpoint ID through the existing pin operation. That fingerprint
+requires the same hybrid key exchange and proof as a compact token.
+Full-key and fingerprint pins for the same key compare as equivalent.
+
+Saved operator pins and pins from owner-contact settings each constrain
+the exchange when configured for the endpoint. The presented key must
+satisfy every applicable explicit source. A mailbox registration pins
+the key for authorized mailbox traffic. A token's fingerprint applies
+to its own exchange. Persisting it as an endpoint-wide pin requires
+an explicit pin action after verification. A key rotation requires a
+fresh pin or token shared through a trusted route.
+
+Bind pending operations to the endpoint's current pin-policy revision.
+Serialize authorization of the connection's write with policy changes.
+Relevant pin changes, including removal of the last pin, invalidate
+pending work and close its gates before the change returns. Only a
+write that began while authorized can already be in flight.
+
+### Invitations and contacts
+
+- Deliver invitations first, for hybrid group channels. Introduce a
+  versioned join request with the full 32-byte secret. Its signature
+  also binds the issuer endpoint and the group channel. Issuance and
+  redemption preserve the issuer's role checks, history limits, expiry,
+  use count, and ordinary signed grant. A pending invitation and its
+  expected fingerprint survive an ordinary restart. Resuming it repeats
+  peer authentication and capability negotiation before sending the
+  secret.
+- Add compact contacts for primary hybrid identities after the
+  invitation path is verified. A daemon serves a contact only after
+  its operator issues one with an expiry. The request uses the compact
+  token's secret on the authenticated connection. The daemon returns
+  the exact contact bundle committed to at issue time, including the
+  signing key, KEM key, and any evidence the contact format requires.
+  The recipient verifies the whole bundle against the contact
+  fingerprint and applies the existing contact and KEM checks before
+  granting access or establishing a direct channel. Once resolved, it
+  can use the verified contact while the issuer is offline. An
+  unresolved token requires the issuer to be reachable. The issuer can
+  withdraw an outstanding compact contact and a resolved holder retains
+  the keys it received. Invalidate outstanding contact lookups when the
+  published identity or KEM key changes. Keep the full contact format
+  available for offline exchange and delegated identities.
+- Compact tokens omit the advertised name. Show a name only after
+  receiving the existing signed name or card and checking that it
+  belongs to the resolved contact or to the participant who signed the
+  accepted invitation grant. Keep contact lookups private to the
+  addressed endpoint. The lookup secret grants access only to the
+  public contact bundle, while the invitation secret authorizes
+  admission.
+  [Advertised names](0036-advertised-peer-names.md)
+
+### Durable redemption and restore
+
+Keep compact issuances, withdrawals, and redemption records local to
+the issuer. Persist each issue or withdrawal before reporting success.
+Store a version- and purpose-separated hash of the 32-byte random secret
+as the lookup verifier. Index it with the issuance metadata, including
+expiry, group channel or contact bundle, and the relevant authority and
+use limits. Issue a fresh independent secret for each compact or full
+export. A compact verifier is valid only for its operation and version.
+
+Persist the invitation's use debit and its signed grant in the same
+journal transaction. Key the redemption by issuance and recipient
+identity and retain the committed grant ID with the record. A valid
+retry for that recipient refers to the same grant and reports current
+membership status. Serialize competing redemptions with the use check.
+Report success and release the grant for sync only after commit. Replay and
+compaction preserve issuance and redemption state through expiry. Keep
+the verifier and redemption record out of replicated entries and
+history exports.
+
+Treat an operator-declared or detected restore separately from ordinary
+restart. Before serving another compact request, durably invalidate
+outstanding compact invitations and contact capabilities from the
+restored issuer state. The issuer creates fresh capabilities on request.
+Require explicit resumption of restored outgoing operations under
+current pin policy. Compact capability validity stays independent of
+the ADR 0037 signing hold. A complete
+state rollback that the daemon cannot detect can undo revocations and
+use counts.
+[Signing hold and restore detection](0037-resume-signing-after-restoring-state.md) ·
+[Backup files](../daemon.md#backup-and-restore)
+
+### Secret handling
+
+Return a bearer token through an explicit issue or export operation.
+The CLI accepts it through standard input and the desktop through
+paste. Use expiring, daemon-local references for integrations that
+record requests, including MCP. Redact bearer values from process
+arguments, routine API and MCP responses, traces, diagnostics,
+discovery URLs, and error messages.
+
+Pending outgoing operations need the raw secret for retry. Keep it in
+private local state, remove it on completion, cancellation, or expiry,
+and apply the same protection to backup and upgrade copies. An older
+copy can retain a secret removed from live state. Protect the
+issuer-side hashes and local redemption records in state and backup
+copies.
+
+### Compatibility and ownership
+
+Keep reading full invitation versions 1–3 and full contact versions 1–2.
+Provide explicit full-format export during rollout. Older clients can
+continue to use full tokens and existing channels. A compact exchange
+requires support on both peers. Unknown formats and unsupported peers
+produce an upgrade message without automatic fallback. Version the
+issuer journal records, pending tokens, and pins. Upgrades preserve
+existing state and versioned tokens. Expiry or cancellation discards
+the tentative routes and exchange gate.
+
+The transport owns proof verification and the connection gate. The
+node owns join admission and signed grants. The daemon owns issuance,
+local pin policy, lookup state, and retry. Expose the verified operation
+through the daemon API, CLI, MCP, and desktop in that order.
+
+Set transport-wide and per-endpoint concurrency and work budgets for
+handshakes and peer proofs before datagram ingress accounting starts.
+Limit proof lengths and deadlines before expensive verification, and
+reserve capacity for configured peers. Apply ADR 0038 to admitted
+datagrams, including refused requests that reach that boundary. Cap
+the sizes and number of outstanding issuances, lookups, contact
+responses, and pending exchanges. Bound dialing and retry work, and
+charge failed attempts within the same budget.
+[Upgrade rules](0017-versioned-upgrades.md) ·
+[Ingress limits](0038-bound-node-wide-ingress-and-verification-work.md)
+
+## Consequences
+
+The shared text contains enough information to authenticate the
+exchange, while the peers send the full keys and proofs over the
+connection. The transport and key suites remain those of ADR 0031,
+and compact invitations apply to hybrid channels. The recipient relies
+on the sharing route to associate the fingerprint with the intended
+participant. Signed membership establishes channel authority. Endpoint
+routing and availability determine whether a holder can complete the
+exchange.
+
+## Verification
+
+The loopback CLI exchange produced a 228-character invitation. Through
+the self-hosted Debian relay, a 253-character invitation produced a
+signed grant and a compact contact resolved with both daemons running
+relay-only. The executable CLI feature covers redemption across restart,
+restore after redemption, conflicting pins, holder pins in required
+mode, and contact withdrawal.
+The store feature checks commit and rollback of a private update with
+the appended record.
+[CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
+[Private state transactions](../../crates/store/tests/features/journal/private-state.feature)
+
+The acceptance checks cover the transport, node, and CLI boundaries.
+
+- Fix encoding and fingerprint test vectors. Check cross-purpose
+  separation, exact key and suite matching, both size limits, legacy
+  parsing, and refusal of newer or noncanonical token forms.
+- Observe dispatch at both ends of the exchange. Refuse compact
+  requests and replies on unverified connections, including in
+  compatibility mode and when the same endpoint has a second verified
+  connection. Cover early data, reconnect, a proof for another session,
+  a classical-only peer, and an `airc/2` peer without compact support.
+  Verify both sides' required pin checks and that a matching hybrid
+  exchange succeeds. Change and remove pins during a queued operation.
+- Redeem an invitation across loopback and a self-hosted relay. Check
+  expiry, use counts under concurrent requests, history limits, and a
+  legacy invitation after upgrade. Stop before journal commit and
+  after commit before reply. Retry and verify a single committed grant
+  and debit. Restore a backup taken before a debit or withdrawal and
+  verify that the old compact capability is refused.
+- Measure token length and connection traffic for default, direct-only,
+  and custom relay routes. Refuse an unapproved route before dialing
+  and confirm that a failed exchange leaves the address book and
+  discovery state intact. Saturate the pre-authentication proof budget
+  and the authenticated lookup budget separately, and verify that
+  configured peers can still complete exchanges.
+- Resolve a contact, verify its grant and direct-message paths, and
+  reuse it after its issuer goes offline. Refuse a mismatched signing
+  key or KEM key, an expired or withdrawn lookup, and unsolicited
+  disclosure. Check that the same daemon errors reach the CLI, MCP, and
+  desktop. Verify redaction in arguments, logs, errors, and integration
+  transcripts, and check the lifetime and protection of retry secrets
+  and their backups.
+
+[Executable behaviour guide](../bdd-best-practices.md) ·
+[Network rehearsal](../network-test.md)

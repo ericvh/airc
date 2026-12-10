@@ -220,6 +220,7 @@ impl Chat {
                 self.select(stream);
             }
             WriteResult::Invite(invite) => self.app.open(Content::Invitation(invite)),
+            WriteResult::CompactContact(contact) => self.app.open(Content::CompactContact(contact)),
             WriteResult::Written(written) => match target {
                 PendingWrite::Subchannel(channel) => {
                     self.select(Stream {

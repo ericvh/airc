@@ -122,6 +122,10 @@ Invariants:
 - The release is the owner's statement that the state is current. A release
   over a stale journal can still fork the author's log.
 
+Proposed ADR 0069 adds a restore rule for compact invitations and contacts.
+A detected or declared restore invalidates outstanding compact capabilities
+issued by the restored daemon. [ADR 0069](0069-compact-post-quantum-key-sharing.md#durable-redemption-and-restore)
+
 ## Verification
 
 Recorded on 2026-12-09:

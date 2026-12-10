@@ -347,6 +347,32 @@ impl Node {
         self.emit(peer, &Wire::Join(signed))
     }
 
+    /// Signs admission to a hybrid channel for an authenticated compact exchange.
+    /// The driver transports this request and starts tracking after redemption.
+    pub fn compact_join(
+        &self,
+        me: &PublicKey,
+        issuer: [u8; 32],
+        channel: ChannelId,
+        secret: airc_crypto::CompactSecret,
+        now_ms: u64,
+    ) -> crate::Result<Signed<airc_proto::compact::CompactJoin>> {
+        use airc_proto::compact::{CompactJoin, ContactBundle};
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        self.check_join_authority(me, &channel, now_ms)?;
+        let request = CompactJoin {
+            issuer,
+            channel,
+            holder: ContactBundle {
+                identity: me.clone(),
+                kem_key: local.kem_public.clone(),
+                chain: local.chain.clone(),
+            },
+            secret,
+        };
+        Ok(Signed::seal(&request, &local.secret, &self.registry)?)
+    }
+
     /// Join requests received since the last call, with valid signatures.
     /// Whether a request names a valid invitation is for the driver to
     /// decide; it admits the requester with [`Node::grant`].

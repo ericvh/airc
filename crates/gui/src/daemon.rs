@@ -191,6 +191,7 @@ pub(crate) enum Query {
 pub(crate) enum WriteResult {
     Channel(api::Channel),
     Invite(api::Invite),
+    CompactContact(api::CompactContactIssued),
     Written(api::Written),
     Profile(api::ProfileState),
     Ignores(api::Ignores),
@@ -982,11 +983,32 @@ fn details(client: &mut Client, channel: &str, detail: Detail) -> Result<Details
 }
 
 fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
+    let resolved;
+    let request = if matches!(request, Request::ChannelGrant { contact, .. } | Request::MessageDm { contact, .. } if contact.starts_with("contact:v"))
+    {
+        let mut next = request.clone();
+        let (Request::ChannelGrant { contact, .. } | Request::MessageDm { contact, .. }) =
+            &mut next
+        else {
+            unreachable!()
+        };
+        let bundle: api::CompactContactResolved = client.call_as(&Request::ContactResolve {
+            token: contact.clone(),
+        })?;
+        *contact = bundle.contact;
+        resolved = next;
+        &resolved
+    } else {
+        request
+    };
     match request {
         Request::ChannelCreate { .. }
         | Request::ChannelJoin { .. }
         | Request::ChannelDirect { .. } => client.call_as(request).map(WriteResult::Channel),
-        Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
+        Request::ChannelInvite { .. } | Request::ChannelInviteCompact { .. } => {
+            client.call_as(request).map(WriteResult::Invite)
+        }
+        Request::ContactIssue { .. } => client.call_as(request).map(WriteResult::CompactContact),
         Request::IgnoreSet { .. } => client.call_as(request).map(WriteResult::Ignores),
         Request::ChannelRevokeBatch { .. } => client
             .call_as(request)

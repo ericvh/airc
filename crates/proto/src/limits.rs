@@ -129,6 +129,9 @@ pub const MAX_NAME_BYTES: usize = 64;
 pub const MAX_NAME_FRAME_BYTES: usize = 8 * 1024;
 /// Largest encoded peer authentication proof.
 pub const MAX_PEER_AUTH_PROOF_BYTES: usize = 8 * 1024;
+
+/// Largest request or reply on a compact exchange stream.
+pub const MAX_COMPACT_EXCHANGE_BYTES: usize = 64 * 1024;
 /// Maximum concurrent holders of one token of a contract.
 pub const MAX_SLOTS: u16 = 256;
 

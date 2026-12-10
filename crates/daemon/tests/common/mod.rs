@@ -66,6 +66,7 @@ pub fn options(paths: &Paths) -> Options {
         passphrase: None,
         loopback: true,
         advertise_name: false,
+        restored: false,
         program_check: None,
     }
 }

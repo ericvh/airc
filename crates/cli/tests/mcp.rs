@@ -233,6 +233,7 @@ fn the_server_follows_the_protocol() {
             "attach",
             "dm",
             "join",
+            "join_resume",
             "grant",
             "revoke",
             "change_member_role",

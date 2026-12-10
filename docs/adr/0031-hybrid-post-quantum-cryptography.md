@@ -73,6 +73,10 @@ daemon's; the mailbox itself runs in compatibility mode (amended
 2026-12-09, [ADR 0007](0007-keyless-mailbox.md#amendments)).
 [TLS 1.3 channel binding](https://www.rfc-editor.org/rfc/rfc9266.html#section-2) · [Exporters](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.5) · [Current identity binding](../../crates/proto/src/binding.rs)
 
+Proposed ADR 0069 applies this proof to compact invitations and contact
+lookups. It requires the authenticated hybrid connection at both ends
+of each compact exchange. [ADR 0069](0069-compact-post-quantum-key-sharing.md#authenticate-the-connection-at-both-ends)
+
 ### Channel encryption
 
 Use X-Wing (`MLKEM768-X25519` in the CFRG draft) as the KEM of the hybrid

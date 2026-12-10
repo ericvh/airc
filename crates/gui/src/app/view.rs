@@ -144,6 +144,7 @@ impl Chat {
                         Action::CloseSettings
                     }
                     WindowAction::Profile(action) => Action::Profile(action),
+                    WindowAction::IssueContact => Action::Dialog(Content::IssueContact),
                     WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
                     WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),
                     WindowAction::Daemon(PaneAction::ConnectSsh(profile)) => {

@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 31 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 32 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 6. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, and [ignores](#ignored-chat). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -675,6 +675,40 @@ bob$   airc channel join ch:…
 
 One side adding the other's address is enough; the other side syncs over the connection it accepts.
 
+### Compact key sharing
+
+`airc channel invite CHANNEL --compact` issues an `invite:v4.` token for
+a hybrid group. Use the existing role, history, lifetime, and use-count
+options. Compact invitations admit at most 32 identities and expire
+within seven days. Pipe the token into `airc channel join -`. The
+daemon retries an unanswered compact invitation until its expiry.
+`airc channel join-resume CHANNEL` retries an already imported token.
+Pass the compact token through stdin so it stays out of process
+arguments. The existing full export remains available without `--compact`.
+
+`airc contact issue --ttl SECONDS` issues a compact contact. Pipe it into
+`airc contact resolve` to get the verified full contact for grants or
+direct messages. The issuer must be reachable for resolution. The
+verified full contact can be used offline. Use `--json` at issuance to
+retain the withdrawal reference, then pass that reference to
+`airc contact withdraw`. The CLI prints the token by default and in
+`--plain` mode.
+
+`airc peer auth fingerprint` prints the endpoint ID and its key
+fingerprint as two tab-separated fields. In JSON they are `endpoint`
+and `fingerprint`. Pass the fingerprint as the key to
+`airc peer pin ENDPOINT KEY`. A compact operation uses a configured
+route for the endpoint when available. Approve a new direct route
+with `airc peer add` and configure a custom relay before using that
+relay. Update a direct peer's route if its listening port changes.
+
+On a detected restore, the daemon invalidates issued compact tokens
+and pauses restored outgoing requests. Start with
+`airc daemon run --restored` to declare a restore explicitly.
+Reissue the old capabilities and resume pending invitations only
+after checking the current pins. Protect journal backups because
+they can hold pending bearer secrets. [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md)
+
 ## Commands
 
 The table describes common arguments. Run `airc --help` for command groups
@@ -1157,6 +1191,11 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong; `peer auth rotate` gives `keys_locked` when the daemon holds no passphrase for sealed keys | No |
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
+| `compact_refused` | The issuer refused the compact capability, or the daemon has no matching pending capability | No |
+| `compact_route` | The token's route is outside the local configuration | Configure the route before retrying |
+| `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
+| `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
+| `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
 | `peer_pin_conflict` | The invitation names a peer authentication key that no pin of the inviter's endpoint names, and the endpoint has a pin. `peer pin` changes the pin | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |

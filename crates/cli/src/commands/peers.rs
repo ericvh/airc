@@ -118,11 +118,25 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
         }
         PeerCommand::Auth(command) => {
             let request = match command {
-                PeerAuthCommand::Show => Request::PeerAuthShow,
+                PeerAuthCommand::Show | PeerAuthCommand::Fingerprint => Request::PeerAuthShow,
                 PeerAuthCommand::Rotate => Request::PeerAuthRotate,
             };
             let value = session.call(request)?;
             let key: api::PeerAuthKey = typed(&value)?;
+            if matches!(command, PeerAuthCommand::Fingerprint) {
+                let public = airc_api::text::parse_peer_auth_key(&key.key).ok_or_else(|| {
+                    crate::output::usage("daemon returned an invalid peer authentication key")
+                })?;
+                let fingerprint = airc_api::text::compact::fingerprint(
+                    airc_crypto::KeyFingerprint::peer_auth(&public),
+                );
+                let line = format!("{}\t{fingerprint}", key.endpoint);
+                return Ok(Output::single(
+                    serde_json::json!({"endpoint":key.endpoint, "fingerprint":fingerprint}),
+                    line.clone(),
+                    line,
+                ));
+            }
             Ok(Output::single(value, key.key.clone(), key.key))
         }
         PeerCommand::Lookup { endpoint } => {

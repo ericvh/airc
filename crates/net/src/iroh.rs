@@ -42,6 +42,7 @@ use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
 mod addresses;
 mod admission;
+mod compact;
 mod dialing;
 mod discovery;
 mod ingress;
@@ -52,6 +53,7 @@ mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
+pub use compact::IncomingCompact;
 use dialing::Dial;
 use ingress::Ingress;
 use pacing::ReadPacer;
@@ -136,6 +138,12 @@ pub enum Error {
     /// No enabled address lookup found a route to the endpoint.
     #[error("no address found for the endpoint")]
     NoAddress,
+    /// A route from a compact token requires explicit local configuration.
+    #[error("the compact exchange route is not configured")]
+    CompactRoute,
+    /// A peer refused or could not complete the compact exchange protocol.
+    #[error("the peer did not complete compact key sharing")]
+    CompactExchange,
 }
 
 /// Peer authentication on one connection, as far as it went.
@@ -219,6 +227,8 @@ struct Shared {
     live: Mutex<Live>,
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
+    compact: Mutex<compact::State>,
+    compact_dials: tokio::sync::Semaphore,
 }
 
 /// A signing key of suite `0x0003` and its verification key.
@@ -284,6 +294,9 @@ impl Shared {
 
     /// Whether a pin names `key` for `remote`.
     fn pinned(&self, remote: &EndpointId, key: &PublicKey) -> bool {
+        if let Some(matches) = self.compact.lock().expect("lock").matches_pin(remote, key) {
+            return matches;
+        }
         if let Some(keys) = self.pins.lock().expect("lock").get(remote) {
             return keys.contains(key);
         }
@@ -295,7 +308,9 @@ impl Shared {
     }
 
     fn requires_peer_auth(&self, remote: &EndpointId) -> bool {
-        self.require_peer_auth || self.mailbox_pins.lock().expect("lock").contains_key(remote)
+        self.require_peer_auth
+            || self.mailbox_pins.lock().expect("lock").contains_key(remote)
+            || self.compact.lock().expect("lock").has_fingerprint(remote)
     }
 
     /// The result of peer authentication for `verdict` on a connection
@@ -393,7 +408,13 @@ impl Shared {
     /// any datagram is read from it. Otherwise datagrams pass during the
     /// exchange and the verdict is recorded.
     async fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> Result<(), Error> {
-        if self.require_hybrid {
+        if self.require_hybrid
+            || self
+                .compact
+                .lock()
+                .expect("lock")
+                .has_fingerprint(&connection.remote_id())
+        {
             tls::require_hybrid(&connection)?;
         }
         let remote = connection.remote_id();
@@ -578,7 +599,7 @@ impl Transport {
         let alpns = if v1_only {
             vec![ALPN_V1.to_vec()]
         } else {
-            vec![ALPN.to_vec(), ALPN_V1.to_vec()]
+            vec![ALPN.to_vec(), ALPN_V1.to_vec(), compact::ALPN.to_vec()]
         };
         let relay_map = relay_mode.relay_map();
         let mut builder = Endpoint::builder(presets::Empty)
@@ -634,15 +655,30 @@ impl Transport {
             share_known_peers: config.share_known_peers,
             live: Mutex::default(),
             contacts: Mutex::default(),
+            compact: Mutex::default(),
+            compact_dials: tokio::sync::Semaphore::new(compact::MAX_ACTIVE),
         });
         tokio::spawn({
             let shared = Arc::clone(&shared);
+            let handshakes = Arc::new(tokio::sync::Semaphore::new(
+                config.limits.max_connections.max(32),
+            ));
             async move {
                 while let Some(incoming) = endpoint.accept().await {
+                    let Ok(permit) = Arc::clone(&handshakes).try_acquire_owned() else {
+                        drop(incoming);
+                        continue;
+                    };
                     let shared = Arc::clone(&shared);
                     tokio::spawn(async move {
-                        if let Ok(connection) = incoming.await {
-                            let _ = shared.adopt(connection, false).await;
+                        let connected = tokio::time::timeout(CONNECT_TIMEOUT, incoming).await;
+                        drop(permit);
+                        if let Ok(Ok(connection)) = connected {
+                            if connection.alpn() == compact::ALPN {
+                                shared.serve_compact(connection).await;
+                            } else {
+                                let _ = shared.adopt(connection, false).await;
+                            }
                         }
                     });
                 }
@@ -806,6 +842,7 @@ impl Transport {
     /// Connections already authenticated keep their result.
     pub fn set_peer_auth_key(&self, secret: airc_crypto::SecretKey) -> Result<(), Error> {
         *self.shared.peer_auth_key.lock().expect("lock") = PeerAuthKey::new(secret)?;
+        self.shared.compact.lock().expect("lock").close_all();
         Ok(())
     }
 
@@ -834,7 +871,14 @@ impl Transport {
                 let verdict = admitted.verdict();
                 self.shared.requires_peer_auth(&admitted.remote)
                     && !matches!(verdict, Verdict::Pending)
-                    && self.shared.admissible(&admitted.remote, &verdict).is_err()
+                    && (self.shared.admissible(&admitted.remote, &verdict).is_err()
+                        || self
+                            .shared
+                            .compact
+                            .lock()
+                            .expect("lock")
+                            .has_fingerprint(&admitted.remote)
+                            && tls::require_hybrid(&admitted.connection).is_err())
             })
             .map(|admitted| (admitted.remote, admitted.connection.clone()))
             .collect();

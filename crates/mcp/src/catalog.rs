@@ -178,6 +178,8 @@ tools! {
     "join" => ChannelJoin [Writes, peer_text]
         "Starts tracking a channel, given its channel token. An invitation token is not \
         accepted here: the person who runs this identity joins by invitation.";
+    "join_resume" => ChannelJoinResume [Writes, peer_text]
+        "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
     "grant" => ChannelGrant [Membership]
         "Admits an identity to a channel or raises its role. Operators can grant reader or writer \
         access from admission. Admins can grant elevated roles and full history.";
@@ -283,6 +285,10 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         ChannelCreate,
         ChannelMigrate,
         ChannelInvite,
+        ChannelInviteCompact,
+        ContactIssue,
+        ContactResolve,
+        ContactWithdraw,
         ChannelDirect,
         ChannelRotate,
         ChannelRequestKeys,

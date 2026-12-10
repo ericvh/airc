@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::PublicKey;
+use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_net::PeerAddr;
 use airc_net::PeerId;
 use airc_net::iroh::{Error, PeerAuth};
@@ -123,26 +123,56 @@ impl Shared {
             Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
             Request::PeerPin { peer, key } => {
                 let id = endpoint(&peer)?;
-                let parsed = text::parse_peer_auth_key(&key)
-                    .ok_or_else(|| api::Error::argument("peer authentication key"))?;
+                let peer = text::peer(&id);
+                let fingerprint = text::compact::parse_fingerprint(&key);
+                let full = text::parse_peer_auth_key(&key);
+                if fingerprint.is_none() && full.is_none() {
+                    return Err(api::Error::argument(
+                        "peer authentication key or fingerprint",
+                    ));
+                }
+                let key = full
+                    .as_ref()
+                    .map(text::peer_auth_key)
+                    .or_else(|| fingerprint.map(text::compact::fingerprint))
+                    .unwrap();
                 let mut core = self.core();
-                core.update_saved(&self.paths, |saved| {
-                    saved
-                        .peer_pins
-                        .insert(text::peer(&id), text::peer_auth_key(&parsed));
+                let previous_full = core.saved.peer_pins.get(&peer).cloned();
+                core.try_update_saved(&self.paths, |saved| {
+                    if full.is_some() {
+                        saved.peer_pins.insert(peer.clone(), key.clone());
+                    } else {
+                        saved.peer_pins.remove(&peer);
+                    }
                 })?;
+                let mut state = core.compact.clone();
+                let previous = if let Some(fingerprint) = fingerprint {
+                    state.pins.insert(peer.clone(), fingerprint)
+                } else {
+                    state.pins.remove(&peer)
+                };
+                let pin_changed = previous != fingerprint
+                    || previous_full.as_ref() != core.saved.peer_pins.get(&peer);
+                if pin_changed {
+                    state.cancel_pending(&id.0);
+                    self.commit_compact(&mut core, state)?;
+                }
                 self.install_pins(&core);
-                result(api::PeerPin {
-                    peer: text::peer(&id),
-                    key: text::peer_auth_key(&parsed),
-                })
+                result(api::PeerPin { peer, key })
             }
             Request::PeerUnpin { peer } => {
                 let id = endpoint(&peer)?;
                 let mut core = self.core();
-                let removed = core.try_update_saved(&self.paths, |saved| {
+                let mut removed = core.try_update_saved(&self.paths, |saved| {
                     saved.peer_pins.remove(&text::peer(&id)).is_some()
                 })?;
+                let mut state = core.compact.clone();
+                let removed_compact = state.pins.remove(&text::peer(&id)).is_some();
+                if removed || removed_compact {
+                    state.cancel_pending(&id.0);
+                    self.commit_compact(&mut core, state)?;
+                    removed |= removed_compact;
+                }
                 self.install_pins(&core);
                 Ok(json!({ "peer": text::peer(&id), "removed": removed }))
             }
@@ -164,6 +194,7 @@ impl Shared {
                     }
                     error => api::Error::internal(error),
                 })?;
+                let _core = self.core();
                 self.transport
                     .set_peer_auth_key(keys.peer_auth)
                     .map_err(api::Error::internal)?;
@@ -185,6 +216,22 @@ impl Shared {
     /// pins.
     pub(super) fn install_pins(&self, core: &Core) {
         self.transport.set_pins(core.pins());
+        let saved = core.saved.peer_pins.iter().filter_map(|(peer, key)| {
+            Some((
+                endpoint(peer).ok()?,
+                KeyFingerprint::peer_auth(&text::parse_peer_auth_key(key)?),
+            ))
+        });
+        let fingerprints = core
+            .compact
+            .pins
+            .iter()
+            .filter_map(|(peer, key)| Some((endpoint(peer).ok()?, *key)));
+        let owners = core
+            .owner_pins
+            .iter()
+            .map(|(peer, key)| (peer.clone(), KeyFingerprint::peer_auth(key)));
+        self.transport.set_compact_pins(saved, owners, fingerprints);
     }
 
     /// The API form of `peer`, named through `lookup`.

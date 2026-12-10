@@ -3,6 +3,7 @@ use cucumber::arguments::quoted;
 use cucumber::{given, then, when};
 use serde_json::Value;
 
+mod compact;
 mod ignores;
 mod owner_ignore;
 
@@ -11,6 +12,7 @@ struct Scenario {
     channel: Option<Channel>,
     watch_result: Option<(String, Value)>,
     enrolled_owner: Option<owner_ignore::Enrollment>,
+    compact: compact::Exchange,
 }
 
 impl std::fmt::Debug for Scenario {

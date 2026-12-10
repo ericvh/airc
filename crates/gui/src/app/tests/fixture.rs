@@ -73,6 +73,7 @@ impl Fixture {
             passphrase: None,
             loopback: true,
             advertise_name,
+            restored: false,
             program_check: None,
         };
         let (ready, wait) = oneshot::channel();

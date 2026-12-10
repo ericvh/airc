@@ -47,6 +47,9 @@ the work each datagram cost; the daemon lets local requests go first.
 The node and its verification are unchanged. A datagram is at most
 `MAX_BATCH`, eight, envelopes, which bounds the work of one lock hold.
 
+Proposed ADR 0069 adds handshake and peer-proof budgets before this
+datagram accounting starts. [ADR 0069](0069-compact-post-quantum-key-sharing.md#compatibility-and-ownership)
+
 ## Consequences
 
 - With the defaults, the transport hands over at most 16 MiB/s, against

@@ -101,6 +101,56 @@ fn append_any(s: &mut Journal) {
     s.log().append([b"record".as_slice()]).unwrap();
 }
 
+#[given(regex = r#"^the private state holds "([^"]+)"$"#)]
+fn private_state(s: &mut Journal, value: String) {
+    s.log()
+        .append_with_private([], Some(Change::Put(b"private", value.as_bytes())))
+        .unwrap();
+}
+
+#[given("the database refuses updates to private state")]
+fn refuse_private_update(s: &mut Journal) {
+    s.log()
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_private BEFORE UPDATE ON private_state
+         BEGIN SELECT RAISE(ABORT, 'private state write refused'); END",
+        )
+        .unwrap();
+}
+
+#[when(regex = r#"^the caller successfully appends "([^"]+)" with private state "([^"]+)"$"#)]
+fn append_private(s: &mut Journal, record: String, value: String) {
+    s.log()
+        .append_with_private(
+            [record.as_bytes()],
+            Some(Change::Put(b"private", value.as_bytes())),
+        )
+        .unwrap();
+}
+
+#[when(regex = r#"^the caller unsuccessfully appends "([^"]+)" with private state "([^"]+)"$"#)]
+fn refuse_append_private(s: &mut Journal, record: String, value: String) {
+    let result = s.log().append_with_private(
+        [record.as_bytes()],
+        Some(Change::Put(b"private", value.as_bytes())),
+    );
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("private state write refused")
+    );
+}
+
+#[then(regex = r#"^the log gives the private state "([^"]+)"$"#)]
+fn check_private_state(s: &mut Journal, expected: String) {
+    assert_eq!(
+        s.log.as_ref().unwrap().private(b"private").unwrap(),
+        Some(expected.into_bytes())
+    );
+}
+
 /// Keeps `body` for the erasure observation, after a check that the files
 /// hold a part of it: an absence observed later is then the effect of the
 /// checkpoint and the compaction.

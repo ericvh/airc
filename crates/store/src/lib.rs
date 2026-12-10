@@ -22,7 +22,12 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
+
+const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
+    key BLOB PRIMARY KEY,
+    value BLOB NOT NULL
+) STRICT;";
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -319,6 +324,8 @@ fn step(
         // 31 adds signed mailbox registrations. The version 30 checkpoint
         // and tail remain readable without rewriting their records.
         30 => Ok(()),
+        // 32 adds local state that can be committed with node records.
+        31 => transaction.execute_batch(PRIVATE_TABLE).map_err(sqlite),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -458,6 +465,7 @@ impl Log {
                      position INTEGER PRIMARY KEY AUTOINCREMENT,
                      record BLOB NOT NULL
                  ) STRICT;
+                 {PRIVATE_TABLE}
                  PRAGMA user_version = {VERSION};"
             ))
             .map_err(sqlite)?;
@@ -494,6 +502,15 @@ impl Log {
     /// Appends records in one transaction: all of them are stored, or, if
     /// the process stops first, none.
     pub fn append<'a>(&mut self, records: impl IntoIterator<Item = &'a [u8]>) -> Result<(), Error> {
+        self.append_with_private(records, None)
+    }
+
+    /// Appends records and applies one private state change in the same transaction.
+    pub fn append_with_private<'a>(
+        &mut self,
+        records: impl IntoIterator<Item = &'a [u8]>,
+        private: Option<Change<'_>>,
+    ) -> Result<(), Error> {
         let path = self.path.clone();
         let sqlite = sqlite_at(&path);
         let transaction = self.connection.transaction().map_err(&sqlite)?;
@@ -505,7 +522,32 @@ impl Log {
                 insert.execute([record]).map_err(&sqlite)?;
             }
         }
+        if let Some(change) = private {
+            match change {
+                Change::Put(key, value) => transaction.execute(
+                    "INSERT INTO private_state (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [key, value],
+                ),
+                Change::Delete(key) => {
+                    transaction.execute("DELETE FROM private_state WHERE key = ?1", [key])
+                }
+            }
+            .map_err(&sqlite)?;
+        }
         transaction.commit().map_err(&sqlite)
+    }
+
+    /// Reads one opaque local value, which remains separate from replica checkpoints.
+    pub fn private(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        self.connection
+            .query_row(
+                "SELECT value FROM private_state WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_at(&self.path))
     }
 
     /// Replaces the checkpoint value, applies `changes` to its rows in

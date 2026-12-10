@@ -15,6 +15,8 @@ use airc_proto::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub mod compact;
+
 pub use airc_proto::text::acts;
 
 /// Lowercase hexadecimal.
@@ -409,9 +411,10 @@ pub fn is_token(word: &str) -> bool {
     let Some((prefix, value)) = word.split_once(':') else {
         return false;
     };
-    value.len() >= 8
-        && hex(value)
-        && ((prefix.len() == 4 && hex(prefix)) || PREFIXES.contains(&prefix))
+    compact::is_token(word)
+        || (value.len() >= 8
+            && hex(value)
+            && ((prefix.len() == 4 && hex(prefix)) || PREFIXES.contains(&prefix)))
 }
 
 /// The short form of a key or token shown where its full form does not

@@ -250,6 +250,7 @@ fn run_daemon(
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
     let require_peer_auth = args.require_peer_auth;
+    let restored = args.restored;
     let settings::Daemon {
         version: _,
         relays,
@@ -271,6 +272,7 @@ fn run_daemon(
         passphrase,
         loopback,
         advertise_name,
+        restored,
         program_check: program,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()

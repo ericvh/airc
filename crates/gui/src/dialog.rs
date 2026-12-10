@@ -31,6 +31,8 @@ pub(crate) enum Content {
     },
     Invite(InviteForm),
     Invitation(Invite),
+    IssueContact,
+    CompactContact(airc_api::api::CompactContactIssued),
     Grant(GrantForm),
     RequestKeys {
         channel: String,
@@ -111,6 +113,8 @@ impl Content {
             Self::Join { .. } => "Join a channel",
             Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
+            Self::IssueContact => "Create compact contact",
+            Self::CompactContact(_) => "Compact contact ready",
             Self::Grant(form) => form.title(),
             Self::RequestKeys { .. } => "Request channel keys",
             Self::ReleaseLease { .. } => "Release lease",
@@ -245,6 +249,21 @@ impl Dialog {
                         .clicked()
                         .then_some(DialogAction::Close)
                 })
+            } else if let Content::CompactContact(contact) = &self.content {
+                widgets::trailing(ui, |ui| {
+                    if ui.button("Copy contact").clicked() {
+                        ui.ctx().copy_text(contact.contact.clone());
+                    }
+                    if ui
+                        .add_enabled(!pending, egui::Button::new("Withdraw"))
+                        .clicked()
+                    {
+                        return Some(DialogAction::Submit(Request::ContactWithdraw {
+                            reference: contact.reference.clone(),
+                        }));
+                    }
+                    ui.button("Done").clicked().then_some(DialogAction::Close)
+                })
             } else {
                 ui.button("Done").clicked().then_some(DialogAction::Close)
             }
@@ -305,6 +324,20 @@ impl Dialog {
             Content::Invite(form) => form.show(ui),
             Content::Invitation(invite) => {
                 forms::invitation(ui, invite);
+                return None;
+            }
+            Content::IssueContact => {
+                ui.label(caption("The recipient can resolve this contact while your daemon is online. It expires in one day."));
+                (
+                    "Create contact",
+                    Some(Request::ContactIssue { ttl_ms: 86_400_000 }),
+                )
+            }
+            Content::CompactContact(contact) => {
+                ui.label(caption(format!(
+                    "Expires {}",
+                    crate::theme::time(contact.expires_ms, "%d %b %H:%M UTC")
+                )));
                 return None;
             }
             Content::Grant(form) => form.show(ui, focus),

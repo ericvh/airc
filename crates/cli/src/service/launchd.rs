@@ -308,6 +308,11 @@ impl Service {
         }
         arguments.extend(["daemon".to_owned(), "run".to_owned()]);
         if let Some(args) = args {
+            if args.restored {
+                return Err(crate::output::usage(
+                    "use 'airc daemon run --restored' for the first start after a restore",
+                ));
+            }
             arguments.extend(run_arguments(args));
         }
         let level = std::env::var("AIRC_LOG")
@@ -623,6 +628,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         loopback,
         require_peer_auth,
         advertise_name,
+        restored: _,
     } = args;
     let mut arguments = Vec::new();
     for url in relay {
@@ -784,6 +790,7 @@ mod tests {
             loopback: true,
             require_peer_auth: true,
             advertise_name: true,
+            restored: false,
         };
         assert_eq!(
             run_arguments(args),

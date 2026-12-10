@@ -154,6 +154,8 @@ impl Pane {
 pub(crate) enum WindowAction {
     /// Close the window.
     Close,
+    /// Offer to issue a compact contact for this identity.
+    IssueContact,
     /// An account pane or a preference.
     Profile(ProfileAction),
     /// A connection pane.
@@ -557,7 +559,19 @@ impl SettingsWindow {
                 form.message(ui);
                 form.status(ui);
             }
-            (Pane::Identity, _, Some(workspace)) => profile::identity(ui, &workspace.identity),
+            (Pane::Identity, _, Some(workspace)) => {
+                profile::identity(ui, &workspace.identity);
+                if airc_api::text::compact::supports_contact(&workspace.identity.contact)
+                    && ui
+                        .add_enabled(
+                            shown.online && !shown.pending,
+                            egui::Button::new("Create compact contact"),
+                        )
+                        .clicked()
+                {
+                    actions.push(WindowAction::IssueContact);
+                }
+            }
             (Pane::Profile | Pane::Status | Pane::Identity, ..) => {}
             (Pane::Daemon | Pane::Peers | Pane::Network | Pane::Daemons, ..) => {
                 let action = self.daemon.body(ui, status, &shown.choices);

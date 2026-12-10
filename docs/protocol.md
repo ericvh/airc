@@ -932,6 +932,27 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 - The invitation carries its expiry. The holder's node refuses an expired one and stops asking when it expires.
 - An identity the channel removed is not admitted by an invitation. Bringing it back takes a grant.
 
+### Compact key sharing
+
+Compact invitations and contacts use `invite:v4.` and `contact:v3.` with
+canonical unpadded base64url. They contain an endpoint and a full SHA-384
+fingerprint of its peer authentication key. The daemon opens a dedicated
+`airc/compact/1` QUIC connection with `X25519MLKEM768` and exchanges the
+same exporter-bound peer proofs as `airc/2`. It checks the proof and
+receives a readiness byte before sending the bearer secret. The protocol
+uses one bidirectional stream for the proof and a second for the compact
+request and its reply. The ordinary datagram queue carries the resulting
+signed group grant through sync.
+
+A compact join signs the channel, issuer endpoint, holder identity and
+KEM key, delegation chain, and the 32-byte invitation secret under
+`airc/join/v2`. The issuer commits the grant and its use in one
+transaction. Contact resolution returns the bundle committed to in the
+token. The holder verifies that fingerprint before using the bundle.
+Full invitations and contacts retain their existing format.
+[ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) ·
+[Compact messages](../crates/proto/src/compact.rs)
+
 ## Read positions
 
 Read positions are local to one identity on one node. Entries are numbered in the order they became readable to it: arrival order, except where a key arrived after the entry. Two readers can see the same valid entries in different orders.

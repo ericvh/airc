@@ -215,10 +215,12 @@ pub(crate) struct InviteForm {
     full_history_allowed: bool,
     minutes: u64,
     uses: u32,
+    compact: bool,
 }
 
 impl InviteForm {
     pub fn new(channel: String, full_history_allowed: bool) -> Self {
+        let compact = airc_api::text::compact::supports_invitation(&channel);
         Self {
             channel,
             role: Role::Writer,
@@ -227,11 +229,22 @@ impl InviteForm {
             // The default of `airc channel invite`.
             minutes: 1440,
             uses: 1,
+            compact,
         }
     }
 
     /// Shows the form: the label of its action and the request it sends.
     pub fn show(&mut self, ui: &mut Ui) -> (&'static str, Option<Request>) {
+        if airc_api::text::compact::supports_invitation(&self.channel) {
+            ui.checkbox(&mut self.compact, "Compact invitation")
+                .on_hover_text(
+                    "The recipient needs a version of AiRC that supports compact invitations.",
+                );
+            if self.compact {
+                self.uses = self.uses.min(25);
+            }
+            ui.add_space(6.0);
+        }
         ui.label(RichText::new("Role").strong()).on_hover_text(
             "What those who join with the invitation may do in the channel. Both roles read it; \
              only \u{201c}Can read and post\u{201d} writes messages.",
@@ -300,20 +313,32 @@ impl InviteForm {
                             (5, "5 times"),
                             (25, "25 times"),
                             (100, "100 times"),
-                        ],
+                        ]
+                        .into_iter()
+                        .filter(|&(uses, _)| !self.compact || uses <= 25),
                     );
             },
         );
         ui.add_space(4.0);
         (
             "Generate invitation",
-            Some(Request::ChannelInvite {
-                channel: self.channel.clone(),
-                role: self.role,
-                history: self.history,
-                ttl_ms: self.minutes * 60_000,
-                uses: self.uses,
-                name: true,
+            Some(if self.compact {
+                Request::ChannelInviteCompact {
+                    channel: self.channel.clone(),
+                    role: self.role,
+                    history: self.history,
+                    ttl_ms: self.minutes * 60_000,
+                    uses: self.uses,
+                }
+            } else {
+                Request::ChannelInvite {
+                    channel: self.channel.clone(),
+                    role: self.role,
+                    history: self.history,
+                    ttl_ms: self.minutes * 60_000,
+                    uses: self.uses,
+                    name: true,
+                }
             }),
         )
     }

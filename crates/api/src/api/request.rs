@@ -370,6 +370,39 @@ pub enum Request {
         #[serde(default = "yes", skip_serializing_if = "is_yes")]
         name: bool,
     },
+    /// Issues a compact invitation to a hybrid group. Result: [`Invite`].
+    ChannelInviteCompact {
+        /// The channel.
+        channel: String,
+        /// Role to give.
+        role: Role,
+        /// History access to give.
+        history: History,
+        /// Lifetime in milliseconds.
+        ttl_ms: u64,
+        /// Number of identities admitted.
+        uses: u32,
+    },
+    /// Explicitly issues a compact contact for the primary hybrid identity.
+    ContactIssue {
+        /// Lifetime in milliseconds.
+        ttl_ms: u64,
+    },
+    /// Retrieves and checks the signing and KEM keys named by a compact contact.
+    ContactResolve {
+        /// The compact contact token, supplied by the operator.
+        token: String,
+    },
+    /// Withdraws an issued compact contact by its private issuer's reference.
+    ContactWithdraw {
+        /// The reference returned when the contact was issued.
+        reference: String,
+    },
+    /// Retries an already imported compact invitation for this channel.
+    ChannelJoinResume {
+        /// Channel with a pending compact invitation.
+        channel: String,
+    },
     /// Lists tracked channels. Result: `{"channels":[Channel]}`.
     ChannelList,
     /// Lists current members. Result: `{"members":[Member]}`.

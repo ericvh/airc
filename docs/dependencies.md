@@ -50,6 +50,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `secrecy` 0.10 | `airc-keys`, `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-keys` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-api`, `airc-crypto`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, attachment and picture bytes in API results, and the `Display` form of keys and digests | A hand-written encoder and decoder |
+| `base64` 0.22 | `airc-api` | Canonical base64url for compact key sharing tokens | A hand-written encoder and decoder |
 | `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
@@ -72,7 +73,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon`, `airc-mailbox` | Clearing secret keys and the decrypted key file, saved state, sub-identity keys, and mailbox key files in memory |
 | `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` | X-Wing KEM of suite `0x0003` (CFRG draft -04), using caller-supplied entropy, zeroized key storage, and `DecapsulationKeyRejectNonContrib` |
-| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component (low S when signing) and SHA-512 pre-hash of the RFC 10073 composite signature of suite `0x0003` |
+| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component, SHA-512 pre-hash of suite `0x0003`, and SHA-384 fingerprints for compact key sharing |
 
 ### Packaging
 

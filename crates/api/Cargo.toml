@@ -20,6 +20,7 @@ tokio = { workspace = true, features = ["rt", "net", "io-util", "sync", "time", 
 tokio-util = { version = "0.7.20", default-features = false, features = ["codec"] }
 futures-core = { version = "0.3", default-features = false }
 hex = "0.4"
+base64 = "0.22"
 etcetera = "0.11"
 tempfile = "3"
 semver = "1"

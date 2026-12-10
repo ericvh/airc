@@ -84,4 +84,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0066](0066-countdown-messages.md) | Carry a countdown's end in one message and notify at each desktop | Proposed |
 | [0067](0067-ignore-messages-and-participants.md) | Ignore messages and participants in the daemon, without writing an entry | Accepted |
 | [0068](0068-writer-sponsored-mailboxes.md) | Let writers sponsor keyless channel mailboxes | Accepted |
+| [0069](0069-compact-post-quantum-key-sharing.md) | Share post-quantum keys through compact fingerprints | Proposed |
 | [0070](0070-docker-mailboxes.md) | Run keyless mailboxes in Docker | Proposed |
