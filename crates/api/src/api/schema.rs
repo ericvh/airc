@@ -11,10 +11,40 @@ fn register<T: JsonSchema>(schemas: &mut Map<String, Value>, name: &str) {
         .or_insert_with(|| serde_json::to_value(schema_for!(T)).expect("schema serializes"));
 }
 
-// Named results register their schema. Inline result shapes explicitly name
-// the types their fields refer to.
+// One row per operation: its `Request` variant, its `op` value, and its
+// result. Named results register their schema. Inline result shapes
+// explicitly name the types their fields refer to. `Request::operation`
+// matches every variant, so a request without a row does not compile.
 macro_rules! operation_results {
-    ($($op:literal => $result:tt $([$($nested:ident),+])?),+ $(,)?) => {
+    ($($variant:ident = $op:literal => $result:tt $([$($nested:ident),+])?),+ $(,)?) => {
+        /// An operation of the local API: one kind of [`Request`], named by
+        /// its `op` value.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Operation {
+            $(#[doc = concat!("`", $op, "`")] $variant,)+
+        }
+
+        impl Operation {
+            /// Every operation, in the order of [`RESULTS`].
+            pub const ALL: &[Self] = &[$(Self::$variant),+];
+
+            /// The `op` value of a request line.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $op,)+
+                }
+            }
+        }
+
+        impl Request {
+            /// The operation this request performs.
+            pub const fn operation(&self) -> Operation {
+                match self {
+                    $(Self::$variant { .. } => Operation::$variant,)+
+                }
+            }
+        }
+
         /// Result type of each operation, by the operation's `op` value.
         pub const RESULTS: &[(&str, &str)] = &[
             $(($op, operation_results!(@label $result)),)+
@@ -37,126 +67,126 @@ macro_rules! operation_results {
 }
 
 operation_results! {
-    "status" => Status,
-    "changes" => Changes,
-    "stop" => "{}",
-    "signing_release" => SigningRelease,
-    "identity_reload" => Status,
-    "identity_adopt" => Status,
-    "identity_rotation_proof" => RotationOffer,
-    "peer_add" => Peer,
-    "peer_list" => "{peers: [Peer]}" [Peer],
-    "peer_discover" => "{peers: [PeerHint]}" [PeerHint],
-    "peer_lookup" => PeerHint,
-    "peer_pin" => PeerPin,
-    "peer_unpin" => "{peer: string, removed: boolean}",
-    "peer_auth_show" => PeerAuthKey,
-    "peer_auth_rotate" => PeerAuthKey,
-    "channel_create" => Channel,
-    "channel_join" => Channel,
-    "channel_migrate" => Channel,
-    "channel_invite" => Invite,
-    "channel_list" => "{channels: [Channel]}" [Channel],
-    "channel_members" => "{members: [Member]}" [Member],
-    "channel_direct" => Channel,
-    "channel_grant" => Written,
-    "channel_change_member_role" => Written,
-    "channel_rotate" => Written,
-    "channel_request_keys" => Written,
-    "channel_revoke" => Written,
-    "channel_leave" => Written,
-    "mailbox_set" => Written,
-    "channel_retain" => Retention,
-    "channel_retention" => Retention,
-    "history_export" => HistoryExport,
-    "history_export_part" => HistoryArchivePart,
-    "history_import" => HistoryImport,
-    "history_import_part" => HistoryImport,
-    "owner_submit" => OwnerHistory,
-    "owner_show" => "{owners: [OwnerHistory]}" [OwnerHistory],
-    "migration_policy" => MigrationPolicy,
-    "migration_approve" => MigrationApprovals,
-    "migration_pin" => MigrationStatus,
-    "migration_propose" => MigrationProposal,
-    "migration_check" => MigrationProposal,
-    "migration_certify" => MigrationCertificate,
-    "migration_unlock" => MigrationStatus,
-    "migration_activation" => MigrationActivation,
-    "migration_activate" => Channel,
-    "migration_status" => MigrationStatus,
-    "subchannel_create" => Written,
-    "subchannel_list" => "{subchannels: [Subchannel]}" [Subchannel],
-    "subchannel_rename" => Written,
-    "subchannel_describe" => Written,
-    "subchannel_archive" => Written,
-    "channel_forge" => Written,
-    "subchannel_subscribe" => Subscriptions,
-    "subchannel_subscriptions" => Subscriptions,
-    "message_send" => Written,
-    "message_attach" => Written,
-    "message_forward" => Written,
-    "attachment_get" => AttachmentData,
-    "message_dm" => Written,
-    "message_pending" => "{items: [Message]}" [Message],
-    "message_resend" => Written,
-    "message_fetch" => Message,
-    "message_read" => Messages,
-    "message_history" => HistoryPage,
-    "message_timeline" => TimelinePage,
-    "message_thread" => ThreadPage,
-    "message_watch" => ThreadWatch,
-    "message_react" => Written,
-    "message_edit" => Written,
-    "message_retract" => Retracted,
-    "message_revisions" => Revisions,
-    "channel_policy" => ChannelPolicy,
-    "channel_policy_set" => Written,
-    "message_search" => SearchResults,
-    "message_context" => MessageContext,
-    "message_at" => MessageAt,
-    "message_wait" => "{items: [Addressed], reminders?: [LaterItem]}" [Addressed, LaterItem],
-    "message_mentions" => MentionResults,
-    "activity_list" => ActivityPage,
-    "activity_read" => ActivityRead,
-    "message_mention_read" => "{}",
-    "message_ack" => "{cursor: integer}",
-    "message_unread" => "{cursor: integer, sub?: string}",
-    "message_save" => LaterState,
-    "message_later" => LaterList,
-    "task_request" => Written,
-    "task_progress" => Written,
-    "task_result" => Written,
-    "task_cancel" => Written,
-    "task_list" => "{tasks: [Task]}" [Task],
-    "contract_declare" => Written,
-    "contract_list" => "{contracts: [Contract]}" [Contract],
-    "lease_request" => Written,
-    "lease_renew" => Written,
-    "lease_release" => Written,
-    "vote_declare" => Written,
-    "vote_cast" => Written,
-    "quorum_declare" => Written,
-    "quorum_list" => "{quorums: [Quorum]}" [Quorum],
-    "vote_list" => "{quorums: [Quorum]}" [Quorum],
-    "quorum_acquire" => Written,
-    "quorum_renew" => Written,
-    "quorum_release" => Written,
-    "quorum_propose" => Written,
-    "quorum_ack" => Written,
-    "card_set" => Written,
-    "card_list" => "{cards: [Card]}" [Card],
-    "card_get" => Card,
-    "participant_get" => Participant,
-    "sub_create" => Sub,
-    "sub_renew" => Sub,
-    "sub_bind" => Sub,
-    "sub_list" => "{subs: [Sub]}" [Sub],
-    "avatar_get" => AvatarData,
-    "status_set" => Written,
-    "status_list" => "{statuses: [MemberStatus]}" [MemberStatus],
-    "profile_get" => ProfileState,
-    "profile_set" => ProfileState,
-    "profile_status" => ProfileState,
+    Status = "status" => Status,
+    Changes = "changes" => Changes,
+    Stop = "stop" => "{}",
+    SigningRelease = "signing_release" => SigningRelease,
+    IdentityReload = "identity_reload" => Status,
+    IdentityAdopt = "identity_adopt" => Status,
+    IdentityRotationProof = "identity_rotation_proof" => RotationOffer,
+    PeerAdd = "peer_add" => Peer,
+    PeerList = "peer_list" => "{peers: [Peer]}" [Peer],
+    PeerDiscover = "peer_discover" => "{peers: [PeerHint]}" [PeerHint],
+    PeerLookup = "peer_lookup" => PeerHint,
+    PeerPin = "peer_pin" => PeerPin,
+    PeerUnpin = "peer_unpin" => "{peer: string, removed: boolean}",
+    PeerAuthShow = "peer_auth_show" => PeerAuthKey,
+    PeerAuthRotate = "peer_auth_rotate" => PeerAuthKey,
+    ChannelCreate = "channel_create" => Channel,
+    ChannelJoin = "channel_join" => Channel,
+    ChannelMigrate = "channel_migrate" => Channel,
+    ChannelInvite = "channel_invite" => Invite,
+    ChannelList = "channel_list" => "{channels: [Channel]}" [Channel],
+    ChannelMembers = "channel_members" => "{members: [Member]}" [Member],
+    ChannelDirect = "channel_direct" => Channel,
+    ChannelGrant = "channel_grant" => Written,
+    ChannelChangeMemberRole = "channel_change_member_role" => Written,
+    ChannelRotate = "channel_rotate" => Written,
+    ChannelRequestKeys = "channel_request_keys" => Written,
+    ChannelRevoke = "channel_revoke" => Written,
+    ChannelLeave = "channel_leave" => Written,
+    MailboxSet = "mailbox_set" => Written,
+    ChannelRetain = "channel_retain" => Retention,
+    ChannelRetention = "channel_retention" => Retention,
+    HistoryExport = "history_export" => HistoryExport,
+    HistoryExportPart = "history_export_part" => HistoryArchivePart,
+    HistoryImport = "history_import" => HistoryImport,
+    HistoryImportPart = "history_import_part" => HistoryImport,
+    OwnerSubmit = "owner_submit" => OwnerHistory,
+    OwnerShow = "owner_show" => "{owners: [OwnerHistory]}" [OwnerHistory],
+    MigrationPolicy = "migration_policy" => MigrationPolicy,
+    MigrationApprove = "migration_approve" => MigrationApprovals,
+    MigrationPin = "migration_pin" => MigrationStatus,
+    MigrationPropose = "migration_propose" => MigrationProposal,
+    MigrationCheck = "migration_check" => MigrationProposal,
+    MigrationCertify = "migration_certify" => MigrationCertificate,
+    MigrationUnlock = "migration_unlock" => MigrationStatus,
+    MigrationActivation = "migration_activation" => MigrationActivation,
+    MigrationActivate = "migration_activate" => Channel,
+    MigrationStatus = "migration_status" => MigrationStatus,
+    SubchannelCreate = "subchannel_create" => Written,
+    SubchannelList = "subchannel_list" => "{subchannels: [Subchannel]}" [Subchannel],
+    SubchannelRename = "subchannel_rename" => Written,
+    SubchannelDescribe = "subchannel_describe" => Written,
+    SubchannelArchive = "subchannel_archive" => Written,
+    ChannelForge = "channel_forge" => Written,
+    SubchannelSubscribe = "subchannel_subscribe" => Subscriptions,
+    SubchannelSubscriptions = "subchannel_subscriptions" => Subscriptions,
+    MessageSend = "message_send" => Written,
+    MessageAttach = "message_attach" => Written,
+    MessageForward = "message_forward" => Written,
+    AttachmentGet = "attachment_get" => AttachmentData,
+    MessageDm = "message_dm" => Written,
+    MessagePending = "message_pending" => "{items: [Message]}" [Message],
+    MessageResend = "message_resend" => Written,
+    MessageFetch = "message_fetch" => Message,
+    MessageRead = "message_read" => Messages,
+    MessageHistory = "message_history" => HistoryPage,
+    MessageTimeline = "message_timeline" => TimelinePage,
+    MessageThread = "message_thread" => ThreadPage,
+    MessageWatch = "message_watch" => ThreadWatch,
+    MessageReact = "message_react" => Written,
+    MessageEdit = "message_edit" => Written,
+    MessageRetract = "message_retract" => Retracted,
+    MessageRevisions = "message_revisions" => Revisions,
+    ChannelPolicy = "channel_policy" => ChannelPolicy,
+    ChannelPolicySet = "channel_policy_set" => Written,
+    MessageSearch = "message_search" => SearchResults,
+    MessageContext = "message_context" => MessageContext,
+    MessageAt = "message_at" => MessageAt,
+    MessageWait = "message_wait" => "{items: [Addressed], reminders?: [LaterItem]}" [Addressed, LaterItem],
+    MessageMentions = "message_mentions" => MentionResults,
+    ActivityList = "activity_list" => ActivityPage,
+    ActivityRead = "activity_read" => ActivityRead,
+    MessageMentionRead = "message_mention_read" => "{}",
+    MessageAck = "message_ack" => "{cursor: integer}",
+    MessageUnread = "message_unread" => "{cursor: integer, sub?: string}",
+    MessageSave = "message_save" => LaterState,
+    MessageLater = "message_later" => LaterList,
+    TaskRequest = "task_request" => Written,
+    TaskProgress = "task_progress" => Written,
+    TaskResult = "task_result" => Written,
+    TaskCancel = "task_cancel" => Written,
+    TaskList = "task_list" => "{tasks: [Task]}" [Task],
+    ContractDeclare = "contract_declare" => Written,
+    ContractList = "contract_list" => "{contracts: [Contract]}" [Contract],
+    LeaseRequest = "lease_request" => Written,
+    LeaseRenew = "lease_renew" => Written,
+    LeaseRelease = "lease_release" => Written,
+    VoteDeclare = "vote_declare" => Written,
+    VoteCast = "vote_cast" => Written,
+    QuorumDeclare = "quorum_declare" => Written,
+    QuorumList = "quorum_list" => "{quorums: [Quorum]}" [Quorum],
+    VoteList = "vote_list" => "{quorums: [Quorum]}" [Quorum],
+    QuorumAcquire = "quorum_acquire" => Written,
+    QuorumRenew = "quorum_renew" => Written,
+    QuorumRelease = "quorum_release" => Written,
+    QuorumPropose = "quorum_propose" => Written,
+    QuorumAck = "quorum_ack" => Written,
+    CardSet = "card_set" => Written,
+    CardList = "card_list" => "{cards: [Card]}" [Card],
+    CardGet = "card_get" => Card,
+    ParticipantGet = "participant_get" => Participant,
+    SubCreate = "sub_create" => Sub,
+    SubRenew = "sub_renew" => Sub,
+    SubBind = "sub_bind" => Sub,
+    SubList = "sub_list" => "{subs: [Sub]}" [Sub],
+    AvatarGet = "avatar_get" => AvatarData,
+    StatusSet = "status_set" => Written,
+    StatusList = "status_list" => "{statuses: [MemberStatus]}" [MemberStatus],
+    ProfileGet = "profile_get" => ProfileState,
+    ProfileSet = "profile_set" => ProfileState,
+    ProfileStatus = "profile_status" => ProfileState,
 }
 
 /// JSON Schema of the requests, the response line, and every result type,
@@ -173,4 +203,29 @@ pub fn schema() -> Value {
             .collect::<Map<_, _>>(),
         "results": result_schemas(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn every_operation_is_the_op_value_of_one_request_variant() {
+        let schema = serde_json::to_value(schema_for!(Request)).expect("schema serializes");
+        let tags: BTreeSet<&str> = schema["oneOf"]
+            .as_array()
+            .expect("requests are variants")
+            .iter()
+            .map(|variant| {
+                variant["properties"]["op"]["const"]
+                    .as_str()
+                    .expect("op tag")
+            })
+            .collect();
+        let operations: BTreeSet<&str> = Operation::ALL.iter().map(|op| op.as_str()).collect();
+        assert_eq!(operations.len(), Operation::ALL.len());
+        assert_eq!(tags, operations);
+    }
 }

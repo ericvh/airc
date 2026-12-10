@@ -152,6 +152,7 @@ The documents that state the rules are linked from each section.
 | Sync message | One datagram of the sync exchange between nodes, versioned by the wire version | `Wire`, `WIRE_VERSION` |
 | Version notice, suite notice | A recent incompatible sync or envelope version seen from a known endpoint; and a certified migration a peer offered whose successor suite this build lacks. Both tell the user to update | `version_notices`, `PeerVersion`; `suite_notices`, `SuiteNotice`, `UnsupportedSuccessor` |
 | Local API | JSON lines between the daemon and its clients, over the daemon's local socket or named pipe | `airc-api` |
+| Operation | One kind of local API request, named by its `op` value, with one result type | `Operation`, `Request::operation`, `RESULTS` |
 | Connection target | Which daemon a client reaches, local or through SSH, and what it checks there | `airc_api::connection::Target` |
 | SSH connection | A saved desktop connection to a daemon on another host, reached through OpenSSH and pinned to its primary identity | `airc_api::ssh::RemoteDaemon` |
 | Migration, successor channel | A certified move of a channel to a new channel, and that new channel. Its predecessor is the source channel | `Migration*`, `channel migrate`, `successor` |

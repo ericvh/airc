@@ -20,13 +20,13 @@ pub(super) enum BatchCommand {
 impl BatchCommand {
     fn fixed_fields(self, channel: String) -> Map<String, Value> {
         let (operation, sub) = match self {
-            Self::Send { sub } => ("message_send", sub),
-            Self::TaskRequest => ("task_request", None),
-            Self::TaskProgress => ("task_progress", None),
-            Self::TaskResult => ("task_result", None),
+            Self::Send { sub } => (api::Operation::MessageSend, sub),
+            Self::TaskRequest => (api::Operation::TaskRequest, None),
+            Self::TaskProgress => (api::Operation::TaskProgress, None),
+            Self::TaskResult => (api::Operation::TaskResult, None),
         };
         let mut fields = Map::from_iter([
-            ("op".to_owned(), operation.into()),
+            ("op".to_owned(), operation.as_str().into()),
             ("channel".to_owned(), channel.into()),
         ]);
         if let Some(sub) = sub {

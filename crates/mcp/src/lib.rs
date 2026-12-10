@@ -182,7 +182,7 @@ fn listed() -> &'static Listed {
             .map(|tool| {
                 let mut input = variants
                     .iter()
-                    .find(|variant| variant["properties"]["op"]["const"] == tool.op)
+                    .find(|variant| variant["properties"]["op"]["const"] == tool.op.as_str())
                     .cloned()
                     .expect("every tool names an operation");
                 let object = input.as_object_mut().expect("a variant is an object");
@@ -268,7 +268,7 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
             "an invitation is joined from the command line: airc channel join",
         ));
     }
-    fields.insert("op".into(), tool.op.into());
+    fields.insert("op".into(), tool.op.as_str().into());
     serde_json::from_value(Value::Object(fields)).map_err(|error| refuse(&error.to_string()))
 }
 
@@ -518,6 +518,18 @@ mod tests {
         assert!(!stated.is_empty());
         for limit in stated {
             assert_eq!(limit, MAX_WAIT_MS.to_string());
+        }
+    }
+
+    #[test]
+    fn every_operation_has_one_tool_or_none_on_purpose() {
+        for &operation in api::Operation::ALL {
+            let offered = TOOLS.iter().filter(|tool| tool.op == operation).count();
+            let without = catalog::WITHOUT_TOOL.contains(&operation);
+            assert!(
+                (offered, without) == (1, false) || (offered, without) == (0, true),
+                "{operation:?}: {offered} tools, listed without a tool: {without}"
+            );
         }
     }
 

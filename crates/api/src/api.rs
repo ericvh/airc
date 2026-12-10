@@ -87,7 +87,7 @@ pub use runtime::{
     PeerHint, PeerName, PeerPin, PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer,
     SigningHold, SigningRelease, Status, Sub, SuiteNotice, VersionLayer,
 };
-pub use schema::{RESULTS, schema};
+pub use schema::{Operation, RESULTS, schema};
 
 /// The name a unit enum variant of the API has in JSON, such as `"writer"`
 /// for [`Role::Writer`]. Text output uses it so that it names a value as

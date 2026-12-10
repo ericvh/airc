@@ -3,7 +3,7 @@
 Reference: [docs/mcp.md](../../docs/mcp.md).
 
 - The protocol layer is `rmcp`. This crate supplies the tool table (`src/catalog.rs`), the checks in `prepare()`, and the mapping of results and errors (`src/lib.rs`).
-- A tool is one operation of the daemon's local API that the command line already exercises. Its input schema is derived from the API schema.
+- A tool is one operation of the daemon's local API that the command line already exercises. Its input schema is derived from the API schema. An operation without a tool is listed in `WITHOUT_TOOL`.
 - A tool that returns text from peers sets `peer_text`, which adds the provenance notice. Its `Effect` sets the tool's annotations.
 - No tool makes the daemon connect to an address taken from its arguments: `join` refuses invitation tokens.
 - Failures of an operation are results with `isError` and `{code, message, retryable}`. Paths and system error text are not included.
