@@ -32,11 +32,15 @@ This file is an index. Read the file a row points to before working on that topi
 ## Commands
 
 ```sh
-cargo build --workspace --all-targets
-cargo test --workspace
+cargo build-all      # build --workspace --all-targets --locked
+cargo test-all       # test --workspace --locked
 cargo fmt --all
-cargo clippy --workspace --all-targets --all-features    # must print no warnings
+cargo lint           # clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo xtask check    # the format check, lint, build-all, and test-all, in that order
+cargo xtask scenario store compaction    # the features of one target, or of one tag
 ```
+
+The aliases are in `.cargo/config.toml`; the tasks are in [crates/xtask](crates/xtask/AGENTS.md). Clippy must print no warnings.
 
 Commands specific to a crate are in that crate's `AGENTS.md`.
 
@@ -59,6 +63,7 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/gui` | Desktop client | [docs/gui.md](docs/gui.md) |
 | `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
 | `crates/testing` | Feature runner and step-argument parsing; a development dependency only | [AGENTS.md](crates/testing/AGENTS.md) |
+| `crates/xtask` | Development tasks run as `cargo xtask`: workspace check, scenario selection, mutation runs | [AGENTS.md](crates/xtask/AGENTS.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
 | `site` | Project page, a summary of `docs/`, deployed to GitHub Pages by `.github/workflows/pages.yml` | Keep figures and claims in step with the documents it summarizes |

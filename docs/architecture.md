@@ -55,6 +55,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
 | `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
 | `airc-testing` | Runner and shared step-argument parsing for executable Gherkin features; a development dependency only | Implemented, see [ADR 0047](adr/0047-shared-behaviour-test-crate.md) |
+| `xtask` | Development tasks run as `cargo xtask`: workspace check, scenario selection, mutation runs; no part of a release | Implemented, see [crate rules](../crates/xtask/AGENTS.md) |
 
 Dependencies between workspace crates, from each crate's `Cargo.toml`:
 

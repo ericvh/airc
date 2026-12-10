@@ -1,0 +1,8 @@
+# Short names for the workspace commands; see AGENTS.md#commands.
+# An alias holds one cargo command. Tasks of several commands are in
+# crates/xtask.
+[alias]
+build-all = "build --workspace --all-targets --locked"
+test-all = "test --workspace --locked"
+lint = "clippy --workspace --all-targets --all-features --locked -- -D warnings"
+xtask = "run --quiet --locked --package xtask --"
