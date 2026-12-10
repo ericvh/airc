@@ -18,7 +18,7 @@ usage: cargo xtask <task>
   scenario <target> [tag]        features of a target, or of one tag
   mutate <package> <patch>...    tests of the package under each patch
 
-scenario targets: store, node, relay, cli";
+scenario targets: store, proto, node, relay, cli";
 
 /// The features of one test target: the scenario selector and the
 /// arguments of `cargo test` that run its runner alone.
@@ -28,11 +28,16 @@ struct Features {
     test: &'static [&'static str],
 }
 
-const FEATURES: [Features; 4] = [
+const FEATURES: [Features; 5] = [
     Features {
         name: "store",
         selector: "AIRC_STORE_SCENARIO",
         test: &["-p", "airc-store", "--lib", "tests::gherkin::scenarios"],
+    },
+    Features {
+        name: "proto",
+        selector: "AIRC_PROTO_SCENARIO",
+        test: &["-p", "airc-proto", "--test", "behaviour", "scenarios"],
     },
     Features {
         name: "node",

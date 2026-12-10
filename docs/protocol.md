@@ -78,7 +78,7 @@ The suite tag of the ID is the channel's pinned suite.
 ### Direct messages
 
 - Either party computes the channel ID from the two keys. There is no create operation and no invitation.
-- The only ACL operation in a direct channel is `Rekey`, wrapped to exactly the two members. (stateless) The first sender needs the other member's KEM key; see [Direct channels](crypto.md#direct-channels).
+- The only ACL operation in a direct channel is `Rekey`. It starts an epoch and is wrapped to exactly the two members. (stateless) The first sender needs the other member's KEM key; see [Direct channels](crypto.md#direct-channels).
 - A node opens a direct channel on the first envelope whose channel ID equals the ID derived from the author key and one of its own identities, and ignores other unknown direct channels. (node)
 - Both members always have full history.
 - A direct channel between two distinct keys of different suites does not exist. A key cannot open a direct channel with itself.
@@ -236,7 +236,10 @@ target contributes no reaction to a reader's view.
 An attachment reference contains a suite digest of the byte content, its
 length, and the exact piece envelope IDs in index order. Pieces of up to
 32 KiB precede the referring message and cite its retry key, digest, and
-piece index. Readers verify the author, epoch, and sub-channel of each
+piece index. Each piece but the last has 32 KiB, so a message refers to
+one piece for each 32 KiB of its attachment, rounded up, and a piece
+index is less than the number of pieces of the largest attachment. A
+piece is not empty. (stateless) Readers verify the author, epoch, and sub-channel of each
 referenced piece, then check the reconstructed length and digest. An
 attachment is at most 4 MiB. The content chain and its retention rules
 apply to the message and its pieces.

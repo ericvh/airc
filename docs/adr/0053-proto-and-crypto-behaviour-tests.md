@@ -2,7 +2,11 @@
 
 ## Status
 
-Proposed. Protocol and cryptography feature migration is pending.
+Proposed. The protocol crate has its runner and the features of
+`body/`, written first because a mutation run showed that no test
+offered an invalid body of those kinds
+([ADR 0054](0054-mutation-testing.md)). The migration of the existing
+tests is pending.
 
 ## Context
 

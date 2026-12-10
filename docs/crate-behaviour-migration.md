@@ -365,6 +365,73 @@ Each crate adds a subsection here with the records from step 6.
 | Stamped empty database, versions 16, 31, 99, a non-database file | `refused-versions.feature`: refusal outline, with 31 in place of 99 |
 | An absent file has no version | `refused-versions.feature`: outline *A reader finds no version for …*, which adds an empty file |
 
+### Protocol
+
+[ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on
+2026-12-10 with body validation. The existing tests are not yet moved.
+
+- **First family.** `tests/features/body/`: the stateless rules of the
+  bodies, in eight features with 63 rules and 336 scenarios. A
+  `cargo-mutants` run on `body/validate.rs` and `limits.rs` chose it:
+  the crate's tests missed 146 of 248 mutants, because no test offered
+  an invalid body of these kinds
+  ([ADR 0054](adr/0054-mutation-testing.md#verification)).
+- **Step language.** Eight steps bind every body scenario, and one
+  more states a quorum threshold. `Given <body> in
+  a group channel` names a body that the protocol accepts. `And its
+  <field> is <value>` sets a field, `And it has <count> <items>` gives
+  it a number of items, and `And its <field> has <count> bytes` gives a
+  field a size. `When the author writes the body` writes it, and three
+  `Then` steps state the outcome. The forms of a value and of a count
+  are in the documentation of `tests/behaviour/body.rs`: numbered
+  identities and messages in ascending order, `of another suite`, a
+  channel, a quoted text, a number, `the longest + 1` for the limit of
+  the field, and `the most` or `1 more than the most` for the limit of
+  the items.
+- **Author and reader.** The author writes with the public interface: a
+  membership operation and a sealed body are signed in an envelope and
+  verified; every other body is sealed for its log position and opened
+  again. When the author is refused, the binding makes the entry
+  without the author's checks, signed or sealed as the documents state,
+  and a reader must refuse it for the same reason. Each feature states
+  this in its description.
+- **Contract sentences added.** Public doc comments now state rules that
+  the code enforced and no document stated: the index and size of an
+  attachment piece, observers without the creator, the mailbox
+  endpoint, a contract name and token that are not empty, the number of
+  slots, the last log position of an `EntryRef`, one target or more in
+  a sub-channel mention notice, the source and cutover of history keys,
+  and the characters of a sub-channel name. `docs/protocol.md` now
+  states that a rekey in a direct channel starts an epoch, and that
+  each attachment piece but the last has the piece size.
+- **Limits.** No scenario states the value of a limit. A scenario
+  states a boundary by name, or a relation: a piece of the piece size
+  goes in one entry, and each default is in the range that a channel
+  may set. No scenario depends on elapsed time or storage space.
+- **Generated mutants.** After the first features, `body/validate.rs`
+  has no missed mutant. `limits.rs` has 51, each a changed value of one
+  of 27 constants. 45 are values of arbitrary limits and stay missed:
+  only a test that repeats the literal can catch them. 6 change a
+  constant that is derived from others
+  (`MAX_OWNER_STATEMENT_FILE_BYTES`, `MAX_OWNER_ENDORSEMENTS`); the
+  relation is an obligation of owner records and belongs to their
+  features. A run that added `quorum.rs`, `subchannel.rs`, and
+  `rotation.rs` missed 20 more: 10 in `Threshold::required`, 8 in the
+  validity of a seat rotation consent, 1 in a quorum statement, and 1
+  in forge repository paths. Each has scenarios now. The run that
+  checks them is not finished.
+- **Not covered.**
+  - Forge addresses, forge links of a sub-channel edit, cards,
+    statuses, key requests, and retractions: tests in
+    `tests/protocol.rs` and `tests/revisions.rs` state them, and they
+    move with those tests.
+  - A list of recipients, dependents, or observers that is out of
+    order in a key update: the binding sorts the wraps, so a scenario
+    states only a recipient that appears two times.
+  - The statements of quorum evidence and of a certificate piece are
+    valid statements of the author. No scenario offers a statement of
+    another suite or of another channel.
+
 ## Native baselines
 
 The baselines below use the existing Rust tests at `2063a5d`, with

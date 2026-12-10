@@ -92,9 +92,12 @@ pub struct BlobChunk {
     pub hash: Digest,
     /// Retry key of the attaching message.
     pub upload: crate::IdemKey,
-    /// Zero-based piece number.
+    /// Zero-based piece number, less than the number of pieces of the
+    /// largest attachment: [`limits::MAX_BLOB_BYTES`] in pieces of
+    /// [`limits::BLOB_CHUNK_BYTES`].
     pub index: u16,
-    /// Bytes of this piece.
+    /// Bytes of this piece: one or more, at most
+    /// [`limits::BLOB_CHUNK_BYTES`].
     #[serde(with = "airc_crypto::bytes")]
     pub bytes: Vec<u8>,
 }
@@ -232,7 +235,8 @@ pub struct Genesis {
     /// Distinguishes channels with equal creator and name. A retried create
     /// that reuses the nonce yields the same channel.
     pub nonce: [u8; 16],
-    /// Permanent readers, strictly ascending by identity.
+    /// Permanent readers, strictly ascending by identity, without the
+    /// creator.
     pub observers: Vec<Observer>,
     /// Longest chain of agent-authored replies that is delivered to agents.
     /// See [`crate::Envelope::hops`].
@@ -320,7 +324,8 @@ pub enum AclOp {
     Mailbox {
         /// Network to which the endpoint belongs.
         transport: TransportKind,
-        /// Identifier authenticated by the transport.
+        /// Identifier authenticated by the transport. Not empty; 32 bytes
+        /// for [`TransportKind::Iroh`].
         #[serde(with = "airc_crypto::bytes")]
         endpoint: Vec<u8>,
         /// Whether this endpoint may receive the channel's envelopes.
@@ -460,12 +465,12 @@ impl Status {
 /// requests not yet granted are its queue.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Declaration {
-    /// What the contract is for. Not unique.
+    /// What the contract is for. Not unique, and not empty.
     pub name: String,
     /// The member whose log decides: its grants, extensions, and ends, in
     /// the order it wrote them.
     pub arbiter: PublicKey,
-    /// Concurrent leases of one token.
+    /// Concurrent leases of one token: 1 to [`limits::MAX_SLOTS`].
     pub slots: u16,
     /// How long a grant or an extension lasts, from its own timestamp.
     pub lease_ms: u64,
@@ -494,7 +499,7 @@ pub struct EntryRef {
     pub id: MsgId,
     /// Author of the entry.
     pub author: PublicKey,
-    /// Position in the author's log.
+    /// Position in the author's log, before `u64::MAX`.
     pub seq: u64,
 }
 
@@ -511,7 +516,7 @@ pub enum ContractOp {
     Request {
         /// The contract.
         contract: MsgId,
-        /// The token.
+        /// The token. Not empty.
         token: String,
     },
     /// Asks for the author's lease to be extended.
@@ -661,7 +666,7 @@ pub enum Body {
         sub: MsgId,
         /// The tagged entry, immediately preceding the notice.
         source: MsgId,
-        /// Signed addressees of the tagged entry.
+        /// Signed addressees of the tagged entry: one or more.
         targets: Vec<MentionTarget>,
     },
     /// An owner-counted vote or quorum contract move.
@@ -693,9 +698,10 @@ pub enum Body {
     /// Keys of a predecessor's epochs for one seat of a successor, written
     /// in the successor. A control entry. Envelope version 19 and later.
     HistoryKeys {
-        /// The predecessor whose epochs the keys open.
+        /// The predecessor whose epochs the keys open: another channel.
         source: ChannelId,
-        /// The applied cutover that names this channel the successor.
+        /// The applied cutover that names this channel the successor, in
+        /// the suite of the source.
         cutover: crate::migration::MigrationId,
         /// A [`crate::KeyBundle`] of earlier epochs only, wrapped to the
         /// seat's KEM key and bound to this entry's log position.

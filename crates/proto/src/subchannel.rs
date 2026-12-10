@@ -139,7 +139,9 @@ pub enum SubOp {
     },
 }
 
-/// Checks one component of a sub-channel name.
+/// Checks one component of a sub-channel name: one character or more,
+/// each a lower-case ASCII letter, a digit, `-`, or `_`, and at most
+/// [`limits::MAX_NAME_BYTES`].
 pub fn validate_sub_name(name: &str) -> Result<()> {
     if name.is_empty()
         || !name

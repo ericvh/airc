@@ -108,8 +108,19 @@ Recorded on 2026-12-10, on macOS:
   `body/validate.rs`). The run used the tests of `airc-proto` only.
   The tests of `airc-node` also reach body validation and the limits,
   so the 146 are missed by the crate's own tests and are not shown to
-  be missed by the workspace. They are not yet classified.
+  be missed by the workspace. Classified by the rule each one removes:
+  52 change the value of one of 27 limit constants, and no test states
+  a value; 7 are in `lease_in_range`, which no test of the crate calls;
+  19 remove a whole stateless check of a body kind; 22 concern a
+  reference or key of another suite; 17 a range or boundary; 8 an
+  order or a distinctness rule; 21 a structural rule of one body kind.
+  None is equivalent. No test of `airc-proto` offers an invalid body of
+  these kinds, so each is a missing refusal case.
 
-Still required: a run of those two files with the tests of `airc-node`
-(`--test-package`), and the classification of what stays missed; a
-decision on when the runs happen, since no CI job runs either command.
+- After the features of `crates/proto/tests/features/body/`, the same
+  run gives 196 caught, 1 unviable, and 51 missed. `body/validate.rs` has no missed mutant. The 51 in
+  `limits.rs` each change the value of a constant. The
+  [protocol migration record](../crate-behaviour-migration.md#protocol)
+  states why 45 stay missed and where the other 6 belong.
+
+Still required: a decision on when the runs happen, since no CI job runs either command.

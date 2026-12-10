@@ -17,6 +17,7 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 airc-crypto = { workspace = true, features = ["insecure-test-suite", "test-utils"] }
+cucumber = { package = "airc-testing", path = "../testing" }
 
 [lints]
 workspace = true
