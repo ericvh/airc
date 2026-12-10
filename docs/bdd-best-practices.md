@@ -77,6 +77,24 @@ Titles, keywords, fixtures, shared steps, and tables are in
   a message text. Describe other data by its role, such as *a body* or
   *a value larger than one page*. The binding chooses the bytes, the
   keys, and the paths.
+- **Limits.** A scenario names a limit and its binding takes the value
+  from the code: *1 more than the most bytes*, not *32 769 bytes*. Many limits
+  are arbitrary, and a test that repeats one states no rule. A scenario
+  states a limit at its boundary (the limit is accepted and the next
+  value is refused), or as a relation that the contract needs (a piece
+  of the piece size goes in one entry). Do not write a scenario for a
+  limit that the test cannot control, such as elapsed time or free disk
+  space.
+- **Cases as data.** When many cases differ in one field of a value,
+  write one step that sets a field to a value (`And its <field> is
+  <value>`) and define the forms of a value once, in the binding
+  module's documentation. Give a different kind of statement its own
+  step: a count is `And it has <count> <items>`, not a field named
+  *number of items*. Read each generated sentence: a step that says
+  *its number of mentions is the largest number of mentions* shows
+  that the wrong step holds the case. The feature then holds each case. Do not bind
+  one sentence for each case: the cases move into string matches in the
+  binding, and the reviewer of the text cannot see them.
 - **Controls.** A control stays in the text when it is a behaviour of
   the rule. For operator moderation, an operator who hides a writer's
   message shows that the refusal for another operator comes from the
