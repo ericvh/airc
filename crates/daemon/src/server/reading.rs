@@ -46,6 +46,7 @@ impl Shared {
         };
         waiting::until(changes, || {
             let mut core = self.core();
+            let ignores = self.channel_ignores(&core, id);
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
             let read = core
                 .node
@@ -63,20 +64,18 @@ impl Shared {
             let mut omitted = 0;
             let mut used = 0u64;
             for entry in read {
-                let ignored = self.ignores_item(&mut core, &entry);
+                let ignored = ignores.hides(&mut core.node, me, &entry);
                 if ignored && !include_ignored {
                     omitted += 1;
                     continue;
                 }
-                let mut message = self.message_out(&mut core.node, &entry);
+                let message = self.chat_message_out(&mut core.node, &entry, ignored);
                 used = used.saturating_add(message.text.len() as u64);
                 // The first visible entry is returned whatever its size.
                 if !items.is_empty() && max_bytes.is_some_and(|budget| used > budget) {
                     through = entry.position - 1;
                     break;
                 }
-                message.ignored = ignored;
-                message.addressed &= !ignored;
                 items.push(message);
             }
             let revised = core
@@ -87,7 +86,7 @@ impl Shared {
             // in another stream, so it is matched by its token.
             let changes: Vec<_> = revised
                 .iter()
-                .filter(|item| include_ignored || !self.ignores_item(&mut core, item))
+                .filter(|item| include_ignored || !ignores.hides(&mut core.node, me, item))
                 .filter_map(super::presentation::revision_out)
                 .filter(|change| !items.iter().any(|item| item.id == change.message))
                 .collect();
@@ -138,8 +137,13 @@ impl Shared {
             .map_err(super::node_error)?;
         let older = items.len() > limit;
         items.truncate(limit);
-        let (items, omitted) =
-            self.visible_messages(&mut core, items.into_iter().rev(), include_ignored);
+        let ignores = self.channel_ignores(&core, id);
+        let (items, omitted) = self.visible_messages(
+            &mut core,
+            &ignores,
+            items.into_iter().rev(),
+            include_ignored,
+        );
         encoded(&api::HistoryPage {
             items,
             omitted,
@@ -233,6 +237,7 @@ impl Shared {
             if mentions_only && id.is_direct() {
                 continue;
             }
+            let ignores = self.channel_ignores(core, id);
             let channel = text::channel(id);
             let mut after = core.node.cursor(&self.me, id);
             let mut found = VecDeque::new();
@@ -246,7 +251,7 @@ impl Shared {
                 };
                 after = last.position;
                 for item in items.iter().filter(|item| item.addressed) {
-                    if self.ignores_item(core, item) {
+                    if ignores.hides(&mut core.node, &self.me, item) {
                         continue;
                     }
                     if mentions_only && !self.unread_mention(core, id, &channel, item) {

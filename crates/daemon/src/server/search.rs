@@ -42,13 +42,14 @@ impl Shared {
                 loop {
                     let scanned = {
                         let mut core = self.core();
+                        let ignores = self.channel_ignores(&core, &channel);
                         let page = core
                             .node
                             .search_before(&self.me, &channel, sub, query, before, CHUNK)
                             .map_err(super::node_error)?;
                         before = page.last;
                         for SearchMatch { item, offset } in page.matches {
-                            let ignored = self.ignores_item(&mut core, &item);
+                            let ignored = ignores.hides(&mut core.node, &self.me, &item);
                             if ignored && !include_ignored {
                                 omitted += 1;
                                 continue;

@@ -2,17 +2,81 @@
 
 use std::collections::BTreeSet;
 
-use airc_node::{Item, Node};
-use airc_proto::{Body, ChannelId};
+use airc_crypto::PublicKey;
+use airc_node::{Item, Node, SocialActor};
+use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 
 use super::{Core, Request, Shared, api, channel, identity_arg, message, result, text};
 use api::IgnoreScope;
 
+/// The acting identity's rules for one channel, resolved to the same keys
+/// the node uses for entries, replies, and reactions.
+#[derive(Default)]
+pub(super) struct ChannelIgnores {
+    threads: BTreeSet<MsgId>,
+    identities: BTreeSet<PublicKey>,
+    owners: BTreeSet<PublicKey>,
+}
+
+impl ChannelIgnores {
+    pub(super) fn is_empty(&self) -> bool {
+        self.threads.is_empty() && !self.filters_actors()
+    }
+
+    pub(super) fn filters_actors(&self) -> bool {
+        !(self.identities.is_empty() && self.owners.is_empty())
+    }
+
+    fn ignores_actor(
+        &self,
+        author: &PublicKey,
+        owner: &PublicKey,
+        issuer_matches: impl FnOnce(&BTreeSet<PublicKey>) -> bool,
+    ) -> bool {
+        self.owners.contains(owner)
+            || self.identities.contains(author)
+            || !self.identities.is_empty() && issuer_matches(&self.identities)
+    }
+
+    pub(super) fn includes_actor(&self, actor: SocialActor<'_>) -> bool {
+        !self.ignores_actor(actor.author, actor.owner, |identities| {
+            actor
+                .issuer
+                .is_some_and(|issuer| identities.contains(issuer))
+        })
+    }
+
+    pub(super) fn hides(&self, node: &mut Node, reader: &PublicKey, item: &Item) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let target = match &item.body {
+            Body::SubMention { source, .. } | Body::Reaction { target: source, .. } => source,
+            _ if is_chat(item) => &item.id,
+            _ => return false,
+        };
+        self.ignores_actor(&item.envelope.author, &item.owner, |identities| {
+            node.entry_issuer(item)
+                .is_some_and(|issuer| identities.contains(&issuer))
+        }) || self.threads.contains(target)
+            || !self.threads.is_empty()
+                && node
+                    .thread_root(reader, &item.envelope.channel, target)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|root| self.threads.contains(&root))
+    }
+}
+
 impl Shared {
     pub(super) fn visible_unread(&self, core: &mut Core, channel: &ChannelId) -> usize {
         let unread = core.node.unread(&self.me, channel);
-        if unread == 0 || self.ignore_rules(core).is_none() {
+        if unread == 0 {
+            return unread;
+        }
+        let ignores = self.channel_ignores(core, channel);
+        if ignores.is_empty() {
             return unread;
         }
         let mut after = core.node.cursor(&self.me, channel);
@@ -22,7 +86,9 @@ impl Shared {
             after = last.position;
             hidden += items
                 .iter()
-                .filter(|item| item.envelope.author != self.me && self.ignores_item(core, item))
+                .filter(|item| {
+                    item.envelope.author != self.me && ignores.hides(&mut core.node, &self.me, item)
+                })
                 .count();
         }
         unread.saturating_sub(hidden)
@@ -143,82 +209,60 @@ impl Shared {
     }
 
     pub(super) fn ignores_item(&self, core: &mut Core, item: &Item) -> bool {
-        let Some(rules) = core.saved.ignores.get(&text::identity(&self.me)) else {
-            return false;
-        };
-        self.ignored(&mut core.node, rules, item)
+        self.channel_ignores(core, &item.envelope.channel)
+            .hides(&mut core.node, &self.me, item)
     }
 
-    pub(super) fn ignored(
-        &self,
-        node: &mut Node,
-        rules: &BTreeSet<IgnoreScope>,
-        item: &Item,
-    ) -> bool {
-        let related = match &item.body {
-            Body::SubMention { source, .. } => Some(source),
-            Body::Reaction { target, .. } => Some(target),
-            _ if is_chat(item) => None,
-            _ => return false,
+    pub(super) fn channel_ignores(&self, core: &Core, channel: &ChannelId) -> ChannelIgnores {
+        let mut compiled = ChannelIgnores::default();
+        let Some(rules) = self.ignore_rules(core) else {
+            return compiled;
         };
-        let channel = &item.envelope.channel;
         let channel_token = text::channel(channel);
-        let mut root = None;
-        let mut issuer = None;
         for rule in rules {
             match rule {
                 IgnoreScope::Message {
                     channel: wanted,
                     message,
                 } if wanted == &channel_token => {
-                    let target = related.unwrap_or(&item.id);
-                    if *message == text::message(target)
-                        || *message
-                            == *root.get_or_insert_with(|| {
-                                node.thread_root(&self.me, channel, target)
-                                    .ok()
-                                    .flatten()
-                                    .as_ref()
-                                    .map_or_default(text::message)
-                            })
-                    {
-                        return true;
-                    }
+                    compiled.threads.extend(text::parse_message(message));
                 }
                 IgnoreScope::Identity { identity, channel }
                     if channel
                         .as_ref()
                         .is_none_or(|wanted| wanted == &channel_token) =>
                 {
-                    if *identity == text::identity(&item.envelope.author)
-                        || issuer
-                            .get_or_insert_with(|| {
-                                node.entry_issuer(item).as_ref().map(text::identity)
-                            })
-                            .as_ref()
-                            == Some(identity)
-                    {
-                        return true;
-                    }
+                    compiled.identities.extend(text::parse_identity(identity));
                 }
-                IgnoreScope::Owner { owner }
-                    if text::parse_owner(owner).is_some_and(|owner| {
-                        node.owner_paths(&owner)
-                            .iter()
-                            .any(|(path, _)| path.signing_keys().any(|key| key == &item.owner))
-                    }) =>
-                {
-                    return true;
+                IgnoreScope::Owner { owner } => {
+                    if let Some(owner) = text::parse_owner(owner) {
+                        for (path, _) in core.node.owner_paths(&owner) {
+                            compiled.owners.extend(path.signing_keys().cloned());
+                        }
+                    }
                 }
                 _ => {}
             }
         }
-        false
+        compiled
+    }
+
+    pub(super) fn chat_message_out(
+        &self,
+        node: &mut Node,
+        item: &Item,
+        ignored: bool,
+    ) -> api::Message {
+        let mut message = self.message_out(node, item);
+        message.ignored = ignored;
+        message.addressed &= !ignored;
+        message
     }
 
     pub(super) fn visible_messages(
         &self,
         core: &mut Core,
+        ignores: &ChannelIgnores,
         items: impl IntoIterator<Item = Item>,
         include_ignored: bool,
     ) -> (Vec<api::Message>, usize) {
@@ -226,15 +270,12 @@ impl Shared {
         let messages = items
             .into_iter()
             .filter_map(|item| {
-                let ignored = self.ignores_item(core, &item);
+                let ignored = ignores.hides(&mut core.node, &self.me, &item);
                 if ignored && !include_ignored {
                     omitted += 1;
                     return None;
                 }
-                let mut message = self.message_out(&mut core.node, &item);
-                message.ignored = ignored;
-                message.addressed &= !ignored;
-                Some(message)
+                Some(self.chat_message_out(&mut core.node, &item, ignored))
             })
             .collect();
         (messages, omitted)
