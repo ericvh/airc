@@ -277,6 +277,9 @@ impl Chat {
                         }
                         let activity = page.activity;
                         let page = page.history;
+                        if self.countdowns.follow(&page.items) {
+                            self.save_countdowns();
+                        }
                         if !self.app.is_group()
                             && let Some(identity) =
                                 self.app.workspace.as_ref().map(|w| &w.identity.identity)
@@ -499,6 +502,7 @@ impl Chat {
                 self.alerts_poll.busy = false;
                 if let Ok(page) = result {
                     self.notify(&page);
+                    self.countdowns.receive(&page, airc_api::text::now_ms());
                 }
             }
             Event::Activity(filter, result) => {
@@ -526,6 +530,21 @@ impl Chat {
                     self.app
                         .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
+            }
+            Event::Countdown(channel, message, result) => {
+                let ended = self.countdowns.ended(
+                    &channel,
+                    &message,
+                    result.as_deref().ok(),
+                    airc_api::text::now_ms(),
+                );
+                self.notify_ended(ended.as_slice());
+                // An answer for a countdown that runs still follows an
+                // edit or a retraction made here.
+                if let Ok(read) = &result {
+                    self.countdowns.follow(std::slice::from_ref(&**read));
+                }
+                self.save_countdowns();
             }
             Event::Original(key, result) => {
                 let original = match result {

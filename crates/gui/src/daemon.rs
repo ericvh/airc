@@ -170,6 +170,8 @@ pub(crate) enum Query {
     ActivityRead(String),
     /// Reads the message a forward names from local history.
     Original(crate::forward::Key),
+    /// Reads the message of a countdown that ended: channel and message.
+    Countdown(String, String),
     /// Reads the revisions of a chat message: channel and message.
     Revisions(String, String),
     /// Fetches the avatar with this token from an identity's card.
@@ -210,6 +212,8 @@ pub(crate) enum Event {
     Participant(String, Result<Box<participant::Participant>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
+    /// The message of a countdown that ended, by channel and message.
+    Countdown(String, String, Result<Box<api::Message>, Error>),
     Revisions(Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
@@ -624,6 +628,16 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })
             });
             Event::Original(key, result.map(Box::new))
+        }
+        Query::Countdown(channel, message) => {
+            let result = connection.call(|c| {
+                c.call_as(&Request::MessageFetch {
+                    channel: channel.clone(),
+                    message: message.clone(),
+                    wait_ms: Some(0),
+                })
+            });
+            Event::Countdown(channel, message, result.map(Box::new))
         }
         Query::Revisions(channel, message) => Event::Revisions(
             connection.call(|c| c.call_as(&Request::MessageRevisions { channel, message })),

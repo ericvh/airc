@@ -41,12 +41,15 @@ must not weaken that.
   the field of the window the command opens. A slash command adds no
   operation the menu and the settings window lack. `/status` is the one
   command without a desktop command: it sets the profile's status text
-  through `profile_status`, as the settings window does.
+  through `profile_status`, as the settings window does. `/countdown` is
+  the one command that can write to a channel:
+  [ADR 0066](0066-countdown-messages.md).
 - The table has one row per command: name, the argument's label if it takes
   one, a one-line summary, and what it runs. The composer's list and the
   reading of a draft use the same table. The initial rows are `join`,
   `new`, `dm`, `invite`, `leave`, `follow`, `search`, `details`, `read`,
-  `attach`, `token`, `status`, `profile`, `settings`, `daemon`, and `help`.
+  `attach`, `token`, `status`, `countdown`, `profile`, `settings`, `daemon`,
+  and `help`.
 - While the cursor ends the name, the composer lists the commands that
   start with the typed letters, in the list that completes `@` names, with
   the same keys. Enter on a name typed in full sends the draft.
@@ -70,7 +73,7 @@ retraction.
   a note in the window.
 - A new row needs a desktop command first. A row that would write to a
   channel with parsed arguments, such as a task or a vote, is a change to
-  this decision.
+  this decision and has a record of its own, as `/countdown` has.
 
 ## Verification
 

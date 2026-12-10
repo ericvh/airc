@@ -6,6 +6,7 @@ mod app;
 mod attachment;
 pub mod commands;
 mod composer;
+mod countdown;
 mod daemon;
 mod daemon_label;
 mod date_jump;

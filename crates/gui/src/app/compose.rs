@@ -7,6 +7,7 @@ use airc_api::api::{Request, StatusText};
 use crate::attachment::{self, Destination};
 use crate::commands::Command;
 use crate::composer;
+use crate::countdown::{self, Countdown};
 use crate::daemon::Query;
 use crate::dialog::Content;
 use crate::finder::FinderAction;
@@ -24,6 +25,11 @@ impl Chat {
             return;
         }
         let people = self.app.people();
+        // Whom `@channel` addresses: the other members of the open channel.
+        let others: Vec<String> = self.app.group.as_ref().map_or_else(Vec::new, |group| {
+            let others = group.members.iter().filter(|member| !member.me);
+            others.map(|member| member.identity.clone()).collect()
+        });
         // A message written in a source channel goes to its successor.
         let routed = self
             .app
@@ -47,11 +53,60 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                let mut countdown = None;
                 let text = match slash::read(&draft.text) {
                     slash::Draft::Text(text) => text.to_owned(),
                     slash::Draft::Refused(reason) => {
                         draft.error = Some(reason);
                         return;
+                    }
+                    slash::Draft::Run(slash, "") if slash.run == Run::Countdown => {
+                        draft.text.clear();
+                        self.list_countdowns();
+                        return;
+                    }
+                    slash::Draft::Run(slash, argument) if slash.run == Run::Countdown => {
+                        let start = match countdown::parse(argument, &jiff::ZonedDateTime::now()) {
+                            Ok(start) => start,
+                            Err(reason) => {
+                                draft.error = Some(reason);
+                                return;
+                            }
+                        };
+                        if countdown::addresses_channel(&start.text)
+                            || !crate::mention::mentioned(&start.text, &people).is_empty()
+                        {
+                            if draft.image.is_some() {
+                                draft.error = Some(
+                                    "A countdown for other members takes no attachment.".to_owned(),
+                                );
+                                return;
+                            }
+                            // Sent below as a message that addresses them.
+                            // The message states the end to the second.
+                            let start = countdown::Start {
+                                at_ms: start.at_ms / 1000 * 1000,
+                                ..start
+                            };
+                            let text = countdown::message(start.at_ms, &start.text);
+                            countdown = Some(start);
+                            text
+                        } else {
+                            // It addresses nobody: this client keeps it.
+                            let kept = self.keep_countdown(Countdown {
+                                at_ms: start.at_ms,
+                                text: start.text,
+                                channel: None,
+                                message: None,
+                            });
+                            if let Some(draft) = self.app.drafts.get_mut(&destination) {
+                                match kept {
+                                    Ok(()) => draft.text.clear(),
+                                    Err(reason) => draft.error = Some(reason),
+                                }
+                            }
+                            return;
+                        }
                     }
                     slash::Draft::Run(slash, argument) => {
                         let argument = argument.to_owned();
@@ -91,7 +146,12 @@ impl Chat {
                         .prepare(Request::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
-                            mentions: crate::mention::mentioned(&text, &people),
+                            mentions: if countdown.is_some() && countdown::addresses_channel(&text)
+                            {
+                                others
+                            } else {
+                                crate::mention::mentioned(&text, &people)
+                            },
                             text,
                             reply_to: target.reply_to,
                             idem: None,
@@ -101,7 +161,15 @@ impl Chat {
                     return;
                 };
                 match query {
-                    Ok(query) => self.begin_operation(query, PendingWrite::Send(destination)),
+                    Ok(query) => {
+                        let pending = match countdown {
+                            Some(start) => {
+                                PendingWrite::Countdown(destination, start.at_ms, start.text)
+                            }
+                            None => PendingWrite::Send(destination),
+                        };
+                        self.begin_operation(query, pending);
+                    }
                     Err(error) => draft.error = Some(error),
                 }
             }
@@ -140,6 +208,8 @@ impl Chat {
                 }
                 return Ok(());
             }
+            // Read where the draft is sent.
+            Run::Countdown => return Err(unavailable()),
             Run::Desktop(command) => command,
         };
         if !self.command_enabled(command) {

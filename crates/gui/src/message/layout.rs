@@ -118,6 +118,10 @@ impl Row {
             .as_ref()
             .map(|original| Quote::layout(ui, original, text_width, &typography));
         let saved = saved_layout(ui, message, &typography, layout.zone);
+        let countdown = (message.retraction.is_none())
+            .then(|| crate::countdown::read(&message.text))
+            .flatten()
+            .map(|(at_ms, _)| at_ms);
         let height = body.height
             + if saved.is_some() { SAVED_HEIGHT } else { 0.0 }
             + quote.as_ref().map_or(0.0, Quote::height)
@@ -135,6 +139,11 @@ impl Row {
                 0.0
             }
             + if message.edited.is_some() {
+                EDITED_HEIGHT
+            } else {
+                0.0
+            }
+            + if countdown.is_some() {
                 EDITED_HEIGHT
             } else {
                 0.0
@@ -161,6 +170,7 @@ impl Row {
             quote,
             saved,
             edited: message.edited.is_some(),
+            countdown,
         }
     }
 

@@ -75,6 +75,8 @@ pub(crate) enum Content {
     Retract(RetractForm),
     /// The revisions of an edited message.
     Revisions(airc_api::api::Revisions),
+    /// The running countdowns.
+    Countdowns(crate::countdown::List),
 }
 
 pub(crate) enum SubEdit {
@@ -118,6 +120,7 @@ impl Content {
             Self::Edit(_) => "Edit message",
             Self::Retract(form) => form.title(),
             Self::Revisions(_) => "Edits",
+            Self::Countdowns(_) => "Countdowns",
         }
     }
 }
@@ -125,6 +128,8 @@ impl Content {
 pub(crate) enum DialogAction {
     Close,
     Submit(Request),
+    /// A choice in the list of running countdowns.
+    Countdown(crate::countdown::ListAction),
 }
 
 impl Dialog {
@@ -229,6 +234,11 @@ impl Dialog {
                 ui.button("Done").clicked().then_some(DialogAction::Close)
             }
         });
+        if let Content::Countdowns(list) = &mut self.content
+            && let Some(chosen) = list.chosen.take()
+        {
+            return Some(DialogAction::Countdown(chosen));
+        }
         let close = !pending
             && result.is_top_modal
             && !result.any_popup_open
@@ -420,6 +430,10 @@ impl Dialog {
             Content::Retract(form) => form.show(ui),
             Content::Revisions(list) => {
                 revisions::revisions(ui, list);
+                return None;
+            }
+            Content::Countdowns(list) => {
+                list.show(ui);
                 return None;
             }
         };

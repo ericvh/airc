@@ -166,3 +166,177 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
         api.call(&Request::Stop).unwrap();
     }
 }
+
+/// Paints until the window has shown a notification of a countdown that
+/// ended, and returns it.
+fn countdown_notice(screen: &mut Screen) -> Notice {
+    screen.wait_for("notification of a countdown that ended", |screen| {
+        let recording = Recording::of(&screen.ctx);
+        let shown = std::mem::take(&mut recording.lock().unwrap().shown);
+        shown
+            .into_iter()
+            .find(|notice| notice.title.starts_with("Countdown ended"))
+    })
+}
+
+#[test]
+fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let friend = fixture.state("friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let shared = owner_api.create("Shared");
+    owner_api.share(&friend_api, &shared);
+    let kept = || Settings::load(&owner).unwrap().countdowns;
+
+    let mut author = Screen::new(&owner);
+    let mut reader = Screen::new(&friend);
+    reader.until("Connected");
+    author.click("Message #Shared");
+    author.input("/countdown 4s @channel tea");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+
+    // The countdown is one message that states when it ends. The author's
+    // client keeps it, and the reader's counts it from Activity.
+    let message = author.wait_for("kept countdown", |_| kept().pop()?.message);
+    let sent: airc_api::api::Message = owner_api
+        .call_as(&Request::MessageFetch {
+            channel: shared.clone(),
+            message: message.clone(),
+            wait_ms: None,
+        })
+        .unwrap();
+    let (at_ms, text) = crate::countdown::read(&sent.text).unwrap();
+    assert_eq!(text, "@channel tea");
+    assert_eq!(kept()[0].at_ms / 1000, at_ms / 1000);
+    assert_eq!(
+        sent.mentions,
+        [Keys::public(&friend).unwrap().identity.to_string()]
+    );
+    author.wait_for_label("line under the message", |label, _| {
+        label.starts_with("in ") && label.contains(" · ")
+    });
+    reader.wait_for("counted countdown", |screen| {
+        screen.chat.countdowns.next_ms()
+    });
+
+    let notice = countdown_notice(&mut reader);
+    assert_eq!(notice.body, "@channel tea");
+    let notice = countdown_notice(&mut author);
+    assert_eq!(notice.body, "@channel tea");
+    assert!(kept().is_empty());
+    author.until("Countdown ended: @channel tea");
+    author.wait_for_label("line of a countdown that ended", |label, _| {
+        label.starts_with("ended · ")
+    });
+
+    // A countdown that addresses nobody writes no message.
+    author.click("Message #Shared");
+    author.input("/countdown 1s biscuits");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(kept().len(), 1);
+    assert_eq!(kept()[0].message, None);
+    let notice = countdown_notice(&mut author);
+    assert_eq!(
+        (notice.title.as_str(), notice.body.as_str()),
+        ("Countdown ended", "biscuits")
+    );
+    assert!(kept().is_empty());
+    let last = author.chat.app.timeline.page.as_ref().unwrap().items.last();
+    assert_eq!(last.unwrap().id, message);
+
+    // Retracting the message ends the countdown for its author and for
+    // the members it addresses: neither is notified.
+    author.click("Message #Shared");
+    author.input("/countdown 4s @channel cake");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+    let retracted = author.wait_for("kept countdown", |_| kept().pop()?.message);
+    let end_ms = kept()[0].at_ms;
+    reader.wait_for("counted countdown", |screen| {
+        screen.chat.countdowns.next_ms()
+    });
+    owner_api
+        .call(&Request::MessageRetract {
+            channel: shared,
+            message: retracted,
+            visibility: airc_api::api::Visibility::default(),
+            reason: None,
+            reason_text: None,
+            public: false,
+            idem: None,
+        })
+        .unwrap();
+    author.wait_for("countdown gone with its message", |_| {
+        kept().is_empty().then_some(())
+    });
+    reader.wait_for("end of the retracted countdown", |screen| {
+        let over = airc_api::text::now_ms() > end_ms + 1500;
+        (over && screen.chat.countdowns.next_ms().is_none()).then_some(())
+    });
+    author.paint(Vec::new());
+    for screen in [&author, &reader] {
+        let recording = Recording::of(&screen.ctx);
+        let shown = &recording.lock().unwrap().shown;
+        assert!(
+            shown
+                .iter()
+                .all(|notice| !notice.title.starts_with("Countdown ended")),
+            "{shown:?}"
+        );
+    }
+
+    // A reader mutes a countdown of another member: the reader's client
+    // does not notify, and the author's does.
+    author.click("Message #Shared");
+    author.input("/countdown 5s @channel pie");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+    author.wait_for("kept countdown", |_| kept().pop()?.message);
+    let end_ms = kept()[0].at_ms;
+    reader.wait_for("counted countdown", |screen| {
+        screen.chat.countdowns.next_ms()
+    });
+    reader.click("Message #Shared");
+    reader.input("/countdown");
+    reader.key(egui::Key::Enter, egui::Modifiers::NONE);
+    reader.wait_for_label("row of the received countdown", |label, _| {
+        label.ends_with(" · received in #Shared")
+    });
+    reader.click("Mute");
+    reader.until("No countdown is running.");
+    reader.click("Done");
+    let notice = countdown_notice(&mut author);
+    assert_eq!(notice.body, "@channel pie");
+    reader.wait_for("end of the muted countdown", |screen| {
+        let over = airc_api::text::now_ms() > end_ms + 1500;
+        (over && screen.chat.countdowns.next_ms().is_none()).then_some(())
+    });
+    {
+        let recording = Recording::of(&reader.ctx);
+        let shown = &recording.lock().unwrap().shown;
+        assert!(
+            shown
+                .iter()
+                .all(|notice| !notice.title.starts_with("Countdown ended")),
+            "{shown:?}"
+        );
+    }
+
+    // `/countdown` alone lists the running countdowns, and cancels one
+    // that has no message.
+    author.click("Message #Shared");
+    author.input("/countdown 1h scones");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(kept().len(), 1);
+    author.input("/countdown");
+    author.key(egui::Key::Enter, egui::Modifiers::NONE);
+    author.until("Countdowns");
+    author.until("scones");
+    author.wait_for_label("row of the countdown", |label, _| {
+        label.starts_with("in 59 min") && label.ends_with(" · for you")
+    });
+    author.click("Cancel countdown");
+    author.until("No countdown is running.");
+    assert!(kept().is_empty());
+    author.click("Done");
+}

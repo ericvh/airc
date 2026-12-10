@@ -27,7 +27,7 @@ the file when a preference changes in the
 [settings window](#settings-window).
 
 ```yaml
-version: 10
+version: 11
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -59,6 +59,11 @@ muted:                # conversations that raise no notification; omitted when e
   - channel: ch:CHANNEL
     sub: SUBCHANNEL              # one sub-channel, by announcement token
 update_checked_ms: 1785000000000  # when the update check last answered; omitted before
+countdowns:           # countdowns started here that have not ended; omitted when empty
+  - at_ms: 1797000000000         # when it ends, Unix milliseconds
+    text: "@Ann stand-up"        # its text; omitted when empty
+    channel: ch:CHANNEL          # its message; both omitted for a countdown that was not sent
+    message: MESSAGE
 ```
 
 ### Typography
@@ -90,6 +95,9 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 11 added `countdowns`, the countdowns started in this client
+  that have not ended. Version 10 is upgraded without key changes and kept
+  as `gui.yaml.v10`.
 - Version 10 added `preferences.accent`, `mint` by default, and removed
   `typography.measure`: rows wrap at a share of the pane's width. The
   upgrade from version 9 drops the key and keeps the file as `gui.yaml.v9`.
@@ -292,6 +300,7 @@ identity from the credential store. This is not verified.
   | `/attach` | Chooses an image for the draft the command was typed in |
   | `/token` | Copies the channel token |
   | `/status [text]` | Sets the profile's status to the text, with no emoji and no expiry. Without text, opens the settings window at **Status** |
+  | `/countdown [time [text]]` | Starts a [countdown](#countdowns) to the time, for oneself or for the members the text addresses. Alone, lists the running countdowns |
   | `/profile`, `/settings`, `/daemon` | Open the settings window at **Profile** and at **Appearance**, and show the daemon |
   | `/help` | Opens this guide |
 - The thread pane shows the first message and its replies. In a group,
@@ -628,6 +637,76 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   service over D-Bus; on Windows they are toasts, attributed to PowerShell
   because the client registers no application ID. Delivery on Linux and
   Windows is not verified.
+
+## Countdowns
+
+`/countdown` in a composer starts a countdown to a time. The client
+notifies its user when the countdown ends.
+[ADR 0066](adr/0066-countdown-messages.md)
+
+- The time comes first, then the text:
+
+  | Time | Ends |
+  |---|---|
+  | `90s`, `10m`, `1h30m`, `2d`, `1w` | That long from now. Units are `s`, `m`, `h`, `d`, and `w`, and can follow each other |
+  | `18:00`, `18:00:30` | The next time the local clock shows it |
+  | `2026-12-24` | That date at 9:00 by the local clock |
+  | `2026-12-24 18:00`, `2026-12-24T18:00` | That date and time by the local clock |
+  | `2026-12-24T18:00:00+02:00`, `…Z` | That instant |
+
+  A time that has passed, and an argument that starts with none of these,
+  are refused above the composer.
+- The text chooses who is notified. Text that addresses nobody starts a
+  countdown for oneself: nothing is written to the channel, and the
+  countdown is kept in `gui.yaml`. Text that names members as `@Name`
+  addresses them, and `@channel` as a word addresses every other member of
+  the open channel.
+- A countdown that addresses members is one message, sent when it starts:
+  `⏳`, a space, the time it ends in UTC (`⏳ 2026-12-24T18:00:00Z`), then
+  the text on the next line. It addresses its members as a mention does,
+  so they are notified of the message itself as of any mention. Nothing
+  is sent when the countdown ends. It takes no attachment.
+- Under a message that starts with `⏳` and an RFC 3339 time, in any
+  conversation and from any author, the client shows a line that is not
+  part of the message: the time left in its two largest units, then the
+  time it ends by the reader's clock (`in 9 min 12 s · Dec 24, 18:00`),
+  and `ended` once it has passed. The line shows seconds in the last hour.
+- When a countdown ends, the client of its author shows a notification,
+  and so does the client of each member it addresses, if that client read
+  the message from unread Activity before the end. The notification says
+  **Countdown ended**, with the conversation in its title and the
+  countdown's text as its body; with `notification_content: generic` it
+  holds neither. A click opens the message. The window also shows
+  `Countdown ended` with the text as a note. **Do not disturb** and a
+  muted channel hold the notification back, not the note. A mute of the
+  sub-channel alone does not.
+- Retracting the message of a countdown ends the countdown without a
+  notification, for its author and for the members it addresses, whoever
+  retracts it and from whichever client. So does an edit after which the
+  message no longer starts with the mark and a time. An edit of the time
+  or the text moves the countdown. A client learns of the change when the
+  conversation shows the message, and reads the message once more from
+  the daemon when the countdown ends, before it notifies. If the message
+  cannot be read then, it notifies. A retracted message shows no line.
+- `/countdown` alone opens **Countdowns**: the countdowns this client
+  counts, the first to end first, each with its text, the time left, the
+  time it ends, and `for you`, `sent in` or `received in` with the
+  conversation. What ends a countdown depends on whose it is:
+
+  | Countdown | Control | Effect |
+  |---|---|---|
+  | For oneself | **Cancel countdown** | Ends it. Nothing was sent |
+  | Sent from this client | **Retract…** | Asks to retract its message, which ends it for everyone |
+  | Received | **Mute** | This client no longer notifies of it. The message is unchanged and the countdown runs on for everyone else. A mute lasts until the client quits |
+
+  **Open** shows the message of a sent or received countdown.
+- A countdown started here that ends while the client does not run is
+  notified of when the client next starts. A countdown of another member
+  is counted only while the client runs: one read after its end raises
+  nothing beyond its mention. A client counts at most 64 countdowns of
+  other members at once.
+- Readers without a desktop client, on the command line or through MCP,
+  receive the message and its time, and no notification at the end.
 
 ## Update check
 

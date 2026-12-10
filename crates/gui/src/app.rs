@@ -53,6 +53,8 @@ pub struct Chat {
     /// Desktop notifications of this workspace.
     alerts: crate::notify::Alerts,
     alerts_poll: Poll,
+    /// The countdowns whose end this client notifies its user of.
+    countdowns: crate::countdown::Watch,
     worker: Option<Worker>,
     now: Instant,
     workspace_poll: Poll,
@@ -229,6 +231,7 @@ impl Chat {
             focused: true,
             alerts,
             alerts_poll: Poll::default(),
+            countdowns: crate::countdown::Watch::kept(&settings.countdowns),
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),
@@ -268,6 +271,7 @@ impl Chat {
             self.handle(event);
         }
         self.notification_clicks();
+        self.end_countdowns();
         self.poll_updates();
     }
 

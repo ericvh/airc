@@ -253,6 +253,9 @@ pub(crate) struct Row {
     saved: Option<(Arc<Galley>, Color32)>,
     /// Whether the message was edited: a marker under its text.
     edited: bool,
+    /// For the message of a countdown, when it ends in Unix milliseconds:
+    /// a line under its text counts down to it.
+    countdown: Option<u64>,
 }
 
 /// Height of the line above a saved message.
@@ -574,6 +577,29 @@ impl Row {
                     body_right - start.x,
                 )
                 .or(action);
+        }
+        if let Some(at_ms) = self.countdown {
+            let now_ms = airc_api::text::now_ms();
+            let line = crate::countdown::line(ui.ctx(), at_ms, now_ms);
+            let rect = Rect::from_min_size(
+                pos2(start.x, below_body + quoted),
+                vec2(body_right - start.x, EDITED_HEIGHT),
+            );
+            let color = if at_ms > now_ms { accent() } else { MUTED };
+            // Derived from the text and the clock: not part of the message.
+            ui.put(
+                rect,
+                egui::Label::new(RichText::new(line).small().color(color))
+                    .selectable(false)
+                    .truncate(),
+            );
+            if let Some(left_ms) = at_ms.checked_sub(now_ms) {
+                // The line shows seconds in the last hour, else minutes.
+                let step = if left_ms < 3_600_000 { 1000 } else { 30_000 };
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(step.min(left_ms + 1)));
+            }
+            quoted += EDITED_HEIGHT;
         }
         if self.edited {
             let marker = Rect::from_min_size(

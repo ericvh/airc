@@ -36,6 +36,27 @@ pub struct Settings {
     /// When the update check last answered, Unix milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_checked_ms: Option<u64>,
+    /// Countdowns started in this client that have not ended.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub countdowns: Vec<Countdown>,
+}
+
+/// A countdown started with `/countdown`, of which this client notifies
+/// its user when it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Countdown {
+    /// When it ends, Unix milliseconds.
+    pub at_ms: u64,
+    /// Its text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The channel of its message; absent when it was not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// The token of its message; absent when it was not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Conversations that raise no notification, kept in `gui.yaml`. A muted
@@ -170,10 +191,21 @@ const DROP_MEASURE: Upgrade = |settings| {
 
 impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    const VERSION: u32 = 10;
+    const VERSION: u32 = 11;
 
     /// One step per earlier version, from 1 on.
-    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, DROP_MEASURE];
+    const UPGRADES: &[Upgrade] = &[
+        KEEP,
+        KEEP,
+        KEEP,
+        KEEP,
+        KEEP,
+        KEEP,
+        KEEP,
+        KEEP,
+        DROP_MEASURE,
+        KEEP,
+    ];
 
     fn path(paths: &Paths) -> PathBuf {
         paths.gui_settings()
@@ -289,6 +321,39 @@ mod tests {
     }
 
     #[test]
+    fn countdowns_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let settings = Settings {
+            countdowns: vec![
+                Countdown {
+                    at_ms: 1_797_000_000_000,
+                    text: "tea".to_owned(),
+                    channel: None,
+                    message: None,
+                },
+                Countdown {
+                    at_ms: 1_797_000_060_000,
+                    text: String::new(),
+                    channel: Some("ch:a".to_owned()),
+                    message: Some("msg:b".to_owned()),
+                },
+            ],
+            ..Settings::default()
+        };
+        settings.save(&paths).unwrap();
+        let text = std::fs::read_to_string(paths.gui_settings()).unwrap();
+        assert!(
+            text.ends_with(
+                "countdowns:\n- at_ms: 1797000000000\n  text: tea\n- at_ms: 1797000060000\n  \
+                 channel: ch:a\n  message: msg:b\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
+    }
+
+    #[test]
     fn sizes_stay_within_what_a_window_takes() {
         assert_eq!(Window::of([10.0, f32::NAN]), Window::MIN);
         assert_eq!(
@@ -315,6 +380,7 @@ mod tests {
         let seventh = "version: 7\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
         let ninth = "version: 9\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\n  notification_content: full\ntypography:\n  size: 19.0\n  measure: 72\n";
         let eighth = "version: 8\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n  quick_reactions: [👀, 👍]\n  do_not_disturb: false\ntypography:\n  size: 19.0\n";
+        let tenth = eighth.replacen("version: 8", "version: 10", 1);
         for (version, text, pictures) in [
             (1, first, true),
             (2, second, false),
@@ -325,6 +391,7 @@ mod tests {
             (7, seventh, false),
             (8, eighth, false),
             (9, ninth, false),
+            (10, tenth.as_str(), false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -334,6 +401,8 @@ mod tests {
             assert!(settings.daemon_directories.is_empty());
             assert!(settings.ssh_connections.is_empty());
             assert!(settings.muted.is_empty());
+            // Version 11: no countdown runs.
+            assert!(settings.countdowns.is_empty());
             assert!(!settings.preferences.do_not_disturb);
             // Version 8: the update check is not asked yet, and off.
             assert_eq!(settings.preferences.update_check, None);

@@ -5,6 +5,7 @@ use airc_api::api::Request;
 
 use crate::attachment::Destination;
 use crate::composer;
+use crate::countdown::ListAction;
 use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
 use crate::finder::FinderAction;
@@ -155,6 +156,34 @@ impl Chat {
             Action::Dialog(content) => self.app.open(content),
             Action::DialogAction(DialogAction::Close) => {
                 self.app.modal = None;
+            }
+            Action::DialogAction(DialogAction::Countdown(ListAction::Cancel(countdown))) => {
+                self.countdowns.cancel(&countdown);
+                self.save_countdowns();
+                self.list_countdowns();
+            }
+            Action::DialogAction(DialogAction::Countdown(ListAction::Mute(countdown))) => {
+                self.countdowns.mute(&countdown);
+                self.list_countdowns();
+            }
+            Action::DialogAction(DialogAction::Countdown(ListAction::Retract(
+                channel,
+                message,
+            ))) => {
+                self.app.modal = None;
+                self.app
+                    .open(Content::Retract(crate::dialog::RetractForm::new(
+                        channel, message, false,
+                    )));
+            }
+            Action::DialogAction(DialogAction::Countdown(ListAction::Open(channel, message))) => {
+                self.app.modal = None;
+                self.jump(Target {
+                    channel,
+                    message,
+                    fetch: true,
+                    activity: None,
+                });
             }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {

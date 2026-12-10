@@ -36,6 +36,8 @@ const REMEMBERED: usize = 64;
 const GENERIC_TITLE: &str = "AiRC";
 /// Body of a notification that holds no text of the item.
 const GENERIC_BODY: &str = "New message";
+/// What the notification of a countdown that ended says.
+const ENDED: &str = "Countdown ended";
 /// Unread Activity rows read for each answer, newest first.
 pub(crate) const PAGE: usize = 20;
 
@@ -132,6 +134,11 @@ pub(crate) struct Alerts {
     shown: VecDeque<Shown>,
     /// The number of the next notification shown with generic content.
     next_generic: u64,
+    /// Shown notifications of countdowns that ended, oldest first: the
+    /// identifier of each and what a click on it opens.
+    ended: VecDeque<(String, Option<Target>)>,
+    /// The number of the next notification of a countdown.
+    next_ended: u64,
 }
 
 /// A notification on screen or in the system's list.
@@ -156,7 +163,51 @@ impl Alerts {
             newest: None,
             shown: VecDeque::new(),
             next_generic: 0,
+            ended: VecDeque::new(),
+            next_ended: 0,
         }
+    }
+
+    /// Shows that a countdown ended, unless Do Not Disturb is on or its
+    /// conversation is muted. `text` is the countdown's, and `target` its
+    /// message, which a click opens. With generic content the system
+    /// receives neither the text nor the conversation.
+    pub(crate) fn countdown_ended(
+        &mut self,
+        text: &str,
+        target: Option<Target>,
+        scene: &Scene<'_>,
+    ) {
+        let muted = target
+            .as_ref()
+            .is_some_and(|target| scene.muted.mutes(&Stream::main(target.channel.clone())));
+        if scene.do_not_disturb || muted {
+            return;
+        }
+        self.next_ended += 1;
+        let id = format!("airc-countdown-{}", self.next_ended);
+        let generic = scene.content == NotificationContent::Generic;
+        let (title, body) = if generic {
+            (GENERIC_TITLE.to_owned(), ENDED.to_owned())
+        } else {
+            let place = target.as_ref().map_or_else(String::new, |target| {
+                format!(
+                    " in {}",
+                    location(scene.channels, scene.dms, &target.channel, None)
+                )
+            });
+            let body = if text.trim().is_empty() { ENDED } else { text };
+            (format!("{ENDED}{place}"), body.to_owned())
+        };
+        if self.ended.len() == REMEMBERED {
+            self.ended.pop_front();
+        }
+        self.ended.push_back((id.clone(), target));
+        self.notifier.show(Notice {
+            id,
+            title: cut(&literal(&title, false), TITLE_CHARS),
+            body: cut(&literal(&body, false), BODY_CHARS),
+        });
     }
 
     /// Shows the rows of `page` that arrived since the previous answer and
@@ -297,6 +348,10 @@ impl Alerts {
                     .iter()
                     .find(|shown| shown.id == *id)
                     .and_then(|shown| shown.target.clone())
+                    .or_else(|| {
+                        let (_, target) = self.ended.iter().find(|(ended, _)| ended == id)?;
+                        target.clone()
+                    })
             })
             .collect();
         (!clicks.is_empty(), targets)

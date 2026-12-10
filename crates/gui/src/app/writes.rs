@@ -13,6 +13,9 @@ use super::{Chat, error_text};
 /// The write in flight, and what its result is for.
 pub(super) enum PendingWrite {
     Send(Destination),
+    /// The message of a countdown: where it was written from, when the
+    /// countdown ends in Unix milliseconds, and its text.
+    Countdown(Destination, u64, String),
     Reaction,
     /// A choice to watch a thread or to stop.
     Watch,
@@ -48,9 +51,30 @@ impl Chat {
         let Some(target) = self.app.pending_write.take() else {
             return;
         };
+        let (target, countdown) = match target {
+            PendingWrite::Countdown(destination, at_ms, text) => {
+                (PendingWrite::Send(destination), Some((at_ms, text)))
+            }
+            target => (target, None),
+        };
         if let PendingWrite::Send(destination) = target {
             match result {
-                Ok(_) => self.finish_send(destination),
+                Ok(result) => {
+                    if let (Some((at_ms, text)), WriteResult::Written(written)) =
+                        (countdown, &result)
+                    {
+                        let kept = self.keep_countdown(crate::countdown::Countdown {
+                            at_ms,
+                            text,
+                            channel: Some(written.channel.clone()),
+                            message: Some(written.id.clone()),
+                        });
+                        if let Err(error) = kept {
+                            self.app.note = Some((error, true));
+                        }
+                    }
+                    self.finish_send(destination);
+                }
                 Err(error) => {
                     self.app.drafts.entry(destination).or_default().error =
                         Some(error_text(&error));
@@ -141,6 +165,10 @@ impl Chat {
         if matches!(target, PendingWrite::Revise) {
             self.thread_poll.invalidate();
             self.activity_poll.invalidate();
+            // The edit or retraction may be of a countdown's message.
+            for (channel, message) in self.countdowns.sent() {
+                self.lookup(Query::Countdown(channel, message));
+            }
         }
         if matches!(target, PendingWrite::RequestKeys) {
             self.app.note = Some(("Channel key request sent.".to_owned(), false));

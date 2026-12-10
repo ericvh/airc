@@ -24,6 +24,9 @@ pub(crate) enum Run {
     Desktop(Command),
     /// Sets the profile's status text, or opens the status settings.
     Status,
+    /// Starts a countdown: a message that states when it ends, or, when
+    /// the text addresses nobody, a countdown this client keeps.
+    Countdown,
 }
 
 const fn desktop(
@@ -98,6 +101,12 @@ pub(crate) const COMMANDS: &[Slash] = &[
         argument: Some("text"),
         summary: "Set your status text",
         run: Run::Status,
+    },
+    Slash {
+        name: "countdown",
+        argument: Some("time text"),
+        summary: "Count down to a time; alone, list countdowns",
+        run: Run::Countdown,
     },
     desktop("profile", None, "Open your profile", Command::Profile),
     desktop("settings", None, "Open the settings", Command::Settings),
