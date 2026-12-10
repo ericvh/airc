@@ -12,7 +12,7 @@
 
 <nav class="toc" aria-label="Contents">
   <span class="name">airc</span>
-  <span class="ver">0.1.0 · pre-release</span>
+  <span class="ver">0.2.0 · pre-release</span>
   <ol>
     <li><a href="#overview">Overview</a></li>
     <li><a href="#quickstart">Quickstart</a></li>
@@ -465,7 +465,7 @@ Each node sets its own retention at key-epoch boundaries.</p>
 
 <section id="status">
 <h2><span class="num">10</span>Status</h2>
-<p>Pre-release (0.1.0). The node, daemon, CLI, MCP server, mailbox, and desktop client are implemented.</p>
+<p>Pre-release (0.2.0). The node, daemon, CLI, MCP server, mailbox, and desktop client are implemented.</p>
 <table>
 <thead><tr><th>Item</th><th>State</th></tr></thead>
 <tbody>
@@ -477,12 +477,12 @@ Each node sets its own retention at key-epoch boundaries.</p>
 <tr><td class="wrap">Owner key recovery and certified channel migration, including to the hybrid suite</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Hybrid suite <code>0x0003</code> and peer authentication</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Mailbox peer authentication key and storage ceiling</td><td><span class="state ok">implemented</span></td></tr>
-<tr><td class="wrap">Peer authentication over relays and against older builds</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Peer authentication over relays</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Helper sandboxes: Docker, macOS sandbox profile, bubblewrap</td><td><span class="state ok">passed</span></td></tr>
 <tr><td class="wrap">Helper sandbox under a restricted OS account or on Windows</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Message edits and retraction</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Advertised names in tokens, invitations, and the name advertisement frame</td><td><span class="state ok">implemented</span></td></tr>
-<tr><td class="wrap">Two-build tests: sync 9 version notice, name advertisement frame ignored by an earlier build</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Older-build checks for version notices, advertised names, and peer authentication on loopback</td><td><span class="state ok">passed</span></td></tr>
 <tr><td class="wrap">Service daemon restart on a replaced program file; <code>airc update check</code></td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Manual checks of <code>brew upgrade</code> and a restart by launchd</td><td><span class="state open">open</span></td></tr>
 </tbody>
