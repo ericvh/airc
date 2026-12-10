@@ -83,3 +83,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0065](0065-composer-slash-commands.md) | Run slash commands from the composer of the desktop client | Proposed |
 | [0066](0066-countdown-messages.md) | Carry a countdown's end in one message and notify at each desktop | Proposed |
 | [0067](0067-ignore-messages-and-participants.md) | Ignore messages and participants in the daemon, without writing an entry | Accepted |
+| [0068](0068-writer-sponsored-mailboxes.md) | Let writers sponsor keyless channel mailboxes | Proposed |
