@@ -541,8 +541,8 @@ identity from the credential store. This is not verified.
   fenced code, checklists, tables, and the composer's underline syntax.
   A list item that starts with `[ ]`, `[~]` or `[/]`, or `[x]` is a
   checklist item not started, in progress, or done. In the timeline and
-  threads a glyph replaces its bullet: a dashed ring, a ring with an arc
-  that turns while the window has focus, or a disc with a check mark, and
+  threads a glyph replaces its bullet: a dashed ring, the same ring with
+  its first half in the accent, or a disc with a check mark, and
   the text of a finished item is muted. A plain bulleted item of a list
   with a checklist item has its bullet under those glyphs and its text
   under theirs. A quoted reply shows `☐` or `☑`

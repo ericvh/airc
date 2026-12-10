@@ -412,22 +412,15 @@ impl Text {
             let center = room.center() - egui::vec2(1.0, 0.0);
             icon.paint(ui.painter(), center, size, theme::accent());
         }
-        let mut turning = false;
         for (area, state) in &self.checks {
             let area = area.translate(anchor.to_vec2());
             if !ui.is_rect_visible(area) {
                 continue;
             }
-            turning |= *state == Some(markdown::CheckState::Active);
             let size = area.width().min(area.height() * 0.8);
-            let turn = (ui.input(|input| input.time) / checklist::TURN_SECONDS).fract() as f32;
             // Against the item's text: the space is wider after an indent.
             let center = pos2(area.right() - size / 2.0, area.center().y);
-            checklist::paint(ui.painter(), center, size, *state, turn);
-        }
-        // The arc of an item in progress turns while the window has focus.
-        if turning && ui.input(|input| input.focused) {
-            ui.ctx().request_repaint_after(checklist::FRAME);
+            checklist::paint(ui.painter(), center, size, *state);
         }
         for (index, (area, link)) in self.links.iter().enumerate() {
             let response = ui.interact(
@@ -985,14 +978,15 @@ mod tests {
             body.show(ui, Id::unique("checklist"), origin, "message");
         });
         output.textures_delta.clear();
-        // The disc of each finished item, and the arc of the one in progress.
+        // The disc of each finished item, and the dashes in the accent of the
+        // one in progress.
         let discs = output
             .shapes
             .iter()
             .filter(|shape| matches!(&shape.shape, Shape::Path(path) if path.fill == MUTED))
             .count();
         assert_eq!(discs, 2);
-        let arcs = output
+        let accent_dashes = output
             .shapes
             .iter()
             .filter(|shape| {
@@ -1000,7 +994,7 @@ mod tests {
                     if path.stroke.color == egui::epaint::ColorMode::Solid(theme::accent()))
             })
             .count();
-        assert_eq!(arcs, 1);
+        assert_eq!(accent_dashes, checklist::DONE_DASHES);
     }
 
     #[test]

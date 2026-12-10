@@ -495,11 +495,17 @@ impl Icon {
                 pen.fill(&points);
             }
             Self::Picture => {
-                // A framed view: a sun, and a slope that rises from the
-                // lower left corner to a peak and falls to the right edge.
+                // A framed view: a sun, and a mountain that rises from the
+                // bottom edge to a peak and falls to the right edge. It
+                // meets the frame on the straight part of its edges, clear
+                // of the rounded corners, so at small sizes it does not
+                // merge with a corner into a diagonal. Its ends stop on the
+                // inner edge of the frame's stroke: a thin stroke is
+                // lengthened past its ends (see `Pen::curve`), and from the
+                // frame's centre line it would show outside the frame.
                 pen.frame((3.5, 3.5), (20.5, 20.5), 4.0);
                 pen.circle(9., 9., 1.75);
-                pen.path_r(&[(6.5, 20.5), (15.5, 11.), (20.5, 15.5)], 1.5);
+                pen.path_r(&[(9., 19.6), (15., 12.), (19.6, 15.6)], 1.5);
             }
             Self::Formatting(kind) => pen.format(kind),
             Self::Send => {
