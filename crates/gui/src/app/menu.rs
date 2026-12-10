@@ -77,7 +77,6 @@ impl Chat {
             Command::Unread => browsing && self.app.scope == Scope::Unread,
             Command::Activity => self.app.activity.open,
             Command::Details => self.app.details_open,
-            Command::FullIds => commands::full_ids(&self.ctx),
             Command::Watch => self.watch_target().is_some_and(|(_, watched)| watched),
             _ => false,
         }
@@ -141,10 +140,6 @@ impl Chat {
             }
             Command::Activity => Action::Rail(RailAction::Activity),
             Command::Details => Action::Details,
-            Command::FullIds => {
-                commands::set_full_ids(&self.ctx, !commands::full_ids(&self.ctx));
-                return;
-            }
             Command::ActualSize | Command::ZoomIn | Command::ZoomOut => {
                 let current = self.ctx.zoom_factor();
                 let zoom = match command {
