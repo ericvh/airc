@@ -399,8 +399,15 @@ impl Chat {
             }
             Action::ShowIgnored | Action::Thread(thread::Action::ToggleIgnored) => {
                 self.app.include_ignored = !self.app.include_ignored;
+                if !self.app.include_ignored {
+                    self.app.pending_jump = None;
+                    self.app.timeline.hide_ignored();
+                }
                 if let Some(thread) = &mut self.app.thread {
                     thread.key.include_ignored = self.app.include_ignored;
+                    if !self.app.include_ignored {
+                        thread.timeline.hide_ignored();
+                    }
                 }
                 self.page_poll.invalidate();
                 self.thread_poll.invalidate();

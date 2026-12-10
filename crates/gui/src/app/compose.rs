@@ -19,6 +19,21 @@ use super::actions::Action;
 use super::writes::PendingWrite;
 use super::{Chat, Picked};
 
+/// The exact write of a countdown whose answer the composer still needs.
+pub(super) struct CountdownSend {
+    draft: String,
+    request: Request,
+    start: countdown::Start,
+}
+
+impl CountdownSend {
+    fn pending(&self, destination: Destination) -> PendingWrite {
+        PendingWrite::Countdown(destination, self.start.at_ms, self.start.text.clone())
+    }
+}
+
+const COUNTDOWN_ATTACHMENT: &str = "A countdown for other members takes no attachment.";
+
 impl Chat {
     pub(super) fn compose(&mut self, destination: Destination, action: composer::Action) {
         if !self.app.can_write() || self.app.pending_write.is_some() {
@@ -53,6 +68,21 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                if let Some(send) = &draft.countdown_send
+                    && send.draft == draft.text
+                {
+                    if draft.image.is_some() {
+                        draft.error = Some(COUNTDOWN_ATTACHMENT.to_owned());
+                        return;
+                    }
+                    // A lost answer may follow a successful write. Reuse the
+                    // original end time, recipients, destination, and retry key.
+                    let request = send.request.clone();
+                    let pending = send.pending(destination);
+                    self.begin_write(request, pending);
+                    return;
+                }
+                draft.countdown_send = None;
                 let mut countdown = None;
                 let text = match slash::read(&draft.text) {
                     slash::Draft::Text(text) => text.to_owned(),
@@ -77,9 +107,7 @@ impl Chat {
                             || !crate::mention::mentioned(&start.text, &people).is_empty()
                         {
                             if draft.image.is_some() {
-                                draft.error = Some(
-                                    "A countdown for other members takes no attachment.".to_owned(),
-                                );
+                                draft.error = Some(COUNTDOWN_ATTACHMENT.to_owned());
                                 return;
                             }
                             // Sent below as a message that addresses them.
@@ -162,12 +190,19 @@ impl Chat {
                 };
                 match query {
                     Ok(query) => {
-                        let pending = match countdown {
-                            Some(start) => {
-                                PendingWrite::Countdown(destination, start.at_ms, start.text)
-                            }
-                            None => PendingWrite::Send(destination),
-                        };
+                        let pending =
+                            if let (Some(start), Query::Write(request)) = (countdown, &query) {
+                                let send = CountdownSend {
+                                    draft: draft.text.clone(),
+                                    request: request.clone(),
+                                    start,
+                                };
+                                let pending = send.pending(destination);
+                                draft.countdown_send = Some(Box::new(send));
+                                pending
+                            } else {
+                                PendingWrite::Send(destination)
+                            };
                         self.begin_operation(query, pending);
                     }
                     Err(error) => draft.error = Some(error),

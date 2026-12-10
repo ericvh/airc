@@ -10,7 +10,8 @@ use egui::RawInput;
 use super::Fixture;
 use super::fixture::{FixtureApi, Screen};
 use crate::app::actions::Action;
-use crate::daemon::Stream;
+use crate::attachment::Destination;
+use crate::daemon::{Event, Stream, WriteResult};
 use crate::notify::{Notice, Recording};
 use crate::panels::NavAction;
 use crate::settings::Settings;
@@ -177,6 +178,74 @@ fn countdown_notice(screen: &mut Screen) -> Notice {
             .into_iter()
             .find(|notice| notice.title.starts_with("Countdown ended"))
     })
+}
+
+#[test]
+fn an_addressed_countdown_reuses_its_write_when_the_answer_is_lost() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("countdown-retry-owner");
+    let friend = fixture.state("countdown-retry-friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let channel = owner_api.create("Countdown retries");
+    owner_api.share(&friend_api, &channel);
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #Countdown retries");
+    screen.input("/countdown 10m @channel tea");
+    let destination = Destination {
+        stream: Stream::main(channel.clone()),
+        reply_to: None,
+    };
+    screen
+        .chat
+        .compose(destination.clone(), crate::composer::Action::Send);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let first = loop {
+        let event = screen
+            .chat
+            .worker
+            .as_ref()
+            .unwrap()
+            .events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the daemon did not answer the countdown write");
+        match event {
+            Event::Write(result) => match result.unwrap() {
+                WriteResult::Written(written) => break written.id,
+                _ => panic!("unexpected countdown write result"),
+            },
+            event => screen.chat.handle(event),
+        }
+    };
+    // The daemon accepted the write, but the composer sees a lost response.
+    screen.chat.handle(Event::Write(Err(std::io::Error::from(
+        std::io::ErrorKind::ConnectionReset,
+    )
+    .into())));
+    // A fresh relative countdown would now encode a different second.
+    std::thread::sleep(Duration::from_secs(1));
+    screen
+        .chat
+        .compose(destination, crate::composer::Action::Send);
+    screen.wait_for("the countdown retry", |_| {
+        Settings::load(&owner).unwrap().countdowns.pop()
+    });
+    let page: api::HistoryPage = owner_api
+        .call_as(&Request::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    let countdowns: Vec<_> = page
+        .items
+        .iter()
+        .filter(|message| crate::countdown::read(&message.text).is_some())
+        .map(|message| message.id.as_str())
+        .collect();
+    assert_eq!(countdowns, [first]);
 }
 
 #[test]

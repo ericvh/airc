@@ -128,6 +128,19 @@ impl Timeline {
         (omitted > 0).then(|| (Icon::EyeOff, format!("Show ignored chat ({omitted})")))
     }
 
+    /// Removes temporarily revealed rows while the daemon loads a filtered page.
+    pub(crate) fn hide_ignored(&mut self) {
+        if let Some(page) = &self.page
+            && page.items.iter().any(|item| item.ignored)
+        {
+            let mut filtered = page.clone();
+            filtered.items.retain(|item| !item.ignored);
+            filtered.omitted += page.items.len() - filtered.items.len();
+            let activity = self.activity.values().cloned().collect();
+            self.accept_with_activity(filtered, activity);
+        }
+    }
+
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
         self.rows.clear();

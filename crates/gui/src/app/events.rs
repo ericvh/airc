@@ -106,13 +106,7 @@ impl Chat {
         self.page_poll.watch(
             &worker.commands,
             Slot::Page,
-            stream.map(|stream| {
-                Watch::Page(PageKey {
-                    stream,
-                    anchor: self.app.anchor.clone(),
-                    include_ignored: self.app.include_ignored,
-                })
-            }),
+            self.app.page_key().map(Watch::Page),
             PAGE_REFRESH,
         );
         self.thread_poll.watch(
@@ -251,10 +245,10 @@ impl Chat {
                 }
             }
             Event::Page(key, result) => {
-                self.page_poll.busy = false;
-                if self.app.stream.as_ref() != Some(&key.stream) || self.app.anchor != key.anchor {
+                if self.app.page_key().as_ref() != Some(&key) {
                     return;
                 }
+                self.page_poll.busy = false;
                 match result {
                     Ok(page) => {
                         self.app.page_error = None;
@@ -740,5 +734,15 @@ impl Chat {
         for key in crate::forward::unknown(&self.ctx, messages) {
             self.lookup(Query::Original(key));
         }
+    }
+}
+
+impl App {
+    fn page_key(&self) -> Option<PageKey> {
+        Some(PageKey {
+            stream: self.stream.as_ref().filter(|_| self.online)?.clone(),
+            anchor: self.anchor.clone(),
+            include_ignored: self.include_ignored,
+        })
     }
 }

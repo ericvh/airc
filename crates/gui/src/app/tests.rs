@@ -10,7 +10,7 @@ use airc_proto::ParticipantKind;
 use egui::{Id, Key, Modifiers};
 
 use crate::attachment::Destination;
-use crate::daemon::{Anchor, Stream};
+use crate::daemon::{Anchor, Event, Page, PageKey, Stream};
 use crate::panels::{self, Scope};
 use crate::theme::short;
 
@@ -103,9 +103,25 @@ fn ignored_chat_uses_settings_and_contextual_header_controls() {
     );
     screen.click_control(reveal);
     screen.until("An ignored message");
+    let revealed = screen.chat.app.timeline.page.clone().unwrap();
+    let revealed_key = PageKey {
+        stream: Stream::main(channel.clone()),
+        anchor: Anchor::Latest,
+        include_ignored: true,
+    };
 
     screen.chat.open_thread(root.clone(), false, None);
     screen.click_control(Id::unique("thread-ignored"));
+    assert!(screen.chat.app.timeline.item(&root).is_none());
+    screen.chat.handle(Event::Page(
+        revealed_key,
+        Ok(Page {
+            history: revealed,
+            newer: false,
+            activity: Vec::new(),
+        }),
+    ));
+    assert!(screen.chat.app.timeline.item(&root).is_none());
     screen.wait_for("ignore rules restored", |screen| {
         let page = screen.chat.app.timeline.page.as_ref()?;
         (page.omitted == 1).then_some(())

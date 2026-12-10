@@ -169,6 +169,7 @@ pub(crate) struct Draft {
     pub(crate) loading_image: bool,
     pub(crate) focus: bool,
     retry: Retry,
+    countdown_send: Option<Box<compose::CountdownSend>>,
 }
 
 impl Chat {
