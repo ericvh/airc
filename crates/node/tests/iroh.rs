@@ -16,12 +16,12 @@ use airc_proto::owner::{OwnerChange, OwnerId, OwnerRecord, OwnerRecordId};
 use airc_proto::{
     Body, ChannelId, Content, HistoryAccess, IdemKey, MsgId, Observer, Role, TransportKind,
 };
-use cucumber::{StatsWriter as _, World as _, given, then, when};
+use cucumber::arguments::{names, rows};
+use cucumber::{given, then, when};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
 mod common;
-use common::gherkin::{names, table_rows};
 
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
@@ -334,7 +334,7 @@ async fn read_channel(
     readers: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
-    let mut expected: Vec<_> = table_rows(step, ["Message"])
+    let mut expected: Vec<_> = rows(step, ["Message"])
         .map(|[text]| s.message(text))
         .collect();
     expected.sort_unstable();
@@ -507,34 +507,17 @@ fn no_channels(s: &mut RelayScenario, participants: String) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn scenarios() {
-    let selected = std::env::var_os("AIRC_NODE_RELAY_SCENARIO")
-        .map(|tag| tag.into_string().expect("relay scenario tag must be UTF-8"));
-    let result = RelayScenario::cucumber()
-        .with_default_cli()
-        .max_concurrent_scenarios(1)
-        .fail_on_skipped()
-        .after(|_, _, _, _, world| {
-            Box::pin(async move {
-                if let Some(world) = world {
-                    for peer in world.peers.values_mut() {
-                        peer.close().await;
-                    }
-                }
-            })
+    cucumber::Features::<RelayScenario>::new(
+        "AIRC_NODE_RELAY_SCENARIO",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/relay"),
+    )
+    .after(|world, _| {
+        Box::pin(async move {
+            for peer in world.peers.values_mut() {
+                peer.close().await;
+            }
         })
-        .filter_run(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/relay"),
-            move |feature, rule, scenario| {
-                selected.as_ref().is_none_or(|tag| {
-                    scenario.tags.contains(tag)
-                        || rule.is_some_and(|rule| rule.tags.contains(tag))
-                        || feature.tags.contains(tag)
-                })
-            },
-        )
-        .await;
-    assert!(
-        !result.execution_has_failed() && result.passed_steps() > 0,
-        "no matching scenario or failed relay steps"
-    );
+    })
+    .run()
+    .await;
 }

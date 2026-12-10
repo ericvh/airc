@@ -92,7 +92,7 @@ impl Scenario {
 
 #[when("these participants request forge links with these results:")]
 fn set_links(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
-    for [actor, target, provider, url, repository, expected] in table_rows(
+    for [actor, target, provider, url, repository, expected] in rows(
         step,
         [
             "Participant",
@@ -127,7 +127,7 @@ fn remove_link(s: &mut Scenario, actor: String, target: String) {
 #[then(regex = r"^(\w+) reads these forge settings:$")]
 fn read_links(s: &mut Scenario, reader: String, #[step] step: &cucumber::gherkin::Step) {
     for [target, provider, url, repository] in
-        table_rows(step, ["Target", "Provider", "URL", "Repository"])
+        rows(step, ["Target", "Provider", "URL", "Repository"])
     {
         let expected = if provider == "No link" {
             assert!(

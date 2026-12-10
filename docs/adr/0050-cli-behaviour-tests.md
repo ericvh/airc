@@ -74,8 +74,9 @@ Shared process steps check what the native tests check:
 
 Platform and build guards become tags: `@unix`, `@macos`, `@not_macos`,
 `@test_build`, `@multicast`, `@previous_build`, and `@login_session`.
-The `airc-testing` runner skips `@login_session` when no launchd login
-session is present. Unit-level bindings run in the crate's own test
+The CLI runner skips `@login_session` when no launchd login session is
+present, through a scenario predicate that this migration adds to
+`airc_testing::Features`; `airc-testing` holds no knowledge of the tag. Unit-level bindings run in the crate's own test
 module, with a runner there.
 
 Five tests drive the daemon's local API or a raw socket for their main

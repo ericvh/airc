@@ -58,6 +58,7 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/mcp` | MCP server | [AGENTS.md](crates/mcp/AGENTS.md) |
 | `crates/gui` | Desktop client | [docs/gui.md](docs/gui.md) |
 | `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
+| `crates/testing` | Feature runner and step-argument parsing; a development dependency only | [AGENTS.md](crates/testing/AGENTS.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
 | `site` | Project page, a summary of `docs/`, deployed to GitHub Pages by `.github/workflows/pages.yml` | Keep figures and claims in step with the documents it summarizes |

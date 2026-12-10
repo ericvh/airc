@@ -293,6 +293,7 @@ tests as applicable.
 | macOS login service (needs a launchd login session) | `cargo test -p airc-cli --test service` |
 | Desktop with default features | `cargo test -p airc-gui --lib` |
 | Desktop without the window backend | `cargo test -p airc-gui --no-default-features --lib` |
+| Feature runner contract | `cargo test -p airc-testing` |
 
 CLI command families live under `crates/cli/tests/cli` and share one test target.
 The [CLI thread-watch feature](../crates/cli/tests/features/threads/watching.feature)

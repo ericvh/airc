@@ -70,7 +70,7 @@ fn helper_grants(
     );
     let kem = c.world.kems[subject].clone();
     let now = c.world.now_ms;
-    for [grant, expected, journal] in table_rows(step, ["Grant", "Result", "Stored entry"]) {
+    for [grant, expected, journal] in rows(step, ["Grant", "Result", "Stored entry"]) {
         let (role, history) = match grant.as_str() {
             "Operator role" => (Role::Operator, HistoryAccess::FromGrant),
             "Full history" => (Role::Writer, HistoryAccess::Full),

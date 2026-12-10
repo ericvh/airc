@@ -100,9 +100,9 @@ the workspace assessment records dispositions for the other test families.
 
 ### Crate-local behaviour tests
 
-Proposed ADR 0047 adds `airc-testing`, which owns the `cucumber`
-dependency and the scenario runner. It moves the Node and CLI suites
-onto it and lands before the migrations below.
+`airc-testing` owns the `cucumber` dependency, the scenario runner, and
+the shared step-argument parsing. The Node and CLI feature targets run on
+it, and the migrations below add their features through it.
 [Shared test crate](adr/0047-shared-behaviour-test-crate.md)
 
 Proposed ADRs 0041–0046 and 0048–0053 cover Store, Keys, Daemon, State,

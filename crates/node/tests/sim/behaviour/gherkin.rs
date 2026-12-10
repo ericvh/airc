@@ -1,6 +1,6 @@
 use super::*;
-use common::gherkin::{names, table_rows};
-use cucumber::{StatsWriter as _, World as _, given, then, when};
+use cucumber::arguments::{names, quoted, rows};
+use cucumber::{given, then, when};
 use std::fmt;
 
 mod activity;
@@ -114,7 +114,7 @@ fn member_role(role: &str) -> Role {
 #[given("these participants join the channel:")]
 fn roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
-    for [name, role] in table_rows(step, ["Participant", "Role"]) {
+    for [name, role] in rows(step, ["Participant", "Role"]) {
         assert!(!name.is_empty(), "give the participant a name");
         channel.admit(name, member_role(role), HistoryAccess::Full);
     }
@@ -222,7 +222,7 @@ fn expected_retraction(outcome: &str) -> Result<RetractionKind, Error> {
 fn retraction_requests(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
     for [actor, message, action, outcome] in
-        table_rows(step, ["Participant", "Message", "Request", "Result"])
+        rows(step, ["Participant", "Message", "Request", "Result"])
     {
         let expected = expected_retraction(outcome);
         let actual = retract_message(channel, actor, action, message);
@@ -263,7 +263,7 @@ fn entry_parts(s: &mut Scenario, replica: String, parts: String, message: String
 #[then("the replicas hold these parts of the messages:")]
 fn replica_entry_parts(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
-    for [replica, message, parts] in table_rows(step, ["Replica", "Message", "Parts"]) {
+    for [replica, message, parts] in rows(step, ["Replica", "Message", "Parts"]) {
         let expected = match parts.as_str() {
             "Header and body" => EntryParts::HeaderAndBody,
             "Header only" => EntryParts::HeaderOnly,
@@ -356,33 +356,12 @@ fn change_policy(s: &mut Scenario, actor: String, action: String, setting: Strin
 
 #[tokio::test]
 async fn scenarios() {
-    let selected = match std::env::var("AIRC_NODE_SCENARIO") {
-        Ok(tag) => Some(tag),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(err) => panic!("AIRC_NODE_SCENARIO: {err}"),
-    };
-    let result = Scenario::cucumber()
-        .with_default_cli()
-        .max_concurrent_scenarios(1)
-        .fail_on_skipped()
-        .filter_run(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim"),
-            move |feature, rule, scenario| {
-                selected.as_ref().is_none_or(|tag| {
-                    feature
-                        .tags
-                        .iter()
-                        .chain(rule.into_iter().flat_map(|rule| &rule.tags))
-                        .chain(&scenario.tags)
-                        .any(|candidate| candidate == tag)
-                })
-            },
-        )
-        .await;
-    assert!(
-        !result.execution_has_failed() && result.passed_steps() > 0,
-        "no matching scenario or failed node steps"
-    );
+    cucumber::Features::<Scenario>::new(
+        "AIRC_NODE_SCENARIO",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim"),
+    )
+    .run()
+    .await;
 }
 
 #[given(
@@ -447,7 +426,7 @@ fn send_in_stream(
 #[given("these participants send messages:")]
 fn send_from_roster(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let channel = s.channel();
-    for [sender, text] in table_rows(step, ["Participant", "Message"]) {
+    for [sender, text] in rows(step, ["Participant", "Message"]) {
         channel.send(sender, text, None, None).unwrap();
     }
 }
@@ -469,11 +448,11 @@ fn send_messages(
         .first()
         .is_some_and(|columns| columns.as_slice() == ["Message"])
     {
-        for [text] in table_rows(step, ["Message"]) {
+        for [text] in rows(step, ["Message"]) {
             channel.send(&sender, text, None, reply_to).unwrap();
         }
     } else {
-        for [text, mention] in table_rows(step, ["Message", "Mention"]) {
+        for [text, mention] in rows(step, ["Message", "Mention"]) {
             let mention = (mention != "No mention").then_some(mention.as_str());
             channel.send(&sender, text, mention, reply_to).unwrap();
         }
@@ -532,30 +511,11 @@ fn rejected_role(s: &mut Scenario, expected: String) {
 fn expected_messages<'a>(step: &'a cucumber::gherkin::Step, inline: &'a str) -> Vec<&'a str> {
     if step.table.is_none() {
         assert!(!inline.is_empty(), "give the expected messages");
-        return quoted_messages(inline);
+        return quoted(inline);
     }
     assert!(inline.is_empty(), "give the expected messages in one form");
-    table_rows(step, ["Message"])
+    rows(step, ["Message"])
         .map(|[text]| text.as_str())
-        .collect()
-}
-
-fn quoted_messages(list: &str) -> Vec<&str> {
-    if list.is_empty() {
-        return Vec::new();
-    }
-    let inner = list
-        .strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'))
-        .expect("quote each message");
-    inner
-        .split("\", \"")
-        .inspect(|text| {
-            assert!(
-                !text.contains('"'),
-                "separate each quoted message with a comma and space"
-            );
-        })
         .collect()
 }
 

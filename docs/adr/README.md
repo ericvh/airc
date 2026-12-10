@@ -62,7 +62,7 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0044](0044-state-behaviour-tests.md) | Migrate state-directory behaviour tests to executable Gherkin | Proposed |
 | [0045](0045-runtime-behaviour-tests.md) | Migrate runtime behaviour tests to executable Gherkin | Proposed |
 | [0046](0046-gui-behaviour-tests.md) | Migrate desktop behaviour tests to executable Gherkin | Proposed |
-| [0047](0047-shared-behaviour-test-crate.md) | Run executable behaviour tests through a shared airc-testing crate | Proposed |
+| [0047](0047-shared-behaviour-test-crate.md) | Run executable behaviour tests through a shared airc-testing crate | Accepted |
 | [0048](0048-mcp-behaviour-tests.md) | Migrate MCP behaviour tests to executable Gherkin | Proposed |
 | [0049](0049-mailbox-behaviour-tests.md) | Migrate mailbox behaviour tests to executable Gherkin | Proposed |
 | [0050](0050-cli-behaviour-tests.md) | Migrate command-line behaviour tests to executable Gherkin | Proposed |

@@ -185,4 +185,12 @@ The documents that state the rules are linked from each section.
 | Installation method | How a copy of `airc` was installed, which decides the command that installs a newer release: the Homebrew formula, the Homebrew cask (including a copy of the cask's command, such as `~/.local/bin/airc`), or another way | `installation` in `airc update check` |
 | Seat rotation | A member's move of its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor). Distinct from owner key rotation, which replaces an owner's root key in its key history. Not "group seat rotation" | `Rotate` |
 
+## Tests
+
+| Term | Meaning | In code |
+|---|---|---|
+| Features | The Gherkin features of one test target, run one scenario at a time with the runner contract of `airc-testing`. Not "suite", which is a cipher suite, and distinct from a Cargo feature such as `test-utils` | `airc_testing::Features` |
+| Scenario selector | The environment variable that names the one tag whose scenarios a test target runs | `AIRC_NODE_SCENARIO`, `AIRC_NODE_RELAY_SCENARIO`, `AIRC_CLI_SCENARIO` |
+| Participant list, quoted list | Step arguments: names separated by commas with an optional final "and"; and quoted texts separated by a comma and a space | `airc_testing::arguments::names`, `airc_testing::arguments::quoted` |
+
 [Architecture](architecture.md) · [Mailbox](mailbox.md) · [Succession](succession.md) · [Program check](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)

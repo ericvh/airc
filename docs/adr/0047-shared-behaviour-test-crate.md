@@ -2,22 +2,24 @@
 
 ## Status
 
-Proposed. The crate is not yet built. It precedes the migrations in
-ADRs 0040–0046.
+Accepted on 2026-12-10. Implemented in
+[`crates/testing`](../../crates/testing/AGENTS.md); the Node simulator,
+Node relay, and CLI thread-watch targets run on it. It precedes the
+migrations in ADRs 0040–0046 and 0048–0053.
 
 ## Context
 
 `airc-node` and `airc-cli` each depend on `cucumber` 0.23 and each have
 their own runner. Both runners read a scenario selector from an
-environment variable, check its tag, fail an undefined step or an empty
-selection, and filter by feature, rule, or scenario tags. The Node
+environment variable, fail an undefined step or an empty selection, and filter by feature, rule, or scenario tags. The Node
 simulator and relay targets also share participant-list parsing and
 table validation. ADRs 0041–0046 add executable features to six more
 crates. Without a shared crate, each would add `cucumber` and, for the
 synchronous crates, an executor, and would repeat the runner.
-[Node runner](../../crates/node/tests/sim/behaviour/gherkin.rs) ·
-[CLI runner](../../crates/cli/tests/cli/thread_watch/gherkin.rs) ·
-[Node table helpers](../../crates/node/tests/common/gherkin.rs)
+The runners and table helpers were in
+`crates/node/tests/sim/behaviour/gherkin.rs`, `crates/node/tests/iroh.rs`,
+`crates/cli/tests/cli/thread_watch/gherkin.rs`, and
+`crates/node/tests/common/gherkin.rs`.
 
 The `World` derive and the step attributes of `cucumber-codegen` 0.23
 generate absolute `::cucumber::` paths. A crate that depends only on a
@@ -39,7 +41,11 @@ normal dependency, and do not depend on `cucumber` directly.
 - a blocking entry point for synchronous crates, with the executor it
   needs, and an entry point for callers inside Tokio;
 - table validation and participant-list parsing shared by more than one
-  crate.
+  test target.
+
+The selector names one tag, without `@` or spaces; any other value fails
+the run. The earlier runners accepted such a value and failed later with
+an empty selection.
 
 A consumer declares the dependency under the name `cucumber`:
 
@@ -52,6 +58,11 @@ The generated `::cucumber::` paths then resolve to `airc-testing`.
 Bindings keep the `cucumber` names for `World`, `given`, `when`, and
 `then`. A note in each consumer's crate rules states that `cucumber` in
 that crate names `airc-testing`.
+
+Cargo does not apply a rename to a package's development dependency on
+itself, so `airc-testing`'s own test target binds the name with
+`extern crate airc_testing as cucumber;` at its root. The generated paths
+resolve the same way as in a consumer.
 
 Step definitions, scenario state, fixtures, boundary observations, and
 domain assertions stay in their owning crates. `airc-testing` holds no
@@ -66,7 +77,7 @@ it. Their runners are replaced by the shared runner, and their direct
 ## Consequences
 
 One crate pins the `cucumber` version and owns the runner contract, so a
-change to selection or failure rules applies to every suite. Adding
+change to selection or failure rules applies to every test target. Adding
 features to a crate adds one development dependency.
 
 `airc-testing` centralises `cucumber`; it does not abstract it. Bindings
@@ -89,15 +100,22 @@ point. A wrong expected value failed at its step and the test process
 exited with status 101. `cargo tree -e dev` listed `airc-testing` as the
 consumer's only development dependency.
 
-When the crate lands:
+Checked when the crate landed:
 
-- `airc-testing` has its own feature and binding that run through each
-  entry point, so a `cucumber` upgrade that breaks the re-export fails
-  there.
-- `cargo test --locked -p airc-node` and `-p airc-cli` pass with the
-  same scenario counts as before the move, and a selected scenario still
-  runs on its own.
-- An unknown tag, an undefined step, and an empty selection each fail
-  the run.
-- `cargo tree -e dev` shows no direct `cucumber` dependency outside
-  `airc-testing`.
+- `crates/testing/tests/runner.rs` runs its own feature through
+  `Features::run_blocking` and, inside `#[tokio::test]`, `Features::run`,
+  so a `cucumber` upgrade that breaks the re-export fails there. The
+  features have an outline with two rows, a tagged rule, and a tagged
+  feature.
+- The same target starts itself as a child process. A tag no scenario
+  carries, a malformed tag, an undefined step, a failing step, and a
+  missing feature directory each end the test with status 101 and a
+  message that names the cause and its count. A failed scenario gives
+  `after` the value `false`. A scenario tag, a rule tag, and a feature
+  tag each select their scenarios.
+- Scenario counts before and after the move are equal: Node simulator 80
+  scenarios and 902 steps, Node relay 2 scenarios and 22 steps, CLI
+  thread watch 2 scenarios and 32 steps.
+  `AIRC_NODE_SCENARIO=operators` still runs one scenario on its own.
+- `cargo tree -e normal,dev -i cucumber` lists `airc-testing` as the only
+  crate that depends on `cucumber`.

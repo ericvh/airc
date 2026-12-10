@@ -54,6 +54,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see [mcp.md](mcp.md) |
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
 | `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
+| `airc-testing` | Runner and shared step-argument parsing for executable Gherkin features; a development dependency only | Implemented, see [ADR 0047](adr/0047-shared-behaviour-test-crate.md) |
 
 Dependencies between workspace crates, from each crate's `Cargo.toml`:
 
@@ -64,7 +65,7 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-net` | No workspace crate; `airc-crypto` and `airc-proto` with the `iroh` feature, for peer authentication |
 | `airc-state` | `airc-crypto`, `airc-net` |
 | `airc-store` | `airc-state` |
-| `airc-node` | `airc-crypto`, `airc-proto`, `airc-net` |
+| `airc-node` | `airc-crypto`, `airc-proto`, `airc-net`; `airc-testing` in tests |
 | `airc-keys` | `airc-crypto`, `airc-state` |
 | `airc-runtime` | `airc-crypto`, `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-api` | `airc-crypto`, `airc-net`, `airc-proto`, `airc-state` |
@@ -72,7 +73,8 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-mcp` | `airc-api`, `airc-state` |
 | `airc-mailbox` | `airc-runtime`, `airc-state`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto` |
 | `airc-gui` | `airc-api`, `airc-state`, `airc-proto`, `airc-net`; `airc-daemon` in tests |
-| `airc-cli` | `airc-api`, `airc-daemon`, `airc-state`, `airc-mcp`, `airc-mailbox`, `airc-crypto`, `airc-proto`, `airc-net` (iroh) |
+| `airc-cli` | `airc-api`, `airc-daemon`, `airc-state`, `airc-mcp`, `airc-mailbox`, `airc-crypto`, `airc-proto`, `airc-net` (iroh); `airc-node` and `airc-testing` in tests |
+| `airc-testing` | No workspace crate |
 
 `airc-net` builds its iroh transport only with the `iroh` feature; its
 address and configuration types need no feature. The MCP server and the

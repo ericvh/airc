@@ -120,14 +120,16 @@ hand and leaves the secrets out.
 
 ## Common test helpers
 
-`airc-testing` holds the runner contract, the blocking and Tokio entry
-points, and the table validation and participant-list parsing that more
-than one crate uses. It lands before the crate migrations and moves the
-Node and CLI runners onto it in the same change. Step definitions,
-scenario state, fixtures, boundary observations, and domain assertions
-stay in their owning crates.
+`airc-testing` holds the runner contract (`Features`), the blocking and
+Tokio entry points, and the step-argument parsing that more than one
+test target uses (`arguments::names`, `arguments::quoted`,
+`arguments::rows`). The
+Node and CLI runners use it. Step definitions, scenario state, fixtures,
+boundary observations, and domain assertions stay in their owning
+crates. A helper moves into `airc-testing` once a second test target
+needs it.
 [ADR 0047](adr/0047-shared-behaviour-test-crate.md) ·
-[Node table helpers](../crates/node/tests/common/gherkin.rs) ·
+[Crate rules](../crates/testing/AGENTS.md) ·
 [Node runner: `scenarios`](../crates/node/tests/sim/behaviour/gherkin.rs) ·
 [CLI runner: `scenarios`](../crates/cli/tests/cli/thread_watch/gherkin.rs)
 

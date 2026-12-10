@@ -117,7 +117,7 @@ fn read_history(
         assert!(step.table.is_none(), "leave the expected history empty");
         Vec::new()
     } else {
-        table_rows(step, ["Message"])
+        rows(step, ["Message"])
             .map(|[text]| (d.messages[text].clone(), text.clone()))
             .collect()
     };

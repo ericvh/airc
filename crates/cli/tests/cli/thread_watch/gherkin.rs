@@ -1,5 +1,6 @@
 use super::Channel;
-use cucumber::{StatsWriter as _, World as _, given, then, when};
+use cucumber::arguments::quoted;
+use cucumber::{given, then, when};
 use serde_json::Value;
 
 #[derive(cucumber::World, Default)]
@@ -48,10 +49,7 @@ fn receive(s: &mut Scenario, participant: String, body: String) {
 fn wait_result(s: &mut Scenario, participant: String, expected: String) {
     let labels = match expected.as_str() {
         "no messages" => Vec::new(),
-        quoted => {
-            let list = quoted.strip_suffix(" in order").unwrap_or(quoted);
-            list[1..list.len() - 1].split("\", \"").collect()
-        }
+        list => quoted(list.strip_suffix(" in order").unwrap_or(list)),
     };
     s.channel().check_wait(&participant, &labels);
 }
@@ -108,41 +106,15 @@ fn restart(s: &mut Scenario, participant: String) {
 
 #[test]
 fn scenarios() {
-    let selected = match std::env::var("AIRC_CLI_SCENARIO") {
-        Ok(tag) => Some(tag),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(err) => panic!("AIRC_CLI_SCENARIO: {err}"),
-    };
-    let result = futures_lite::future::block_on(
-        Scenario::cucumber()
-            .with_default_cli()
-            .max_concurrent_scenarios(1)
-            .fail_on_skipped()
-            .after(|_, _, _, outcome, world| {
-                Box::pin(async move {
-                    if matches!(outcome, cucumber::event::ScenarioFinished::StepPassed)
-                        && let Some(channel) = world.and_then(|s| s.channel.take())
-                    {
-                        channel.stop();
-                    }
-                })
-            })
-            .filter_run(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-                move |feature, rule, scenario| {
-                    selected.as_ref().is_none_or(|tag| {
-                        feature
-                            .tags
-                            .iter()
-                            .chain(rule.into_iter().flat_map(|rule| &rule.tags))
-                            .chain(&scenario.tags)
-                            .any(|candidate| candidate == tag)
-                    })
-                },
-            ),
-    );
-    assert!(
-        !result.execution_has_failed() && result.passed_steps() > 0,
-        "no matching scenario or failed CLI steps"
-    );
+    cucumber::Features::<Scenario>::new(
+        "AIRC_CLI_SCENARIO",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
+    )
+    .after(|world, passed| {
+        if passed && let Some(channel) = world.channel.take() {
+            channel.stop();
+        }
+        Box::pin(async {})
+    })
+    .run_blocking();
 }

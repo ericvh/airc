@@ -10,6 +10,7 @@ Reference: [docs/daemon.md](../../docs/daemon.md), command-line sections.
 ## Tests
 
 - `tests/` runs the built binary and starts real daemons on loopback. Assert exact stdout, stderr, and exit status.
+- In tests, `cucumber` names `airc-testing`, a renamed development dependency ([crate rules](../testing/AGENTS.md)). Features under `tests/features/` run from `cases::thread_watch::gherkin::scenarios`; select one tag with `AIRC_CLI_SCENARIO`.
 - Command scenarios share the `cli` test target and the `tests/common` fixtures for subprocess and state cleanup. The [test suite commands](../../docs/rust-development.md#test-suites) include filters for individual command families.
 - A new command has tests for text, JSON, plain where offered, the empty result, each error code, and a retry with the same key.
 - After an intended change to the local API or the MCP tool table: `INSTA_UPDATE=always cargo test -p airc-cli`, then review the diff of `docs/api-schema.snap` and `tests/snapshots/mcp-tools.snap`.

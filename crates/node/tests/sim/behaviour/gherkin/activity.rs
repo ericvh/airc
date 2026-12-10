@@ -79,7 +79,7 @@ fn activity_entries(
         assert!(step.table.is_none(), "leave the expected Activity empty");
         Vec::new()
     } else {
-        table_rows(step, ["Message", "Type"])
+        rows(step, ["Message", "Type"])
             .map(|[message, kind]| {
                 let kind = match kind.as_str() {
                     "Reply" => ActivityKind::Thread,

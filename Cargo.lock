@@ -246,12 +246,11 @@ dependencies = [
  "airc-node",
  "airc-proto",
  "airc-state",
+ "airc-testing",
  "assert_cmd",
  "clap",
  "clap_complete",
  "clap_mangen",
- "cucumber",
- "futures-lite",
  "insta",
  "jiff",
  "plist",
@@ -431,7 +430,7 @@ dependencies = [
  "airc-net",
  "airc-node",
  "airc-proto",
- "cucumber",
+ "airc-testing",
  "hashlink",
  "proptest",
  "roaring",
@@ -493,6 +492,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zstd",
+]
+
+[[package]]
+name = "airc-testing"
+version = "0.2.0"
+dependencies = [
+ "cucumber",
+ "futures-lite",
+ "tokio",
 ]
 
 [[package]]
