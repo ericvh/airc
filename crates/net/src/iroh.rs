@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
-use ::iroh::{Endpoint, EndpointId, RelayMap, RelayMode, SecretKey};
+use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
 
@@ -228,7 +228,6 @@ struct Shared {
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
     compact: Mutex<compact::State>,
-    compact_dials: tokio::sync::Semaphore,
 }
 
 /// A signing key of suite `0x0003` and its verification key.
@@ -529,7 +528,11 @@ impl Shared {
                     to: to.clone(),
                     bytes,
                 };
-                if shared.ingress.push(datagram).await.is_err() {
+                let queued = ingress::Queued {
+                    datagram,
+                    verdict: Arc::clone(&admission.entry.verdict),
+                };
+                if shared.ingress.push(queued).await.is_err() {
                     break;
                 }
                 if let Some(wait) = pacer.after(size, Instant::now()) {
@@ -656,7 +659,6 @@ impl Transport {
             live: Mutex::default(),
             contacts: Mutex::default(),
             compact: Mutex::default(),
-            compact_dials: tokio::sync::Semaphore::new(compact::MAX_ACTIVE),
         });
         tokio::spawn({
             let shared = Arc::clone(&shared);
@@ -890,26 +892,34 @@ impl Transport {
 
     /// Installs channel-authorized mailbox routes without publishing them
     /// through peer discovery. Automatically dial only configured relay URLs
-    /// or a loopback address on a loopback-only transport.
+    /// or loopback addresses on a loopback-only transport. At most 32
+    /// distinct eligible endpoints are kept, each with its allowed hints.
     pub fn set_mailbox_routes(&self, mailboxes: Vec<(PeerAddr, PublicKey)>) -> Vec<PeerId> {
-        let mut routes = HashMap::new();
+        const MAX_ENDPOINTS: usize = 32;
+        let mut routes = HashMap::<EndpointId, EndpointAddr>::new();
         let mut pins = HashMap::<EndpointId, BTreeSet<PublicKey>>::new();
         let local_pins = self.shared.pins.lock().expect("lock");
-        for (mut addr, key) in mailboxes.into_iter().take(32) {
+        for (mut addr, key) in mailboxes {
             let Ok(id) = endpoint_id(&addr.peer) else {
                 continue;
             };
             if local_pins.get(&id).is_some_and(|keys| !keys.contains(&key)) {
                 continue;
             }
+            if pins.len() == MAX_ENDPOINTS && !pins.contains_key(&id) {
+                continue;
+            }
             addr.relays
                 .retain(|url| relay_url(url).is_ok_and(|url| self.relay_map.contains(&url)));
             addr.direct
-                .retain(|address| self.loopback && address.ip().is_loopback());
+                .retain(|address| self.loopback && address.ip().is_loopback() && usable(address));
             if (!addr.relays.is_empty() || !addr.direct.is_empty())
                 && let Ok(route) = addr.to_iroh()
             {
-                routes.insert(id, route);
+                routes
+                    .entry(id)
+                    .and_modify(|held| held.addrs.extend(route.addrs.iter().cloned()))
+                    .or_insert(route);
             }
             pins.entry(id).or_default().insert(key);
         }
@@ -950,7 +960,23 @@ impl Transport {
     /// node-wide byte allowance and for their endpoint's work allowance of
     /// [`Limits`].
     pub async fn recv(&self) -> Option<Datagram> {
-        self.shared.ingress.recv().await
+        self.shared
+            .ingress
+            .recv()
+            .await
+            .map(|queued| queued.datagram)
+    }
+
+    /// Receives the next datagram together with the key proven on the
+    /// connection that delivered it. The key is absent while a proof is
+    /// pending, when it failed, or when the connection gave no proof.
+    pub async fn recv_with_peer_key(&self) -> Option<(Datagram, Option<PublicKey>)> {
+        let queued = self.shared.ingress.recv().await?;
+        let key = match &*queued.verdict.lock().expect("lock") {
+            Verdict::Verified(key) => Some(key.clone()),
+            Verdict::Pending | Verdict::Absent | Verdict::Failed(_) => None,
+        };
+        Some((queued.datagram, key))
     }
 
     /// Counts `work` done for a datagram received from `peer`, such as the

@@ -438,12 +438,14 @@ airc peer auth rotate                # replace this daemon's key
 - A pin names a key for an endpoint. Pins come from `airc peer pin`, from
   invitations this daemon used (the inviter's key, for the inviter's
   endpoint), and from `peer_auth` in [owner contacts](#owner-contacts).
-  An invitation adds a pin for an endpoint without one; `channel join`
-  refuses an invitation whose key differs from every pin of the inviter's
-  endpoint (`peer_pin_conflict`) and leaves the pins as they are.
-  `peer pin` replaces an earlier pin of the endpoint stored in `state.json`;
-  `peer unpin` removes it. Pins of `owner-contacts.yaml` change only with the
-  file and a restart. Obtain a key through a route you already trust.
+  A full invitation adds a pin for an endpoint without one. Its key must
+  match any existing operator pin and one owner-contact pin if that source
+  names the endpoint. A full key and its fingerprint match the same
+  key. `channel join` reports `peer_pin_conflict` before tracking a channel
+  from an incompatible full invitation. `peer pin` replaces the saved
+  operator pin and `peer unpin` removes it. Pins of `owner-contacts.yaml`
+  change only with the file and a restart. Obtain a key through a route
+  you already trust.
 - `airc peer list` reports `peer_auth` (`authenticated`, `unpinned`,
   `absent`, or `failed`) and, for the first two, the proven
   `peer_auth_key`, beside `key_exchange`. Neither appears while proofs
@@ -1196,7 +1198,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
-| `peer_pin_conflict` | The invitation names a peer authentication key that no pin of the inviter's endpoint names, and the endpoint has a pin. `peer pin` changes the pin | No |
+| `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |

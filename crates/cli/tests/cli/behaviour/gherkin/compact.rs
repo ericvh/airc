@@ -33,16 +33,13 @@ fn group(s: &mut Scenario) {
     );
 }
 
-#[when("Alice issues a one-use compact invitation")]
-fn invitation(s: &mut Scenario) {
-    let result = s.compact.parties["Alice"].json(&[
-        "channel",
-        "invite",
-        &s.compact.channel,
-        "--compact",
-        "--uses",
-        "1",
-    ]);
+#[when(regex = r"^Alice issues a (one-use compact|full) invitation$")]
+fn invitation(s: &mut Scenario, form: String) {
+    let mut args = vec!["channel", "invite", &s.compact.channel, "--uses", "1"];
+    if form == "one-use compact" {
+        args.push("--compact");
+    }
+    let result = s.compact.parties["Alice"].json(&args);
     s.compact.invitation = text(&result, "invite");
 }
 
@@ -63,14 +60,20 @@ fn private_call(party: &Party, args: &[&str], token: &str) -> (Value, i32) {
     )
 }
 
-#[when(regex = r"^(Bob|Carol) redeems the compact invitation(?: again)?$")]
+#[when(regex = r"^(Bob|Carol) redeems the (?:compact|full) invitation(?: again)?$")]
 fn redeem(s: &mut Scenario, holder: String) {
-    let result = succeed_without_token(private_call(
-        &s.compact.parties[&holder],
-        &["channel", "join", "-"],
-        &s.compact.invitation,
-    ));
+    let result = succeed_without_token(join_invitation(s, &holder));
     assert_eq!(result["channel"], s.compact.channel);
+}
+
+fn join_invitation(s: &Scenario, holder: &str) -> (Value, i32) {
+    let party = &s.compact.parties[holder];
+    let token = &s.compact.invitation;
+    if token.starts_with("invite:v4.") {
+        private_call(party, &["channel", "join", "-"], token)
+    } else {
+        party.raw(&["channel", "join", token])
+    }
 }
 
 fn succeed_without_token(answer: (Value, i32)) -> Value {
@@ -102,12 +105,9 @@ fn require_auth(s: &mut Scenario) {
     alice.start_with(&["--require-peer-auth"]);
 }
 
-#[when("Alice pins Bob's fingerprint")]
-fn pin_holder(s: &mut Scenario) {
-    let bob = s.compact.parties["Bob"].json(&["peer", "auth", "fingerprint"]);
-    let endpoint = text(&bob, "endpoint");
-    let fingerprint = text(&bob, "fingerprint");
-    s.compact.parties["Alice"].json(&["peer", "pin", &endpoint, &fingerprint]);
+#[when(regex = r"^(Alice|Bob) pins (Alice|Bob)'s fingerprint$")]
+fn pin_holder(s: &mut Scenario, holder: String, issuer: String) {
+    pin_fingerprint(s, &holder, &issuer, &issuer);
 }
 
 #[when("Bob and Carol update Alice's direct route")]
@@ -121,13 +121,9 @@ fn route(s: &mut Scenario) {
     }
 }
 
-#[when(regex = r"^(Bob|Carol) presents the same compact invitation$")]
+#[when(regex = r"^(Bob|Carol) presents the (?:same compact|full) invitation$")]
 fn other_holder(s: &mut Scenario, holder: String) {
-    s.compact.response = Some(private_call(
-        &s.compact.parties[&holder],
-        &["channel", "join", "-"],
-        &s.compact.invitation,
-    ));
+    s.compact.response = Some(join_invitation(s, &holder));
 }
 
 #[when("Alice releases the signing hold")]
@@ -137,11 +133,31 @@ fn release(s: &mut Scenario) {
 
 #[when("Bob pins Carol's fingerprint for Alice's endpoint")]
 fn mismatch(s: &mut Scenario) {
-    let alice = s.compact.parties["Alice"].json(&["peer", "auth", "fingerprint"]);
-    let carol = s.compact.parties["Carol"].json(&["peer", "auth", "fingerprint"]);
-    let endpoint = text(&alice, "endpoint");
-    let fingerprint = text(&carol, "fingerprint");
-    s.compact.parties["Bob"].json(&["peer", "pin", &endpoint, &fingerprint]);
+    pin_fingerprint(s, "Bob", "Alice", "Carol");
+}
+
+fn pin_fingerprint(s: &Scenario, holder: &str, endpoint_of: &str, fingerprint_of: &str) {
+    let auth = |name| s.compact.parties[name].json(&["peer", "auth", "fingerprint"]);
+    let endpoint = text(&auth(endpoint_of), "endpoint");
+    let fingerprint = text(&auth(fingerprint_of), "fingerprint");
+    s.compact.parties[holder].json(&["peer", "pin", &endpoint, &fingerprint]);
+}
+
+#[then("Bob's daemon reports a peer pin conflict and leaves the channel untracked")]
+fn pin_conflict(s: &mut Scenario) {
+    let (answer, code) = s.compact.response.take().unwrap();
+    assert_eq!(
+        (answer["error"]["code"].as_str(), code),
+        (Some("peer_pin_conflict"), 1)
+    );
+    let channels = s.compact.parties["Bob"].json(&["channel", "list"]);
+    assert!(
+        channels["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|channel| channel["channel"] != s.compact.channel)
+    );
 }
 
 #[then("Bob's daemon refuses the peer proof")]

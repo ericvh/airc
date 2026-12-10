@@ -252,22 +252,8 @@ impl Shared {
         core.node
             .check_join_authority(me, &invite.channel, at)
             .map_err(super::node_error)?;
-        // An invitation adds a pin and never replaces one: a pin of another
-        // key for the inviter's endpoint is changed by `peer pin` only.
-        if let Some(key) = &invite.peer_auth {
-            let pinned = core.pins();
-            let mut keys = pinned
-                .iter()
-                .filter(|(peer, _)| *peer == invite.addr.peer)
-                .map(|(_, pinned)| pinned)
-                .peekable();
-            if keys.peek().is_some() && !keys.any(|pinned| pinned == key) {
-                return Err(api::Error::new(
-                    "peer_pin_conflict",
-                    "the invitation names another peer authentication key than the pin of the inviter's endpoint",
-                ));
-            }
-        }
+        let pin =
+            super::compact::invitation_pin(&core, &invite.addr.peer, invite.peer_auth.as_ref())?;
         self.transport
             .add_peer(&invite.addr)
             .map_err(|_| api::Error::argument("invitation"))?;
@@ -275,10 +261,8 @@ impl Shared {
             saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
             // The inviter's endpoint must prove possession of the key the
             // invitation names.
-            if let Some(key) = &invite.peer_auth {
-                saved
-                    .peer_pins
-                    .insert(text::peer(&invite.addr.peer), text::peer_auth_key(key));
+            if let Some(pin) = pin {
+                saved.peer_pins.insert(text::peer(&invite.addr.peer), pin);
             }
             let channel = text::channel(&invite.channel);
             if !saved.channels.contains(&channel) {

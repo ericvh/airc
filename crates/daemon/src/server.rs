@@ -790,10 +790,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     loop {
         let mut sweep_helpers = false;
         tokio::select! {
-            datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => {
+            datagram = shared.transport.recv_with_peer_key() => match datagram {
+                Some((datagram, peer_key)) => {
                     shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
-                    shared.receive(&datagram);
+                    shared.receive(&datagram, peer_key);
                 }
                 None => break,
             },

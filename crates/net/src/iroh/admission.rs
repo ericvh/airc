@@ -15,7 +15,7 @@ use crate::Limits;
 pub(super) struct Admitted {
     pub(super) remote: EndpointId,
     pub(super) connection: Connection,
-    verdict: Mutex<Verdict>,
+    pub(super) verdict: Arc<Mutex<Verdict>>,
 }
 
 impl Admitted {
@@ -67,7 +67,7 @@ impl Shared {
         let entry = Arc::new(Admitted {
             remote,
             connection: connection.clone(),
-            verdict: Mutex::new(verdict),
+            verdict: Arc::new(Mutex::new(verdict)),
         });
         self.admitted
             .lock()

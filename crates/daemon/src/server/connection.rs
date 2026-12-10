@@ -311,7 +311,11 @@ impl Shared {
         self: &Arc<Self>,
         outcome: Result<Answer, api::Error>,
     ) -> Result<Answer, api::Error> {
-        if self.flush() {
+        if self.flush()
+            || outcome
+                .as_ref()
+                .is_err_and(|error| error.code == super::compact::JOURNAL_FAILED)
+        {
             outcome
         } else {
             Err(super::journal_failed())

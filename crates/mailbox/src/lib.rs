@@ -298,8 +298,8 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     node.announce_release(&peer);
                 }
             }
-            datagram = transport.recv() => {
-                let Some(datagram) = datagram else { break; };
+            datagram = transport.recv_with_peer_key() => {
+                let Some((datagram, peer_key)) = datagram else { break; };
                 let started = Instant::now();
                 let from = datagram.from.clone();
                 node.set_mailbox_stalled(ceiling.stalled());
@@ -309,7 +309,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     Some(datagram)
                 };
                 if let Some(datagram) = admitted {
-                    node.set_mailbox_peer_key(from.clone(), transport.proven_peer_key(&from));
+                    node.set_mailbox_peer_key(from.clone(), peer_key);
                     node.handle_with_address_check(&datagram, now(), || {
                         transport.has_address(&datagram.from)
                     });

@@ -90,6 +90,39 @@ async fn datagrams_travel_directly_without_a_relay() {
     b.close().await;
 }
 
+#[tokio::test]
+async fn sponsored_mailbox_routes_combine_hints_without_spending_endpoint_slots() {
+    let transport = endpoint(Relays::Disabled, true).await;
+    let first = endpoint(Relays::Disabled, true).await;
+    let second = endpoint(Relays::Disabled, true).await;
+    let mut first_addr = local(&first);
+    first_addr.direct = vec!["127.0.0.1:40001".parse().unwrap()];
+    let repeated = (first_addr.clone(), first.peer_auth_key());
+    let mut registrations = vec![repeated; 32];
+    first_addr.direct = vec!["127.0.0.1:40002".parse().unwrap()];
+    registrations.push((first_addr, first.peer_auth_key()));
+    registrations.push((local(&second), second.peer_auth_key()));
+
+    let mut peers = transport.set_mailbox_routes(registrations);
+    peers.sort_unstable();
+    let mut expected = [first.peer_id(), second.peer_id()];
+    expected.sort_unstable();
+    assert_eq!(peers, expected);
+    assert_eq!(
+        transport
+            .configured_address(&first.peer_id())
+            .unwrap()
+            .direct,
+        [
+            "127.0.0.1:40001".parse::<std::net::SocketAddr>().unwrap(),
+            "127.0.0.1:40002".parse().unwrap(),
+        ],
+    );
+    transport.close().await;
+    first.close().await;
+    second.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() {
     let a = endpoint(Relays::Disabled, true).await;
@@ -532,7 +565,14 @@ async fn pinned_keys_authenticate_both_ends_in_required_mode() {
     b.set_pins([(a.peer_id(), key_a.clone())]);
     a.add_peer(&local(&b)).unwrap();
     a.send(&b.peer_id(), b"ping").await.unwrap();
-    assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
+    let (datagram, proof) = tokio::time::timeout(WAIT, b.recv_with_peer_key())
+        .await
+        .expect("a datagram arrives")
+        .expect("transport is open");
+    assert_eq!(datagram.from, a.peer_id());
+    assert_eq!(datagram.to, b.peer_id());
+    assert_eq!(datagram.bytes, b"ping");
+    assert_eq!(proof.as_ref(), Some(&key_a));
     b.send(&a.peer_id(), b"pong").await.unwrap();
     assert_eq!(next(&a).await, (b.peer_id(), b"pong".to_vec()));
     assert_eq!(

@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use airc_crypto::PublicKey;
 use airc_net::Datagram;
 use airc_node::Node;
 use airc_proto::HistoryAccess;
@@ -26,14 +27,12 @@ impl Shared {
     /// contact is limited to owner contact traffic. The time the node takes,
     /// verification included and whether it accepts the input or not, is
     /// charged to the sending endpoint's work allowance (ADR 0038).
-    pub(super) fn receive(&self, datagram: &Datagram) {
+    pub(super) fn receive(&self, datagram: &Datagram, peer_key: Option<PublicKey>) {
         let mut core = self.core();
         let started = Instant::now();
         let revision = revisions(&core.node);
-        core.node.set_mailbox_peer_key(
-            datagram.from.clone(),
-            self.transport.proven_peer_key(&datagram.from),
-        );
+        core.node
+            .set_mailbox_peer_key(datagram.from.clone(), peer_key);
         if self.owner_only(&core, &datagram.from) {
             core.node.handle_owner_contact(datagram, now());
         } else {

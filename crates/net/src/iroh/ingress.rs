@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
+use super::Verdict;
 use crate::{Datagram, Limits, PeerId};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
@@ -33,6 +34,13 @@ pub(super) struct Ingress {
     state: Mutex<State>,
     /// Woken when a datagram is queued or the ingress closes.
     queued: Notify,
+}
+
+pub(super) struct Queued {
+    pub(super) datagram: Datagram,
+    /// Proof state of the connection that read this datagram. It can
+    /// finish authenticating while the datagram waits in its flow.
+    pub(super) verdict: Arc<Mutex<Verdict>>,
 }
 
 /// An allowance that refills at a rate up to a burst, and that a charge
@@ -125,7 +133,7 @@ enum Place {
 }
 
 struct Flow {
-    queue: VecDeque<Datagram>,
+    queue: VecDeque<Queued>,
     /// Connections with the endpoint whose reads feed this flow.
     connections: usize,
     /// How many of them are with an endpoint the application named. A
@@ -170,7 +178,7 @@ struct State {
 
 /// What [`State::take`] found.
 enum Take {
-    Datagram(Datagram),
+    Datagram(Queued),
     /// Nothing waits.
     Empty,
     /// Datagrams wait for an allowance until then.
@@ -306,8 +314,8 @@ impl State {
         (flow.queue.len() >= flow.connections.max(1)).then(|| Arc::clone(&flow.space))
     }
 
-    fn enqueue(&mut self, datagram: Datagram, now: Instant) {
-        let peer = datagram.from.clone();
+    fn enqueue(&mut self, queued: Queued, now: Instant) {
+        let peer = queued.datagram.from.clone();
         let virtual_time = self.virtual_time;
         let flow = self
             .flows
@@ -318,7 +326,7 @@ impl State {
             // time: idle time is not saved up.
             flow.tag = flow.tag.max(virtual_time[flow.class()]);
         }
-        flow.queue.push_back(datagram);
+        flow.queue.push_back(queued);
         self.schedule(&peer, now);
     }
 
@@ -349,7 +357,10 @@ impl State {
             return Take::Until(at);
         }
         let peer = self.eligible[class].first().expect("chosen").1.clone();
-        let size = self.flows[&peer].queue.front().map_or(0, |d| d.bytes.len());
+        let size = self.flows[&peer]
+            .queue
+            .front()
+            .map_or(0, |queued| queued.datagram.bytes.len());
         let cost = self.byte_cost(size);
         let flow = self.flows.get_mut(&peer).expect("an eligible flow exists");
         let datagram = flow
@@ -447,17 +458,17 @@ impl Ingress {
 
     /// Queues `datagram`, from a connection [`Self::open`] counted, once
     /// its flow has room: one datagram per open connection.
-    pub(super) async fn push(&self, datagram: Datagram) -> Result<(), Closed> {
+    pub(super) async fn push(&self, queued: Queued) -> Result<(), Closed> {
         loop {
             let space = {
                 let mut state = self.state.lock().expect("lock");
                 if state.closed {
                     return Err(Closed);
                 }
-                match state.full(&datagram.from) {
+                match state.full(&queued.datagram.from) {
                     Some(space) => space,
                     None => {
-                        state.enqueue(datagram, Instant::now());
+                        state.enqueue(queued, Instant::now());
                         drop(state);
                         self.queued.notify_one();
                         return Ok(());
@@ -470,7 +481,7 @@ impl Ingress {
 
     /// The next datagram in fair order, once the allowances admit it.
     /// `None` once closed.
-    pub(super) async fn recv(&self) -> Option<Datagram> {
+    pub(super) async fn recv(&self) -> Option<Queued> {
         loop {
             let take = self.state.lock().expect("lock").take(Instant::now());
             match take {
@@ -539,8 +550,15 @@ mod tests {
     /// Takes what is ready now, without waiting for an allowance.
     fn ready(ingress: &Ingress, now: Instant) -> Option<Datagram> {
         match ingress.state.lock().unwrap().take(now) {
-            Take::Datagram(datagram) => Some(datagram),
+            Take::Datagram(queued) => Some(queued.datagram),
             _ => None,
+        }
+    }
+
+    fn queued(datagram: Datagram) -> Queued {
+        Queued {
+            datagram,
+            verdict: Arc::new(Mutex::new(Verdict::Absent)),
         }
     }
 
@@ -549,7 +567,7 @@ mod tests {
             .state
             .lock()
             .unwrap()
-            .enqueue(datagram, Instant::now());
+            .enqueue(queued(datagram), Instant::now());
     }
 
     #[test]
@@ -639,8 +657,8 @@ mod tests {
         let state = &mut *ingress.state.lock().unwrap();
         match state.take(now) {
             Take::Until(at) => Some(at.duration_since(now)),
-            Take::Datagram(datagram) => {
-                assert_eq!(datagram.from, PeerId(vec![peer]));
+            Take::Datagram(queued) => {
+                assert_eq!(queued.datagram.from, PeerId(vec![peer]));
                 None
             }
             _ => panic!("nothing waits"),
@@ -798,18 +816,46 @@ mod tests {
     async fn a_connection_queues_one_datagram_and_waits_for_room() {
         let ingress = Ingress::new(limits());
         let _opened = ingress.open(&PeerId(vec![1]), false);
-        ingress.push(datagram(1, 1)).await.unwrap();
+        ingress.push(queued(datagram(1, 1))).await.unwrap();
         let second = tokio::spawn({
             let ingress = Arc::clone(&ingress);
-            async move { ingress.push(datagram(1, 2)).await }
+            async move { ingress.push(queued(datagram(1, 2))).await }
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!second.is_finished());
-        assert_eq!(ingress.recv().await.unwrap().bytes.len(), 1);
+        assert_eq!(ingress.recv().await.unwrap().datagram.bytes.len(), 1);
         second.await.unwrap().unwrap();
-        assert_eq!(ingress.recv().await.unwrap().bytes.len(), 2);
+        assert_eq!(ingress.recv().await.unwrap().datagram.bytes.len(), 2);
         ingress.close();
         assert!(ingress.recv().await.is_none());
-        assert!(ingress.push(datagram(1, 3)).await.is_err());
+        assert!(ingress.push(queued(datagram(1, 3))).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn queued_datagrams_keep_their_own_connections_verdict() {
+        let ingress = Ingress::new(limits());
+        let peer = PeerId(vec![1]);
+        let _first = ingress.open(&peer, false);
+        let _second = ingress.open(&peer, false);
+        let pending = Arc::new(Mutex::new(Verdict::Pending));
+        ingress
+            .push(Queued {
+                datagram: datagram(1, 1),
+                verdict: Arc::clone(&pending),
+            })
+            .await
+            .unwrap();
+        ingress.push(queued(datagram(1, 2))).await.unwrap();
+        let key = airc_crypto::PublicKey::new(airc_crypto::SuiteId(3), vec![1, 2, 3]);
+        *pending.lock().unwrap() = Verdict::Verified(key.clone());
+
+        let first = ingress.recv().await.unwrap();
+        let second = ingress.recv().await.unwrap();
+        assert_eq!(first.datagram.bytes.len(), 1);
+        assert!(
+            matches!(&*first.verdict.lock().unwrap(), Verdict::Verified(proof) if proof == &key)
+        );
+        assert_eq!(second.datagram.bytes.len(), 2);
+        assert!(matches!(*second.verdict.lock().unwrap(), Verdict::Absent));
     }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
-use airc_net::iroh::IncomingCompact;
+use airc_net::{PeerId, iroh::IncomingCompact};
 use airc_proto::compact::{CompactJoin, ContactBundle, ExchangeReply, ExchangeRequest};
 use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use super::{Core, Request, Shared, api, channel, idem, node_error, now, result, text};
 use crate::state::{self, Journal, Paths};
+
+pub(super) const JOURNAL_FAILED: &str = "journal_failed";
 
 const KEY: &[u8] = b"compact-capabilities/v1";
 const MAX_ISSUED: usize = 128;
@@ -94,10 +96,7 @@ impl State {
 impl Shared {
     pub(super) fn commit_compact(&self, core: &mut Core, state: State) -> Result<(), api::Error> {
         if core.journal_failed {
-            return Err(api::Error::new(
-                "journal_failed",
-                "the journal is unavailable",
-            ));
+            return Err(journal_unavailable());
         }
         let stored = core.node.take_stored();
         if let Err(error) = state.store(&mut core.journal, &stored) {
@@ -106,10 +105,7 @@ impl Shared {
             self.transport.close_compact_exchanges();
             core.node.take_outbox();
             self.stop.notify_one();
-            return Err(api::Error::new(
-                "journal_failed",
-                "the journal is unavailable",
-            ));
+            return Err(journal_unavailable());
         }
         core.compact = state;
         self.touch();
@@ -437,7 +433,7 @@ impl Shared {
     }
 
     async fn redeem_compact(&self, id: ChannelId) -> Result<Value, api::Error> {
-        let (invitation, request) = {
+        let (address, exchange) = {
             let mut core = self.core();
             let pending = core
                 .compact
@@ -469,24 +465,20 @@ impl Shared {
                     "compact admission is already in progress",
                 ));
             }
-            (invitation, request)
+            let address = capability.address();
+            let exchange = self.transport.compact_exchange(
+                &address,
+                capability.peer_auth,
+                capability.expires_ms,
+                ExchangeRequest::Join(request),
+            );
+            (address, exchange)
         };
         let _attempt = Attempt {
             shared: self,
             channel: &id,
         };
-        let capability = invitation.capability;
-        let address = capability.address();
-        let reply = self
-            .transport
-            .compact_exchange(
-                &address,
-                capability.peer_auth,
-                capability.expires_ms,
-                ExchangeRequest::Join(request),
-            )
-            .await
-            .map_err(exchange_error)?;
+        let reply = exchange.await.map_err(exchange_error)?;
         let mut core = self.core();
         if !core.compact.pending.contains_key(&id) {
             return Err(refused());
@@ -614,7 +606,7 @@ fn contact_bundle(core: &Core) -> ContactBundle {
     }
 }
 
-fn pin_policy(core: &Core, endpoint: &[u8; 32]) -> PinPolicy {
+fn pin_policy(core: &Core, endpoint: &[u8]) -> PinPolicy {
     let token = text::hex(endpoint);
     let operator = core.compact.pins.get(&token).copied().or_else(|| {
         core.saved
@@ -635,8 +627,34 @@ fn pin_policy(core: &Core, endpoint: &[u8; 32]) -> PinPolicy {
     }
 }
 
+/// Selects a pin to add when the invitation agrees with the configured pins.
+pub(super) fn invitation_pin(
+    core: &Core,
+    peer: &PeerId,
+    key: Option<&PublicKey>,
+) -> Result<Option<String>, api::Error> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    let fingerprint = KeyFingerprint::peer_auth(key);
+    let pins = pin_policy(core, &peer.0);
+    if pins.operator.is_some_and(|pin| pin != fingerprint)
+        || !pins.owners.is_empty() && !pins.owners.contains(&fingerprint)
+    {
+        return Err(api::Error::new(
+            "peer_pin_conflict",
+            "the invitation's peer authentication key conflicts with the inviter's pinned key",
+        ));
+    }
+    Ok((pins.operator.is_none() && pins.owners.is_empty()).then(|| text::peer_auth_key(key)))
+}
+
 fn refused() -> api::Error {
     api::Error::new("compact_refused", "the compact capability was refused")
+}
+
+fn journal_unavailable() -> api::Error {
+    api::Error::new(JOURNAL_FAILED, "the journal is unavailable")
 }
 
 fn too_long() -> api::Error {

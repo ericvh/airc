@@ -53,6 +53,18 @@ Feature: Compact hybrid key sharing through the command line
       And Bob redeems the compact invitation
       Then Bob becomes a member
 
+  Rule: A full invitation must agree with an existing fingerprint pin.
+
+    Scenario: A full invitation conflicts with a pin until the holder changes it
+      Given Alice creates a hybrid group
+      When Alice issues a full invitation
+      And Bob pins Carol's fingerprint for Alice's endpoint
+      And Bob presents the full invitation
+      Then Bob's daemon reports a peer pin conflict and leaves the channel untracked
+      When Bob pins Alice's fingerprint
+      And Bob redeems the full invitation
+      Then Bob becomes a member
+
   Rule: A contact lookup resolves the issuer's exact keys until withdrawn.
     The verified public keys can still be used after withdrawal.
 
