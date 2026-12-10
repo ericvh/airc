@@ -12,7 +12,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 |---|---|---|---|
 | `egui` and `eframe` 0.38 (wgpu on macOS, Glow elsewhere; AccessKit; the system clipboard through `arboard`; links through `webbrowser`) | `airc-gui` | Layout, drawing, input, the clipboard, opening a clicked link in the browser, and the native window | New client |
 | `wgpu` 30 (Metal and WGSL only) | `airc-gui` on macOS | Present frames through Metal: three window buffers in place of five | OpenGL presentation on macOS, which kept 70 MB of window buffers |
-| `logicraft-ui` (git, `hugoferreira/logicraft` at `7a8e842`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window, drawn in the accent AiRC sets with `set_accent` | Radio buttons, a checkbox, and a hand-drawn tab row |
+| `logicraft-ui` (git, `hugoferreira/logicraft` at `7a8e842`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Property rows, text fields, and menus of forms, and the accent (`set_accent`) and one-line text layout that AiRC's own segmented choices (`widgets::segments`, taken from it) read | Radio buttons, a checkbox, and a hand-drawn tab row |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |

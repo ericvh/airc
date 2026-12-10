@@ -89,7 +89,7 @@ impl GrantForm {
                 .iter()
                 .map(|&role| (role, theme::role(role), role_summary(role)))
                 .collect();
-            logicraft_ui::segments_sized(ui, 36.0, &mut self.role, &options);
+            crate::widgets::segments_sized(ui, 36.0, &mut self.role, &options);
             ui.label(caption(role_summary(self.role)));
 
             let lowering = self.lowering();
@@ -132,7 +132,7 @@ impl GrantForm {
             });
         if self.admin {
             ui.label("History access");
-            logicraft_ui::segments(
+            crate::widgets::segments(
                 ui,
                 &mut self.history,
                 &[

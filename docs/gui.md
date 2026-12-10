@@ -868,32 +868,53 @@ picker; `preferences.accent` in `gui.yaml` keeps the choice. The default,
 `mint`, is the green of earlier versions. The Dock and bundle icon stay
 green.
 
-- `theme::Palette` derives the colours from the chosen one, by its relative
-  luminance. A light choice (0.35 or more: mint, yellow, orange, green) keeps
-  the arrangement of mint: a pastel accent, marks in the accent on a dark
-  tinted selection fill, and dark text on accent fills. Each colour takes the
-  chosen hue and the brightness of its mint counterpart; its saturation
-  follows the chosen colour's, up to 1.6 times mint's. A dark choice (blue,
-  purple, pink, red, graphite) turns the contrast round: the selection fill
-  is the chosen colour, darkened until white text on it reaches 4.5:1, and
-  text and marks on it are white. The accent itself, for marks and links on
-  the surfaces, is the chosen colour lightened only as far as 4.5:1 against
-  them. Badges and the primary button take the accent with dark text for a
-  light choice, and the selection fill with white text for a dark one. A
-  test keeps each of these at 4.5:1 for every named accent and several
-  custom ones.
-- A selected rail destination keeps the Lift tones for a light accent. For a
-  dark accent its body sinks below the pill and its details stay white.
+- `theme::Tone` names three shades of the accent by what they are for.
+  Each is the chosen colour's chromaticity at one relative luminance, the
+  same for every accent, set by the contrast its use needs. Equal luminance
+  is equal CIE lightness, so fills of one tone look equally bright beside
+  each other and whichever accent is chosen.
+
+  | Tone | Used for | Rule | Luminance, L\* |
+  |---|---|---|---|
+  | Wash | The background of a selected row or pill | 1.3:1 above the surface colour, the lightest panel it lies on | 0.040, 24 |
+  | Surface | A switch that is on, the chosen segment, the primary button, the body of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
+  | Mark | Text, links, and marks in the accent; a count badge, with dark text on it | 7:1 above Wash, so above every panel | 0.577, 81 |
+
+  The linear channels are scaled by one factor, which changes the
+  luminance and keeps the chromaticity; a tone the most saturated form of
+  the colour cannot reach is reached by mixing that form with white. The
+  tones fix lightness only: a vivid choice gives more colourful tones than
+  mint does. Mint keeps the accent and selection fill of earlier versions,
+  which lie within 2.5 units of lightness of its Mark and Wash. The tints
+  of banners, of the mark beside a saved message, and of dark text on the
+  accent take the chosen hue and the brightness of their mint
+  counterparts. Tests hold every tone at its luminance for the named
+  accents and several custom ones, text at 4.5:1 on each fill, and the
+  Surface at 3:1 against the sidebar, surface, toolbar, and rail.
+- The body of a rail glyph is the Surface tone, idle, hovered, or selected;
+  its details and the selection pill carry the state.
+- The tones board renders every named accent's tones, with the lightness
+  measured from each colour, and their uses on the sidebar and on a
+  surface. [`images/tones.png`](images/tones.png) is that board; a change
+  to a tone or to a named accent replaces it:
+
+  ```sh
+  AIRC_TONES=docs/images/tones.png cargo test -p airc-gui --lib accent_tones_board -- --ignored
+  ```
+
+  ![The tones board: for each named accent, its Wash, Surface, and Mark tones with their lightness, then a chosen navigation row, an idle glyph, a switch, a chosen segment, a primary button, a count badge, and a link](images/tones.png)
 - **System** reads `NSColor.controlAccentColor` at launch and whenever the
   window gains focus, so a change in **System Settings > Appearance** shows
   when the window is next focused. Other platforms show mint for it.
 - Changing the accent restyles at once. The timeline lays out its rows again
   and code is highlighted again in the new palette.
-- The tabs and segmented choices that `logicraft-ui` draws take the same
-  colours through its `set_accent`: the colour for marks on a selection as
-  the tint, the selection fill as the fill. Mint keeps the library's own
-  tint and fill. The title of a selected segment is white or black,
-  whichever has the higher contrast with the fill.
+- The controls that `logicraft-ui` draws take the same colours through
+  its `set_accent`: the colour for marks on a selection as the tint, the
+  selection fill as the fill. Mint keeps the library's own tint and fill.
+- Tabs and segmented choices are the client's own (`widgets::segments`,
+  taken from `logicraft-ui`) and read the palette. The frame is the one
+  border of the control: the chosen segment has no outline, and its fill
+  is the accent surface.
 
 ## Glyphs
 
@@ -935,10 +956,10 @@ AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector 
 ```
 
 The rail's destinations are drawn in two tones: a body filled with a shade
-of the accent and details over it. An idle or hovered destination has a body
-of the accent at 40% over its background and details in the label's colour.
-A selected destination's body rises to 75% of the accent over the selection
-pill and its details turn white, so the body does not merge with the pill. A
+of the accent and details over it. The body is the Surface tone of the
+[accent's tones](#accent-colour) in every state. An idle destination has its
+details in the label's colour; a hovered or selected one has them white, and
+a selected one lies on the selection pill, which is the Wash tone. A
 disabled destination keeps its outline. A destination's count badge is a
 pill of the accent, at least 16 points across and as wide as its count needs,
 with the count in bold in the dark tone; a ring of the rail's colour separates

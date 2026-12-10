@@ -255,38 +255,37 @@ impl DaemonPane {
             ui.add_space(6.0);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
-                logicraft_ui::Property::settings("Suite")
-                    .hover(
+                crate::widgets::titled_segments(
+                    logicraft_ui::Property::settings("Suite").hover(
                         "The signatures and encryption of the identity and of the channels it \
                          creates. Members of a channel share its suite.",
-                    )
-                    .segments(
-                        ui,
-                        &mut self.suite,
-                        &[
-                            (Suite::Classic, "Classic", ""),
-                            (Suite::PostQuantum, "Post-quantum", ""),
-                            (Suite::Hybrid, "Hybrid", ""),
-                        ],
-                    );
-                logicraft_ui::Property::settings("Secret keys")
-                    .hover("Where the secret keys are kept.")
-                    .segments(
-                        ui,
-                        &mut self.keys,
-                        &[
-                            (Keys::File, "In the state directory", ""),
-                            (
-                                Keys::CredentialStore,
-                                if cfg!(target_os = "macos") {
-                                    "In the keychain"
-                                } else {
-                                    "In the credential store"
-                                },
-                                "",
-                            ),
-                        ],
-                    );
+                    ),
+                    ui,
+                    &mut self.suite,
+                    &[
+                        (Suite::Classic, "Classic", ""),
+                        (Suite::PostQuantum, "Post-quantum", ""),
+                        (Suite::Hybrid, "Hybrid", ""),
+                    ],
+                );
+                crate::widgets::titled_segments(
+                    logicraft_ui::Property::settings("Secret keys")
+                        .hover("Where the secret keys are kept."),
+                    ui,
+                    &mut self.keys,
+                    &[
+                        (Keys::File, "In the state directory", ""),
+                        (
+                            Keys::CredentialStore,
+                            if cfg!(target_os = "macos") {
+                                "In the keychain"
+                            } else {
+                                "In the credential store"
+                            },
+                            "",
+                        ),
+                    ],
+                );
             });
             if self.tool.is_none() {
                 ui.add_space(6.0);

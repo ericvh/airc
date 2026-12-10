@@ -57,7 +57,7 @@ pub(crate) fn controls(palette: Palette) -> logicraft_ui::Accent {
 }
 
 /// White or black, whichever has the higher contrast with `fill`.
-fn readable(fill: Color32) -> Color32 {
+pub(crate) fn readable(fill: Color32) -> Color32 {
     if theme::contrast(Color32::WHITE, fill) >= theme::contrast(Color32::BLACK, fill) {
         Color32::WHITE
     } else {
@@ -161,34 +161,49 @@ mod tests {
                 "marks on a selection",
             );
             at_least(contrast(palette.accent, SURFACE), "the accent on a surface");
-            let (fill, on) = if palette.light {
-                (palette.accent, palette.on_accent)
-            } else {
-                (palette.selected, palette.on_selected)
-            };
-            at_least(contrast(on, fill), "text on a strong fill");
+            at_least(
+                contrast(palette.on_accent, palette.accent),
+                "text on a strong fill",
+            );
         }
     }
 
     #[test]
-    fn dark_accents_turn_the_selection_round() {
-        for accent in [
-            Accent::Blue,
-            Accent::Purple,
-            Accent::Pink,
-            Accent::Red,
-            Accent::Graphite,
-        ] {
-            let [r, g, b] = accent.colour().unwrap();
-            let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
-            assert!(!palette.light, "{accent}");
-            assert_eq!(palette.on_selected, crate::theme::TEXT, "{accent}");
+    fn every_accent_has_its_tones_at_the_same_luminance() {
+        use crate::theme::Tone;
+        let sources = Accent::NAMED.into_iter().filter_map(Accent::colour).chain([
+            [0, 0, 0],
+            [255, 255, 255],
+            [1, 2, 255],
+            [200, 200, 0],
+        ]);
+        for [r, g, b] in sources {
+            let source = Color32::from_rgb(r, g, b);
+            for tone in Tone::ALL {
+                let light = theme::luminance(tone.of(source));
+                assert!(
+                    (light - tone.luminance()).abs() < 0.012,
+                    "{tone:?} of #{r:02x}{g:02x}{b:02x}: {light}"
+                );
+            }
+            // Mint keeps its earlier colours; another test holds them
+            // close to its tones.
+            let palette = Palette::from_accent(source);
+            if palette != Palette::MINT {
+                assert_eq!(palette.accent, palette.tone(Tone::Mark));
+                assert_eq!(palette.selected, palette.tone(Tone::Wash));
+            }
         }
-        for accent in [Accent::Mint, Accent::Yellow, Accent::Orange, Accent::Green] {
-            let [r, g, b] = accent.colour().unwrap();
-            let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
-            assert!(palette.light, "{accent}");
-            assert_eq!(palette.on_selected, palette.accent, "{accent}");
+    }
+
+    #[test]
+    fn mint_keeps_its_earlier_colours_close_to_its_tones() {
+        use crate::theme::Tone;
+        let lightness = |colour: Color32| 116.0 * theme::luminance(colour).cbrt() - 16.0;
+        let mint = Palette::MINT;
+        for (kept, tone) in [(mint.accent, Tone::Mark), (mint.selected, Tone::Wash)] {
+            let apart = (lightness(kept) - lightness(tone.of(mint.source))).abs();
+            assert!(apart < 2.5, "{tone:?}: {apart}");
         }
     }
 
@@ -203,6 +218,35 @@ mod tests {
                 theme::contrast(controls.text, controls.fill) >= 4.5,
                 "{accent}"
             );
+        }
+    }
+
+    #[test]
+    fn the_accent_surface_has_one_luminance_in_every_accent() {
+        let surfaces: Vec<Color32> = Accent::NAMED
+            .map(|accent| accent.colour().unwrap())
+            .into_iter()
+            .chain([[0, 0, 0], [255, 255, 255], [1, 2, 255]])
+            .map(|[r, g, b]| Palette::from_accent(Color32::from_rgb(r, g, b)).surface())
+            .collect();
+        let lights = surfaces.iter().map(|&surface| theme::luminance(surface));
+        let (low, high) = lights.fold((f32::MAX, f32::MIN), |(low, high), light| {
+            (low.min(light), high.max(light))
+        });
+        assert!(high - low < 0.01, "{low} to {high}");
+        for surface in surfaces {
+            // White on it reads as text, and it reads as a control on each
+            // surface it sits on.
+            assert!(
+                theme::contrast(Color32::WHITE, surface) >= 4.5,
+                "{surface:?}"
+            );
+            for under in [theme::SIDEBAR, theme::SURFACE, theme::TOOLBAR, theme::RAIL] {
+                assert!(
+                    theme::contrast(surface, under) >= 3.0,
+                    "{surface:?} on {under:?}"
+                );
+            }
         }
     }
 }

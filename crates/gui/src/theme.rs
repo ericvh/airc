@@ -47,18 +47,14 @@ pub(crate) fn syntax() -> [(&'static str, Color); 7] {
 pub(crate) struct Palette {
     /// The colour the palette derives from.
     pub source: Color,
-    /// The accent: selection marks, links, the primary button.
+    /// The accent, at [`Tone::Mark`]: selection marks, links, count badges.
     pub accent: Color,
     /// Text and marks drawn on the accent.
     pub on_accent: Color,
-    /// The fill of a selected row or control.
+    /// The fill of a selected row, at [`Tone::Wash`].
     pub selected: Color,
-    /// Text and marks drawn on [`Palette::selected`].
+    /// Marks drawn on [`Palette::selected`]: the accent.
     pub on_selected: Color,
-    /// Whether the accent is light: marks in the accent sit on a dark tinted
-    /// fill. A dark accent turns this round: the fill is the accent and the
-    /// marks on it are light.
-    pub light: bool,
     /// An informational banner.
     pub info: Color,
     /// The outline of an informational banner.
@@ -79,77 +75,143 @@ impl Palette {
         on_accent: Color::from_rgb(18, 36, 31),
         selected: Color::from_rgb(39, 61, 56),
         on_selected: Color::from_rgb(151, 219, 195),
-        light: true,
         info: Color::from_rgb(31, 42, 39),
         info_border: Color::from_rgb(52, 72, 66),
         message_mark: Color::from_rgb(78, 94, 91),
     };
 
-    /// The palette of an accent chosen as `source`.
-    ///
-    /// A light `source` (relative luminance at least [`LIGHT_ACCENT`]) gives
-    /// the colours of [`Palette::MINT`] passed through [`retint`]: a pastel
-    /// accent whose marks sit on a dark tinted fill. A dark `source` turns
-    /// the contrast round. The accent is `source`, lightened only as far as
-    /// [`TEXT_CONTRAST`] against [`SURFACE`] needs; the fill of a selection is
-    /// `source` darkened until [`TEXT`] on it reaches [`TEXT_CONTRAST`], and
-    /// marks on that fill, and on the accent, are [`TEXT`].
+    /// The palette of an accent chosen as `source`: its accent and the fill
+    /// of a selection are `source` at [`Tone::Mark`] and [`Tone::Wash`], so
+    /// they are as bright in every accent. The faint tints of banners and
+    /// of dark text on the accent are those of [`Palette::MINT`] passed
+    /// through [`retint`]. Mint keeps the colours of earlier versions,
+    /// which lie within 2.5 units of CIE lightness of its tones.
     pub(crate) fn from_accent(source: Color) -> Self {
         if source == Self::MINT.source {
             return Self::MINT;
         }
         let mint = Self::MINT;
-        let tints = |selected, accent, on_accent, on_selected, light| Self {
+        let mark = Tone::Mark.of(source);
+        Self {
             source,
-            accent,
-            on_accent,
-            selected,
-            on_selected,
-            light,
+            accent: mark,
+            on_accent: retint(mint.on_accent, source),
+            selected: Tone::Wash.of(source),
+            on_selected: mark,
             info: retint(mint.info, source),
             info_border: retint(mint.info_border, source),
             message_mark: retint(mint.message_mark, source),
-        };
-        if luminance(source) >= LIGHT_ACCENT {
-            let accent = retint(mint.accent, source);
-            return tints(
-                retint(mint.selected, source),
-                accent,
-                retint(mint.on_accent, source),
-                accent,
-                true,
-            );
         }
-        let towards = |target: Color, done: &dyn Fn(Color) -> bool| {
-            (0..=50)
-                .map(|step| source.lerp_to_gamma(target, step as f32 / 50.0))
-                .find(|colour| done(*colour))
-                .unwrap_or(target)
-        };
-        let accent = towards(Color::WHITE, &|c| contrast(c, SURFACE) >= TEXT_CONTRAST);
-        let selected = towards(BACKGROUND, &|c| contrast(TEXT, c) >= TEXT_CONTRAST);
-        tints(selected, accent, TEXT, TEXT, false)
+    }
+
+    /// The accent at `tone`.
+    pub(crate) fn tone(self, tone: Tone) -> Color {
+        tone.of(self.source)
+    }
+
+    /// The fill of a control that is on or chosen: [`Tone::Surface`].
+    pub(crate) fn surface(self) -> Color {
+        self.tone(Tone::Surface)
     }
 }
 
-/// Relative luminance from which an accent counts as light.
-const LIGHT_ACCENT: f32 = 0.35;
+/// Contrast [`Tone::Wash`] keeps with [`SURFACE`], the lightest panel it
+/// lies on: enough to see a selected row, little enough to stay a
+/// background.
+const WASH_CONTRAST: f32 = 1.3;
+/// Contrast white keeps with [`Tone::Surface`]. WCAG asks 4.5 of text; the
+/// margin covers rounding to eight bits.
+const SURFACE_CONTRAST: f32 = 4.6;
+/// Contrast [`Tone::Mark`] keeps with [`Tone::Wash`], the lightest fill
+/// text in the accent is read on: WCAG's enhanced level for text.
+const MARK_CONTRAST: f32 = 7.0;
 
-/// Contrast a dark accent keeps with the surfaces, and text keeps with the
-/// fill of a selection in a dark accent.
-const TEXT_CONTRAST: f32 = 4.5;
+/// A shade of the accent, named for what it is used for. Each is the
+/// chosen colour's chromaticity at one relative luminance, the same for
+/// every accent, set by the contrast its use needs. Equal luminance is
+/// equal CIE lightness: fills of one tone look equally bright beside each
+/// other and whichever accent is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// The background of a selected row or pill. [`WASH_CONTRAST`] above
+    /// [`SURFACE`]; [`TEXT`] on it keeps more than 9:1.
+    Wash,
+    /// The fill of a control that is on or chosen (a switch, the chosen
+    /// segment, the primary button) and the body of a two-tone glyph. The
+    /// lightest tone white keeps [`SURFACE_CONTRAST`] on; it keeps 3:1
+    /// with every panel, as WCAG asks of a control.
+    Surface,
+    /// Text and marks in the accent, and the fill of what must stand out
+    /// with dark text on it, such as a count badge. [`MARK_CONTRAST`] above
+    /// [`Tone::Wash`], so also above every panel.
+    Mark,
+}
+
+impl Tone {
+    /// The tones from darkest to lightest.
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 3] = [Self::Wash, Self::Surface, Self::Mark];
+
+    /// The relative luminance of the tone.
+    pub(crate) fn luminance(self) -> f32 {
+        // The luminance that keeps `ratio` with a darker `under`.
+        let above = |ratio: f32, under: f32| ratio * (under + 0.05) - 0.05;
+        match self {
+            Self::Wash => above(WASH_CONTRAST, luminance(SURFACE)),
+            Self::Surface => 1.05 / SURFACE_CONTRAST - 0.05,
+            Self::Mark => above(MARK_CONTRAST, Self::Wash.luminance()),
+        }
+    }
+
+    /// `source` at this tone. Its linear channels are scaled by one factor,
+    /// which scales the luminance and keeps the chromaticity. A tone the
+    /// most saturated form of `source` cannot reach is reached by mixing
+    /// that form with white. A black `source` gives a grey.
+    pub(crate) fn of(self, source: Color) -> Color {
+        let target = self.luminance();
+        let [r, g, b, _] = source.to_array();
+        let channels = [r, g, b].map(linear);
+        let peak = channels.into_iter().fold(0.0, f32::max);
+        if peak <= f32::EPSILON {
+            return Color::from_gray(encode(target));
+        }
+        let light = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let full = channels.map(|channel| channel / peak);
+        let reach = light(full);
+        let channels = if target <= reach {
+            full.map(|channel| channel * target / reach)
+        } else {
+            let white = (target - reach) / (1.0 - reach);
+            full.map(|channel| channel + (1.0 - channel) * white)
+        };
+        let [r, g, b] = channels.map(encode);
+        Color::from_rgb(r, g, b)
+    }
+}
+
+/// A channel of sRGB as linear light, from 0 to 1.
+fn linear(channel: u8) -> f32 {
+    let c = f32::from(channel) / 255.0;
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear light from 0 to 1 as a channel of sRGB.
+fn encode(light: f32) -> u8 {
+    let c = if light <= 0.003_130_8 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1.0 / 2.4) - 0.055
+    };
+    (c.clamp(0.0, 1.0) * 255.0).round() as u8
+}
 
 /// Relative luminance of an sRGB colour, as WCAG 2 defines it.
 pub(crate) fn luminance(colour: Color) -> f32 {
     let [r, g, b, _] = colour.to_array();
-    let linear = |channel: u8| {
-        let c = f32::from(channel) / 255.0;
-        if c <= 0.040_45 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
@@ -214,8 +276,7 @@ pub(crate) fn selected_fill() -> Color {
     palette().selected
 }
 
-/// Text and marks drawn on [`selected_fill`]: the accent for a light accent,
-/// light text for a dark one.
+/// Marks drawn on [`selected_fill`]: the accent.
 pub(crate) fn on_selected() -> Color {
     palette().on_selected
 }
@@ -322,23 +383,22 @@ pub(crate) fn caption(text: impl Into<String>) -> RichText {
 }
 
 pub(crate) fn primary(text: &str) -> egui::Button<'_> {
-    let (fill, on) = strong();
-    egui::Button::new(RichText::new(text).strong().color(on))
-        .fill(fill)
+    egui::Button::new(RichText::new(text).strong().color(Color::WHITE))
+        .fill(accent_surface())
         .stroke(Stroke::NONE)
 }
 
-/// The fill of an element that must stand out, such as the primary button
-/// or a count badge, and the colour of text on it: the accent with dark
-/// text for a light accent; for a dark accent, whose light text would be
-/// faint on it, the fill of a selection with light text.
+/// The fill of a control that is on or chosen: [`Palette::surface`] of the
+/// palette in use. What sits on it is white.
+pub(crate) fn accent_surface() -> Color {
+    palette().surface()
+}
+
+/// The fill of an element that must stand out, such as a count badge, and
+/// the colour of text on it: the accent, [`Tone::Mark`], with dark text.
 pub(crate) fn strong() -> (Color, Color) {
     let palette = palette();
-    if palette.light {
-        (palette.accent, palette.on_accent)
-    } else {
-        (palette.selected, palette.on_selected)
-    }
+    (palette.accent, palette.on_accent)
 }
 
 /// A button of an action that stops or removes something: the tint and

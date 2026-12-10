@@ -389,7 +389,7 @@ impl DaemonPane {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = self.tab;
-                logicraft_ui::segments_sized(
+                crate::widgets::segments_sized(
                     ui,
                     TABS,
                     &mut self.tab,

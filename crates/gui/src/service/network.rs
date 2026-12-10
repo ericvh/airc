@@ -566,7 +566,7 @@ impl DaemonPane {
 }
 
 fn relay_segments(ui: &mut Ui, relays: &mut RelayChoice) {
-    logicraft_ui::segments_sized(
+    crate::widgets::segments_sized(
         ui,
         TABS,
         relays,

@@ -5,10 +5,13 @@ use egui::{
 
 use crate::theme::{BORDER, HOVER, MUTED, RAIL, SURFACE, TEXT, accent, on_selected, selected_fill};
 
-/// Strength of the accent in the body of an idle or hovered two-tone glyph.
+/// Strength of the accent in the body of an idle or hovered two-tone glyph
+/// on the study boards.
+#[cfg(test)]
 const DUOTONE_FILL: f32 = 0.4;
-/// Strength of the accent in the body of a selected two-tone glyph: above
-/// the selection pill, so the body does not merge with it.
+/// Strength of the accent in the body of a selected two-tone glyph on the
+/// study boards.
+#[cfg(test)]
 const DUOTONE_LIFT: f32 = 0.75;
 
 /// The tones of a two-tone glyph.
@@ -23,28 +26,21 @@ pub(crate) struct Duotone {
 }
 
 impl Duotone {
-    /// Details in `primary` over a body of the accent laid on `background`
-    /// at `strength`.
-    /// The tones of a selected rail destination. For a light accent the body
-    /// rises to [`DUOTONE_LIFT`] of the accent over the selection pill and
-    /// the details are white. A dark accent fills the pill itself, so the
-    /// body sinks below the pill and the details stay white: they keep the
-    /// contrast text keeps on the pill, also where they leave the body.
-    pub(crate) fn selected() -> Self {
-        let palette = crate::theme::palette();
-        if palette.light {
-            Self::accent(TEXT, palette.selected, DUOTONE_LIFT)
-        } else {
-            Self {
-                primary: palette.on_selected,
-                secondary: palette
-                    .selected
-                    .lerp_to_gamma(crate::theme::BACKGROUND, 0.55),
-                background: palette.selected,
-            }
+    /// Details in `primary` over a body of the accent surface
+    /// ([`crate::theme::Tone::Surface`]) on `background`. The body is as
+    /// bright idle, hovered, or selected, and as bright as a switch that is
+    /// on; the details and the selection pill carry the state.
+    pub(crate) fn on(primary: Color32, background: Color32) -> Self {
+        Self {
+            primary,
+            secondary: crate::theme::accent_surface(),
+            background,
         }
     }
 
+    /// Details in `primary` over a body of the accent laid on `background`
+    /// at `strength`, for the study boards.
+    #[cfg(test)]
     pub(crate) fn accent(primary: Color32, background: Color32, strength: f32) -> Self {
         Self {
             primary,
@@ -736,11 +732,11 @@ impl Icon {
         let tones = if !enabled {
             None
         } else if selected {
-            Some(Duotone::selected())
+            Some(Duotone::on(TEXT, selected_fill()))
         } else if response.hovered() {
-            Some(Duotone::accent(TEXT, SURFACE, DUOTONE_FILL))
+            Some(Duotone::on(TEXT, SURFACE))
         } else {
-            Some(Duotone::accent(MUTED, RAIL, DUOTONE_FILL))
+            Some(Duotone::on(MUTED, RAIL))
         };
         match tones {
             Some(tones) => self.paint_duotone(ui.painter(), icon.center(), 21.0, tones),

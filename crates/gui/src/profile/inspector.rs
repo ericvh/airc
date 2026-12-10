@@ -254,13 +254,18 @@ fn navigation(ui: &mut Ui, chosen: Pane) {
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::click());
             let painter = ui.painter();
-            // The rail's tones: the body a shade of the accent, lifted
-            // above the pill when chosen.
-            let (colour, tones) = if pane == chosen {
+            // The body is the accent surface, idle or chosen; the
+            // details and the pill mark the chosen pane.
+            let (colour, background) = if pane == chosen {
                 painter.rect_filled(rect, 7.0, selected_fill());
-                (TEXT, Duotone::accent(TEXT, selected_fill(), 0.75))
+                (TEXT, selected_fill())
             } else {
-                (MUTED, Duotone::accent(MUTED, SIDEBAR, 0.4))
+                (MUTED, SIDEBAR)
+            };
+            let tones = Duotone {
+                primary: colour,
+                secondary: crate::theme::accent_surface(),
+                background,
             };
             pane.glyph().paint(
                 painter,
@@ -294,7 +299,7 @@ fn rows(ui: &mut Ui, pane: Pane, current: &Preferences) {
             });
             group(ui, |ui| {
                 row(ui, "Time of day", "", |ui| {
-                    logicraft_ui::segments(
+                    crate::widgets::segments(
                         ui,
                         &mut next.clock,
                         &[
@@ -308,7 +313,7 @@ fn rows(ui: &mut Ui, pane: Pane, current: &Preferences) {
             group(ui, |ui| {
                 let mut font = 0;
                 row(ui, "Font", "", |ui| {
-                    logicraft_ui::segments(ui, &mut font, &[(0, "Lato", ""), (1, "Ubuntu", "")]);
+                    crate::widgets::segments(ui, &mut font, &[(0, "Lato", ""), (1, "Ubuntu", "")]);
                 });
                 rule(ui);
                 row(ui, "Text size", "", |ui| value(ui, "15 pt"));
@@ -330,7 +335,7 @@ fn rows(ui: &mut Ui, pane: Pane, current: &Preferences) {
                     SendKey::CommandEnter => "Enter starts a new line.",
                 };
                 row(ui, "Send with", other, |ui| {
-                    logicraft_ui::segments(
+                    crate::widgets::segments(
                         ui,
                         &mut next.send,
                         &[
@@ -541,7 +546,7 @@ fn rows(ui: &mut Ui, pane: Pane, current: &Preferences) {
             group(ui, |ui| {
                 let mut relays = 0;
                 wide_row(ui, "Relays", "", 240.0, |ui| {
-                    logicraft_ui::segments(
+                    crate::widgets::segments(
                         ui,
                         &mut relays,
                         &[(0, "Public", ""), (1, "None", ""), (2, "Custom", "")],
@@ -771,4 +776,152 @@ fn accent(ui: &mut Ui, accent: &mut Accent) {
             accent_swatch(ui, colour, *accent == named, named.label());
         }
     });
+}
+
+/// Renders the tones of every named accent to a PNG: each tone as a swatch
+/// with its CIE lightness, then the uses of the tones on the sidebar and on
+/// a surface.
+///
+/// ```sh
+/// cargo test -p airc-gui --lib accent_tones_board -- --ignored --nocapture
+/// ```
+///
+/// `AIRC_TONES` names the output file (default `airc-tones.png` in the
+/// temporary directory). The board paints from each accent's palette and
+/// leaves the palette in use alone.
+#[test]
+#[ignore = "writes a PNG for visual inspection"]
+fn accent_tones_board() {
+    use crate::theme::{Palette, Tone};
+    const LINE: f32 = 52.0;
+    const SWATCH: egui::Vec2 = vec2(92.0, 34.0);
+    let accents = Accent::NAMED;
+    let size = vec2(960.0, LINE * (accents.len() as f32 + 1.0) + 12.0);
+    let sheet = crate::icons::inspector::render(size, None, |ui| {
+        let painter = ui.painter();
+        let text = |at: Pos2, align: Align2, what: &str, points: f32, colour| {
+            painter.text(at, align, what, FontId::proportional(points), colour);
+        };
+        painter.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, BACKGROUND);
+        let (side, surface) = (
+            Rect::from_min_max(pos2(420.0, 0.0), pos2(600.0, size.y)),
+            Rect::from_min_max(pos2(600.0, 0.0), pos2(size.x, size.y)),
+        );
+        painter.rect_filled(side, 0.0, SIDEBAR);
+        painter.rect_filled(surface, 0.0, SURFACE);
+        let heads = [
+            (20.0, "Accent"),
+            (120.0, "Wash"),
+            (220.0, "Surface"),
+            (320.0, "Mark"),
+            (436.0, "On the sidebar"),
+            (616.0, "On a surface"),
+        ];
+        for (x, head) in heads {
+            text(pos2(x, LINE / 2.0), Align2::LEFT_CENTER, head, 12.0, MUTED);
+        }
+        for (index, accent) in accents.into_iter().enumerate() {
+            let [r, g, b] = accent.colour().expect("a named accent has a colour");
+            let palette = Palette::from_accent(egui::Color32::from_rgb(r, g, b));
+            let middle = LINE * (index as f32 + 1.5);
+            text(
+                pos2(20.0, middle),
+                Align2::LEFT_CENTER,
+                accent.label(),
+                14.0,
+                TEXT,
+            );
+            // Mint's accent and selection are its kept colours; the others'
+            // are the tones themselves.
+            let shades = [
+                (palette.selected, Tone::Wash),
+                (palette.surface(), Tone::Surface),
+                (palette.accent, Tone::Mark),
+            ];
+            for (column, (colour, tone)) in shades.into_iter().enumerate() {
+                let rect = Rect::from_center_size(
+                    pos2(120.0 + column as f32 * 100.0 + SWATCH.x / 2.0, middle),
+                    SWATCH,
+                );
+                painter.rect_filled(rect, 6.0, colour);
+                let lightness = 116.0 * crate::theme::luminance(colour).cbrt() - 16.0;
+                let on = if tone == Tone::Mark {
+                    palette.on_accent
+                } else {
+                    egui::Color32::WHITE
+                };
+                let label = format!("L* {lightness:.0}");
+                text(rect.center(), Align2::CENTER_CENTER, &label, 12.0, on);
+            }
+            // A chosen row of the navigation and an idle glyph.
+            let pill = Rect::from_center_size(pos2(500.0, middle), vec2(128.0, 30.0));
+            painter.rect_filled(pill, 7.0, palette.selected);
+            Glyph::Notifications.paint(
+                painter,
+                pos2(pill.left() + 18.0, middle),
+                17.0,
+                Duotone {
+                    primary: TEXT,
+                    secondary: palette.surface(),
+                    background: palette.selected,
+                },
+            );
+            text(
+                pos2(pill.left() + 36.0, middle),
+                Align2::LEFT_CENTER,
+                "Chosen",
+                14.0,
+                TEXT,
+            );
+            Glyph::Notifications.paint(
+                painter,
+                pos2(580.0, middle),
+                17.0,
+                Duotone {
+                    primary: MUTED,
+                    secondary: palette.surface(),
+                    background: SIDEBAR,
+                },
+            );
+            // A switch that is on.
+            let track = Rect::from_center_size(pos2(634.0, middle), vec2(30.0, 18.0));
+            painter.rect_filled(track, 9.0, palette.surface());
+            painter.circle_filled(pos2(track.right() - 9.0, middle), 7.0, egui::Color32::WHITE);
+            // The chosen segment and the primary button.
+            for (x, title) in [(700.0, "Public"), (790.0, "Save")] {
+                let rect = Rect::from_center_size(pos2(x, middle), vec2(72.0, 24.0));
+                painter.rect_filled(rect, 5.0, palette.surface());
+                text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    title,
+                    12.0,
+                    egui::Color32::WHITE,
+                );
+            }
+            // A count badge and a link.
+            let badge = Rect::from_center_size(pos2(858.0, middle), vec2(24.0, 18.0));
+            painter.rect_filled(badge, 9.0, palette.accent);
+            text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                "3",
+                12.0,
+                palette.on_accent,
+            );
+            text(
+                pos2(886.0, middle),
+                Align2::LEFT_CENTER,
+                "A link",
+                14.0,
+                palette.accent,
+            );
+        }
+    });
+    let path = std::env::var_os("AIRC_TONES").map_or_else(
+        || std::env::temp_dir().join("airc-tones.png"),
+        std::path::PathBuf::from,
+    );
+    sheet.save(&path).expect("write the tones board");
+    println!("tones board: {}", path.display());
 }

@@ -1,9 +1,13 @@
 //! Widgets shared by the client's windows: state dots, cards, headings,
-//! banners, tags, key boxes, sheets, and button rows.
+//! banners, tags, key boxes, sheets, button rows, and segmented choices.
 
 use egui::{
     Align, Color32, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, Stroke, Ui, vec2,
 };
+
+mod segments;
+
+pub(crate) use segments::{segments, segments_sized, titled_segments, vertical_segments};
 
 use crate::icons::Icon;
 use crate::theme::{
@@ -80,7 +84,11 @@ pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response 
             }
         };
         let painter = ui.painter();
-        painter.rect_filled(track, radius, fade(off.lerp_to_gamma(accent(), how_on)));
+        painter.rect_filled(
+            track,
+            radius,
+            fade(off.lerp_to_gamma(theme::accent_surface(), how_on)),
+        );
         let knob = egui::pos2(
             egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
             track.center().y,

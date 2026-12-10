@@ -236,7 +236,7 @@ impl InviteForm {
             "What those who join with the invitation may do in the channel. Both roles read it; \
              only \u{201c}Can read and post\u{201d} writes messages.",
         );
-        logicraft_ui::segments(
+        crate::widgets::segments(
             ui,
             &mut self.role,
             &[
@@ -252,7 +252,7 @@ impl InviteForm {
                      starts when each joins; \u{201c}Full history\u{201d} includes \
                      everything written before.",
                 );
-            logicraft_ui::segments(
+            crate::widgets::segments(
                 ui,
                 &mut self.history,
                 &[

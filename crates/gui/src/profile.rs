@@ -229,7 +229,7 @@ impl ProfilePane {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = self.tab;
-                logicraft_ui::segments_sized(
+                crate::widgets::segments_sized(
                     ui,
                     TABS,
                     &mut self.tab,
@@ -512,7 +512,8 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
     label(ui, "Display");
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
-        logicraft_ui::Property::settings("Time of day").segments(
+        crate::widgets::titled_segments(
+            logicraft_ui::Property::settings("Time of day"),
             ui,
             &mut next.clock,
             &[
@@ -537,7 +538,8 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
     );
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
-        logicraft_ui::Property::settings("Show").segments(
+        crate::widgets::titled_segments(
+            logicraft_ui::Property::settings("Show"),
             ui,
             &mut next.notification_content,
             &[
@@ -582,7 +584,7 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
     };
     let enter = format!("{command}+Enter sends · Enter starts a new line");
     label(ui, "Send messages with");
-    logicraft_ui::vertical_segments(
+    crate::widgets::vertical_segments(
         ui,
         &mut next.send,
         &[

@@ -94,7 +94,7 @@ impl RetractForm {
             );
         }
         ui.label("Placeholder");
-        logicraft_ui::segments(
+        crate::widgets::segments(
             ui,
             &mut self.visibility,
             &[
