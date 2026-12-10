@@ -117,13 +117,28 @@ peers that ask this daemon for them, and could not be taken back.
 
 ## Verification
 
-Process regressions in
-[`crates/cli/tests/cli/ignores.rs`](../../crates/cli/tests/cli/ignores.rs)
-exercise filtered reads, Activity, mentions, waits, unread counts, a task
-request, signed history at another peer, restoration from backup, and an
-owner ignore across verified rotation to a fresh signing key.
+The executable scenarios exercise the daemon through real CLI processes.
+They cover omission and explicit inclusion on all seven reads with
+`--include-ignored`, thread replies, channel and global identity scopes,
+owner key rotation, task delivery, addressing, unread counts, sync to a
+new participant, and backup restore. Run them with
+`cargo xtask scenario cli ignores`.
+[CLI scenarios](../../crates/cli/tests/features/ignores/private-chat.feature)
+
+Reversing when ignored history is omitted makes the history, timeline,
+and context scenarios fail at their omission checks.
+[Read filter mutation](../../crates/cli/tests/mutations/ignore-omits-only-on-explicit-inclusion.patch)
+
+Rust process regressions also check command output and retry behaviour,
+the read cursor, saved reminders, and the restored ignore list.
+[CLI regressions](../../crates/cli/tests/cli/ignores.rs)
+
 The daemon tests the upgrade from saved-state version 5. The desktop
 countdown test recreates the reader's client after setting an ignore.
+
+The CLI sync scenario checks that a peer can receive a retained message
+from the daemon that hid it. It cannot detect an extra protocol entry or
+changed frame during an ignore update.
 
 Behaviour to preserve in regression coverage:
 

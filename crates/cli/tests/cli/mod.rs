@@ -1,6 +1,7 @@
 mod activity;
 mod attachments;
 mod batch;
+mod behaviour;
 mod channels;
 mod conversations;
 mod coordination;
@@ -26,6 +27,5 @@ mod revisions;
 mod rotation;
 mod runtime;
 mod signing;
-mod thread_watch;
 mod update;
 mod versions;

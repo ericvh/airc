@@ -55,9 +55,8 @@ cases in native process tests. The measured scope supports this family
 and provides a baseline for assessing other process tests.
 
 ```sh
-cargo test --locked -p airc-cli --test cli thread_watch
-AIRC_CLI_SCENARIO=watch_restart cargo test --locked -p airc-cli --test cli cases::thread_watch::gherkin::scenarios -- --exact
-AIRC_CLI_SCENARIO=watch_explicitly cargo test --locked -p airc-cli --test cli cases::thread_watch::gherkin::scenarios -- --exact
+cargo xtask scenario cli watch_restart
+cargo xtask scenario cli watch_explicitly
 ```
 
 ## Dispositions by crate and integration family

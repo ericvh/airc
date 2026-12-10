@@ -5,8 +5,12 @@
 Proposed on 2026-12-10. Implemented for `airc-store`: fifteen patches in
 [`crates/store/tests/mutations`](../../crates/store/tests/mutations),
 the task `cargo xtask mutate` in [`crates/xtask`](../../crates/xtask/AGENTS.md),
-and one measured run of `cargo-mutants`. No other crate has patches. No
-scheduled or CI run exists.
+and one measured run of `cargo-mutants`. A CLI patch checks the read
+scenarios for chat ignores.
+[CLI mutation](../../crates/cli/tests/mutations/ignore-omits-only-on-explicit-inclusion.patch) ·
+[ADR 0067](0067-ignore-messages-and-participants.md)
+
+No scheduled or CI run exists.
 
 ## Context
 

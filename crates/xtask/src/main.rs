@@ -63,7 +63,7 @@ const FEATURES: [Features; 5] = [
             "airc-cli",
             "--test",
             "cli",
-            "cases::thread_watch::gherkin::scenarios",
+            "cases::behaviour::gherkin::scenarios",
         ],
     },
 ];

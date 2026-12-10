@@ -7,6 +7,7 @@ mod gherkin;
 struct Channel {
     parties: BTreeMap<String, Party>,
     channel: String,
+    second_channel: Option<String>,
     messages: BTreeMap<String, String>,
 }
 
@@ -17,21 +18,25 @@ impl Channel {
         Self {
             parties: [(owner.to_owned(), creator), (writer.to_owned(), member)].into(),
             channel,
+            second_channel: None,
             messages: BTreeMap::new(),
         }
     }
 
     fn send(&mut self, sender: &str, body: &str, reply_to: Option<&str>) {
-        assert!(
-            !self.messages.contains_key(body),
-            "use distinct message texts"
-        );
         let mut args = vec!["message", "send", self.channel.as_str(), body];
         if let Some(parent) = reply_to {
             args.extend(["--reply-to", &self.messages[parent]]);
         }
         let id = text(&self.parties[sender].json(&args), "id");
-        self.messages.insert(body.to_owned(), id);
+        self.remember(body, id);
+    }
+
+    fn remember(&mut self, body: &str, id: String) {
+        assert!(
+            self.messages.insert(body.to_owned(), id).is_none(),
+            "use distinct message texts"
+        );
     }
 
     fn receive(&self, participant: &str, message: &str) {
@@ -113,7 +118,9 @@ impl Channel {
 
     fn stop(mut self) {
         for party in self.parties.values_mut() {
-            party.stop();
+            if party.daemon_running() {
+                party.stop();
+            }
         }
     }
 }

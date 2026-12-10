@@ -3,10 +3,14 @@ use cucumber::arguments::quoted;
 use cucumber::{given, then, when};
 use serde_json::Value;
 
+mod ignores;
+mod owner_ignore;
+
 #[derive(cucumber::World, Default)]
 struct Scenario {
     channel: Option<Channel>,
     watch_result: Option<(String, Value)>,
+    enrolled_owner: Option<owner_ignore::Enrollment>,
 }
 
 impl std::fmt::Debug for Scenario {
@@ -54,6 +58,7 @@ fn wait_result(s: &mut Scenario, participant: String, expected: String) {
     s.channel().check_wait(&participant, &labels);
 }
 
+#[given(regex = r#"^(\w+) (watches|does not watch) the thread at "([^"]+)"$"#)]
 #[then(regex = r#"^(\w+) (watches|does not watch) the thread at "([^"]+)"$"#)]
 fn watched(s: &mut Scenario, participant: String, state: String, root: String) {
     s.channel()
