@@ -234,3 +234,30 @@ fn xwing_refuses_a_non_contributory_x25519_share() {
         ));
     }
 }
+
+/// Writes composite signatures for verification by other implementations
+/// (`scripts/composite-interop.py`). Each record is the public key, the
+/// payload length as 4 little-endian bytes, the payload, the signature
+/// length as 4 little-endian bytes, and the signature.
+#[test]
+#[ignore = "requires AIRC_TEST_COMPOSITE_VECTORS naming a file to write"]
+fn export_composite_signatures_for_other_implementations() {
+    let path = std::env::var_os("AIRC_TEST_COMPOSITE_VECTORS").expect("supply an output path");
+    let mut out = Vec::new();
+    for key_index in 0..4u8 {
+        let mut entropy = CountingEntropy(b"hybrid interop", u64::from(key_index) << 32);
+        let (secret, key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        for n in 0..64u16 {
+            let payload: Vec<u8> = (0..usize::from(n) * 7)
+                .map(|i| (i as u8) ^ key_index)
+                .collect();
+            let signed = Hybrid.sign(&secret, &payload).unwrap();
+            out.extend_from_slice(&key.bytes);
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+            out.extend_from_slice(&(signed.bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(&signed.bytes);
+        }
+    }
+    std::fs::write(path, out).unwrap();
+}

@@ -174,8 +174,9 @@ Suite `0x0003` matches all ten CFRG -04 Appendix B.2 vectors in both Rust
 and CIRCL 1.6.3. A CIRCL fixture with distinct randomness for the two
 KEM components checks encapsulation order. Rust verifies the RFC 10073
 Appendix E signature. CIRCL and Go verified a signature of the earlier
-private suite with the published key; that check precedes low-S signing and
-is to be repeated. Protocol tests reject altered wraps and
+private suite with the published key, before low-S signing. Low-S
+signatures of suite `0x0003` were then verified without CIRCL (below).
+Protocol tests reject altered wraps and
 changes to their channel, author, log position or recipient. One signed
 256-recipient fresh epoch update fits the envelope limit. Simulated direct
 peers exchange messages, and offline group members recover messages and
@@ -196,9 +197,19 @@ required mode, and the `keys.json` 2→3, `state.json` 4→5, and
 `owner-contacts.yaml` 1→2 upgrades. A mailbox process test delivers
 between two members in required mode that pinned the mailbox's key and are
 never online together, across a mailbox restart
-([mailbox tests](../../crates/cli/tests/cli/mailbox.rs)). Relayed paths,
-older binaries, and the CIRCL and Go verification of low-S signatures
+([mailbox tests](../../crates/cli/tests/cli/mailbox.rs)). Relayed paths
 remain to be run.
+
+On 2026-12-10, 256 low-S composite signatures from four keys, with payloads
+of 0 to 441 bytes, were verified outside AiRC
+([`scripts/composite-interop.py`](../../scripts/composite-interop.py)). The
+script builds the RFC 10073 message representative itself. pyca/cryptography
+51 and the OpenSSL 4.1.1 command line accepted both components, and Go
+1.27.4's `crypto/ecdsa`, which does not use OpenSSL, accepted every ECDSA
+component. Every `s` was at most n/2. All three refused a changed message;
+pyca also refused a wrong ML-DSA context and a changed ML-DSA byte. A
+corrupted ECDSA byte failed in all three. The ML-DSA checks share OpenSSL's
+implementation, and CIRCL was not run because it needs a module download.
 
 Suite migration tests move groups from `0x0001` and `0x0002` to `0x0003`
 with a peer that upgrades late, and a direct channel across a restart.
