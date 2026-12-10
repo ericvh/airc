@@ -122,7 +122,9 @@ and both local macOS packages. The authorized run performs these steps in
 order.
 
 1. Recheck remote `master`. Push the tested commit to `master` and its
-   annotated tag in one non-forced push. The site change triggers Pages.
+   annotated tag in one non-forced push. The site change triggers Pages. If
+   the tested commit is already the tip of `master`, use its Pages run on
+   `master`.
 2. Create or resume a GitHub draft for the existing tag. Upload the disk
    image, command zip, and checksum file, and compare every uploaded SHA-256
    with the staged bytes before publishing as latest. Check the public
@@ -132,8 +134,8 @@ order.
    checkout of the tap, update `Formula/airc.rb` and `Casks/airc.rb` together,
    run `brew style`, and push to `main`. Read both public definitions back
    and compare their versions and checksums.
-4. Wait for the Pages run for the release commit, then compare the live page,
-   stylesheet, and screenshots with the files from that commit. Use
+4. Wait for the Pages run for the release commit, then retry until the live
+   page, stylesheet, and screenshots match the files from that commit. Use
    `--pages-wait SECONDS` to adjust the default wait of 180 seconds.
 
 `verify` repeats the public verification without publishing. It uses the
@@ -166,6 +168,7 @@ the operator interrupted the command.
 | A draft is missing an upload | Rerun with the original staged packages. If an incomplete or mismatched asset blocks the retry, inspect the draft and remove only that draft asset before retrying. |
 | The tag points elsewhere, a newer release is latest, or published hashes differ | Inspect the competing release and public refs. Corrections to published packages use a new version. |
 | The Homebrew push failed or the tap changed | Inspect the two tap definitions and retry. The script clones the current tap for each attempt and uses a non-forced push. |
+| The tested commit is already on `master` and has no Pages run | Run `gh workflow run pages.yml -R hugoferreira/airc --ref master` while `master` identifies the tested commit, then retry `publish`. |
 | Pages failed or still serves the previous page | Inspect the Pages run for the tagged commit and rerun the failed job. If a run never started and `master` still identifies the release commit, run `gh workflow run pages.yml -R hugoferreira/airc --ref master`. Rerun `verify` once the deployment finishes. |
 
 ## 0.2.0 release record

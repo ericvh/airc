@@ -254,7 +254,8 @@ def missing_assets(release, assets, tag):
                 and item["digest"] == f"sha256:{missing[name]}",
                 f"GitHub asset {name} differs from the staged release. Inspect {release['url']}.")
         del missing[name]
-    require(release["isDraft"] or not missing, f"Published release {tag} is missing assets.")
+    require(release["isDraft"] or not missing,
+            f"Published release {tag} is missing assets: {', '.join(missing)}.")
     return missing
 
 
@@ -330,44 +331,91 @@ def homebrew(version, revision, assets, publish=False):
     print(f"Verified the Homebrew formula and cask for {version}.")
 
 
+def pages_run(revision):
+    runs = json.loads(gh("run", "list", "--workflow", "pages.yml", "--branch", "master",
+                         "--commit", revision, "--limit", "1", "--json", "status,conclusion,url"))
+    return runs[0] if runs else None
+
+
+def pages_run_succeeded(run_info):
+    if run_info is None or run_info["status"] != "completed":
+        return False
+    require(run_info["conclusion"] == "success",
+            f"Pages deployment failed. Inspect and rerun {run_info['url']}.")
+    return True
+
+
+def check_pages_trigger(master, revision):
+    if master == revision:
+        workflow = pages_run(revision)
+        require(workflow is not None,
+                "The release commit is already on master and has no Pages run. "
+                "Start the Pages workflow on master and retry publish.")
+        pages_run_succeeded(workflow)
+    else:
+        require(read("git", "diff", "--name-only", master, revision, "--", "site/index.html"),
+                "Push must change site/index.html to trigger Pages.")
+
+
+def pages_assets(revision):
+    index = run("git", "show", f"{revision}:site/index.html", capture=True)
+    screenshots = re.findall(r'<img src="(images/[^"/]+\.jpg)"', index.decode())
+    sources = {"style.css": "site/style.css"}
+    sources.update((path, f"docs/{path}") for path in screenshots)
+    expected = {"": index}
+    for name, path in sources.items():
+        expected[name] = run("git", "show", f"{revision}:{path}", capture=True)
+    return expected
+
+
+def pending_pages_assets(expected, destination):
+    pending = []
+    for asset, content in expected.items():
+        try:
+            download(PAGES + asset, destination)
+            matches = destination.read_bytes() == content
+        except subprocess.CalledProcessError:
+            matches = False
+        if not matches:
+            pending.append(asset or "index.html")
+    return pending
+
+
 def pages(revision, wait_seconds):
-    expected = run("git", "show", f"{revision}:site/index.html", capture=True)
+    expected = pages_assets(revision)
     deadline = time.monotonic() + wait_seconds
     print(f"Checking the Pages workflow and public site for {revision}.", file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="airc-pages-") as directory:
-        page = Path(directory) / "index.html"
+        destination = Path(directory) / "asset"
+        pending = ["deployment"]
+        deployed = False
         while True:
-            runs = json.loads(gh("run", "list", "--workflow", "pages.yml", "--commit", revision,
-                                 "--limit", "1", "--json", "status,conclusion,url"))
-            if runs and runs[0]["status"] == "completed":
-                run_info = runs[0]
-                require(run_info["conclusion"] == "success",
-                        f"Pages deployment failed. Inspect and rerun {run_info['url']}.")
-                download(PAGES, page)
-                if page.read_bytes() == expected:
-                    screenshots = re.findall(r'<img src="(images/[^"/]+\.jpg)"', expected.decode())
-                    sources = {"style.css": "site/style.css"}
-                    sources.update((path, f"docs/{path}") for path in screenshots)
-                    for asset, source in sources.items():
-                        download(PAGES + asset, page)
-                        require(page.read_bytes() == run("git", "show", f"{revision}:{source}", capture=True),
-                                f"The live Pages asset {asset} differs from the release commit.")
+            deployed = deployed or pages_run_succeeded(pages_run(revision))
+            if deployed:
+                pending = pending_pages_assets(expected, destination)
+                if not pending:
                     print(f"Verified GitHub Pages at {PAGES}")
                     return
             require(time.monotonic() < deadline,
-                    "Pages did not serve the release commit before the wait expired. See docs/release.md.")
+                    f"Pages still awaited {', '.join(pending)} for {revision} when the wait expired. "
+                    "See docs/release.md.")
             time.sleep(min(5, max(0, deadline - time.monotonic())))
+
+
+def verify_github_release(tag, assets):
+    require(latest_is(tag), f"{tag} is not GitHub's latest release.")
+    release = release_info(tag)
+    require(not release["isDraft"], f"{tag} is still a draft.")
+    missing_assets(release, assets, tag)
+    print(f"Verified GitHub release {release['url']}")
 
 
 def verify(args):
     tag = f"v{args.version}"
     _, revision = git_refs(tag)
-    require(revision is not None and latest_is(tag), f"{tag} is not GitHub's latest release.")
+    require(revision is not None, f"GitHub has no {tag} tag.")
     assets = local_assets(args.output, args.version)
-    release = release_info(tag)
-    require(not release["isDraft"], f"{tag} is still a draft.")
-    missing_assets(release, assets, tag)
-    print(f"Verified GitHub release {release['url']}")
+    verify_github_release(tag, assets)
     homebrew(args.version, revision, assets)
     pages(revision, args.pages_wait)
 
@@ -394,8 +442,7 @@ def publish(args):
         require(contains(master, revision), "The release commit is not on remote master. Fetch origin and recheck.")
     else:
         require(contains(revision, master), "Remote master advanced. Fetch, integrate, and rebuild the release.")
-        require(read("git", "diff", "--name-only", master, revision, "--", "site/index.html"),
-                "Push must change site/index.html to trigger Pages.")
+        check_pages_trigger(master, revision)
         local_tag = read("git", "tag", "--list", tag)
         if local_tag:
             require(read("git", "cat-file", "-t", f"refs/tags/{tag}") == "tag"
@@ -430,11 +477,7 @@ def publish(args):
     if info["isDraft"]:
         check_latest(release_list(), args.version)
         print(gh("release", "edit", tag, "--draft=false", "--latest"))
-    require(latest_is(tag), f"{tag} is not GitHub's latest release. Inspect the published release.")
-    info = release_info(tag)
-    require(not info["isDraft"], f"{tag} is still a draft.")
-    missing_assets(info, assets, tag)
-    print(f"Verified GitHub release {info['url']}")
+    verify_github_release(tag, assets)
     homebrew(args.version, revision, assets, publish=True)
     pages(revision, args.pages_wait)
 
