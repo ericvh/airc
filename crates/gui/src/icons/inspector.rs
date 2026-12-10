@@ -29,137 +29,6 @@ use crate::theme::{
     SIDEBAR, SURFACE, TEXT, TOOLBAR,
 };
 
-/// Every glyph the inspector draws, in sheet order.
-const ALL: &[Icon] = &[
-    Icon::Brand,
-    Icon::Home,
-    Icon::Direct,
-    Icon::Unread,
-    Icon::Bookmark,
-    Icon::Compose,
-    Icon::Join,
-    Icon::Person,
-    Icon::PersonAdd,
-    Icon::PersonRemove,
-    Icon::Search,
-    Icon::FindInList,
-    Icon::Plus,
-    Icon::Channel,
-    Icon::Branch,
-    Icon::Issue,
-    Icon::ChangeRequest,
-    Icon::Commit,
-    Icon::Lock,
-    Icon::Unlock,
-    Icon::ShieldCheck,
-    Icon::Key,
-    Icon::Bell,
-    Icon::BellOff,
-    Icon::Feed,
-    Icon::Archive,
-    Icon::RestoreArchive,
-    Icon::Clock,
-    Icon::Calendar,
-    Icon::History,
-    Icon::Folder,
-    Icon::Terminal,
-    Icon::Refresh,
-    Icon::Details,
-    Icon::More,
-    Icon::MoreVertical,
-    Icon::Close,
-    Icon::Reply,
-    Icon::Forward,
-    Icon::React,
-    Icon::Copy,
-    Icon::Expand,
-    Icon::Check,
-    Icon::ChevronRight,
-    Icon::Disclosure(false),
-    Icon::Disclosure(true),
-    Icon::Send,
-    Icon::Attach,
-    Icon::Formatting(FormatIcon::Bold),
-    Icon::Formatting(FormatIcon::Italic),
-    Icon::Formatting(FormatIcon::Underline),
-    Icon::Formatting(FormatIcon::Strike),
-    Icon::Formatting(FormatIcon::Heading),
-    Icon::Formatting(FormatIcon::Link),
-    Icon::Formatting(FormatIcon::Ordered),
-    Icon::Formatting(FormatIcon::Bulleted),
-    Icon::Formatting(FormatIcon::Quote),
-    Icon::Formatting(FormatIcon::Code),
-    Icon::Formatting(FormatIcon::CodeBlock),
-];
-
-/// The sheet label of a glyph. The match is exhaustive, so a new variant
-/// fails to compile here until it is named; add it to [`ALL`] as well.
-fn name(icon: Icon) -> &'static str {
-    match icon {
-        Icon::Brand => "Brand",
-        Icon::Home => "Home",
-        Icon::Direct => "Direct",
-        Icon::Unread => "Unread",
-        Icon::Bookmark => "Bookmark",
-        Icon::Compose => "Compose",
-        Icon::Join => "Join",
-        Icon::Person => "Person",
-        Icon::PersonAdd => "PersonAdd",
-        Icon::PersonRemove => "PersonRemove",
-        Icon::Search => "Search",
-        Icon::FindInList => "FindInList",
-        Icon::Plus => "Plus",
-        Icon::Channel => "Channel",
-        Icon::Branch => "Branch",
-        Icon::Issue => "Issue",
-        Icon::ChangeRequest => "ChangeRequest",
-        Icon::Commit => "Commit",
-        Icon::Lock => "Lock",
-        Icon::Unlock => "Unlock",
-        Icon::ShieldCheck => "ShieldCheck",
-        Icon::Key => "Key",
-        Icon::Bell => "Bell",
-        Icon::BellOff => "BellOff",
-        Icon::Feed => "Feed",
-        Icon::Archive => "Archive",
-        Icon::RestoreArchive => "RestoreArchive",
-        Icon::Clock => "Clock",
-        Icon::Calendar => "Calendar",
-        Icon::History => "History",
-        Icon::Folder => "Folder",
-        Icon::Terminal => "Terminal",
-        Icon::Refresh => "Refresh",
-        Icon::Details => "Details",
-        Icon::More => "More",
-        Icon::MoreVertical => "MoreVertical",
-        Icon::Close => "Close",
-        Icon::Reply => "Reply",
-        Icon::Forward => "Forward",
-        Icon::React => "React",
-        Icon::Copy => "Copy",
-        Icon::Expand => "Expand",
-        Icon::Check => "Check",
-        Icon::ChevronRight => "ChevronRight",
-        Icon::Disclosure(false) => "Disclosure(closed)",
-        Icon::Disclosure(true) => "Disclosure(open)",
-        Icon::Send => "Send",
-        Icon::Attach => "Attach",
-        Icon::Formatting(kind) => match kind {
-            FormatIcon::Bold => "Bold",
-            FormatIcon::Italic => "Italic",
-            FormatIcon::Underline => "Underline",
-            FormatIcon::Strike => "Strike",
-            FormatIcon::Heading => "Heading",
-            FormatIcon::Link => "Link",
-            FormatIcon::Ordered => "Ordered",
-            FormatIcon::Bulleted => "Bulleted",
-            FormatIcon::Quote => "Quote",
-            FormatIcon::Code => "Code",
-            FormatIcon::CodeBlock => "CodeBlock",
-        },
-    }
-}
-
 const PIXELS_PER_POINT: f32 = 2.0;
 const CELL: Vec2 = vec2(132.0, 150.0);
 const COLUMNS: usize = 6;
@@ -173,10 +42,9 @@ const HOVERED_ACTION: usize = 1;
 #[ignore = "writes a PNG for visual inspection"]
 fn glyph_inspector() {
     let filter = std::env::var("AIRC_GLYPHS_FILTER").unwrap_or_default();
-    let icons: Vec<Icon> = ALL
-        .iter()
-        .copied()
-        .filter(|&icon| name(icon).contains(&filter))
+    let icons: Vec<(Icon, &str)> = Icon::sheet()
+        .into_iter()
+        .filter(|(_, name)| name.contains(filter.as_str()))
         .collect();
     assert!(!icons.is_empty(), "no glyph name contains {filter:?}");
     let rows = icons.len().div_ceil(COLUMNS);
@@ -187,12 +55,12 @@ fn glyph_inspector() {
     let sheet = render(size, Some(pointer), |ui| {
         let painter = ui.painter();
         painter.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, BACKGROUND);
-        for (index, &icon) in icons.iter().enumerate() {
+        for (index, &(icon, name)) in icons.iter().enumerate() {
             let min = pos2(
                 (index % COLUMNS) as f32 * CELL.x,
                 (index / COLUMNS) as f32 * CELL.y,
             );
-            cell(painter, Rect::from_min_size(min, CELL), icon);
+            cell(painter, Rect::from_min_size(min, CELL), icon, name);
         }
         in_context(ui, context);
     });
@@ -209,7 +77,7 @@ fn glyph_inspector() {
 #[test]
 fn glyphs_stay_inside_their_square() {
     let size = 24.0;
-    for &icon in ALL {
+    for (icon, name) in Icon::sheet() {
         let center = pos2(20.0, 20.0);
         let (ctx, shapes, _) = run(vec2(40.0, 40.0), None, |ui| {
             icon.paint(ui.painter(), center, size, Color32::WHITE);
@@ -222,18 +90,17 @@ fn glyphs_stay_inside_their_square() {
                 }
             }
         }
-        assert!(bounds.is_positive(), "{} paints nothing", name(icon));
+        assert!(bounds.is_positive(), "{name} paints nothing");
         // One point of slack covers the anti-aliasing feather.
         let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
         assert!(
             square.contains_rect(bounds),
-            "{} paints {bounds:?} outside {square:?}",
-            name(icon)
+            "{name} paints {bounds:?} outside {square:?}"
         );
     }
 }
 
-fn cell(painter: &Painter, rect: Rect, icon: Icon) {
+fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {
     let inner = rect.shrink(6.0);
     painter.rect_filled(inner, 6.0, RAIL);
 
@@ -275,7 +142,7 @@ fn cell(painter: &Painter, rect: Rect, icon: Icon) {
     painter.text(
         pos2(inner.center().x, inner.bottom() - 9.0),
         Align2::CENTER_CENTER,
-        name(icon),
+        name,
         FontId::proportional(11.0),
         MUTED,
     );
@@ -504,26 +371,11 @@ fn in_context(ui: &mut Ui, context: Rect) {
         Layout::left_to_right(Align::Min),
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            for (index, kind) in [
-                FormatIcon::Bold,
-                FormatIcon::Italic,
-                FormatIcon::Underline,
-                FormatIcon::Strike,
-                FormatIcon::Heading,
-                FormatIcon::Link,
-                FormatIcon::Ordered,
-                FormatIcon::Bulleted,
-                FormatIcon::Quote,
-                FormatIcon::Code,
-                FormatIcon::CodeBlock,
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (index, (kind, name)) in FormatIcon::sheet().into_iter().enumerate() {
                 Icon::Formatting(kind).button(
                     ui,
                     Id::unique(("format", index)),
-                    name(Icon::Formatting(kind)),
+                    name,
                     true,
                     index == 1,
                 );

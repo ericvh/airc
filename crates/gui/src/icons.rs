@@ -5,74 +5,110 @@ use egui::{
 
 use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Icon {
-    Brand,
-    Home,
-    Direct,
-    Unread,
-    Bookmark,
-    Compose,
-    Join,
-    Person,
-    PersonAdd,
-    PersonRemove,
-    Search,
-    FindInList,
-    Plus,
-    Channel,
-    Branch,
-    /// A forge issue.
-    Issue,
-    /// A pull or merge request.
-    ChangeRequest,
-    /// A commit.
-    Commit,
-    Lock,
-    Unlock,
-    ShieldCheck,
-    Key,
-    Bell,
-    BellOff,
-    Feed,
-    Archive,
-    RestoreArchive,
-    Clock,
-    Calendar,
-    History,
-    Folder,
-    Terminal,
-    Refresh,
-    Details,
-    More,
-    MoreVertical,
-    Close,
-    Reply,
-    Forward,
-    React,
-    Copy,
-    Expand,
-    Check,
-    ChevronRight,
-    Disclosure(bool),
-    Send,
-    Attach,
-    Formatting(FormatIcon),
+/// Declares a glyph enum and, for the glyph inspector, its sheet: every
+/// glyph in declaration order with its label. A variant with a payload
+/// gives the values the sheet shows after `in`, as `(value, label)` pairs.
+macro_rules! glyphs {
+    ($(#[$meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$doc:meta])* $variant:ident $(($payload:ty) in $samples:expr)?,)+
+    }) => {
+        $(#[$meta])*
+        $vis enum $name {
+            $($(#[$doc])* $variant $(($payload))?,)+
+        }
+
+        #[cfg(test)]
+        impl $name {
+            /// Every glyph in sheet order, with its label.
+            pub(crate) fn sheet() -> Vec<(Self, &'static str)> {
+                let mut sheet = Vec::new();
+                $(glyphs!(@push sheet $variant $(($payload) in $samples)?);)+
+                sheet
+            }
+        }
+    };
+    (@push $sheet:ident $variant:ident) => {
+        $sheet.push((Self::$variant, stringify!($variant)))
+    };
+    (@push $sheet:ident $variant:ident ($payload:ty) in $samples:expr) => {
+        for (value, label) in $samples {
+            $sheet.push((Self::$variant(value), label));
+        }
+    };
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum FormatIcon {
-    Bold,
-    Italic,
-    Underline,
-    Strike,
-    Heading,
-    Link,
-    Ordered,
-    Bulleted,
-    Quote,
-    Code,
-    CodeBlock,
+glyphs! {
+    #[derive(Clone, Copy)]
+    pub(crate) enum Icon {
+        Brand,
+        Home,
+        Direct,
+        Unread,
+        Bookmark,
+        Compose,
+        Join,
+        Person,
+        PersonAdd,
+        PersonRemove,
+        Search,
+        FindInList,
+        Plus,
+        Channel,
+        Branch,
+        /// A forge issue.
+        Issue,
+        /// A pull or merge request.
+        ChangeRequest,
+        /// A commit.
+        Commit,
+        Lock,
+        Unlock,
+        ShieldCheck,
+        Key,
+        Bell,
+        BellOff,
+        Feed,
+        Archive,
+        RestoreArchive,
+        Clock,
+        Calendar,
+        History,
+        Folder,
+        Terminal,
+        Refresh,
+        Details,
+        More,
+        MoreVertical,
+        Close,
+        Reply,
+        Forward,
+        React,
+        Copy,
+        Expand,
+        Check,
+        ChevronRight,
+        Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
+        Send,
+        Attach,
+        Formatting(FormatIcon) in FormatIcon::sheet(),
+    }
+}
+
+glyphs! {
+    #[derive(Clone, Copy)]
+    pub(crate) enum FormatIcon {
+        Bold,
+        Italic,
+        Underline,
+        Strike,
+        Heading,
+        Link,
+        Ordered,
+        Bulleted,
+        Quote,
+        Code,
+        CodeBlock,
+    }
 }
 
 impl Icon {
