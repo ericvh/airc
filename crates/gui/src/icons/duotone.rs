@@ -154,11 +154,6 @@ impl Subject {
             return body;
         }
         match self {
-            Self::Bell => {
-                let mut dome = arc((12., 9.5), 6., 180., 360.);
-                dome.extend([(18., 15.), (6., 15.)]);
-                vec![dome, vec![(6., 14.), (18., 14.), (20.5, 17.), (3.5, 17.)]]
-            }
             Self::PersonAdd => vec![
                 disc((8.5, 7.5), 4.),
                 fillet(
@@ -202,7 +197,12 @@ impl Subject {
             Self::Send => vec![vec![(21., 3.), (9., 14.5), (13.5, 21.)]],
             Self::Archive => vec![rect((4.5, 8.), (19.5, 20.5), 2.0)],
             Self::React => vec![disc((9.75, 14.25), 7.25)],
-            Self::Home | Self::Direct | Self::Unread | Self::Bookmark | Self::Person => Vec::new(),
+            Self::Home
+            | Self::Direct
+            | Self::Unread
+            | Self::Bookmark
+            | Self::Person
+            | Self::Bell => Vec::new(),
         }
     }
 
@@ -214,11 +214,6 @@ impl Subject {
             return;
         }
         match self {
-            Self::Bell => {
-                let mut clapper = arc((12., 19.), 2.5, 0., 180.);
-                clapper.push((14.5, 19.));
-                fill(&clapper);
-            }
             Self::PersonAdd => {
                 pen.line((16.5, 9.), (22., 9.));
                 pen.line((19.25, 6.25), (19.25, 11.75));
@@ -256,7 +251,12 @@ impl Subject {
                 pen.line((19., 2.25), (19., 7.75));
                 pen.line((16.25, 5.), (21.75, 5.));
             }
-            Self::Home | Self::Direct | Self::Unread | Self::Bookmark | Self::Person => {}
+            Self::Home
+            | Self::Direct
+            | Self::Unread
+            | Self::Bookmark
+            | Self::Person
+            | Self::Bell => {}
         }
     }
 

@@ -90,7 +90,16 @@ glyphs! {
         Direct,
         Unread,
         Bookmark,
+        /// Takes a message off the saved list.
+        BookmarkRemove,
         Compose,
+        /// Edits or renames what exists, apart from [`Icon::Compose`],
+        /// which starts something new.
+        Pencil,
+        /// Removes or retracts content.
+        Trash,
+        /// Shows what is known about an entry.
+        Info,
         Join,
         Person,
         PersonAdd,
@@ -229,6 +238,48 @@ impl Icon {
                     ],
                     2.0,
                 );
+            }
+            Self::BookmarkRemove => {
+                // The bookmark with a minus, as PersonRemove has one.
+                pen.shape_r(
+                    &[
+                        (5.5, 2.5),
+                        (18.5, 2.5),
+                        (18.5, 21.),
+                        (12., 16.5),
+                        (5.5, 21.),
+                    ],
+                    2.0,
+                );
+                pen.line((9., 9.), (15., 9.));
+            }
+            Self::Pencil => {
+                pen.shape_r(
+                    &[
+                        (3.5, 20.5),
+                        (4.5, 15.75),
+                        (15.75, 4.5),
+                        (19.5, 8.25),
+                        (8.25, 19.5),
+                    ],
+                    1.0,
+                );
+                pen.line((13.25, 7.), (17., 10.75));
+            }
+            Self::Trash => {
+                pen.line((3.5, 6.5), (20.5, 6.5));
+                pen.path_r(&[(9., 6.5), (9., 3.5), (15., 3.5), (15., 6.5)], 1.0);
+                pen.path_r(
+                    &[(5.75, 6.5), (6.75, 20.5), (17.25, 20.5), (18.25, 6.5)],
+                    2.0,
+                );
+                pen.line((10., 10.5), (10., 16.5));
+                pen.line((14., 10.5), (14., 16.5));
+            }
+            Self::Info => {
+                pen.circle(12., 12., 8.5);
+                pen.dot(12., 7.75, 1.4);
+                pen.line((12., 11.), (12., 16.5));
             }
             Self::Compose => {
                 pen.path_r(
@@ -566,6 +617,11 @@ impl Icon {
                     |i| if i == 1 { 2.0 } else { 0.0 },
                 ),
             ],
+            Self::Bell => {
+                let mut dome = arc((12., 9.5), 6., 180., 360.);
+                dome.extend([(18., 15.), (6., 15.)]);
+                vec![dome, vec![(6., 14.), (18., 14.), (20.5, 17.), (3.5, 17.)]]
+            }
             Self::Person => vec![fillet(
                 &[
                     (3.5, 21.),
@@ -642,6 +698,11 @@ impl Icon {
                 true,
                 |i| if i < 2 { 2.0 } else { 0.0 },
             )),
+            Self::Bell => {
+                let mut clapper = arc((12., 19.), 2.5, 0., 180.);
+                clapper.push((14.5, 19.));
+                fill(&clapper);
+            }
             Self::Person => {
                 let mut head = arc((12., 7.5), 4.5, 0., 360.);
                 head.pop();

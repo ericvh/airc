@@ -302,12 +302,12 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     }
     if offer.save {
         let already_saved = offer.saved.is_some();
-        let label = if already_saved {
-            "Remove from saved"
+        let (icon, label) = if already_saved {
+            (Icon::BookmarkRemove, "Remove from saved")
         } else {
-            "Add to saved"
+            (Icon::Bookmark, "Add to saved")
         };
-        if Icon::Bookmark.menu_item(ui, label).clicked() {
+        if icon.menu_item(ui, label).clicked() {
             choose(ui, save(None, already_saved));
         }
         let reminder = offer.saved.and_then(|saved| saved.remind_ms);
@@ -392,13 +392,13 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         });
     }
     let revise = offer.revise;
-    if revise.edit && Icon::Compose.menu_item(ui, "Edit message").clicked() {
+    if revise.edit && Icon::Pencil.menu_item(ui, "Edit message").clicked() {
         choose(ui, Action::Edit(message.id.clone()));
     }
     if revise.revisions && Icon::History.menu_item(ui, "Show edits").clicked() {
         choose(ui, Action::Revisions(message.id.clone()));
     }
-    if revise.retract && Icon::Close.menu_item(ui, "Retract message…").clicked() {
+    if revise.retract && Icon::Trash.menu_item(ui, "Retract message…").clicked() {
         choose(
             ui,
             Action::Retract {
@@ -407,7 +407,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             },
         );
     }
-    if revise.moderate && Icon::Close.menu_item(ui, "Remove message…").clicked() {
+    if revise.moderate && Icon::Trash.menu_item(ui, "Remove message…").clicked() {
         choose(
             ui,
             Action::Retract {
@@ -419,7 +419,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     if revise != Revise::default() {
         ui.separator();
     }
-    if Icon::Details.menu_item(ui, "Message details").clicked() {
+    if Icon::Info.menu_item(ui, "Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }
     chosen

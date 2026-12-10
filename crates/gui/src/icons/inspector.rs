@@ -170,8 +170,8 @@ fn in_context(ui: &mut Ui, context: Rect) {
                 (Icon::Home, "Home", 0),
                 (Icon::Direct, "Direct", 3),
                 (Icon::Unread, "Unread", 12),
+                (Icon::Bell, "Activity", 1),
                 (Icon::Bookmark, "Later", 0),
-                (Icon::Person, "You", 0),
             ]
             .into_iter()
             .enumerate()

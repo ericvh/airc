@@ -93,7 +93,7 @@ pub(crate) fn rail(
                         action = Some(RailAction::Scope(view));
                     }
                 }
-                if Icon::Unread
+                if Icon::Bell
                     .destination(
                         ui,
                         Id::unique("rail-activity"),

@@ -1125,8 +1125,8 @@ disabled destination keeps its outline. A destination's count badge is a
 pill of the accent, at least 16 points across and as wide as its count needs,
 with the count in bold in the dark tone; a ring of the rail's colour separates
 it from the glyph it overlaps. Counts above 9 show as "9+". Home, Direct,
-Unread, Bookmark,
-Person, Join, and Compose have a two-tone form (`Icon::paint_duotone`); any
+Unread, Bell (the Activity destination), Bookmark, Person, Join, and Compose
+have a two-tone form (`Icon::paint_duotone`); any
 other glyph is painted as its outline.
 
 The duo-tone boards in `crates/gui/src/icons/duotone.rs` are the study behind

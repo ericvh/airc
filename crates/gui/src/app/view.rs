@@ -966,12 +966,12 @@ impl Chat {
                                             if let Some(sub) = sub {
                                                 for (icon, label, edit) in [
                                                     (
-                                                        Icon::Compose,
+                                                        Icon::Pencil,
                                                         "Rename sub-channel…",
                                                         SubEdit::Name(sub.name.clone()),
                                                     ),
                                                     (
-                                                        Icon::Details,
+                                                        Icon::Pencil,
                                                         "Edit description…",
                                                         SubEdit::Description(
                                                             sub.description.clone(),
