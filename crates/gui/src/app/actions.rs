@@ -390,7 +390,7 @@ impl Chat {
                                 .get(&channel.channel)
                                 .cloned()
                                 .unwrap_or_else(|| panels::title(channel));
-                            (channel.channel.clone(), title)
+                            (channel.channel.clone(), title, channel.kind)
                         })
                         .collect();
                     self.app.open(Content::Forward(ForwardForm::new(

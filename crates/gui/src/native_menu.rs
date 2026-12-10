@@ -11,6 +11,9 @@ use muda::{
     CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, Submenu,
     accelerator::{Accelerator, Code, Modifiers as PlatformModifiers},
 };
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSImage};
+use objc2_foundation::NSString;
 
 enum Item {
     Plain(MenuItem),
@@ -60,6 +63,15 @@ impl Menus {
                 menu.append(&Native::separator())?;
             }
             for spec in SPECS.iter().filter(|spec| spec.menu == title) {
+                if matches!(
+                    spec.command,
+                    Command::Cut
+                        | Command::SelectAll
+                        | Command::Search
+                        | Command::PreviousConversation
+                ) {
+                    menu.append(&Native::separator())?;
+                }
                 let accelerator = spec.chord.and_then(accelerator);
                 let item = if spec.checkable {
                     let item =
@@ -108,6 +120,7 @@ impl Menus {
             }
         }
         bar.init_for_nsapp();
+        install_symbols();
         if let Some(windows) = windows {
             windows.set_as_windows_menu_for_nsapp();
         }
@@ -193,6 +206,56 @@ impl Menus {
             }
         }
     }
+}
+
+/// Sets the image on the installed item while keeping its action, shortcut,
+/// and checked state under muda's control.
+fn install_symbols() {
+    let Some(bar) =
+        MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).mainMenu())
+    else {
+        return;
+    };
+    for spec in SPECS {
+        let Some(symbol) = menu_symbol(spec.command) else {
+            continue;
+        };
+        if let Some(menu) = bar
+            .itemWithTitle(&NSString::from_str(spec.menu))
+            .and_then(|item| item.submenu())
+            && let Some(item) = menu.itemWithTitle(&NSString::from_str(spec.title))
+            && let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(symbol),
+                None,
+            )
+        {
+            image.setTemplate(true);
+            item.setImage(Some(&image));
+        }
+    }
+}
+
+/// Symbols for the menu groups whose actions have recognizable images.
+fn menu_symbol(command: Command) -> Option<&'static str> {
+    Some(match command {
+        Command::Settings => "gearshape",
+        Command::Profile => "person.crop.circle",
+        Command::Daemon => "server.rack",
+        Command::NewChannel => "number",
+        Command::NewDirect => "bubble.left.and.bubble.right",
+        Command::Join => "arrow.right.to.line",
+        Command::Invite => "person.badge.plus",
+        Command::Attach => "paperclip",
+        Command::Cut => "scissors",
+        Command::Copy => "doc.on.doc",
+        Command::Paste => "doc.on.clipboard",
+        Command::Search => "magnifyingglass",
+        Command::Filter => "line.3.horizontal.decrease",
+        Command::Reply => "arrowshape.turn.up.left",
+        Command::Reaction => "face.smiling",
+        Command::Watch => "bell",
+        _ => return None,
+    })
 }
 
 fn accelerator((key, command, shift, alt): (Key, bool, bool, bool)) -> Option<Accelerator> {

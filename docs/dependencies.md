@@ -24,6 +24,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
 | `hashlink` 0.12 | `airc-gui`, `airc-node` | Least-recently-used caches: image previews, highlighted code, emoji textures, ACL resolutions, verified transport bindings. Its randomly seeded default hasher keys a replica's maps by entry ID | A hand-written LRU map; two caches that evicted the oldest entry; an unbounded resolution map; B-tree maps by entry ID, whose searches were most of a read |
 | `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
+| `objc2` 0.6.5, `objc2-app-kit` 0.3.2, and `objc2-foundation` 0.3.2 (MIT or Apache-2.0) | `airc-gui` on macOS with `native` | Set system symbol images on native menu items through safe AppKit bindings. The versions are shared with `muda` | Text-only app commands in the native menus |
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image and folder choosers, opened without blocking the event loop | Nothing; new attachment workflow |

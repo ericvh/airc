@@ -809,13 +809,19 @@ impl Chat {
                                         if let Some(role) =
                                             role.filter(|role| role.manages_channel())
                                         {
-                                            if ui.button("Grant access…").clicked() {
+                                            if Icon::ShieldCheck
+                                                .menu_item(ui, "Grant access…")
+                                                .clicked()
+                                            {
                                                 actions.push(Action::Dialog(Content::Grant(
                                                     GrantForm::new(stream.channel.clone(), role),
                                                 )));
                                                 ui.close();
                                             }
-                                            if ui.button("Invite participants…").clicked() {
+                                            if Icon::PersonAdd
+                                                .menu_item(ui, "Invite participants…")
+                                                .clicked()
+                                            {
                                                 actions.push(Action::Dialog(Content::Invite(
                                                     InviteForm::new(
                                                         stream.channel.clone(),
@@ -824,7 +830,10 @@ impl Chat {
                                                 )));
                                                 ui.close();
                                             }
-                                            if ui.button("Create sub-channel here…").clicked() {
+                                            if Icon::Branch
+                                                .menu_item(ui, "Create sub-channel here…")
+                                                .clicked()
+                                            {
                                                 actions.push(Action::Dialog(Content::CreateSub {
                                                     stream: stream.clone(),
                                                     name: String::new(),
@@ -833,18 +842,25 @@ impl Chat {
                                                 ui.close();
                                             }
                                             if let Some(sub) = sub {
-                                                for (label, edit) in [
+                                                for (icon, label, edit) in [
                                                     (
+                                                        Icon::Compose,
                                                         "Rename sub-channel…",
                                                         SubEdit::Name(sub.name.clone()),
                                                     ),
                                                     (
+                                                        Icon::Details,
                                                         "Edit description…",
                                                         SubEdit::Description(
                                                             sub.description.clone(),
                                                         ),
                                                     ),
                                                     (
+                                                        if sub.archived {
+                                                            Icon::RestoreArchive
+                                                        } else {
+                                                            Icon::Archive
+                                                        },
                                                         if sub.archived {
                                                             "Reopen…"
                                                         } else {
@@ -853,7 +869,7 @@ impl Chat {
                                                         SubEdit::Archive(!sub.archived),
                                                     ),
                                                 ] {
-                                                    if ui.button(label).clicked() {
+                                                    if icon.menu_item(ui, label).clicked() {
                                                         actions.push(Action::Dialog(
                                                             Content::edit_sub(
                                                                 stream.channel.clone(),
@@ -868,32 +884,29 @@ impl Chat {
                                             ui.separator();
                                         }
                                         let muted = self.muted(stream);
-                                        if muted && !self.app.muted.lists(stream) {
-                                            ui.add_enabled(
-                                                false,
-                                                egui::Button::new("Muted with its channel"),
-                                            );
-                                        } else if ui
-                                            .button(if muted {
-                                                "Unmute notifications"
-                                            } else {
-                                                "Mute notifications"
-                                            })
-                                            .clicked()
-                                        {
+                                        if panels::mute_notifications_item(
+                                            ui,
+                                            muted,
+                                            self.app.muted.lists(stream),
+                                        ) {
                                             actions.push(Action::Navigation(NavAction::Mute(
                                                 stream.clone(),
                                                 !muted,
                                             )));
                                             ui.close();
                                         }
-                                        if ui.button("Request channel keys…").clicked() {
+                                        if Icon::Key
+                                            .menu_item(ui, "Request channel keys…")
+                                            .clicked()
+                                        {
                                             actions.push(Action::Dialog(Content::RequestKeys {
                                                 channel: stream.channel.clone(),
                                             }));
                                             ui.close();
                                         }
-                                        if ui.button("Follow sub-channels…").clicked()
+                                        if Icon::Feed
+                                            .menu_item(ui, "Follow sub-channels…")
+                                            .clicked()
                                             && let Some(form) = self.app.subscriptions()
                                         {
                                             actions

@@ -297,16 +297,18 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         remind_ms,
         remove,
     };
-    if offer.unread && ui.button("Mark unread").clicked() {
+    if offer.unread && Icon::Unread.menu_item(ui, "Mark unread").clicked() {
         choose(ui, Action::Unread(message.id.clone()));
     }
     if offer.save {
-        if offer.saved.is_some() {
-            if ui.button("Remove from saved").clicked() {
-                choose(ui, save(None, true));
-            }
-        } else if ui.button("Add to saved").clicked() {
-            choose(ui, save(None, false));
+        let already_saved = offer.saved.is_some();
+        let label = if already_saved {
+            "Remove from saved"
+        } else {
+            "Add to saved"
+        };
+        if Icon::Bookmark.menu_item(ui, label).clicked() {
+            choose(ui, save(None, already_saved));
         }
         let reminder = offer.saved.and_then(|saved| saved.remind_ms);
         let label = if reminder.is_some() {
@@ -314,7 +316,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         } else {
             "Add a reminder"
         };
-        ui.menu_button(label, |ui| {
+        ui.menu_button((Icon::Clock.menu_glyph(), label), |ui| {
             for (label, at) in reminder_choices(Timestamp::now(), &TimeZone::system()) {
                 if ui.button(label).clicked() {
                     choose(ui, save(Some(at), false));
@@ -322,19 +324,19 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             }
             if reminder.is_some() {
                 ui.separator();
-                if ui.button("Remove reminder").clicked() {
+                if Icon::Close.menu_item(ui, "Remove reminder").clicked() {
                     choose(ui, save(None, false));
                 }
             }
         });
     }
     if offer.watch {
-        let label = if offer.watched {
-            "Turn off notifications for replies"
+        let (icon, label) = if offer.watched {
+            (Icon::BellOff, "Turn off notifications for replies")
         } else {
-            "Get notified about new replies"
+            (Icon::Bell, "Get notified about new replies")
         };
-        if ui.button(label).clicked() {
+        if icon.menu_item(ui, label).clicked() {
             choose(
                 ui,
                 Action::Watch {
@@ -348,20 +350,20 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         ui.separator();
     }
     if offer.copy {
-        if ui.button("Copy message").clicked() {
+        if Icon::Copy.menu_item(ui, "Copy message").clicked() {
             ui.ctx().copy_text(message.text.clone());
             ui.close();
         }
         ui.separator();
     }
     let revise = offer.revise;
-    if revise.edit && ui.button("Edit message").clicked() {
+    if revise.edit && Icon::Compose.menu_item(ui, "Edit message").clicked() {
         choose(ui, Action::Edit(message.id.clone()));
     }
-    if revise.revisions && ui.button("Show edits").clicked() {
+    if revise.revisions && Icon::History.menu_item(ui, "Show edits").clicked() {
         choose(ui, Action::Revisions(message.id.clone()));
     }
-    if revise.retract && ui.button("Retract message…").clicked() {
+    if revise.retract && Icon::Close.menu_item(ui, "Retract message…").clicked() {
         choose(
             ui,
             Action::Retract {
@@ -370,7 +372,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             },
         );
     }
-    if revise.moderate && ui.button("Remove message…").clicked() {
+    if revise.moderate && Icon::Close.menu_item(ui, "Remove message…").clicked() {
         choose(
             ui,
             Action::Retract {
@@ -382,7 +384,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     if revise != Revise::default() {
         ui.separator();
     }
-    if ui.button("Message details").clicked() {
+    if Icon::Details.menu_item(ui, "Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }
     chosen

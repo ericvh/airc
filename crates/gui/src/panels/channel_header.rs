@@ -97,7 +97,7 @@ pub(super) fn show(ui: &mut Ui, collapsed: bool, filtering: bool, online: bool) 
     );
     let join = Popup::menu(&menu)
         .show(|ui| {
-            if ui.button("Join a channel").clicked() {
+            if Icon::Join.menu_item(ui, "Join a channel").clicked() {
                 ui.close();
                 return true;
             }

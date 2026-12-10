@@ -10,7 +10,7 @@ mod chronology;
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
-use chronology::{Change, Chronology, Snapshot, by_message, change, chronology, index_of};
+use chronology::{Change, Chronology, Snapshot, by_message, change, chronology, display_order};
 
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
@@ -18,9 +18,12 @@ const DAY_HEIGHT: f32 = 38.0;
 const OVERSCAN: f32 = 160.0;
 
 pub(crate) struct Timeline {
+    /// The page as received, used for paging and acknowledgements.
     pub page: Option<HistoryPage>,
     rows: HashMap<u64, Row>,
     activity: HashMap<String, MessageActivity>,
+    /// Page indices in the order they're drawn.
+    order: Vec<usize>,
     chronology: Vec<Chronology>,
     zone: TimeZone,
     offsets: Vec<f32>,
@@ -64,6 +67,7 @@ impl Default for Timeline {
             page: None,
             rows: HashMap::new(),
             activity: HashMap::new(),
+            order: Vec::new(),
             chronology: Vec::new(),
             zone: TimeZone::system(),
             offsets: vec![0.0],
@@ -92,6 +96,7 @@ impl Timeline {
         self.page = None;
         self.rows.clear();
         self.activity.clear();
+        self.order.clear();
         self.chronology.clear();
         self.reindex();
         self.next_offset = None;
@@ -124,10 +129,15 @@ impl Timeline {
             .then(|| {
                 let old = self.page.as_ref()?;
                 let index = self.index_at(old_y);
-                Some((old.items.get(index)?.position, old_y - self.row_top(index)))
+                let source_index = *self.order.get(index)?;
+                Some((
+                    old.items[source_index].position,
+                    old_y - self.row_top(index),
+                ))
             })
             .flatten();
-        let chronology = chronology(&page.items, &self.zone);
+        let order = display_order(&page.items, self.thread_root.as_deref());
+        let chronology = chronology(&page.items, &self.zone, &order);
         if let Some(previous) = &self.page {
             let before = Snapshot {
                 items: &previous.items,
@@ -149,16 +159,23 @@ impl Timeline {
                     }
                 });
         }
+        let next_anchor = anchor.map(|(position, intra)| {
+            let index = order
+                .iter()
+                .enumerate()
+                .map(|(index, &source)| (index, page.items[source].position))
+                .filter(|&(_, candidate)| candidate >= position)
+                .min_by_key(|&(_, candidate)| candidate)
+                .map_or(order.len(), |(index, _)| index);
+            (index, intra)
+        });
         self.page = Some(page);
         self.activity = activity;
+        self.order = order;
         self.chronology = chronology;
         self.reindex();
         self.pin_end = self.at_end && self.jump.is_none();
-        if let Some((position, intra)) = anchor {
-            let index = self
-                .page
-                .as_ref()
-                .map_or(0, |page| index_of(&page.items, position));
+        if let Some((index, intra)) = next_anchor {
             self.next_offset = Some(self.row_top(index) + intra);
         }
     }
@@ -195,16 +212,20 @@ impl Timeline {
                 )
             })
             .or_else(|| {
-                page.items.iter().rev().find(|item| {
-                    matches!(
-                        item.kind,
-                        MessageKind::Chat
-                            | MessageKind::Forward
-                            | MessageKind::Request
-                            | MessageKind::Progress
-                            | MessageKind::Result
-                    )
-                })
+                self.order
+                    .iter()
+                    .rev()
+                    .map(|&index| &page.items[index])
+                    .find(|item| {
+                        matches!(
+                            item.kind,
+                            MessageKind::Chat
+                                | MessageKind::Forward
+                                | MessageKind::Request
+                                | MessageKind::Progress
+                                | MessageKind::Result
+                        )
+                    })
             })
             .map(|item| item.id.as_str())
     }
@@ -231,7 +252,8 @@ impl Timeline {
         self.offsets.push(0.0);
         if let Some(page) = &self.page {
             let mut sum = 0.0;
-            for (item, calendar) in page.items.iter().zip(&self.chronology) {
+            for &index in &self.order {
+                let (item, calendar) = (&page.items[index], &self.chronology[index]);
                 sum += calendar.divider_height()
                     + self.rows.get(&item.position).map_or_else(
                         || {
@@ -261,13 +283,14 @@ impl Timeline {
         let Some(page) = &self.page else {
             return false;
         };
-        let message = &page.items[index];
+        let source_index = self.order[index];
+        let message = &page.items[source_index];
         let layout = RowLayout {
             width: self.width,
             fence_width: self.fence_width,
             max_fence_height: self.max_fence_height,
             channel: previews.map(|view| view.channel),
-            continued: self.chronology[index].continued,
+            continued: self.chronology[source_index].continued,
             zone: &self.zone,
             prior_syntax: None,
         };
@@ -306,16 +329,16 @@ impl Timeline {
         names: &HashMap<String, String>,
         previews: Option<&previews::View<'_>>,
     ) {
-        let count = self.page.as_ref().map_or(0, |page| page.items.len());
         let mut measured = false;
         let mut filled = 0.0;
-        for index in (0..count).rev() {
+        for index in (0..self.order.len()).rev() {
             measured |= self.measure(ui, index, names, previews);
-            filled += self.chronology[index].divider_height()
+            let source_index = self.order[index];
+            filled += self.chronology[source_index].divider_height()
                 + self
                     .page
                     .as_ref()
-                    .and_then(|page| self.rows.get(&page.items[index].position))
+                    .and_then(|page| self.rows.get(&page.items[source_index].position))
                     .map_or(ESTIMATE, |row| row.height);
             if filled > height + OVERSCAN {
                 break;
@@ -341,7 +364,7 @@ impl Timeline {
         names: &HashMap<String, String>,
         previews: Option<&previews::View<'_>>,
     ) -> (Range<usize>, f32) {
-        let count = self.page.as_ref().map_or(0, |page| page.items.len());
+        let count = self.order.len();
         let mut visible = self.visible_rows(viewport, count);
         #[cfg(test)]
         if self.eager {
@@ -383,9 +406,9 @@ impl Timeline {
     fn row_top(&self, index: usize) -> f32 {
         self.offsets[index]
             + self
-                .chronology
+                .order
                 .get(index)
-                .map_or(0.0, Chronology::divider_height)
+                .map_or(0.0, |&source| self.chronology[source].divider_height())
     }
 
     fn index_at(&self, y: f32) -> usize {
@@ -452,8 +475,9 @@ impl Timeline {
             let mut action = None;
             if let Some(page) = &self.page {
                 for index in visible {
-                    let item = &page.items[index];
-                    if let Some(day) = &self.chronology[index].divider {
+                    let source_index = self.order[index];
+                    let item = &page.items[source_index];
+                    if let Some(day) = &self.chronology[source_index].divider {
                         let bounds = Rect::from_min_size(
                             origin + vec2(0.0, self.offsets[index]),
                             vec2(width, DAY_HEIGHT),
@@ -494,9 +518,9 @@ impl Timeline {
                 let target = match jump {
                     Jump::End => Some(max),
                     Jump::Message(id) => self.page.as_ref().and_then(|page| {
-                        page.items
+                        self.order
                             .iter()
-                            .position(|item| item.id == *id)
+                            .position(|&source| page.items[source].id == *id)
                             .map(|index| {
                                 ((self.row_top(index) + self.offsets[index + 1]
                                     - viewport.height())

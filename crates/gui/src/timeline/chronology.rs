@@ -13,6 +13,7 @@ use crate::theme;
 const GROUP_GAP_MS: u64 = 5 * 60 * 1000;
 
 /// Where a message stands in its day and its author's run.
+#[derive(Default)]
 pub(super) struct Chronology {
     /// The day divider drawn above the message, if it starts a day.
     pub divider: Option<String>,
@@ -20,38 +21,53 @@ pub(super) struct Chronology {
     pub continued: bool,
 }
 
-/// Groups `items` by local day in `zone`, and within a day by author when
-/// messages follow each other within five minutes.
-pub(super) fn chronology(items: &[Message], zone: &TimeZone) -> Vec<Chronology> {
+/// Orders a page by timestamp, breaking ties by read position. The root of
+/// a thread stays above its replies even if a reply has an earlier timestamp.
+pub(super) fn display_order(items: &[Message], thread_root: Option<&str>) -> Vec<usize> {
+    let mut order: Vec<_> = (0..items.len()).collect();
+    let first = usize::from(
+        items
+            .first()
+            .is_some_and(|item| Some(item.id.as_str()) == thread_root),
+    );
+    order[first..]
+        .sort_unstable_by_key(|&index| (items[index].timestamp_ms, items[index].position));
+    order
+}
+
+/// Groups consecutive displayed messages by local day and author. The result
+/// is indexed like `items` so a page refresh can look it up by read position.
+pub(super) fn chronology(items: &[Message], zone: &TimeZone, order: &[usize]) -> Vec<Chronology> {
     let mut previous: Option<(&Message, Option<Date>)> = None;
-    items
-        .iter()
-        .map(|item| {
-            let day = theme::timestamp(item.timestamp_ms)
-                .map(|time| time.to_zoned_datetime(zone.clone()).date());
-            let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
-                Some(day.map_or_else(
-                    || "Date unavailable".into(),
-                    |day| day.strftime("%A, %B %-d, %Y").to_string(),
-                ))
-            } else {
-                None
-            };
-            let continued = previous.is_some_and(|(prior, prior_day)| {
-                day.is_some()
-                    && day == prior_day
-                    && item.author == prior.author
-                    && item.owner == prior.owner
-                    && item.author_kind == prior.author_kind
-                    && item
-                        .timestamp_ms
-                        .checked_sub(prior.timestamp_ms)
-                        .is_some_and(|gap| gap <= GROUP_GAP_MS)
-            });
-            previous = Some((item, day));
-            Chronology { divider, continued }
-        })
-        .collect()
+    let mut rows = Vec::with_capacity(items.len());
+    rows.resize_with(items.len(), Chronology::default);
+    for &index in order {
+        let item = &items[index];
+        let day = theme::timestamp(item.timestamp_ms)
+            .map(|time| time.to_zoned_datetime(zone.clone()).date());
+        let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
+            Some(day.map_or_else(
+                || "Date unavailable".into(),
+                |day| day.strftime("%A, %B %-d, %Y").to_string(),
+            ))
+        } else {
+            None
+        };
+        let continued = previous.is_some_and(|(prior, prior_day)| {
+            day.is_some()
+                && day == prior_day
+                && item.author == prior.author
+                && item.owner == prior.owner
+                && item.author_kind == prior.author_kind
+                && item
+                    .timestamp_ms
+                    .checked_sub(prior.timestamp_ms)
+                    .is_some_and(|gap| gap <= GROUP_GAP_MS)
+        });
+        previous = Some((item, day));
+        rows[index] = Chronology { divider, continued };
+    }
+    rows
 }
 
 /// Activity by the message it belongs to.
@@ -101,9 +117,4 @@ pub(super) fn change(before: &Snapshot<'_>, after: &Snapshot<'_>, position: u64)
     } else {
         Change::Same
     }
-}
-
-/// The index of the first of `items` at or after log `position`.
-pub(super) fn index_of(items: &[Message], position: u64) -> usize {
-    items.partition_point(|message| message.position < position)
 }

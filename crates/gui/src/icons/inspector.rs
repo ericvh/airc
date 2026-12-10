@@ -39,6 +39,8 @@ const ALL: &[Icon] = &[
     Icon::Compose,
     Icon::Join,
     Icon::Person,
+    Icon::PersonAdd,
+    Icon::PersonRemove,
     Icon::Search,
     Icon::FindInList,
     Icon::Plus,
@@ -48,6 +50,20 @@ const ALL: &[Icon] = &[
     Icon::ChangeRequest,
     Icon::Commit,
     Icon::Lock,
+    Icon::Unlock,
+    Icon::ShieldCheck,
+    Icon::Key,
+    Icon::Bell,
+    Icon::BellOff,
+    Icon::Feed,
+    Icon::Archive,
+    Icon::RestoreArchive,
+    Icon::Clock,
+    Icon::Calendar,
+    Icon::History,
+    Icon::Folder,
+    Icon::Terminal,
+    Icon::Refresh,
     Icon::Details,
     Icon::More,
     Icon::MoreVertical,
@@ -88,6 +104,8 @@ fn name(icon: Icon) -> &'static str {
         Icon::Compose => "Compose",
         Icon::Join => "Join",
         Icon::Person => "Person",
+        Icon::PersonAdd => "PersonAdd",
+        Icon::PersonRemove => "PersonRemove",
         Icon::Search => "Search",
         Icon::FindInList => "FindInList",
         Icon::Plus => "Plus",
@@ -97,6 +115,20 @@ fn name(icon: Icon) -> &'static str {
         Icon::ChangeRequest => "ChangeRequest",
         Icon::Commit => "Commit",
         Icon::Lock => "Lock",
+        Icon::Unlock => "Unlock",
+        Icon::ShieldCheck => "ShieldCheck",
+        Icon::Key => "Key",
+        Icon::Bell => "Bell",
+        Icon::BellOff => "BellOff",
+        Icon::Feed => "Feed",
+        Icon::Archive => "Archive",
+        Icon::RestoreArchive => "RestoreArchive",
+        Icon::Clock => "Clock",
+        Icon::Calendar => "Calendar",
+        Icon::History => "History",
+        Icon::Folder => "Folder",
+        Icon::Terminal => "Terminal",
+        Icon::Refresh => "Refresh",
         Icon::Details => "Details",
         Icon::More => "More",
         Icon::MoreVertical => "MoreVertical",
@@ -133,7 +165,7 @@ const CELL: Vec2 = vec2(132.0, 150.0);
 const COLUMNS: usize = 6;
 const LARGE: f32 = 72.0;
 /// Height of the context part of the sheet.
-const CONTEXT: f32 = 360.0;
+const CONTEXT: f32 = 420.0;
 /// The message action that the simulated pointer rests on.
 const HOVERED_ACTION: usize = 1;
 
@@ -327,24 +359,33 @@ fn in_context(ui: &mut Ui, context: Rect) {
         }
         row = row.translate(vec2(0.0, 29.0));
     }
-    // A menu: glyphs beside their labels.
+    // Channel actions with the same buttons and style as the popup.
     let menu = Rect::from_min_size(
         pos2(sidebar.left() + 12.0, row.top() + 14.0),
-        vec2(190.0, 0.0),
+        vec2(220.0, 0.0),
     );
     place(
         ui,
         menu.with_max_y(area.bottom() - 10.0),
-        Layout::top_down(Align::Min),
+        Layout::top_down_justified(Align::Min),
         |ui| {
+            egui::containers::menu::menu_style(ui.style_mut());
             egui::Frame::menu(ui.style()).show(ui, |ui| {
-                ui.set_width(170.0);
+                ui.set_width(200.0);
                 for (icon, label) in [
-                    (Icon::Reply, "Reply in thread"),
-                    (Icon::Forward, "Forward"),
-                    (Icon::Copy, "Copy link"),
+                    (Icon::ShieldCheck, "Grant access…"),
+                    (Icon::PersonAdd, "Invite participants…"),
+                    (Icon::Branch, "Create sub-channel here…"),
                 ] {
-                    menu_row(ui, icon, label);
+                    icon.menu_item(ui, label);
+                }
+                ui.separator();
+                for (icon, label) in [
+                    (Icon::BellOff, "Mute notifications"),
+                    (Icon::Key, "Request channel keys…"),
+                    (Icon::Feed, "Follow sub-channels…"),
+                ] {
+                    icon.menu_item(ui, label);
                 }
             });
         },
@@ -505,23 +546,6 @@ fn in_context(ui: &mut Ui, context: Rect) {
         Icon::Send.button(ui, Id::unique("send"), "Send", true, true);
         Icon::Attach.button(ui, Id::unique("attach"), "Attach", true, false);
     });
-}
-
-fn menu_row(ui: &mut Ui, icon: Icon, label: &str) {
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 26.0));
-    icon.paint(
-        ui.painter(),
-        pos2(rect.left() + 10.0, rect.center().y),
-        15.0,
-        MUTED,
-    );
-    ui.painter().text(
-        pos2(rect.left() + 26.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(13.0),
-        TEXT,
-    );
 }
 
 /// Runs `add` in a child `Ui` confined to `rect`.

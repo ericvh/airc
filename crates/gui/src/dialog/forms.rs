@@ -1,9 +1,10 @@
 //! The forms of the invitation, subscription, and forward dialogs, and the
 //! body of a generated invitation.
 
-use airc_api::api::{History, Invite, Request, Role};
+use airc_api::api::{ChannelKind, History, Invite, Request, Role};
 use egui::{RichText, ScrollArea, Ui};
 
+use crate::icons::Icon;
 use crate::theme::{self, caption, time};
 use crate::widgets;
 
@@ -15,15 +16,15 @@ pub(crate) struct ForwardForm {
     from: String,
     /// The message forwarded.
     message: String,
-    /// The conversations it can go to: channel token and title.
-    choices: Vec<(String, String)>,
+    /// The conversations it can go to: channel token, title and kind.
+    choices: Vec<(String, String, ChannelKind)>,
     /// The index of the chosen conversation in `choices`.
     to: Option<usize>,
     text: String,
 }
 
 impl ForwardForm {
-    pub fn new(from: String, message: String, choices: Vec<(String, String)>) -> Self {
+    pub fn new(from: String, message: String, choices: Vec<(String, String, ChannelKind)>) -> Self {
         Self {
             from,
             message,
@@ -34,7 +35,7 @@ impl ForwardForm {
     }
 
     fn request(&self) -> Option<Request> {
-        let (channel, _) = self.choices.get(self.to?)?;
+        let (channel, _, _) = self.choices.get(self.to?)?;
         Some(Request::MessageForward {
             channel: channel.clone(),
             sub: None,
@@ -53,13 +54,30 @@ impl ForwardForm {
         let chosen = self
             .to
             .and_then(|index| self.choices.get(index))
-            .map_or("Choose a conversation", |(_, title)| title.as_str());
+            .map_or("Choose a conversation", |(_, title, _)| title.as_str());
         egui::ComboBox::from_id_salt("forward-to")
             .width(ui.available_width())
             .selected_text(chosen)
             .show_ui(ui, |ui| {
-                for (index, (_, title)) in self.choices.iter().enumerate() {
-                    ui.selectable_value(&mut self.to, Some(index), title);
+                let mixed = self
+                    .choices
+                    .iter()
+                    .any(|(_, _, kind)| *kind == ChannelKind::Direct)
+                    && self
+                        .choices
+                        .iter()
+                        .any(|(_, _, kind)| *kind == ChannelKind::Group);
+                for (index, (_, title, kind)) in self.choices.iter().enumerate() {
+                    if mixed {
+                        let icon = if *kind == ChannelKind::Direct {
+                            Icon::Direct
+                        } else {
+                            Icon::Channel
+                        };
+                        ui.selectable_value(&mut self.to, Some(index), (icon.menu_glyph(), title));
+                    } else {
+                        ui.selectable_value(&mut self.to, Some(index), title);
+                    }
                 }
             });
         ui.label("Comment (optional)");

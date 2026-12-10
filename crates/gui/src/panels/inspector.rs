@@ -274,29 +274,31 @@ impl Inspector {
                                     };
                                     Icon::More.menu(ui, id, label, reveal, |ui| {
                                         for lease in releases {
-                                            let label = if releases.len() == 1 {
-                                                "Release lease…".to_owned()
+                                            let release = if releases.len() == 1 {
+                                                Icon::Unlock.menu_item(ui, "Release lease…")
                                             } else {
-                                                format!(
+                                                ui.button(format!(
                                                     "Release {}’s lease · fence {}…",
                                                     lease.holder, lease.fence
-                                                )
+                                                ))
                                             };
-                                            if ui.button(label).clicked() {
+                                            if release.clicked() {
                                                 action =
                                                     Some(InfoAction::ReleaseLease(lease.clone()));
                                                 ui.close();
                                             }
                                         }
                                         if let Some((identity, _, _)) = &row.participant
-                                            && ui.button("Show participant").clicked()
+                                            && Icon::Person
+                                                .menu_item(ui, "Show participant")
+                                                .clicked()
                                         {
                                             action =
                                                 Some(InfoAction::Participant(identity.clone()));
                                             ui.close();
                                         }
                                         if let Some(key) = &row.copy
-                                            && ui.button("Copy identity").clicked()
+                                            && Icon::Copy.menu_item(ui, "Copy identity").clicked()
                                         {
                                             ui.ctx().copy_text(key.clone());
                                             ui.close();
@@ -304,7 +306,9 @@ impl Inspector {
                                         if online
                                             && let Administration::ChangeRole { member, actor } =
                                                 &row.administration
-                                            && ui.button("Change role…").clicked()
+                                            && Icon::ShieldCheck
+                                                .menu_item(ui, "Change role…")
+                                                .clicked()
                                         {
                                             action = Some(InfoAction::ChangeRole {
                                                 member: member.clone(),
@@ -314,7 +318,9 @@ impl Inspector {
                                             ui.close();
                                         }
                                         if let Some(identity) = &row.remove
-                                            && ui.button("Remove member…").clicked()
+                                            && Icon::PersonRemove
+                                                .menu_item(ui, "Remove member…")
+                                                .clicked()
                                         {
                                             action = Some(InfoAction::Remove(
                                                 identity.clone(),

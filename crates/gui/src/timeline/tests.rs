@@ -123,7 +123,8 @@ fn identity_time_and_local_day_bound_message_runs() {
     items[3].author = "second identity".into();
     items[4].author = "second identity".into();
     items[4].owner = "second owner".into();
-    let utc = chronology(&items, &TimeZone::UTC);
+    let order = [0, 1, 2, 3, 4, 5, 6, 7];
+    let utc = chronology(&items, &TimeZone::UTC, &order);
     assert_eq!(
         utc.iter().map(|row| row.continued).collect::<Vec<_>>(),
         [false, true, false, false, false, false, false, false]
@@ -135,9 +136,78 @@ fn identity_time_and_local_day_bound_message_runs() {
         ["Tuesday, December 1, 2026", "Wednesday, December 2, 2026"]
     );
     let new_york = TimeZone::get("America/New_York").unwrap();
-    let local = chronology(&items, &new_york);
+    let local = chronology(&items, &new_york, &order);
     assert!(local[2].continued);
     assert!(local[2].divider.is_none());
+}
+
+#[test]
+fn a_late_entry_is_drawn_under_its_date_without_reordering_read_positions() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline {
+        zone: TimeZone::UTC,
+        ..Timeline::default()
+    };
+    let mut page = fixture(4);
+    let earlier = "2026-12-09T17:24:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond() as u64;
+    let later = earlier + 8 * 60 * 60 * 1000;
+    for (item, (timestamp, kind, text)) in page.items.iter_mut().zip([
+        (earlier, MessageKind::Membership, "Created the channel"),
+        (later, MessageKind::Membership, "Granted writer access"),
+        (earlier, MessageKind::Card, "Eric"),
+        (later, MessageKind::Chat, "Sent a message"),
+    ]) {
+        item.timestamp_ms = timestamp;
+        item.kind = kind;
+        item.text = text.into();
+        item.refers_to = None;
+    }
+    page.items[3].author = "second identity".into();
+    let original = page.clone();
+    timeline.accept(page);
+    let output = draw(&ctx, &mut timeline, 0, 0.0, None);
+    let expected = [
+        "Wednesday, December 9, 2026",
+        "Created the channel",
+        "Updated profile to Eric",
+        "Thursday, December 10, 2026",
+        "Granted writer access",
+        "Sent a message",
+    ];
+    let mut labels = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if expected.contains(&text.galley.text()) => {
+                Some((text.pos.y, text.galley.text()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    labels.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    assert_eq!(
+        labels.iter().map(|&(_, label)| label).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(timeline.page.as_ref(), Some(&original));
+}
+
+#[test]
+fn the_root_stays_above_replies_with_earlier_timestamps() {
+    let mut page = fixture(3);
+    page.items[1].timestamp_ms -= 1000;
+    page.items[2].timestamp_ms -= 2000;
+    let root = page.items[0].id.clone();
+    let mut timeline = Timeline {
+        thread_root: Some(root),
+        ..Timeline::default()
+    };
+    timeline.accept(page);
+    assert_eq!(timeline.order, [0, 2, 1]);
 }
 
 #[test]

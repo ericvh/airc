@@ -3,6 +3,8 @@
 use egui::{Grid, Popup, PopupCloseBehavior, Response, Ui, vec2};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
+use crate::icons::Icon;
+
 pub(crate) fn show(
     response: &Response,
     zone: &TimeZone,
@@ -36,6 +38,7 @@ pub(crate) fn show(
                 ui.close();
                 return Some(None);
             }
+            ui.separator();
             let selected = ui.ctx().data(|data| data.get_temp::<Date>(calendar_id));
             if let Some(mut month) = selected {
                 let date = calendar(ui, &mut month);
@@ -45,7 +48,10 @@ pub(crate) fn show(
                     ui.close();
                     return midnight(date, zone).map(Some);
                 }
-            } else if ui.button("Jump to a specific date").clicked() {
+            } else if Icon::Calendar
+                .menu_item(ui, "Jump to a specific date")
+                .clicked()
+            {
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(calendar_id, initial.unwrap_or(today).first_of_month());
                 });
@@ -62,7 +68,6 @@ fn midnight(date: Date, zone: &TimeZone) -> Option<u64> {
 }
 
 fn calendar(ui: &mut Ui, month: &mut Date) -> Option<Date> {
-    ui.separator();
     ui.horizontal(|ui| {
         if ui.button("‹").on_hover_text("Previous month").clicked()
             && let Ok(previous) = month.checked_sub(1.month())

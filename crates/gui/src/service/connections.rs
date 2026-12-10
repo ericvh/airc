@@ -10,6 +10,7 @@ use airc_api::discovery::{self, LocalDaemon};
 use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::RemoteDaemon;
+use crate::icons::Icon;
 use crate::picker::Pending;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 use airc_api::ssh::Found;
@@ -376,19 +377,23 @@ impl DaemonPane {
                 });
         }
         ui.separator();
-        if ui.button("Open state folder…").clicked() {
+        if Icon::Folder.menu_item(ui, "Open state folder…").clicked() {
             ui.close();
             self.sheet = Some(Sheet::Folder(FolderSheet::default()));
         }
-        if cfg!(unix) && ui.button("Add SSH connection…").clicked() {
+        if cfg!(unix)
+            && Icon::Terminal
+                .menu_item(ui, "Add SSH connection…")
+                .clicked()
+        {
             ui.close();
             self.sheet = Some(Sheet::Ssh(SshSheet::new()));
         }
         if ui
-            .add_enabled(
-                self.discovery.waiting.is_none(),
-                egui::Button::new("Refresh list"),
-            )
+            .add_enabled_ui(self.discovery.waiting.is_none(), |ui| {
+                Icon::Refresh.menu_item(ui, "Refresh list")
+            })
+            .inner
             .clicked()
         {
             self.discovery.refresh(ui.ctx());

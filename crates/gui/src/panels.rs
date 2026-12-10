@@ -145,11 +145,11 @@ pub(crate) fn rail(
                             .on_hover_text("New conversation");
                         egui::Popup::menu(&response)
                             .show(|ui| {
-                                for (label, next) in [
-                                    ("New channel", NavAction::Create),
-                                    ("New direct message", NavAction::Direct),
+                                for (icon, label, next) in [
+                                    (Icon::Channel, "New channel", NavAction::Create),
+                                    (Icon::Direct, "New direct message", NavAction::Direct),
                                 ] {
-                                    if ui.button(label).clicked() {
+                                    if icon.menu_item(ui, label).clicked() {
                                         ui.close();
                                         return Some(next);
                                     }
@@ -433,19 +433,7 @@ impl Sidebar {
                                 action = Some(NavAction::Select(target.clone()));
                             }
                             response.context_menu(|ui| {
-                                if *muted && !*listed {
-                                    ui.add_enabled(
-                                        false,
-                                        egui::Button::new("Muted with its channel"),
-                                    );
-                                } else if ui
-                                    .button(if *muted {
-                                        "Unmute notifications"
-                                    } else {
-                                        "Mute notifications"
-                                    })
-                                    .clicked()
-                                {
+                                if mute_notifications_item(ui, *muted, *listed) {
                                     action = Some(NavAction::Mute(target.clone(), !*muted));
                                     ui.close();
                                 }
@@ -455,6 +443,23 @@ impl Sidebar {
                 }
             });
         action
+    }
+}
+
+/// Shows the notification action or the disabled state inherited from a channel.
+pub(crate) fn mute_notifications_item(ui: &mut Ui, muted: bool, listed: bool) -> bool {
+    if muted && !listed {
+        ui.add_enabled_ui(false, |ui| {
+            Icon::BellOff.menu_item(ui, "Muted with its channel")
+        });
+        false
+    } else {
+        let (icon, label) = if muted {
+            (Icon::Bell, "Unmute notifications")
+        } else {
+            (Icon::BellOff, "Mute notifications")
+        };
+        icon.menu_item(ui, label).clicked()
     }
 }
 

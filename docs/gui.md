@@ -516,16 +516,18 @@ identity from the credential store. This is not verified.
   fetched or opened before the click. The destination is written beside the
   label whenever the two differ, and hovering the label shows it. Links in
   the message details panel do not open.
-- The timeline shows local dates with separators and groups adjacent messages
-  from the same identity within five minutes. A change of day, sender, or attributed
-  owner starts a new group. Hover or focus a grouped message to see
-  its individual time.
+- Within each displayed page, the timeline orders entries by their timestamps
+  and uses read position to break ties. A thread keeps its first message above
+  the replies. Local date separators and five-minute groups follow the displayed
+  order. A change of day, sender, or attributed owner starts a new group. Hover
+  or focus a grouped message to see its individual time.
 
-Reading the latest visible row in a focused window advances the stream's
-cursor. Older history is paged independently of the cursor. Peer text is
-shown literally and directional controls are escaped. Names and participant
-kinds are claims. The member and message detail views show the accountable
-owner and identity keys.
+Reaching the bottom of the latest page in a focused window advances the
+stream's cursor through the page's highest read position. Older history is
+paged by read position independently of the cursor. Peer text is shown
+literally and directional controls are escaped. Names and participant kinds
+are claims. The member and message detail views show the accountable owner
+and identity keys.
 
 ## Notifications
 
@@ -827,6 +829,13 @@ across sections. Long lists and settings scroll inside the window.
 Interface glyphs are painted, not loaded: `crates/gui/src/icons.rs` draws
 each one as outlines on a 24-unit grid with rounded caps and corners.
 
+Menus use glyphs for distinct actions such as copying an identity, opening a
+folder, or opening the calendar. Date and reminder presets and option lists
+such as roles, reasons, and filenames use text. The forward destination
+picker marks conversation types when both groups and direct conversations
+are listed. The macOS menu bar uses SF Symbols in selected command groups.
+[Apple's menu guidelines](https://developer.apple.com/design/human-interface-guidelines/menus)
+
 The glyph inspector renders every glyph to a PNG with the application's
 painter, tessellator, theme, fonts, and widgets:
 
@@ -846,9 +855,8 @@ paints outside its square.
 
 ![The glyph inspector's sheet: every glyph over its design grid and at three sizes, then the glyphs in the rail, sidebar, header, message actions, menu, caption line, and composer](images/glyphs.png)
 
-[`images/glyphs.png`](images/glyphs.png) is the sheet at `a0430f3`, reduced
-to 256 colours to keep the file small; the inspector writes full colour. A
-change to a glyph replaces it:
+[`images/glyphs.png`](images/glyphs.png) shows the desktop glyphs and their menu
+spacing. A change to a glyph replaces the sheet:
 
 ```sh
 AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored

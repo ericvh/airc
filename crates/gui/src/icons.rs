@@ -1,6 +1,6 @@
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align2, Atom, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Role,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
@@ -15,6 +15,8 @@ pub(crate) enum Icon {
     Compose,
     Join,
     Person,
+    PersonAdd,
+    PersonRemove,
     Search,
     FindInList,
     Plus,
@@ -27,6 +29,20 @@ pub(crate) enum Icon {
     /// A commit.
     Commit,
     Lock,
+    Unlock,
+    ShieldCheck,
+    Key,
+    Bell,
+    BellOff,
+    Feed,
+    Archive,
+    RestoreArchive,
+    Clock,
+    Calendar,
+    History,
+    Folder,
+    Terminal,
+    Refresh,
     Details,
     More,
     MoreVertical,
@@ -173,6 +189,24 @@ impl Icon {
                     3.5,
                 );
             }
+            Self::PersonAdd | Self::PersonRemove => {
+                pen.circle(8., 7.5, 3.75);
+                pen.path_r(
+                    &[
+                        (2.5, 21.),
+                        (2.5, 17.5),
+                        (5.5, 14.),
+                        (10.5, 14.),
+                        (13.5, 17.5),
+                        (13.5, 21.),
+                    ],
+                    2.5,
+                );
+                pen.line((14.5, 9.5), (22., 9.5));
+                if matches!(self, Self::PersonAdd) {
+                    pen.line((18.25, 5.75), (18.25, 13.25));
+                }
+            }
             Self::Search => pen.lens((10., 10.), 6.75, 10.75),
             Self::FindInList => {
                 pen.line((3., 5.), (17., 5.));
@@ -211,13 +245,91 @@ impl Icon {
                 pen.line((2., 12.), (8., 12.));
                 pen.line((16., 12.), (22., 12.));
             }
-            Self::Lock => {
+            Self::Lock | Self::Unlock => {
                 pen.frame((4.5, 10.5), (19.5, 21.), 2.5);
                 let mut shackle = vec![(8., 10.5)];
                 shackle.extend(arc((12., 7.), 4., 180., 360.));
-                shackle.push((16., 10.5));
+                if matches!(self, Self::Lock) {
+                    shackle.push((16., 10.5));
+                }
                 pen.curve(&shackle, false);
                 pen.line((12., 14.75), (12., 16.75));
+            }
+            Self::ShieldCheck => {
+                pen.shape_r(
+                    &[
+                        (12., 2.5),
+                        (20.5, 6.),
+                        (19.5, 13.),
+                        (17., 17.5),
+                        (12., 21.5),
+                        (7., 17.5),
+                        (4.5, 13.),
+                        (3.5, 6.),
+                    ],
+                    1.5,
+                );
+                pen.path(&[(8.5, 12.), (11., 14.5), (15.5, 9.5)]);
+            }
+            Self::Key => {
+                pen.circle(7.5, 7.5, 4.5);
+                pen.path(&[(10.75, 10.75), (20.5, 20.5), (22., 19.)]);
+                pen.line((17., 17.), (19.25, 14.75));
+            }
+            Self::Bell | Self::BellOff => pen.bell(matches!(self, Self::BellOff)),
+            Self::Feed => {
+                pen.dot(5., 19., 1.6);
+                pen.curve(&arc((5., 19.), 7.5, -90., 0.), false);
+                pen.curve(&arc((5., 19.), 15., -90., 0.), false);
+            }
+            Self::Archive | Self::RestoreArchive => {
+                pen.frame((3., 3.5), (21., 8.), 1.5);
+                pen.path_r(&[(4.5, 8.5), (4.5, 20.5), (19.5, 20.5), (19.5, 8.5)], 2.0);
+                pen.line((12., 11.5), (12., 17.5));
+                let (base, tip) = if matches!(self, Self::RestoreArchive) {
+                    (14., 11.5)
+                } else {
+                    (15., 17.5)
+                };
+                pen.path(&[(9.5, base), (12., tip), (14.5, base)]);
+            }
+            Self::Clock | Self::History => {
+                if matches!(self, Self::History) {
+                    pen.curve(&arc((12., 12.), 8.5, 210., 515.), false);
+                    pen.path(&[(4.5, 3.5), (4.5, 7.75), (9., 7.75)]);
+                } else {
+                    pen.circle(12., 12., 8.5);
+                }
+                pen.path(&[(12., 7.5), (12., 12.), (15.5, 14.)]);
+            }
+            Self::Calendar => {
+                pen.frame((3.5, 5.), (20.5, 21.), 2.5);
+                pen.line((3.5, 10.), (20.5, 10.));
+                pen.line((8., 3.), (8., 7.));
+                pen.line((16., 3.), (16., 7.));
+                pen.dot(12., 15.5, 1.5);
+            }
+            Self::Folder => {
+                pen.shape_r(
+                    &[
+                        (2.5, 19.5),
+                        (2.5, 4.5),
+                        (9.5, 4.5),
+                        (12., 7.5),
+                        (21.5, 7.5),
+                        (21.5, 19.5),
+                    ],
+                    1.75,
+                );
+            }
+            Self::Terminal => {
+                pen.frame((2.5, 4.5), (21.5, 19.5), 2.5);
+                pen.path(&[(6.5, 8.5), (10., 12.), (6.5, 15.5)]);
+                pen.line((12.5, 15.5), (17.5, 15.5));
+            }
+            Self::Refresh => {
+                pen.curve(&arc((12., 12.), 8., -25., 305.), false);
+                pen.path(&[(16.5, 2.5), (16.5, 5.5), (13.25, 6.)]);
             }
             Self::Details => {
                 pen.frame((2.5, 4.5), (21.5, 19.5), 3.0);
@@ -334,6 +446,21 @@ impl Icon {
         Popup::menu(&response)
             .show(content)
             .map(|response| response.inner)
+    }
+
+    /// A leading glyph for a menu button or submenu, with no separate focus target.
+    pub fn menu_glyph(self) -> Atom<'static> {
+        const SIZE: f32 = 16.0;
+        const LABEL_PADDING: f32 = 4.0;
+        Atom::paint(vec2(SIZE + LABEL_PADDING, SIZE), move |ui, args| {
+            let center = args.rect.left_center() + vec2(SIZE / 2.0, 0.0);
+            self.paint(ui.painter(), center, SIZE, MUTED);
+        })
+    }
+
+    /// A labeled menu item using the same button behavior as text-only items.
+    pub fn menu_item(self, ui: &mut Ui, label: &str) -> Response {
+        ui.button((self.menu_glyph(), label))
     }
 
     pub fn destination(
@@ -515,6 +642,21 @@ impl Pen<'_> {
 
     fn dot(&self, x: f32, y: f32, radius: f32) {
         self.disc(self.at((x, y)), radius * self.scale);
+    }
+
+    fn bell(&self, muted: bool) {
+        if muted {
+            self.curve(&arc((12., 9.5), 6., 230., 360.), false);
+            self.line((18., 9.5), (18., 13.25));
+            self.path_r(&[(6., 9.5), (6., 14.5), (3.5, 17.), (14., 17.)], 1.0);
+            self.line((3., 3.), (21., 21.));
+        } else {
+            let mut outline = vec![(3.5, 17.), (6., 14.5)];
+            outline.extend(arc((12., 9.5), 6., 180., 360.));
+            outline.extend([(18., 14.5), (20.5, 17.)]);
+            self.curve(&outline, true);
+        }
+        self.path(&[(9.5, 20.), (11., 21.), (13., 21.), (14.5, 20.)]);
     }
 
     /// A filled polygon with softened corners.
