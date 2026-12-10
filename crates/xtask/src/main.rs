@@ -17,9 +17,7 @@ usage: cargo xtask <task>
 
   check                          format check, clippy, build, and tests
   scenario <target> [tag]        features of a target, or of one tag
-  mutate <package> <patch>...    tests of the package under each patch
-
-scenario targets: store, proto, node, relay, cli";
+  mutate <package> <patch>...    tests of the package under each patch";
 
 /// The features of one test target: the scenario selector and the
 /// arguments of `cargo test` that run its runner alone.
@@ -29,7 +27,7 @@ struct Features {
     test: &'static [&'static str],
 }
 
-const FEATURES: [Features; 5] = [
+const FEATURES: &[Features] = &[
     Features {
         name: "store",
         selector: "AIRC_STORE_SCENARIO",
@@ -69,6 +67,11 @@ const FEATURES: [Features; 5] = [
     },
 ];
 
+fn usage() -> String {
+    let targets: Vec<_> = FEATURES.iter().map(|features| features.name).collect();
+    format!("{USAGE}\n\nscenario targets: {}", targets.join(", "))
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -77,7 +80,7 @@ fn main() -> ExitCode {
         ["scenario", target] => scenario(target, None),
         ["scenario", target, tag] => scenario(target, Some(tag)),
         ["mutate", package, patches @ ..] if !patches.is_empty() => mutate(package, patches),
-        _ => Err(USAGE.to_owned()),
+        _ => Err(usage()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -131,7 +134,7 @@ fn scenario(target: &str, tag: Option<&str>) -> Result<(), String> {
     let features = FEATURES
         .iter()
         .find(|features| features.name == target)
-        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{USAGE}"))?;
+        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
     let mut command = cargo(&["test", "--locked"]);
     command.args(features.test).args(["--", "--exact"]);
     match tag {
