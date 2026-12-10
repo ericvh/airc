@@ -3,7 +3,36 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
-use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
+use crate::theme::{ACCENT, BORDER, HOVER, MUTED, ON_ACCENT, RAIL, SELECTED, SURFACE, TEXT};
+
+/// Strength of the accent in the body of an idle or hovered two-tone glyph.
+const DUOTONE_FILL: f32 = 0.4;
+/// Strength of the accent in the body of a selected two-tone glyph: above
+/// the selection pill, so the body does not merge with it.
+const DUOTONE_LIFT: f32 = 0.75;
+
+/// The tones of a two-tone glyph.
+#[derive(Clone, Copy)]
+pub(crate) struct Duotone {
+    /// The details drawn over the body.
+    pub primary: Color32,
+    /// The filled body.
+    pub secondary: Color32,
+    /// What the glyph sits on; it also separates overlapping parts.
+    pub background: Color32,
+}
+
+impl Duotone {
+    /// Details in `primary` over a body of the accent laid on `background`
+    /// at `strength`.
+    pub(crate) fn accent(primary: Color32, background: Color32, strength: f32) -> Self {
+        Self {
+            primary,
+            secondary: background.lerp_to_gamma(ACCENT, strength),
+            background,
+        }
+    }
+}
 
 /// Declares a glyph enum and, for the glyph inspector, its sheet: every
 /// glyph in declaration order with its label. A variant with a payload
@@ -116,13 +145,7 @@ impl Icon {
     /// Glyphs are drawn on a 24-unit grid as outlines with rounded caps and
     /// corners.
     pub fn paint(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
-        let scale = size / 24.0;
-        let pen = Pen {
-            painter,
-            origin: center - vec2(size, size) * 0.5,
-            scale,
-            stroke: Stroke::new((1.9 * scale).max(1.1), color),
-        };
+        let pen = Pen::new(painter, center, size, color);
 
         match self {
             Self::Brand => {
@@ -449,6 +472,152 @@ impl Icon {
         }
     }
 
+    /// Paints the glyph in two tones, centred on `center` in a square of
+    /// `size` points: its body filled with `tones.secondary` and its details
+    /// in `tones.primary`. A glyph without a two-tone form is painted as its
+    /// outline in `tones.primary`.
+    pub fn paint_duotone(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {
+        let Some(body) = self.duotone_body() else {
+            self.paint(painter, center, size, tones.primary);
+            return;
+        };
+        let pen = Pen::new(painter, center, size, tones.primary);
+        for piece in body {
+            pen.fill_convex(&piece, tones.secondary);
+        }
+        self.duotone_details(&pen, tones.background);
+    }
+
+    /// The body of the glyph's two-tone form as convex pieces in grid
+    /// units, or `None` when it has no two-tone form. Pieces may overlap:
+    /// the body is opaque.
+    fn duotone_body(self) -> Option<Vec<Vec<(f32, f32)>>> {
+        let rect = |a: (f32, f32), b: (f32, f32), radius: f32| {
+            fillet(&[a, (b.0, a.1), b, (a.0, b.1)], true, |_| radius)
+        };
+        let body = match self {
+            Self::Home => vec![fillet(
+                &[(5., 20.5), (5., 9.5), (12., 3.8), (19., 9.5), (19., 20.5)],
+                true,
+                |_| 1.5,
+            )],
+            Self::Direct => vec![
+                rect((2.5, 3.5), (15.5, 13.5), 3.0),
+                vec![(2.5, 10.), (8.5, 13.5), (2.5, 17.5)],
+            ],
+            Self::Unread => vec![fillet(
+                &[(5.5, 4.), (18.5, 4.), (21.5, 13.5), (2.5, 13.5)],
+                true,
+                |_| 1.5,
+            )],
+            Self::Bookmark => vec![
+                fillet(
+                    &[(5.5, 2.5), (12.25, 2.5), (12.25, 16.7), (5.5, 21.)],
+                    true,
+                    |i| if i == 0 { 2.0 } else { 0.0 },
+                ),
+                fillet(
+                    &[(11.75, 2.5), (18.5, 2.5), (18.5, 21.), (11.75, 16.7)],
+                    true,
+                    |i| if i == 1 { 2.0 } else { 0.0 },
+                ),
+            ],
+            Self::Person => vec![fillet(
+                &[
+                    (3.5, 21.),
+                    (3.5, 18.),
+                    (7.5, 14.5),
+                    (16.5, 14.5),
+                    (20.5, 18.),
+                    (20.5, 21.),
+                ],
+                true,
+                |_| 3.5,
+            )],
+            Self::Join => vec![rect((14., 3.5), (20.5, 20.5), 3.0)],
+            Self::Compose => vec![rect((3.5, 4.5), (19.5, 20.5), 2.5)],
+            _ => return None,
+        };
+        Some(body)
+    }
+
+    /// Draws the details of the glyph's two-tone form with `pen`, over the
+    /// body. A detail that overlaps the body's outline is separated from it
+    /// by a halo in `background`.
+    fn duotone_details(self, pen: &Pen<'_>, background: Color32) {
+        let fill = |points: &[(f32, f32)]| pen.fill_convex(points, pen.stroke.color);
+        let haloed = |outline: &[(f32, f32)]| {
+            let halo = Pen {
+                stroke: Stroke::new(pen.stroke.width * 1.6, background),
+                ..*pen
+            };
+            halo.curve(outline, true);
+            fill(outline);
+        };
+        match self {
+            Self::Home => {
+                pen.path(&[(2.5, 11.5), (12., 3.5), (21.5, 11.5)]);
+                fill(&fillet(
+                    &[(10., 15.), (14., 15.), (14., 20.5), (10., 20.5)],
+                    true,
+                    |_| 1.0,
+                ));
+            }
+            Self::Direct => haloed(&fillet(
+                &[
+                    (11., 7.5),
+                    (21.5, 7.5),
+                    (21.5, 21.),
+                    (17., 17.5),
+                    (11., 17.5),
+                ],
+                true,
+                |i| if i == 2 { 0.9 } else { 2.5 },
+            )),
+            Self::Unread => {
+                fill(&fillet(
+                    &[(2.5, 13.), (8., 13.), (9.6, 15.6), (9.6, 20.), (2.5, 20.)],
+                    true,
+                    |i| if i == 4 { 2.0 } else { 0.0 },
+                ));
+                fill(&[(9.4, 15.5), (14.6, 15.5), (14.6, 20.), (9.4, 20.)]);
+                fill(&fillet(
+                    &[
+                        (14.4, 15.6),
+                        (16., 13.),
+                        (21.5, 13.),
+                        (21.5, 20.),
+                        (14.4, 20.),
+                    ],
+                    true,
+                    |i| if i == 3 { 2.0 } else { 0.0 },
+                ));
+            }
+            Self::Bookmark => fill(&fillet(
+                &[(5.5, 2.5), (18.5, 2.5), (18.5, 7.), (5.5, 7.)],
+                true,
+                |i| if i < 2 { 2.0 } else { 0.0 },
+            )),
+            Self::Person => {
+                let mut head = arc((12., 7.5), 4.5, 0., 360.);
+                head.pop();
+                fill(&head);
+            }
+            Self::Join => {
+                pen.line((3., 12.), (14.5, 12.));
+                pen.path(&[(10., 7.5), (14.5, 12.), (10., 16.5)]);
+            }
+            Self::Compose => haloed(&[
+                (9., 15.),
+                (9.75, 11.25),
+                (17.5, 3.5),
+                (20.5, 6.5),
+                (12.75, 14.25),
+            ]),
+            _ => {}
+        }
+    }
+
     pub fn button(
         self,
         ui: &mut Ui,
@@ -541,7 +710,22 @@ impl Icon {
         } else {
             MUTED
         };
-        self.paint(ui.painter(), icon.center(), 21.0, color);
+        // Two tones, the body a shade of the accent. When selected the body
+        // brightens above the pill and the details turn white, so neither
+        // merges with the pill. A disabled destination keeps its outline.
+        let tones = if !enabled {
+            None
+        } else if selected {
+            Some(Duotone::accent(TEXT, SELECTED, DUOTONE_LIFT))
+        } else if response.hovered() {
+            Some(Duotone::accent(TEXT, SURFACE, DUOTONE_FILL))
+        } else {
+            Some(Duotone::accent(MUTED, RAIL, DUOTONE_FILL))
+        };
+        match tones {
+            Some(tones) => self.paint_duotone(ui.painter(), icon.center(), 21.0, tones),
+            None => self.paint(ui.painter(), icon.center(), 21.0, color),
+        }
         ui.painter().text(
             pos2(rect.center().x, rect.bottom() - 10.0),
             Align2::CENTER_CENTER,
@@ -550,23 +734,40 @@ impl Icon {
             color,
         );
         if badge > 0 {
-            let badge_at = pos2(icon.right() - 1.0, rect.top() + 7.0);
             let text = if badge > 9 {
                 "9+".to_owned()
             } else {
                 badge.to_string()
             };
-            ui.painter().circle_filled(badge_at, 7.0, SELECTED);
-            ui.painter().text(
-                badge_at,
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(8.5),
-                ACCENT,
-            );
+            paint_badge(ui, pos2(icon.right() - 1.0, rect.top() + 7.0), text);
         }
         response.on_hover_cursor(CursorIcon::PointingHand)
     }
+}
+
+/// Height of a count badge, in points; also its least width.
+const BADGE_HEIGHT: f32 = 16.0;
+
+/// Paints a count badge centred near `center`: a pill of the accent with the
+/// count in bold in the dark tone on the accent, as wide as the count needs,
+/// in a ring of the rail's colour that separates it from the glyph under it.
+/// The pill is placed on whole pixels so its edges and the digits stay sharp.
+fn paint_badge(ui: &Ui, center: Pos2, text: String) {
+    use egui::emath::GuiRounding as _;
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(
+        text,
+        FontId::new(10.0, crate::theme::bold_family()),
+        ON_ACCENT,
+    );
+    let width = (galley.size().x + 8.0).max(BADGE_HEIGHT);
+    let pill = Rect::from_center_size(center, vec2(width, BADGE_HEIGHT))
+        .round_to_pixels(ui.pixels_per_point());
+    let ring = pill.expand(1.5);
+    painter.rect_filled(ring, ring.height() / 2.0, RAIL);
+    painter.rect_filled(pill, pill.height() / 2.0, ACCENT);
+    let at = (pill.center() - galley.size() / 2.0).round_to_pixels(ui.pixels_per_point());
+    painter.galley(at, galley, ON_ACCENT);
 }
 
 /// Stroke width in pixels from which open strokes end in disc caps. A
@@ -584,7 +785,18 @@ struct Pen<'a> {
     stroke: Stroke,
 }
 
-impl Pen<'_> {
+impl<'a> Pen<'a> {
+    /// A pen for a glyph centred on `center` in a square of `size` points.
+    fn new(painter: &'a Painter, center: Pos2, size: f32, color: Color32) -> Self {
+        let scale = size / 24.0;
+        Self {
+            painter,
+            origin: center - vec2(size, size) * 0.5,
+            scale,
+            stroke: Stroke::new((1.9 * scale).max(1.1), color),
+        }
+    }
+
     fn at(&self, (x, y): (f32, f32)) -> Pos2 {
         self.origin + vec2(x, y) * self.scale
     }
@@ -729,6 +941,13 @@ impl Pen<'_> {
             self.curve(&outline, true);
         }
         self.path(&[(9.5, 20.), (11., 21.), (13., 21.), (14.5, 20.)]);
+    }
+
+    /// Fills a convex polygon given in grid units with `color`.
+    fn fill_convex(&self, points: &[(f32, f32)], color: Color32) {
+        let points = points.iter().map(|&point| self.at(point)).collect();
+        self.painter
+            .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     }
 
     /// A filled polygon with softened corners.
@@ -981,3 +1200,6 @@ pub(crate) fn control(
 
 #[cfg(test)]
 mod inspector;
+
+#[cfg(test)]
+mod duotone;

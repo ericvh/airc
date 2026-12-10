@@ -871,6 +871,35 @@ spacing. A change to a glyph replaces the sheet:
 AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
 ```
 
+The rail's destinations are drawn in two tones: a body filled with a shade
+of the accent and details over it. An idle or hovered destination has a body
+of the accent at 40% over its background and details in the label's colour.
+A selected destination's body rises to 75% of the accent over the selection
+pill and its details turn white, so the body does not merge with the pill. A
+disabled destination keeps its outline. A destination's count badge is a
+pill of the accent, at least 16 points across and as wide as its count needs,
+with the count in bold in the dark tone; a ring of the rail's colour separates
+it from the glyph it overlaps. Counts above 9 show as "9+". Home, Direct,
+Unread, Bookmark,
+Person, Join, and Compose have a two-tone form (`Icon::paint_duotone`); any
+other glyph is painted as its outline.
+
+The duo-tone boards in `crates/gui/src/icons/duotone.rs` are the study behind
+that choice. Each glyph of the study is split into a secondary region and
+primary details, and the boards compare outline, tint, solid, and line
+styles, the rail's idle, hover, and selected states at several shade
+strengths, and eleven ways of showing a selected rail destination, with the
+WCAG contrast ratio of each pair of tones. The rail uses strategy I, "Lift".
+The test `rail_bodies_stand_out_from_what_they_sit_on` keeps its contrast
+ratios above the study's limits:
+
+```sh
+cargo test -p airc-gui --lib duotone -- --ignored
+```
+
+`AIRC_BOARDS` sets the output directory (default `airc-boards` in the
+temporary directory).
+
 ## Rendering
 
 Worker threads send local API requests. The workspace applies completed

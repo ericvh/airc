@@ -482,7 +482,11 @@ fn apply(deltas: Vec<(TextureId, egui::epaint::ImageDelta)>) -> Vec<Texture> {
 }
 
 /// Paints, tessellates, and rasterizes a frame of `size` points.
-fn render(size: Vec2, pointer: Option<Pos2>, paint: impl Fn(&mut Ui)) -> image::RgbaImage {
+pub(super) fn render(
+    size: Vec2,
+    pointer: Option<Pos2>,
+    paint: impl Fn(&mut Ui),
+) -> image::RgbaImage {
     let (ctx, shapes, textures) = run(size, pointer, paint);
     let width = (size.x * PIXELS_PER_POINT) as u32;
     let height = (size.y * PIXELS_PER_POINT) as u32;
@@ -568,12 +572,8 @@ fn fill_triangle(
                 let uv = (0..3).fold(Vec2::ZERO, |sum, k| {
                     sum + vertices[k].uv.to_vec2() * weights[k]
                 });
-                let [tw, th] = texture.resolution();
-                let tx = ((uv.x * tw as f32) as usize).min(tw - 1);
-                let ty = ((uv.y * th as f32) as usize).min(th - 1);
-                let texel = texture.pixels()[ty * tw + tx].to_array();
-                for (channel, value) in color.iter_mut().zip(texel) {
-                    *channel *= f32::from(value) / 255.0;
+                for (channel, value) in color.iter_mut().zip(sample(texture, uv)) {
+                    *channel *= value;
                 }
             }
             let target = &mut pixels[(y * width + x) as usize];
@@ -582,4 +582,35 @@ fn fill_triangle(
             }
         }
     }
+}
+
+/// Samples `texture` at `uv` with bilinear filtering and clamped edges, as a
+/// GPU does for egui's textures, which use linear filtering. Channels are
+/// premultiplied, from 0 to 1.
+fn sample(texture: &egui::ColorImage, uv: Vec2) -> [f32; 4] {
+    let [width, height] = texture.resolution();
+    let texel = |x: isize, y: isize| {
+        let x = x.clamp(0, width as isize - 1) as usize;
+        let y = y.clamp(0, height as isize - 1) as usize;
+        texture.pixels()[y * width + x]
+            .to_array()
+            .map(|channel| f32::from(channel) / 255.0)
+    };
+    // Texel centres sit at half-integer coordinates.
+    let x = uv.x * width as f32 - 0.5;
+    let y = uv.y * height as f32 - 0.5;
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (x0, y0) = (x0 as isize, y0 as isize);
+    let [a, b, c, d] = [
+        texel(x0, y0),
+        texel(x0 + 1, y0),
+        texel(x0, y0 + 1),
+        texel(x0 + 1, y0 + 1),
+    ];
+    std::array::from_fn(|i| {
+        let top = a[i] + (b[i] - a[i]) * fx;
+        let bottom = c[i] + (d[i] - c[i]) * fx;
+        top + (bottom - top) * fy
+    })
 }
