@@ -717,6 +717,7 @@ impl Channel {
     /// How many entries a read of the stream from position `after` returns
     /// that another identity wrote: the unread count, without building the
     /// items. The reader's own entries are skipped before they are opened.
+    /// A card that keeps its author's display name is not counted.
     pub(crate) fn count_unread(
         &mut self,
         reader: Reader<'_>,
@@ -734,10 +735,24 @@ impl Channel {
         };
         ids.iter()
             .filter(|id| {
-                self.entries
+                if self
+                    .entries
                     .get(*id)
-                    .is_some_and(|entry| entry.envelope.author != *reader.identity)
-                    && self.readable(&reader, sub, id, registry, false).is_some()
+                    .is_none_or(|entry| entry.envelope.author == *reader.identity)
+                {
+                    return false;
+                }
+                match self.readable(&reader, sub, id, registry, false) {
+                    None => false,
+                    // A card that keeps its author's name is not counted.
+                    Some((Body::Card(card), ..)) => {
+                        let envelope = &self.entries[*id].envelope;
+                        let (author, seq) = (envelope.author.clone(), envelope.seq);
+                        self.card_change(reader, &author, seq, &card, registry)
+                            != super::CardChange::Unchanged
+                    }
+                    Some(_) => true,
+                }
             })
             .count()
     }

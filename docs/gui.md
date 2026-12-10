@@ -523,7 +523,15 @@ identity from the credential store. This is not verified.
   or focus a grouped message to see its individual time.
 
 Reaching the bottom of the latest page in a focused window advances the
-stream's cursor through the page's highest read position. Older history is
+stream's cursor through the page's highest read position. A wavy line
+labelled **New** separates the messages not read yet from those before
+them. It is placed at the cursor when a conversation opens with unread
+messages, when messages arrive while the reader is not at the bottom of the
+latest page in a focused window, and when **Mark unread** moves the cursor
+back. It stays in place as the cursor advances, and moves only for unread
+messages that arrive after the earlier ones were read. Opening another
+conversation removes it. A page whose messages are all unread, with older
+ones before it, shows the line on the earlier page. Threads have no line. Older history is
 paged by read position independently of the cursor. Peer text is shown
 literally and directional controls are escaped. Names and participant kinds
 are claims. The member and message detail views show the accountable owner
@@ -876,6 +884,9 @@ for entries whose content or grouping changed, and for entries that disappeared.
 A saved mark, activity footer, or forwarded preview refreshes only the
 affected part of its row. Card name changes refresh the headers, mention
 formatting, membership lines, and activity labels that use the changed name.
+An author's first card in a channel (`first_card`) has the row **Joined the
+channel**, and a card that changes the display name (`renamed_from`) a row
+that names both. A card that keeps the name has no row.
 When syntax highlighting is ready, the affected body layout is rebuilt.
 The existing image textures and preview measurements remain available as rows
 move through the viewport.

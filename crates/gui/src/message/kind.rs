@@ -19,6 +19,8 @@ pub(super) enum Kind {
     Result,
     Cancel,
     Card,
+    /// An author's first card in a channel.
+    Joined,
     Membership,
     Contract,
     Quorum,
@@ -41,6 +43,7 @@ impl Kind {
             MessageKind::Progress => Self::Progress,
             MessageKind::Result => Self::Result,
             MessageKind::Cancel => Self::Cancel,
+            MessageKind::Card if message.first_card => Self::Joined,
             MessageKind::Card => Self::Card,
             MessageKind::Membership => Self::Membership,
             MessageKind::Contract => Self::Contract,
@@ -73,6 +76,7 @@ impl Kind {
                 "The requester cancelled this task.",
             ),
             Self::Card => Presentation::event("Card", "Updated card"),
+            Self::Joined => Presentation::event("Joined", "Joined the channel"),
             Self::Membership => Presentation::event("Membership", "Changed membership"),
             Self::Contract => Presentation::card("Lease activity", ACCENT, "Contract updated"),
             Self::Quorum => Presentation::card("Quorum activity", ACCENT, "Quorum state updated"),
@@ -116,10 +120,15 @@ impl Kind {
             Self::Mention => Cow::Borrowed(presentation.fallback),
             Self::Retracted => Cow::Owned(literal(&retracted_text(message, names), true)),
             Self::ModerationNotice => Cow::Owned(literal(&notice_text(message), true)),
-            Self::Card if !message.text.is_empty() => Cow::Owned(format!(
-                "Updated profile to {}",
-                literal(&message.text, false)
-            )),
+            Self::Joined => Cow::Borrowed(presentation.fallback),
+            Self::Card if !message.text.is_empty() => Cow::Owned(match &message.renamed_from {
+                Some(earlier) => format!(
+                    "Changed name from {} to {}",
+                    literal(earlier, false),
+                    literal(&message.text, false)
+                ),
+                None => format!("Published profile as {}", literal(&message.text, false)),
+            }),
             _ if message.text.is_empty() => Cow::Borrowed(presentation.fallback),
             Self::Membership => {
                 let named = details::membership_text(&message.text, names);

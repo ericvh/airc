@@ -115,6 +115,8 @@ pub(crate) fn chat_message(id: &str, author: &str) -> Message {
         edited: None,
         retraction: None,
         notice: None,
+        first_card: false,
+        renamed_from: None,
     }
 }
 

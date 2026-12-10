@@ -330,6 +330,27 @@ fn cards_describe_identities() {
             .any(|c| c["display_name"] == "Counter 2")
     });
     assert_eq!(items(&listed, "cards").len(), 2);
+    // A read marks each author's first card and names what a rename replaced.
+    let read = alice.json(&["message", "read", &channel, "--after", "0"]);
+    let cards: Vec<_> = items(&read, "items")
+        .into_iter()
+        .filter(|item| item["kind"] == "card")
+        .map(|item| {
+            (
+                item["text"].clone(),
+                item["first_card"].clone(),
+                item["renamed_from"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(cards.len(), 3);
+    for expected in [
+        ("Alice".into(), true.into(), Value::Null),
+        ("Counter".into(), true.into(), Value::Null),
+        ("Counter 2".into(), Value::Null, "Counter".into()),
+    ] {
+        assert!(cards.contains(&expected), "{cards:?}");
+    }
     let shown = alice.json(&["card", "show", &channel, &bob_id]);
     assert_eq!(
         (

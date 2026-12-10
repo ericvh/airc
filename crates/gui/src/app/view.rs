@@ -658,14 +658,15 @@ impl Chat {
                 actions.push(Action::Latest);
             }
         }
-        if self.app.online
+        self.app.timeline.watched = self.app.online
             && self.app.anchor == Anchor::Latest
             && self.app.held_unread.is_none()
             && self.app.pending_jump.is_none()
             && self.app.timeline.at_end
             && self.app.modal.is_none()
             && !self.app.finder.open
-            && ui.input(|input| input.focused)
+            && ui.input(|input| input.focused);
+        if self.app.timeline.watched
             && let Some(page) = &self.app.timeline.page
             && let Some(last) = page.items.last()
             && last.position > page.cursor

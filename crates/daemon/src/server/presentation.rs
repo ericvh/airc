@@ -1,7 +1,7 @@
 //! Projection of a readable entry into the local API's message fields.
 
 use airc_api::presentation::{describe, reason};
-use airc_node::{Item, RetractionKind};
+use airc_node::{CardChange, Item, RetractionKind};
 use airc_proto::{Body, Visibility};
 
 use super::{Shared, api, kind_out, text};
@@ -49,6 +49,23 @@ fn message_out(
     } else {
         body.kind
     };
+    let change = match &item.body {
+        Body::Card(card) => node
+            .card_change(
+                me,
+                &item.envelope.channel,
+                &item.envelope.author,
+                item.envelope.seq,
+                card,
+            )
+            .ok(),
+        _ => None,
+    };
+    let first_card = change == Some(CardChange::First);
+    let renamed_from = match change {
+        Some(CardChange::Renamed(name)) => Some(name),
+        _ => None,
+    };
     api::Message {
         position: item.position,
         id: text::message(&item.id),
@@ -70,6 +87,8 @@ fn message_out(
         edited,
         retraction,
         notice,
+        first_card,
+        renamed_from,
     }
 }
 

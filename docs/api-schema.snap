@@ -4757,6 +4757,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -4813,6 +4817,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -6013,6 +6024,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -6069,6 +6084,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -6503,6 +6525,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -6559,6 +6585,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -7031,6 +7064,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -7087,6 +7124,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -7976,6 +8020,10 @@ source: crates/cli/tests/cli/output.rs
           ],
           "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
         },
+        "first_card": {
+          "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+          "type": "boolean"
+        },
         "forwarded": {
           "anyOf": [
             {
@@ -8032,6 +8080,13 @@ source: crates/cli/tests/cli/output.rs
         },
         "refers_to": {
           "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "renamed_from": {
+          "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
           "type": [
             "string",
             "null"
@@ -8304,6 +8359,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -8360,6 +8419,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -8823,6 +8889,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -8879,6 +8949,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -12142,6 +12219,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -12198,6 +12279,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -12693,6 +12781,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -12749,6 +12841,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"
@@ -13318,6 +13417,10 @@ source: crates/cli/tests/cli/output.rs
               ],
               "description": "The effective revision, when the message was edited: `text` and\n`mentions` are already its. Absent from daemons that predate it."
             },
+            "first_card": {
+              "description": "Whether a `card` is its author's first in the channel: the first\nsign of a participant that joined. False from daemons that predate\nit.",
+              "type": "boolean"
+            },
             "forwarded": {
               "anyOf": [
                 {
@@ -13374,6 +13477,13 @@ source: crates/cli/tests/cli/output.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "renamed_from": {
+              "description": "For a `card` that changes its author's display name in the channel,\nthe name of the card it replaced. Absent for an author's first card\nin the channel, for a card that keeps the name, and from daemons\nthat predate it.",
               "type": [
                 "string",
                 "null"

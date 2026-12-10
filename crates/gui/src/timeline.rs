@@ -10,11 +10,14 @@ mod chronology;
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
-use chronology::{Change, Chronology, Snapshot, by_message, change, chronology, display_order};
+use chronology::{
+    Change, Chronology, Snapshot, by_message, change, chronology, display_order, first_new,
+};
 
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
 const DAY_HEIGHT: f32 = 38.0;
+const NEW_HEIGHT: f32 = 30.0;
 const OVERSCAN: f32 = 160.0;
 
 pub(crate) struct Timeline {
@@ -44,6 +47,16 @@ pub(crate) struct Timeline {
     /// frame places the view at the new end before drawing, so rows that
     /// leave the top of the page do not shift it for a frame.
     pin_end: bool,
+    /// Whether the reader is at the end of the latest page in a focused
+    /// window, where arriving messages are read as they are drawn. The
+    /// owner sets it each frame.
+    pub watched: bool,
+    /// The read cursor when messages not read yet last arrived unwatched,
+    /// or when it last moved back: the new-messages line is drawn past it.
+    /// It stays as the cursor advances, until the conversation changes.
+    new_after: Option<u64>,
+    /// Whether everything displayed has been read since the line was placed.
+    caught_up: bool,
     #[cfg(test)]
     eager: bool,
     #[cfg(test)]
@@ -51,8 +64,12 @@ pub(crate) struct Timeline {
 }
 
 impl Chronology {
-    fn divider_height(&self) -> f32 {
+    fn day_height(&self) -> f32 {
         self.divider.as_ref().map_or(0.0, |_| DAY_HEIGHT)
+    }
+
+    fn divider_height(&self) -> f32 {
+        self.day_height() + if self.new { NEW_HEIGHT } else { 0.0 }
     }
 }
 
@@ -83,6 +100,9 @@ impl Default for Timeline {
             thread_root: None,
             start_at_end: true,
             pin_end: false,
+            watched: false,
+            new_after: None,
+            caught_up: true,
             #[cfg(test)]
             eager: false,
             #[cfg(test)]
@@ -106,6 +126,28 @@ impl Timeline {
         self.start_at_end = at_end;
         self.at_end = at_end;
         self.pin_end = false;
+        self.new_after = None;
+        self.caught_up = true;
+    }
+
+    /// Places the new-messages line for `page`, whose displayed messages
+    /// are `order`. A thread has no read cursor of its own and no line.
+    fn place_new(&mut self, page: &HistoryPage, order: &[usize]) {
+        if self.thread_root.is_some() {
+            return;
+        }
+        let latest = order.iter().map(|&index| page.items[index].position).max();
+        if latest.is_none_or(|latest| latest <= page.cursor) {
+            self.caught_up = true;
+            return;
+        }
+        let previous = self.page.as_ref().map(|page| page.cursor);
+        let moved_back = previous.is_some_and(|cursor| page.cursor < cursor);
+        let watched = self.watched && previous.is_some();
+        if moved_back || (self.caught_up && !watched) {
+            self.new_after = Some(page.cursor);
+            self.caught_up = false;
+        }
     }
 
     pub fn item(&self, id: &str) -> Option<&Message> {
@@ -137,7 +179,9 @@ impl Timeline {
             })
             .flatten();
         let order = display_order(&page.items, self.thread_root.as_deref());
-        let chronology = chronology(&page.items, &self.zone, &order);
+        self.place_new(&page, &order);
+        let new = first_new(&page.items, &order, self.new_after, page.older);
+        let chronology = chronology(&page.items, &self.zone, &order, new);
         if let Some(previous) = &self.page {
             let before = Snapshot {
                 items: &previous.items,
@@ -500,6 +544,14 @@ impl Timeline {
                             }
                         }
                     }
+                    if self.chronology[source_index].new {
+                        let top = self.offsets[index] + self.chronology[source_index].day_height();
+                        let bounds =
+                            Rect::from_min_size(origin + vec2(0.0, top), vec2(width, NEW_HEIGHT));
+                        if bounds.intersects(ui.clip_rect()) {
+                            new_divider(ui, bounds);
+                        }
+                    }
                     let top_left = origin + vec2(0.0, self.row_top(index));
                     let row = &self.rows[&item.position];
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
@@ -593,6 +645,38 @@ fn day_divider(
     );
     painter.galley(text_rect.min, text, MUTED);
     response
+}
+
+/// The line above the first message not read yet: a wave with its label
+/// in a gap at the centre.
+fn new_divider(ui: &Ui, rect: Rect) {
+    const LABEL: &str = "New";
+    const WAVELENGTH: f32 = 12.0;
+    const AMPLITUDE: f32 = 1.5;
+    const STEP: f32 = 1.5;
+    let painter = ui.painter();
+    let text = painter.layout_no_wrap(LABEL.to_owned(), FontId::proportional(12.5), theme::NEW);
+    let text_rect = Align2::CENTER_CENTER.anchor_size(rect.center(), text.size());
+    let line = rect.shrink2(vec2(crate::message::INSET, 0.0));
+    let gap = text_rect.expand2(vec2(12.0, 0.0));
+    for (start, end) in [(line.left(), gap.left()), (gap.right(), line.right())] {
+        let steps = ((end - start) / STEP).floor().max(0.0) as usize;
+        let points = (0..=steps)
+            .map(|step| {
+                let along = step as f32 * STEP;
+                let phase = along / WAVELENGTH * std::f32::consts::TAU;
+                egui::pos2(start + along, rect.center().y + AMPLITUDE * phase.sin())
+            })
+            .collect();
+        painter.add(egui::Shape::line(points, Stroke::new(1.0_f32, theme::NEW)));
+    }
+    painter.galley(text_rect.min, text, theme::NEW);
+    ui.interact(
+        rect,
+        ui.scope_id().with("new-messages"),
+        egui::Sense::hover(),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "New messages"));
 }
 
 #[cfg(test)]

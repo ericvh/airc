@@ -6,6 +6,20 @@ use airc_crypto::{PublicKey, Registry};
 use airc_proto::{Body, Card, MentionTarget, MsgId, normalize_reaction_emoji};
 
 use super::{Channel, Positioned, Reader};
+
+/// What a card changed for a reader, against its author's earlier card in
+/// the channel.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CardChange {
+    /// The author's first readable card in the channel: the first sign of
+    /// a participant that joined.
+    First,
+    /// The card replaced one of this display name with another.
+    Renamed(String),
+    /// The card keeps the display name of the one it replaced. It is not
+    /// counted as unread.
+    Unchanged,
+}
 use crate::{Activity, Reaction};
 
 /// The latest toggle of each reaction: one per scope, emoji under
@@ -410,10 +424,47 @@ impl Channel {
         author: &PublicKey,
         registry: &Registry,
     ) -> Option<(Card, u64)> {
+        self.card_in(reader, author, ..=u64::MAX, registry)
+    }
+
+    /// What `card`, written by `author` at `seq` of their log, changed,
+    /// against their latest readable main-stream card below `seq`.
+    pub(crate) fn card_change(
+        &mut self,
+        reader: Reader<'_>,
+        author: &PublicKey,
+        seq: u64,
+        card: &Card,
+        registry: &Registry,
+    ) -> CardChange {
+        match self.card_in(reader, author, ..seq, registry) {
+            None => CardChange::First,
+            Some((previous, _)) if previous.display_name == card.display_name => {
+                CardChange::Unchanged
+            }
+            Some((previous, _)) => CardChange::Renamed(previous.display_name),
+        }
+    }
+
+    /// The latest readable main-stream card of `author` whose position in
+    /// their log is in `seqs`, with the timestamp its author gave it.
+    fn card_in(
+        &mut self,
+        reader: Reader<'_>,
+        author: &PublicKey,
+        seqs: impl std::ops::RangeBounds<u64>,
+        registry: &Registry,
+    ) -> Option<(Card, u64)> {
+        use std::ops::Bound;
         let view = self.views.get(reader.identity)?;
+        let end = match seqs.end_bound() {
+            Bound::Included(&seq) => Bound::Included((author.clone(), seq)),
+            Bound::Excluded(&seq) => Bound::Excluded((author.clone(), seq)),
+            Bound::Unbounded => Bound::Included((author.clone(), u64::MAX)),
+        };
         let entries: Vec<_> = self
             .slots
-            .range((author.clone(), 0)..=(author.clone(), u64::MAX))
+            .range((Bound::Included((author.clone(), 0)), end))
             .rev()
             .map(|(_, id)| id)
             .filter(|id| {

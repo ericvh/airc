@@ -313,7 +313,9 @@ impl Node {
     }
 
     /// Entries of `channel` after the read cursor of `me` that another
-    /// identity wrote. An identity's own entries are never unread to it.
+    /// identity wrote. An identity's own entries are never unread to it,
+    /// and a card of another's that keeps its display name
+    /// ([`crate::CardChange::Unchanged`]) is not counted.
     pub fn unread(&mut self, me: &PublicKey, channel: &ChannelId) -> usize {
         self.unread_in(me, channel, None)
     }

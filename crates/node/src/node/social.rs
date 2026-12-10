@@ -149,6 +149,20 @@ impl Node {
         Ok(replica.latest_card(reader, author, registry))
     }
 
+    /// What `card`, written by `author` at position `seq` of their log,
+    /// changed against their latest readable main-stream card below `seq`.
+    pub fn card_change(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        author: &PublicKey,
+        seq: u64,
+        card: &Card,
+    ) -> crate::Result<crate::CardChange> {
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(replica.card_change(reader, author, seq, card, registry))
+    }
+
     /// The latest status entry of each author in a channel, by the author's
     /// log. Status entries are left out of ordinary reads.
     pub fn statuses(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<Vec<Item>> {

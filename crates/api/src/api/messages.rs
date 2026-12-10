@@ -528,6 +528,17 @@ pub struct Message {
     /// What an entry of kind `moderation_notice` reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<ModerationNotice>,
+    /// Whether a `card` is its author's first in the channel: the first
+    /// sign of a participant that joined. False from daemons that predate
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_card: bool,
+    /// For a `card` that changes its author's display name in the channel,
+    /// the name of the card it replaced. Absent for an author's first card
+    /// in the channel, for a card that keeps the name, and from daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
 }
 
 /// The message a forward names.

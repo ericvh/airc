@@ -43,6 +43,8 @@ fn fixture(count: u64) -> HistoryPage {
                 mentions: Vec::new(),
                 attachments: Vec::new(), forwarded: None, addressed: position % 7 == 0, hops: 0,
                 edited: None, retraction: None, notice: None,
+                first_card: false,
+                renamed_from: (kind == "card").then(|| "Earlier name".to_owned()),
             }
         }).collect(),
     }
@@ -124,7 +126,7 @@ fn identity_time_and_local_day_bound_message_runs() {
     items[4].author = "second identity".into();
     items[4].owner = "second owner".into();
     let order = [0, 1, 2, 3, 4, 5, 6, 7];
-    let utc = chronology(&items, &TimeZone::UTC, &order);
+    let utc = chronology(&items, &TimeZone::UTC, &order, None);
     assert_eq!(
         utc.iter().map(|row| row.continued).collect::<Vec<_>>(),
         [false, true, false, false, false, false, false, false]
@@ -136,9 +138,110 @@ fn identity_time_and_local_day_bound_message_runs() {
         ["Tuesday, December 1, 2026", "Wednesday, December 2, 2026"]
     );
     let new_york = TimeZone::get("America/New_York").unwrap();
-    let local = chronology(&items, &new_york, &order);
+    let local = chronology(&items, &new_york, &order, None);
     assert!(local[2].continued);
     assert!(local[2].divider.is_none());
+}
+
+/// The read position of the message the new-messages line is above.
+fn new_line(timeline: &Timeline) -> Option<u64> {
+    let page = timeline.page.as_ref()?;
+    let index = timeline.chronology.iter().position(|row| row.new)?;
+    Some(page.items[index].position)
+}
+
+fn read_through(count: u64, cursor: u64) -> HistoryPage {
+    HistoryPage {
+        cursor,
+        older: false,
+        ..fixture(count)
+    }
+}
+
+#[test]
+fn the_new_line_stays_above_the_first_message_unread_on_opening() {
+    let mut timeline = Timeline::default();
+    timeline.accept(read_through(6, 4));
+    assert_eq!(new_line(&timeline), Some(5));
+    assert!(!timeline.chronology[4].continued);
+    // Reading to the end, and a message read as it arrives, leave it.
+    timeline.watched = true;
+    timeline.accept(read_through(6, 6));
+    timeline.accept(read_through(7, 6));
+    timeline.accept(read_through(7, 7));
+    assert_eq!(new_line(&timeline), Some(5));
+    // Messages that arrive unwatched after that move it above them.
+    timeline.watched = false;
+    timeline.accept(read_through(8, 7));
+    timeline.accept(read_through(9, 7));
+    assert_eq!(new_line(&timeline), Some(8));
+    // Another conversation starts without one.
+    timeline.reset(true);
+    timeline.accept(read_through(9, 9));
+    assert_eq!(new_line(&timeline), None);
+}
+
+#[test]
+fn the_new_line_follows_a_cursor_moved_back() {
+    let mut timeline = Timeline::default();
+    timeline.accept(read_through(6, 6));
+    assert_eq!(new_line(&timeline), None);
+    timeline.watched = true;
+    timeline.accept(read_through(6, 2));
+    assert_eq!(new_line(&timeline), Some(3));
+}
+
+#[test]
+fn the_new_line_is_left_to_an_earlier_page_and_to_displayed_messages() {
+    // Every message of the page is unread and older ones may be too.
+    let mut timeline = Timeline::default();
+    timeline.accept(fixture(6));
+    assert_eq!(new_line(&timeline), None);
+    // An unread card without a row brings no line.
+    let mut page = read_through(4, 3);
+    page.items[3].kind = MessageKind::Card;
+    page.items[3].first_card = false;
+    page.items[3].renamed_from = None;
+    timeline.reset(true);
+    timeline.accept(page);
+    assert_eq!(new_line(&timeline), None);
+    // A thread has no read cursor.
+    let mut thread = Timeline {
+        thread_root: Some("message-1".into()),
+        ..Timeline::default()
+    };
+    thread.accept(read_through(4, 0));
+    assert_eq!(new_line(&thread), None);
+}
+
+#[test]
+fn a_card_has_a_row_when_it_is_the_first_or_changes_the_display_name() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut page = fixture(3);
+    for (item, (first_card, renamed_from)) in
+        page.items
+            .iter_mut()
+            .zip([(true, None), (false, None), (false, Some("Erik"))])
+    {
+        item.kind = MessageKind::Card;
+        item.text = "Eric".into();
+        item.refers_to = None;
+        item.first_card = first_card;
+        item.renamed_from = renamed_from.map(str::to_owned);
+    }
+    let mut timeline = Timeline::default();
+    timeline.accept(page.clone());
+    assert_eq!(timeline.order, [0, 2]);
+    assert_eq!(timeline.page, Some(page));
+    let output = draw(&ctx, &mut timeline, 0, 0.0, None);
+    let drawn = |wanted: &str| {
+        output.shapes.iter().any(
+            |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == wanted),
+        )
+    };
+    assert!(drawn("Joined the channel"));
+    assert!(drawn("Changed name from Erik to Eric"));
 }
 
 #[test]
@@ -166,6 +269,7 @@ fn a_late_entry_is_drawn_under_its_date_without_reordering_read_positions() {
         item.text = text.into();
         item.refers_to = None;
     }
+    page.items[2].renamed_from = Some("Erik".into());
     page.items[3].author = "second identity".into();
     let original = page.clone();
     timeline.accept(page);
@@ -173,7 +277,7 @@ fn a_late_entry_is_drawn_under_its_date_without_reordering_read_positions() {
     let expected = [
         "Wednesday, December 9, 2026",
         "Created the channel",
-        "Updated profile to Eric",
+        "Changed name from Erik to Eric",
         "Thursday, December 10, 2026",
         "Granted writer access",
         "Sent a message",

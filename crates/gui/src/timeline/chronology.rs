@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use airc_api::api::{Message, MessageActivity};
+use airc_api::api::{Message, MessageActivity, MessageKind};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::theme;
@@ -19,25 +19,60 @@ pub(super) struct Chronology {
     pub divider: Option<String>,
     /// Whether the message continues the run of the message before it.
     pub continued: bool,
+    /// Whether the line that separates messages not read yet from the ones
+    /// before them is drawn above the message.
+    pub new: bool,
 }
 
-/// Orders a page by timestamp, breaking ties by read position. The root of
-/// a thread stays above its replies even if a reply has an earlier timestamp.
+/// Whether a message has a row. A card has one when it is its author's
+/// first in the channel, shown as the author joining, or changes their
+/// display name. A card that keeps the name updates the profile in place.
+fn has_row(item: &Message) -> bool {
+    item.kind != MessageKind::Card || item.first_card || item.renamed_from.is_some()
+}
+
+/// Orders the messages of a page that have a row by timestamp, breaking
+/// ties by read position. The root of a thread stays above its replies even
+/// if a reply has an earlier timestamp.
 pub(super) fn display_order(items: &[Message], thread_root: Option<&str>) -> Vec<usize> {
-    let mut order: Vec<_> = (0..items.len()).collect();
     let first = usize::from(
         items
             .first()
             .is_some_and(|item| Some(item.id.as_str()) == thread_root),
     );
+    let mut order: Vec<_> = (0..items.len())
+        .filter(|&index| index < first || has_row(&items[index]))
+        .collect();
     order[first..]
         .sort_unstable_by_key(|&index| (items[index].timestamp_ms, items[index].position));
     order
 }
 
-/// Groups consecutive displayed messages by local day and author. The result
-/// is indexed like `items` so a page refresh can look it up by read position.
-pub(super) fn chronology(items: &[Message], zone: &TimeZone, order: &[usize]) -> Vec<Chronology> {
+/// The message the new-messages line is drawn above: the first displayed one
+/// past read position `after`. None when every displayed message is past
+/// it and `older` ones may be too: the line belongs to an earlier page.
+pub(super) fn first_new(
+    items: &[Message],
+    order: &[usize],
+    after: Option<u64>,
+    older: bool,
+) -> Option<usize> {
+    let after = after?;
+    let at = order
+        .iter()
+        .position(|&index| items[index].position > after)?;
+    (at > 0 || !older).then(|| order[at])
+}
+
+/// Groups consecutive displayed messages by local day and author, with the
+/// new-messages line above the message at `new`. The result is indexed like
+/// `items` so a page refresh can look it up by read position.
+pub(super) fn chronology(
+    items: &[Message],
+    zone: &TimeZone,
+    order: &[usize],
+    new: Option<usize>,
+) -> Vec<Chronology> {
     let mut previous: Option<(&Message, Option<Date>)> = None;
     let mut rows = Vec::with_capacity(items.len());
     rows.resize_with(items.len(), Chronology::default);
@@ -53,19 +88,25 @@ pub(super) fn chronology(items: &[Message], zone: &TimeZone, order: &[usize]) ->
         } else {
             None
         };
-        let continued = previous.is_some_and(|(prior, prior_day)| {
-            day.is_some()
-                && day == prior_day
-                && item.author == prior.author
-                && item.owner == prior.owner
-                && item.author_kind == prior.author_kind
-                && item
-                    .timestamp_ms
-                    .checked_sub(prior.timestamp_ms)
-                    .is_some_and(|gap| gap <= GROUP_GAP_MS)
-        });
+        let new = new == Some(index);
+        let continued = !new
+            && previous.is_some_and(|(prior, prior_day)| {
+                day.is_some()
+                    && day == prior_day
+                    && item.author == prior.author
+                    && item.owner == prior.owner
+                    && item.author_kind == prior.author_kind
+                    && item
+                        .timestamp_ms
+                        .checked_sub(prior.timestamp_ms)
+                        .is_some_and(|gap| gap <= GROUP_GAP_MS)
+            });
         previous = Some((item, day));
-        rows[index] = Chronology { divider, continued };
+        rows[index] = Chronology {
+            divider,
+            continued,
+            new,
+        };
     }
     rows
 }
@@ -109,6 +150,7 @@ pub(super) fn change(before: &Snapshot<'_>, after: &Snapshot<'_>, position: u64)
     };
     if before.items[old] != after.items[new]
         || before.chronology[old].continued != after.chronology[new].continued
+        || before.chronology[old].new != after.chronology[new].new
     {
         return Change::Gone;
     }

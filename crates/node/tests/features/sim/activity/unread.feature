@@ -2,6 +2,7 @@ Feature: Unread counts and the read cursor
 
   The read cursor records how far a participant has read in a channel.
   Messages from other participants can increase the unread count.
+  A card counts unless it keeps the display name of its author's earlier card.
   Marking a message as unread can move the cursor back before that message.
   The change applies to the channel that contains the message.
 
@@ -17,6 +18,25 @@ Feature: Unread counts and the read cursor
     When Ben sends "Theirs"
     And the replicas synchronize
     Then the unread count increases by 1 for Alice and Ben
+
+  @unread
+  Scenario: A card that keeps its author's display name is not unread
+    Given Alice creates a channel
+    And Ben joins as a writer
+    And the replicas synchronize
+    And Alice records the unread count
+    When Ben publishes a card named "Ben"
+    And the replicas synchronize
+    Then the unread count increases by 1 for Alice
+
+    When Alice records the unread count
+    And Ben publishes a card named "Ben"
+    And the replicas synchronize
+    Then the unread count stays the same for Alice
+
+    When Ben publishes a card named "Benjamin"
+    And the replicas synchronize
+    Then the unread count increases by 1 for Alice
 
   @read_cursor
   Scenario: Marking a message as unread can move the read cursor back

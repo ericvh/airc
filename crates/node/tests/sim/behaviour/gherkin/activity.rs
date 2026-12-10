@@ -7,6 +7,7 @@ fn unread_count(s: &mut Scenario, reader: &str) -> usize {
 }
 
 #[given(regex = r"^(.+) records? the unread count$")]
+#[when(regex = r"^(.+) records? the unread count$")]
 fn record_unread(s: &mut Scenario, readers: String) {
     for reader in names(&readers) {
         let count = unread_count(s, reader);
@@ -25,6 +26,27 @@ fn unread_change(s: &mut Scenario, increase: String, readers: String) {
         let expected = s.unread[reader] + increase;
         assert_eq!(unread_count(s, reader), expected, "{reader}: unread count");
     }
+}
+
+#[when(regex = r#"^(\w+) publishes a card named "([^"]+)"$"#)]
+fn publish_card(s: &mut Scenario, author: String, name: String) {
+    let c = s.channel();
+    let (peer, key) = &c.participants[&author];
+    let now = c.world.now_ms;
+    let retry = c.world.fresh();
+    let card = airc_proto::Card {
+        display_name: name,
+        kind: airc_proto::ParticipantKind::Human,
+        chain: Vec::new(),
+        model: None,
+        skills: Vec::new(),
+        about: String::new(),
+        avatar: None,
+    };
+    c.world
+        .node(peer)
+        .author(key, &c.id, Body::Card(card), Some(retry), now)
+        .unwrap();
 }
 
 #[when(regex = r"^(\w+) marks all entries as read$")]

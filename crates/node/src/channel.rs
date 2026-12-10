@@ -31,6 +31,7 @@ pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
 pub use revisions::{Edited, Retraction, RetractionKind, Revision, RevisionText};
+pub use social::CardChange;
 pub(crate) use views::{Positioned, ReadOrder, Reader};
 
 use crate::acl::{AclGraph, Member, is_cut};

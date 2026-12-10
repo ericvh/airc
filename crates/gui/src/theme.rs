@@ -26,6 +26,8 @@ pub(crate) const PLACEHOLDER: Color = Color::from_rgb(122, 122, 134);
 pub(crate) const ACCENT: Color = Color::from_rgb(151, 219, 195);
 pub(crate) const ON_ACCENT: Color = Color::from_rgb(18, 36, 31);
 pub(crate) const SELECTED: Color = Color::from_rgb(39, 61, 56);
+/// The line above the first message not read yet.
+pub(crate) const NEW: Color = Color::from_rgb(201, 117, 86);
 pub(crate) const WARNING: Color = Color::from_rgb(240, 192, 134);
 pub(crate) const ERROR: Color = Color::from_rgb(245, 157, 166);
 
