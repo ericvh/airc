@@ -41,15 +41,13 @@ impl Glyph {
         let fill = |points: &[(f32, f32)]| pen.fill_convex(points, tones.primary);
         match self {
             Self::Profile => Icon::Person.paint_duotone(painter, center, size, tones),
-            Self::Messages => Icon::Compose.paint_duotone(painter, center, size, tones),
-            // A face with a plus beside it.
+            Self::Messages => Icon::Direct.paint_duotone(painter, center, size, tones),
+            // A face, without the plus that adds a reaction.
             Self::Status => {
-                body(&disc((9.75, 14.25), 7.75));
-                pen.dot(7.25, 12.5, 1.3);
-                pen.dot(12.25, 12.5, 1.3);
-                pen.curve(&arc((9.75, 14.25), 3.9, 35., 145.), false);
-                pen.line((19., 2.25), (19., 7.75));
-                pen.line((16.25, 5.), (21.75, 5.));
+                body(&disc((12., 12.), 9.));
+                pen.dot(9., 10., 1.3);
+                pen.dot(15., 10., 1.3);
+                pen.curve(&arc((12., 12.), 4.75, 30., 150.), false);
             }
             // A key: the bow is the body, the shaft and its teeth the
             // details.
@@ -70,20 +68,19 @@ impl Glyph {
                 let mut dome = arc((12., 9.5), 6., 180., 360.);
                 dome.extend([(18., 15.), (6., 15.)]);
                 body(&dome);
-                body(&[(6., 14.), (18., 14.), (20.5, 17.), (3.5, 17.)]);
+                body(&[(6., 14.), (18., 14.), (19.5, 17.), (4.5, 17.)]);
                 let mut clapper = arc((12., 19.), 2.5, 0., 180.);
                 clapper.push((14.5, 19.));
                 fill(&clapper);
             }
-            // A lock: the case is the body, the shackle and keyhole the
-            // details.
+            // An eye crossed out: what leaves the device. The eye is the
+            // body, its pupil and the slash the details.
             Self::Privacy => {
-                body(&rect((4.5, 10.5), (19.5, 21.), 2.5));
-                let mut shackle = vec![(8., 10.5)];
-                shackle.extend(arc((12., 7.), 4., 180., 360.));
-                shackle.push((16., 10.5));
-                pen.curve(&shackle, false);
-                pen.line((12., 14.75), (12., 16.75));
+                let mut eye = arc((12., 20.5), 12., 225., 315.);
+                eye.extend(arc((12., 3.5), 12., 45., 135.));
+                body(&eye);
+                pen.dot(12., 12., 2.25);
+                pen.line((4., 4.), (20., 20.));
             }
             // A keyboard: three keys over a space bar.
             Self::Keyboard => {
@@ -109,15 +106,15 @@ impl Glyph {
                     pen.dot(at.0, at.1, 1.3);
                 }
             }
-            // A globe: the equator and one meridian.
+            // A broadcast: a node, and two waves either side of it. The
+            // pane holds the relays, the direct paths, and discovery.
             Self::Network => {
-                body(&disc((12., 12.), 9.5));
-                pen.line((3., 12.), (21., 12.));
-                let meridian: Vec<_> = arc((0., 0.), 9., 0., 360.)
-                    .into_iter()
-                    .map(|(x, y)| (12. + x * 0.42, 12. + y))
-                    .collect();
-                pen.curve(&meridian, true);
+                body(&disc((12., 12.), 3.25));
+                pen.dot(12., 12., 1.5);
+                pen.curve(&arc((12., 12.), 6., 140., 220.), false);
+                pen.curve(&arc((12., 12.), 6., -40., 40.), false);
+                pen.curve(&arc((12., 12.), 10., 145., 215.), false);
+                pen.curve(&arc((12., 12.), 10., -35., 35.), false);
             }
             // A terminal with a prompt: a daemon to attach to.
             Self::Daemons => {

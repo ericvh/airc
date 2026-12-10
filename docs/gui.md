@@ -276,8 +276,9 @@ identity from the credential store. This is not verified.
   addressed name is marked in the message.
 - A draft that starts with `/` and a command name runs the command when
   it is sent, and is not sent as a message. While the name is typed, the
-  composer lists the commands that start with the typed letters: the arrow
-  keys choose, Tab or Enter writes the name, Escape closes the list. Names
+  composer lists the commands that start with the typed letters, each
+  with its glyph where a member shows an avatar: the arrow keys choose,
+  Tab or Enter writes the name, Escape closes the list. Names
   are read without regard to case. A draft that starts with `//` is sent
   as a message that starts with one `/`, and so is a draft such as
   `/usr/bin`, whose first word is not `/` and letters alone. An unknown
@@ -668,8 +669,9 @@ notifies its user when the countdown ends.
   is sent when the countdown ends. It takes no attachment.
 - Under a message that starts with `⏳` and an RFC 3339 time, in any
   conversation and from any author, the client shows a line that is not
-  part of the message: the time left in its two largest units, then the
-  time it ends by the reader's clock (`in 9 min 12 s · Dec 24, 18:00`),
+  part of the message, after an hourglass: the time left in its two
+  largest units, then the time it ends by the reader's clock
+  (`in 9 min 12 s · Dec 24, 18:00`),
   and `ended` once it has passed. The line shows seconds in the last hour.
 - When a countdown ends, the client of its author shows a notification,
   and so does the client of each member it addresses, if that client read

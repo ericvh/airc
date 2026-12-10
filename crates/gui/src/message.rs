@@ -593,6 +593,14 @@ impl Row {
                 vec2(body_right - start.x, EDITED_HEIGHT),
             );
             let color = if at_ms > now_ms { accent() } else { MUTED };
+            // An hourglass before the line marks it as a countdown.
+            Icon::Hourglass.paint(
+                ui.painter(),
+                pos2(rect.left() + 6.0, rect.center().y),
+                12.0,
+                color,
+            );
+            let rect = rect.with_min_x(rect.left() + 16.0);
             // Derived from the text and the clock: not part of the message.
             ui.put(
                 rect,

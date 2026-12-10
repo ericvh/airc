@@ -83,7 +83,7 @@ macro_rules! glyphs {
 }
 
 glyphs! {
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum Icon {
         Brand,
         Home,
@@ -100,6 +100,18 @@ glyphs! {
         Trash,
         /// Shows what is known about an entry.
         Info,
+        /// Hides what is ignored; also privacy.
+        EyeOff,
+        /// A countdown.
+        Hourglass,
+        /// Leaves a conversation, the reverse of [`Icon::Join`].
+        Leave,
+        /// A status: a face without the plus of [`Icon::React`].
+        Smile,
+        /// Settings.
+        Gear,
+        /// Help.
+        Help,
         Join,
         Person,
         PersonAdd,
@@ -154,7 +166,7 @@ glyphs! {
 }
 
 glyphs! {
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum FormatIcon {
         Bold,
         Italic,
@@ -281,6 +293,61 @@ impl Icon {
                 pen.dot(12., 7.75, 1.4);
                 pen.line((12., 11.), (12., 16.5));
             }
+            Self::EyeOff => {
+                // An eye drawn as two arcs meeting at its corners, without
+                // a pupil, crossed by a slash.
+                pen.curve(&arc((12., 20.5), 12., 225., 315.), false);
+                pen.curve(&arc((12., 3.5), 12., 45., 135.), false);
+                pen.line((4., 4.), (20., 20.));
+            }
+            Self::Hourglass => {
+                pen.line((6., 3.5), (18., 3.5));
+                pen.line((6., 20.5), (18., 20.5));
+                pen.path_r(
+                    &[(8., 3.5), (8., 7.), (12., 12.), (16., 7.), (16., 3.5)],
+                    2.0,
+                );
+                pen.path_r(
+                    &[(8., 20.5), (8., 17.), (12., 12.), (16., 17.), (16., 20.5)],
+                    2.0,
+                );
+            }
+            Self::Leave => {
+                pen.path_r(&[(10., 3.5), (3.5, 3.5), (3.5, 20.5), (10., 20.5)], 3.0);
+                pen.line((9.5, 12.), (21., 12.));
+                pen.path(&[(16.5, 7.5), (21., 12.), (16.5, 16.5)]);
+            }
+            Self::Smile => {
+                pen.circle(12., 12., 8.5);
+                pen.dot(9., 10., 1.25);
+                pen.dot(15., 10., 1.25);
+                pen.curve(&arc((12., 12.), 4.5, 30., 150.), false);
+            }
+            Self::Gear => {
+                // Eight teeth around a hub.
+                let mut rim = Vec::new();
+                for tooth in 0..8 {
+                    let at = tooth as f32 * 45.;
+                    for (angle, radius) in [
+                        (at - 22.5 + 6., 7.),
+                        (at - 11., 9.5),
+                        (at + 11., 9.5),
+                        (at + 22.5 - 6., 7.),
+                    ] {
+                        let angle = angle.to_radians();
+                        rim.push((12. + radius * angle.cos(), 12. + radius * angle.sin()));
+                    }
+                }
+                pen.shape_r(&rim, 0.75);
+                pen.circle(12., 12., 3.);
+            }
+            Self::Help => {
+                pen.circle(12., 12., 8.5);
+                let mut hook = arc((12., 9.5), 2.75, 200., 400.);
+                hook.push((12., 13.25));
+                pen.curve(&hook, false);
+                pen.dot(12., 16.5, 1.3);
+            }
             Self::Compose => {
                 pen.path_r(
                     &[
@@ -357,20 +424,26 @@ impl Icon {
                 pen.line((4., 15.5), (19.5, 15.5));
             }
             Self::Branch => {
-                pen.path_r(&[(5., 4.), (5., 15.), (19.5, 15.)], 4.0);
-                pen.path(&[(15., 10.5), (19.5, 15.), (15., 19.5)]);
+                // A parent and a child joined by a line: a nested item.
+                // Square nodes, apart from the round commits of the forge
+                // glyphs.
+                pen.frame((3.5, 3.5), (10., 10.), 2.0);
+                pen.path_r(&[(6.75, 10.), (6.75, 17.25), (14., 17.25)], 3.0);
+                pen.frame((14., 14.), (20.5, 20.5), 2.0);
             }
             Self::Issue => {
                 pen.circle(12., 12., 8.5);
                 pen.dot(12., 12., 2.2);
             }
             Self::ChangeRequest => {
-                pen.circle(6., 5.5, 2.5);
-                pen.circle(6., 18.5, 2.5);
-                pen.circle(18., 18.5, 2.5);
-                pen.line((6., 8.), (6., 16.));
-                pen.path_r(&[(18., 16.), (18., 8.), (11., 8.)], 3.0);
-                pen.path(&[(13.5, 5.5), (11., 8.), (13.5, 10.5)]);
+                // Two commits on one line, and a third joined to the first
+                // by one curve. No arrowhead: inline in text it is about
+                // ten points, where one blurs.
+                pen.circle(6., 5.5, 2.75);
+                pen.circle(6., 18.5, 2.75);
+                pen.circle(18., 18.5, 2.75);
+                pen.line((6., 8.25), (6., 15.75));
+                pen.path_r(&[(18., 15.75), (18., 5.5), (8.75, 5.5)], 5.0);
             }
             Self::Commit => {
                 pen.circle(12., 12., 4.);
@@ -431,12 +504,15 @@ impl Icon {
             }
             Self::Clock | Self::History => {
                 if matches!(self, Self::History) {
-                    pen.curve(&arc((12., 12.), 8.5, 210., 515.), false);
-                    pen.path(&[(4.5, 3.5), (4.5, 7.75), (9., 7.75)]);
+                    // Refresh turned the other way: anticlockwise from the
+                    // left, ending at the top with an open head.
+                    pen.curve(&arc((12., 12.), 7.5, 200., -90.), false);
+                    pen.path(&[(14.75, 1.75), (12., 4.5), (14.75, 7.25)]);
+                    pen.path(&[(12., 8.25), (12., 12.), (15., 13.75)]);
                 } else {
                     pen.circle(12., 12., 8.5);
+                    pen.path(&[(12., 7.5), (12., 12.), (15.5, 14.)]);
                 }
-                pen.path(&[(12., 7.5), (12., 12.), (15.5, 14.)]);
             }
             Self::Calendar => {
                 pen.frame((3.5, 5.), (20.5, 21.), 2.5);
@@ -504,12 +580,14 @@ impl Icon {
                 pen.curve(&shaft, false);
             }
             Self::React => {
-                pen.circle(9.75, 14.25, 7.25);
-                pen.dot(7.25, 12.5, 1.2);
-                pen.dot(12.25, 12.5, 1.2);
-                pen.curve(&arc((9.75, 14.25), 3.9, 35., 145.), false);
-                pen.line((19., 2.25), (19., 7.75));
-                pen.line((16.25, 5.), (21.75, 5.));
+                // The face is small enough for the plus to clear it by
+                // more than a stroke at 13 points.
+                pen.circle(9.5, 14.5, 6.75);
+                pen.dot(7.25, 12.75, 1.15);
+                pen.dot(11.75, 12.75, 1.15);
+                pen.curve(&arc((9.5, 14.5), 3.6, 35., 145.), false);
+                pen.line((19., 2.5), (19., 7.5));
+                pen.line((16.5, 5.), (21.5, 5.));
             }
             Self::Copy => {
                 pen.path_r(
@@ -620,7 +698,7 @@ impl Icon {
             Self::Bell => {
                 let mut dome = arc((12., 9.5), 6., 180., 360.);
                 dome.extend([(18., 15.), (6., 15.)]);
-                vec![dome, vec![(6., 14.), (18., 14.), (20.5, 17.), (3.5, 17.)]]
+                vec![dome, vec![(6., 14.), (18., 14.), (19.5, 17.), (4.5, 17.)]]
             }
             Self::Person => vec![fillet(
                 &[
@@ -1039,12 +1117,12 @@ impl<'a> Pen<'a> {
             // slash, so a stroke-wide gap stays visible at small sizes.
             self.curve(&arc((12., 9.5), 6., 237., 360.), false);
             self.line((18., 9.5), (18., 13.25));
-            self.path_r(&[(6., 10.25), (6., 14.5), (3.5, 17.), (12.75, 17.)], 1.0);
+            self.path_r(&[(6., 10.25), (6., 15.), (4.5, 17.), (12.75, 17.)], 1.0);
             self.line((3., 3.), (21., 21.));
         } else {
-            let mut outline = vec![(3.5, 17.), (6., 14.5)];
+            let mut outline = vec![(4.5, 17.), (6., 15.)];
             outline.extend(arc((12., 9.5), 6., 180., 360.));
-            outline.extend([(18., 14.5), (20.5, 17.)]);
+            outline.extend([(18., 15.), (19.5, 17.)]);
             self.curve(&outline, true);
         }
         self.path(&[(9.5, 20.), (11., 21.), (13., 21.), (14.5, 20.)]);

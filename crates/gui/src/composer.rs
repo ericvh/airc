@@ -522,7 +522,14 @@ fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui:
             text(face.right() + 8.0, name, 14.0, TEXT);
         }
         Offer::Command(slash) => {
-            let name = text(rect.left() + 10.0, &offer.label(), 14.0, TEXT);
+            // The glyph takes the place a member's avatar has.
+            slash.icon.paint(
+                ui.painter(),
+                egui::pos2(rect.left() + 16.0, middle),
+                17.0,
+                MUTED,
+            );
+            let name = text(rect.left() + 35.0, &offer.label(), 14.0, TEXT);
             let title_right = slash.argument.map_or(name.right(), |argument| {
                 text(name.right() + 6.0, argument, 14.0, MUTED).right()
             });

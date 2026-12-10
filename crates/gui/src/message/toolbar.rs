@@ -363,7 +363,7 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             airc_api::api::MessageKind::Chat | airc_api::api::MessageKind::Forward
         )
     {
-        ui.menu_button("Ignore…", |ui| {
+        ui.menu_button((Icon::EyeOff.menu_glyph(), "Ignore…"), |ui| {
             if ui.button("This thread").clicked() {
                 choose(
                     ui,

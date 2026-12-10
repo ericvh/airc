@@ -2,6 +2,7 @@
 //! when it is sent, and is not sent as a message.
 
 use crate::commands::Command;
+use crate::icons::Icon;
 
 /// A command typed in the composer.
 #[derive(Debug, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub(crate) struct Slash {
     pub(crate) summary: &'static str,
     /// What the command does.
     pub(crate) run: Run,
+    /// The glyph the composer shows beside it.
+    pub(crate) icon: Icon,
 }
 
 /// What a slash command does.
@@ -34,12 +37,14 @@ const fn desktop(
     argument: Option<&'static str>,
     summary: &'static str,
     command: Command,
+    icon: Icon,
 ) -> Slash {
     Slash {
         name,
         argument,
         summary,
         run: Run::Desktop(command),
+        icon,
     }
 }
 
@@ -50,68 +55,114 @@ pub(crate) const COMMANDS: &[Slash] = &[
         Some("token"),
         "Join a channel by invitation or token",
         Command::Join,
+        Icon::Join,
     ),
-    desktop("new", Some("name"), "Create a channel", Command::NewChannel),
+    desktop(
+        "new",
+        Some("name"),
+        "Create a channel",
+        Command::NewChannel,
+        Icon::Channel,
+    ),
     desktop(
         "dm",
         Some("contact"),
         "Start a direct conversation",
         Command::NewDirect,
+        Icon::Direct,
     ),
     desktop(
         "invite",
         None,
         "Invite participants to this channel",
         Command::Invite,
+        Icon::PersonAdd,
     ),
-    desktop("leave", None, "Leave this channel", Command::Leave),
+    desktop(
+        "leave",
+        None,
+        "Leave this channel",
+        Command::Leave,
+        Icon::Leave,
+    ),
     desktop(
         "follow",
         None,
         "Choose the sub-channels to follow",
         Command::Follow,
+        Icon::Feed,
     ),
     desktop(
         "search",
         Some("words"),
         "Search readable messages",
         Command::Search,
+        Icon::Search,
     ),
     desktop(
         "details",
         None,
         "Show or hide the channel details",
         Command::Details,
+        Icon::Details,
     ),
     desktop(
         "read",
         None,
         "Mark this conversation as read",
         Command::MarkRead,
+        Icon::Check,
     ),
-    desktop("attach", None, "Attach an image", Command::Attach),
+    desktop(
+        "attach",
+        None,
+        "Attach an image",
+        Command::Attach,
+        Icon::Picture,
+    ),
     desktop(
         "token",
         None,
         "Copy the channel token",
         Command::CopyChannel,
+        Icon::Copy,
     ),
     Slash {
         name: "status",
         argument: Some("text"),
         summary: "Set your status text",
         run: Run::Status,
+        icon: Icon::Smile,
     },
     Slash {
         name: "countdown",
         argument: Some("time text"),
         summary: "Count down to a time; alone, list countdowns",
         run: Run::Countdown,
+        icon: Icon::Hourglass,
     },
-    desktop("profile", None, "Open your profile", Command::Profile),
-    desktop("settings", None, "Open the settings", Command::Settings),
-    desktop("daemon", None, "Show the daemon", Command::Daemon),
-    desktop("help", None, "Open the guide", Command::Help),
+    desktop(
+        "profile",
+        None,
+        "Open your profile",
+        Command::Profile,
+        Icon::Person,
+    ),
+    desktop(
+        "settings",
+        None,
+        "Open the settings",
+        Command::Settings,
+        Icon::Gear,
+    ),
+    desktop(
+        "daemon",
+        None,
+        "Show the daemon",
+        Command::Daemon,
+        Icon::Terminal,
+    ),
+    desktop("help", None, "Open the guide", Command::Help, Icon::Help),
 ];
 
 /// How a draft is to be sent.
