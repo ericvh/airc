@@ -42,6 +42,8 @@ commit, and protocol versions
 ([disclosure](protocol.md#version-notices)). The macOS package uses the manifest release version for its bundle
 version and disk image name.
 
+The [release runbook](release.md) covers preparation, packaging, and publishing.
+
 ## Responsibilities, dependencies, and control flow
 
 - Give each invariant and state transition one owner. Trace the normal entry

@@ -19,6 +19,7 @@
 | Sub-channels | [subchannels.md](subchannels.md) |
 | Setup tutorial for the desktop client, with screenshots in `images/` | [setup.md](setup.md) |
 | Desktop client, `gui.yaml`, and rendering profile | [gui.md](gui.md) |
+| Preparing, publishing, and verifying a release | [release.md](release.md) |
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
 | Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |
