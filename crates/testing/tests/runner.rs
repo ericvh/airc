@@ -186,3 +186,14 @@ fn a_directory_without_features_fails() {
     Child::run("absent", None)
         .fails_with(&["0 failed or undefined steps, 0 skipped steps, 1 parse errors"]);
 }
+
+#[test]
+fn platform_tags_leave_out_scenarios_for_other_hosts() {
+    // The Unix or Windows scenario, and the Linux or macOS examples row.
+    let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
+        "2 scenarios (2 passed)"
+    } else {
+        "1 scenario (1 passed)"
+    };
+    Child::run("platform", None).passes_with(&[expected]);
+}

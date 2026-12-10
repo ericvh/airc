@@ -17,6 +17,10 @@ type After<W> = Box<dyn for<'a> Fn(&'a mut W, bool) -> Pin<Box<dyn Future<Output
 /// failing the test, when a step fails, is undefined, or is skipped, when a
 /// hook fails or a feature does not parse, and when no step runs, as for a
 /// tag that no scenario carries.
+///
+/// A scenario whose feature, rule, scenario, or examples carry a platform
+/// tag (`linux`, `macos`, `unix`, or `windows`) runs only on a host of each
+/// platform it names. On other hosts it is left out, as if unselected.
 pub struct Features<W> {
     selector: &'static str,
     features: PathBuf,
@@ -73,9 +77,10 @@ where
                 _ => Box::pin(async {}),
             })
             .filter_run(features, move |feature, rule, scenario| {
-                filter_tag
-                    .as_deref()
-                    .is_none_or(|tag| tagged(feature, rule, scenario, tag))
+                runs_here(feature, rule, scenario)
+                    && filter_tag
+                        .as_deref()
+                        .is_none_or(|tag| tagged(feature, rule, scenario, tag))
             })
             .await;
         assert!(
@@ -119,6 +124,25 @@ fn selected_tag(selector: &str) -> Option<String> {
         "{selector}={tag:?}: name one tag, without @ or spaces"
     );
     Some(tag)
+}
+
+/// Platform tags and whether the host is that platform.
+const PLATFORMS: [(&str, bool); 4] = [
+    ("linux", cfg!(target_os = "linux")),
+    ("macos", cfg!(target_os = "macos")),
+    ("unix", cfg!(unix)),
+    ("windows", cfg!(windows)),
+];
+
+/// Whether the host is every platform the scenario's tags name.
+fn runs_here(
+    feature: &gherkin::Feature,
+    rule: Option<&gherkin::Rule>,
+    scenario: &gherkin::Scenario,
+) -> bool {
+    PLATFORMS
+        .iter()
+        .all(|(platform, host)| *host || !tagged(feature, rule, scenario, platform))
 }
 
 /// Whether the scenario, its rule, or its feature carries `tag`.

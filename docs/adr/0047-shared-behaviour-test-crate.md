@@ -74,6 +74,18 @@ it. Their runners are replaced by the shared runner, and their direct
 `cucumber` and `futures-lite` rows in
 [dependencies.md](../dependencies.md) then name `airc-testing` only.
 
+## Amendments
+
+**Platform tags, 2026-12-10.** The store migration
+([ADR 0041](0041-store-behaviour-tests.md)) has a scenario that runs only
+on Linux and examples that run only on Unix. The runner contract now
+leaves out a scenario whose feature, rule, scenario, or examples table
+carries `@linux`, `@macos`, `@unix`, or `@windows` when the host is not
+that platform. A selection that names only scenarios left out fails as
+an empty selection. `crates/testing/tests/runner.rs` runs a feature with
+a scenario for each of Unix and Windows and an examples table for each
+of Linux and macOS, and checks that only the host's run.
+
 ## Consequences
 
 One crate pins the `cucumber` version and owns the runner contract, so a
