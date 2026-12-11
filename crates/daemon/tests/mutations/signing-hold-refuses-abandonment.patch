@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/migration_unlock.rs
++++ b/crates/node/src/node/migration_unlock.rs
+@@ -167,6 +167,7 @@
+         abandonment: &MigrationAbandonment,
+         secret: &SecretKey,
+     ) -> crate::Result<Option<Stored>> {
++        self.check_vote_hold()?;
+         let slot = self.abandonment_context(abandonment, secret)?.1;
+         if self.migrations.abandonments.covers(&slot, abandonment) {
+             return Ok(None);

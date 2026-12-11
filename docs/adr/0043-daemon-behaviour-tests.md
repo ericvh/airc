@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed. Offline vote retries, moved-journal holds, abandonment replay,
-saved-state upgrades, backups, owner contact configuration and exchange,
-and delegation adoption have executable scenarios. The remaining daemon
-families are pending.
+Proposed. Offline migration policy pins, bootstrap locks, vote retries,
+signing holds, abandonment, and retired voting keys have executable
+scenarios. Saved-state upgrades, backups, owner contact configuration
+and exchange, and delegation adoption also have scenarios. The
+remaining daemon families are pending.
 
 ## Context
 
@@ -24,8 +25,8 @@ journal, and observe a response, a reopen, and the state after it. Under
 the [decision rule](../crate-behaviour-migration.md#decision-rule) those
 are not reasons to retain Rust. This ADR replaces that disposition.
 
-The crate has 59 tests; 4 are ignored benchmarks. Laid out as Examples
-rows, they show these gaps:
+The original suite included four ignored benchmarks. The review found
+these coverage gaps.
 
 - Saved-state upgrade rows check different things: file mode only for
   version 1, the newest field's round trip only for versions 3 and 4.
@@ -78,9 +79,10 @@ records which scenarios rely on that order.
 | `server/profile.rs`: `expired_and_cleared_statuses_are_not_current` | Outline in `profile/status.feature`. |
 | `state/signing/tests.rs`, 9 tests | Scenarios and an outline over the journal change (same, older, copied, remounted) giving the hold reason, in `signing/marker.feature`. |
 | `state/migration/tests.rs`: `offline_migration_votes_survive_restart_and_compaction` | Split. The vote, reopen, compaction, and identical retry become a scenario in `migration/offline-vote.feature`. A full node refusing to restore the authority's checkpoint stays in Rust: an internal replay call with no caller action. |
-| `a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one`, `an_offline_authority_whose_journal_is_another_file_holds_new_votes`, `an_offline_abandonment_survives_restart_and_compaction`, and `migration_signing_honors_and_persists_configured_retirement` | Scenarios in `migration/offline-vote.feature`. |
-| `a_trusted_migration_policy_cannot_be_replaced` | Split. The refused second policy becomes a scenario. `Node::restore` refusing a replacement policy record stays in Rust: an internal replay call with no caller action, which a scenario would restate. |
-| `migration_bootstrap_lock_survives_journal_replay_and_compaction` | Split. The lock that survives replay and compaction becomes a scenario. `checkpoint_at_version(6)` refusing stays in Rust for the same reason. |
+| `a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one` | The offline scenario covers new votes and exact retries during a hold. The direct Node test also verifies that releasing the hold allows a first lock. |
+| `an_offline_authority_whose_journal_is_another_file_holds_new_votes`, `an_offline_abandonment_survives_restart_and_compaction`, and `migration_signing_honors_and_persists_configured_retirement` | Scenarios in `migration/offline-vote.feature`. |
+| `a_trusted_migration_policy_cannot_be_replaced` | Split. The offline scenario checks the refused second policy and reads back the original before and after reopening. The native test covers pending reservations and direct record replay. |
+| `migration_bootstrap_lock_survives_journal_replay_and_compaction` | Split. The scenario checks replica approval after replay and offline pinning after compaction. The native test checks that checkpoint version 6 refuses the lock and version 7 accepts it. |
 | `migration_vote_is_unavailable_until_durable_replay` | Rust. It drives the Node's `prepare_migration_vote` and `restore` states, which no daemon caller performs; the observable result is in the offline vote scenario. |
 | `server/waiting.rs`: `publications_wake_only_the_matching_reader_and_stream` | Split. A wait over a local socket that wakes only for its own reader, channel, and sub-channel becomes an outline. The keying of `Watches` stays in Rust: an internal index with no caller action. |
 | `publication_during_a_query_is_observed_before_the_deadline` | Rust: non-linear control. The check closure branches on its first call to publish during the query. |
@@ -113,9 +115,10 @@ are covered. A replay or compaction step visits the real daemon path.
 The Node scenarios continue to cover authority rules at the Node
 boundary.
 
-Sixteen Rust tests remain, five of them measurements, and four split
-invariants, each for a reason named above. The crate gains `airc-testing` as a development dependency, as
-[ADR 0047](0047-shared-behaviour-test-crate.md) requires. Step matching is checked at run time.
+The retained Rust checks cover measurements, internal invariants, and
+tests with non-linear control. The scenarios use `airc-testing` as a
+development dependency and check step matching at run time.
+[ADR 0047](0047-shared-behaviour-test-crate.md)
 
 ## Verification
 

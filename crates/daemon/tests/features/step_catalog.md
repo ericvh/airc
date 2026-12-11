@@ -52,6 +52,9 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
+| Given | `the voter's enrolled owner is in the authority's configuration` | [Migration authority](../migration.rs#L303) |
+| When | `the operator records the owner's recovery in the configuration` | [Migration authority](../migration.rs#L316) |
+| When | `the operator removes the owner contact configuration` | [Migration authority](../migration.rs#L323) |
 | Given | `the provider has the owner's signed enrollment and recovery` | [Owner contact sockets](../owner_contacts/behaviour.rs#L164) |
 | Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L261) |
 | Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L272) |
@@ -169,33 +172,49 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `the operator opens the offline authority` | [Migration authority](../migration.rs#L83) |
-| When | `the operator closes the offline authority` | [Migration authority](../migration.rs#L93) |
-| When | `the operator reopens the offline authority` | [Migration authority](../migration.rs#L98) |
-| When | `another operator tries to open the same authority` | [Migration authority](../migration.rs#L104) |
-| Then | `opening is refused because the state directory is in use` | [Migration authority](../migration.rs#L109) |
-| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L212) |
-| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L231) |
-| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L254) |
-| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L264) |
-| When | `the operator replaces the journal with a copy` | [Migration authority](../migration.rs#L271) |
-| Then | `the authority refuses the vote because signing is held` | [Migration authority](../migration.rs#L282) |
+| Given, When | `the operator opens the offline authority` | [Migration authority](../migration.rs#L118) |
+| When | `the operator closes the offline authority` | [Migration authority](../migration.rs#L128) |
+| When | `the operator reopens the offline authority` | [Migration authority](../migration.rs#L133) |
+| When | `another operator tries to open the same authority` | [Migration authority](../migration.rs#L139) |
+| Then | `opening is refused because the state directory is in use` | [Migration authority](../migration.rs#L144) |
+| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L403) |
+| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L422) |
+| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L439) |
+| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L449) |
+| When | `the operator replaces the journal with a copy at the same path` | [Migration authority](../migration.rs#L456) |
+| Then | `the authority refuses the vote because signing is held` | [Migration authority](../migration.rs#L467) |
 
-## Pin policies, vote, and abandon proposals
+## Pin authenticated policies and keep bootstrap approvals
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `the operator pins the authenticated policy` | [Migration authority](../migration.rs#L118) |
-| When | `the operator offers the policy with a different expected digest` | [Migration authority](../migration.rs#L130) |
-| Then | `the authority refuses to pin the policy because the digest differs` | [Migration authority](../migration.rs#L143) |
-| When | `^the authority tries to endorse the (original\|competing) proposal$` | [Migration authority](../migration.rs#L151) |
-| Then | `the authority refuses the vote because the policy is not pinned` | [Migration authority](../migration.rs#L166) |
-| Then | `the authority refuses the vote because it already chose a proposal` | [Migration authority](../migration.rs#L175) |
-| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L191) |
-| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L206) |
-| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L292) |
-| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L303) |
-| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L311) |
-| Then | `the authority refuses the vote because the proposal was abandoned` | [Migration authority](../migration.rs#L331) |
-| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L337) |
-| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L355) |
+| Given, When | `the operator pins the authenticated original policy` | [Migration authority](../migration.rs#L153) |
+| When | `the operator tries to pin the authenticated original policy` | [Migration authority](../migration.rs#L160) |
+| Given | `the operator pins an authenticated policy for a second source` | [Migration authority](../migration.rs#L172) |
+| When | `the operator offers the policy with a different expected digest` | [Migration authority](../migration.rs#L184) |
+| Then | `the authority refuses to pin the policy because the digest differs` | [Migration authority](../migration.rs#L197) |
+| When | `the operator tries to pin a different authenticated policy for the same source` | [Migration authority](../migration.rs#L205) |
+| Then | `the authority refuses to replace the pinned policy` | [Migration authority](../migration.rs#L220) |
+| Then | `the authority holds the original policy` | [Migration authority](../migration.rs#L228) |
+| Given | `the source replica has committed a bootstrap approval lock for the original policy` | [Migration authority](../migration.rs#L244) |
+| When | `the replica reopens its journal` | [Migration authority](../migration.rs#L251) |
+| Then | `the original bootstrap policy can still be approved` | [Migration authority](../migration.rs#L257) |
+| Then | `the replica refuses the replacement because it locks the original bootstrap policy` | [Migration authority](../migration.rs#L279) |
+| Then | `the authority refuses a policy that conflicts with the bootstrap lock` | [Migration authority](../migration.rs#L295) |
+
+## Vote and abandon proposals
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^the authority tries to endorse the (original\|competing\|second source's) proposal$` | [Migration authority](../migration.rs#L329) |
+| Then | `the authority refuses the vote because the policy is not pinned` | [Migration authority](../migration.rs#L347) |
+| Then | `the authority refuses the retired voting key` | [Migration authority](../migration.rs#L356) |
+| Then | `the authority refuses the vote because it already chose a proposal` | [Migration authority](../migration.rs#L366) |
+| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L382) |
+| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L397) |
+| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L477) |
+| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L488) |
+| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L496) |
+| Then | `the authority refuses the vote because the proposal was abandoned` | [Migration authority](../migration.rs#L535) |
+| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L541) |
+| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L559) |

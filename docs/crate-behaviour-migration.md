@@ -369,9 +369,8 @@ Each crate adds a subsection here with the records from step 6.
 ### Daemon
 
 [ADR 0043](adr/0043-daemon-behaviour-tests.md) starts with the public
-offline authority and the journal. One original test was split and two
-were moved in full. The feature also runs the same endorsement steps
-with the competing proposal as the first choice. Both proposals are
+offline authority and the journal. The feature runs the same
+endorsement steps with either proposal as the first choice. Both proposals are
 valid under the policy. A durable first vote makes the other fail.
 [Feature](../crates/daemon/tests/features/migration/offline-vote.feature) ·
 [Bindings](../crates/daemon/tests/migration.rs)
@@ -385,6 +384,11 @@ valid under the policy. A durable first vote makes the other fail.
 | The full node refuses a blank checkpoint after replay | The retained Rust test loads the blank checkpoint into a fresh node, then checks the exact refusal on the node holding the replayed pin and lock. |
 | Replacing the journal with a copy holds votes on both opens | The Unix scenario replaces the closed journal's file and reopens the same state directory twice. Both attempts fail with `SigningHeld`. A first vote succeeds after the same reopen with the original journal. |
 | Abandonment needs a pin and survives compaction | The scenario checks the refusal before pinning, both vote refusals after abandonment, the committed record for both proposals, and the refusal after compaction. Retrying returns the same declaration and signature with an empty journal tail. |
+| An independently authenticated policy cannot replace the first pin | The replacement has a valid digest for the same source. The first policy remains readable before and after reopening and still authorizes a vote. Pending reservations and a conflicting direct replay stay in Rust. |
+| A bootstrap lock survives replay and compaction | The source replica refuses the competing approval after replay and produces a verifiable approval of the original. After compaction the offline authority refuses the conflicting pin and accepts the original. The native checkpoint test identifies the version 6 refusal exactly and encodes the same lock with version 7. |
+| A signing hold keeps existing votes and blocks new votes | The second source has an authenticated policy and no vote lock. Its otherwise eligible vote fails with `SigningHeld`, while the first source returns its recorded vote. The direct Node release assertion stays in Rust. |
+| A hold still allows pinning and abandonment | The authority pins after placing a hold, proves a new vote is held, and signs a verifiable abandonment. The journal contains the abandonment after close, and reopening returns the same signature. |
+| Owner recovery retires an enrolled voter | An enrolled owner first signs a valid vote. The same vote returns `UnavailableSigner` after signed recovery is configured and again after reopening with the configuration removed. |
 
 The bindings read the write-ahead log size before and after compaction
 while the journal connection remains open. The logical checkpoint
@@ -392,19 +396,24 @@ and empty tail are checked separately. The scenarios observe recorded
 state and replay after a response. The authority implementation sets
 the ordering between the commit and the response.
 
-The vote negative check requested a retry of the original proposal
-while expecting a conflict. The refusal step failed at
-`offline-vote.feature:34` and reported a successful vote. The physical
-compaction negative check skipped the compact call after writing the
-checkpoint. Both write-ahead log truncation steps failed.
+The initial vote negative check requested a retry of the original
+proposal while expecting a conflict. The conflict assertion reported a
+successful vote. Skipping physical compaction after writing a checkpoint
+failed the WAL truncation assertions.
+
+The six offline migration patches cover false success on a different pin,
+the loss of a checkpointed bootstrap lock, ignored journaled retirement,
+an unrelated vote escaping a signing hold, and a hold incorrectly
+blocking either policy pinning or abandonment. The rerun command is
+`cargo xtask mutate airc-daemon crates/daemon/tests/mutations/*.patch`.
+[Mutation patches](../crates/daemon/tests/mutations)
 
 On macOS the native baseline passed 61 tests with four ignored.
-The migrated suite passed 60 tests with four ignored, including the
-runner that passed seven scenarios and 76 steps in 0.37 seconds.
-The reported test-target times totalled 5.40 seconds before the change
-and 6.88 after it. The feature has 107 lines. The migration target has
-368 lines and shares the existing 81-line electorate and state fixture
-with the native migration tests.
+The current daemon suite passed 45 tests with four ignored. The offline
+runner passed 12 scenarios and 139 steps. The integration bindings and
+the remaining native tests share the electorate and bootstrap fixtures.
+The owner-contact and offline migration targets share the signed owner
+enrollment and recovery fixture.
 
 The saved-state feature replaces nine native tests. It passed 28
 scenarios and 212 steps on macOS in 0.32 seconds. Its 199 lines of
@@ -485,8 +494,7 @@ data unchanged. A former owner also tries to issue a new delegation
 after recording its recovery. Moving the delegation write ahead of
 verification failed the absent-file assertion in all three stopped
 examples at `adoption.feature:33`. The original order was restored
-before running the full daemon suite. Migration signing after owner
-retirement still has a native test.
+before running the full daemon suite.
 [Adoption feature](../crates/daemon/tests/features/identity/adoption.feature) ·
 [Bindings](../crates/daemon/tests/owner_contacts/adoption.rs)
 

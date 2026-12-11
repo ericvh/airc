@@ -1,11 +1,11 @@
 use super::*;
-use crate::state::create_state_dir;
-use airc_crypto::{SeededEntropy, suites::Classic};
-use airc_proto::migration::{MigrationCertificate, MigrationOwner, MigrationVoter};
+use crate::state::{JournalContents, create_state_dir};
+
+use airc_proto::migration::MigrationCertificate;
 
 #[path = "../../../tests/common/migration.rs"]
 mod fixture;
-use fixture::{Fixture, initialized};
+use fixture::{Bootstrap, Fixture, initialized, restore_journal};
 
 impl Fixture {
     fn pin_record(&self, node: &mut Node) -> Stored {
@@ -90,32 +90,15 @@ fn a_full_node_cannot_replace_replayed_authority_locks_with_a_blank_checkpoint()
 }
 
 #[test]
-fn a_trusted_migration_policy_cannot_be_replaced() {
+fn a_pending_pin_and_record_replay_refuse_a_replacement_policy() {
     let f = Fixture::new();
-    let (_, replacement_key) = f
-        .registry
-        .get(Classic::ID)
-        .unwrap()
-        .sig_keygen(&mut SeededEntropy::new(b"other voting authority"))
-        .unwrap();
     let mut node = f.node();
     let initial = f.pin_record(&mut node);
-    let replacement = MigrationPolicy::new(
-        f.proposal.source.clone(),
-        1,
-        0,
-        vec![MigrationVoter {
-            owner: MigrationOwner::Legacy(replacement_key.clone()),
-            authority: replacement_key,
-        }],
-        &f.registry,
-    )
-    .unwrap();
+    let replacement = f.replacement_policy(None);
     let pin = replacement.id(&f.registry).unwrap();
     assert_ne!(pin, f.proposal.policy);
     assert!(node.prepare_migration_policy(&pin, &replacement).is_err());
     node.restore(initial).unwrap();
-    assert!(node.prepare_migration_policy(&pin, &replacement).is_err());
     assert!(
         node.restore(Stored::MigrationPolicy {
             policy: replacement
@@ -125,77 +108,16 @@ fn a_trusted_migration_policy_cannot_be_replaced() {
 }
 
 #[test]
-fn migration_bootstrap_lock_survives_journal_replay_and_compaction() {
+fn checkpoint_version_six_refuses_a_replayed_bootstrap_lock() {
     let (_directory, paths) = initialized("migration-bootstrap");
-    let f = Fixture::new();
-    let suite = f.registry.get(Classic::ID).unwrap();
-    let mut entropy = SeededEntropy::new(b"original group owner");
-    let (secret, owner) = suite.sig_keygen(&mut entropy).unwrap();
-    let (kem, _) = suite.kem_keygen(&mut entropy).unwrap();
-    let make_node = || {
-        let mut node = f.node();
-        node.add_identity(secret.clone(), kem.clone(), &[], 1)
-            .unwrap();
-        node
-    };
-    let mut node = make_node();
-    let source = node
-        .create_channel(&owner, "group", &[], airc_proto::IdemKey([1; 16]), 1)
-        .unwrap();
-    let policy = |authority| {
-        MigrationPolicy::new(
-            source.clone(),
-            1,
-            0,
-            vec![MigrationVoter {
-                owner: MigrationOwner::Legacy(owner.clone()),
-                authority,
-            }],
-            &f.registry,
-        )
-        .unwrap()
-    };
-    let (_, alternate) = suite.sig_keygen(&mut entropy).unwrap();
-    let first = policy(owner.clone());
-    let second = policy(alternate);
-    let (mut journal, _) = Journal::open(&paths).unwrap();
-    journal.append(&node.take_stored()).unwrap();
-    let lock = node
-        .prepare_migration_approval(&first, &owner, &secret)
-        .unwrap()
-        .unwrap();
-    journal.append(&[lock]).unwrap();
-    // Replay confirms the commit even if the original node did not observe it.
-    drop(journal);
-    drop(node);
-
-    let (mut journal, contents) = Journal::open(&paths).unwrap();
-    let mut restarted = make_node();
-    for record in contents.records {
-        restarted.restore(record).unwrap();
-    }
-    restarted
-        .endorse_migration_bootstrap(&first, &owner, &secret)
-        .unwrap();
-    assert!(
-        restarted
-            .prepare_migration_approval(&second, &owner, &secret)
-            .is_err()
+    let (_, bootstrap) = Bootstrap::commit(&paths);
+    let (_, contents) = Journal::open(&paths).unwrap();
+    let restarted = restore_journal(bootstrap.node(), contents);
+    assert_eq!(
+        restarted.checkpoint_at_version(6).err(),
+        Some(airc_proto::Error::Invalid("version 6 cannot store bootstrap locks").into()),
     );
-    assert!(restarted.checkpoint_at_version(6).is_err());
-    journal.checkpoint(&mut restarted).unwrap();
-    journal.compact().unwrap();
-    drop(journal);
-
-    let mut offline = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
-    assert!(
-        offline
-            .pin_policy(&second.id(&f.registry).unwrap(), &second)
-            .is_err()
-    );
-    offline
-        .pin_policy(&first.id(&f.registry).unwrap(), &first)
-        .unwrap();
+    restarted.checkpoint_at_version(7).unwrap();
 }
 
 #[test]
