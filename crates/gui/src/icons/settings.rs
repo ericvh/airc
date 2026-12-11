@@ -103,14 +103,16 @@ impl Glyph {
                 pen.circle(12., 12., 9.);
             }
             Self::Notifications => Icon::Bell.paint_duotone(painter, center, size, tones),
-            // An eye crossed out: what leaves the device. The eye is the
-            // body, its pupil and the slash the details.
+            // A padlock: what this device keeps to itself. The case is the
+            // body, the shackle and the keyhole the details.
             Self::Privacy => {
-                let mut eye = arc((12., 20.5), 12., 225., 315.);
-                eye.extend(arc((12., 3.5), 12., 45., 135.));
-                body(&eye);
-                pen.dot(12., 12., 2.25);
-                pen.strike_over(tones.background);
+                let mut shackle = vec![(7.5, 11.)];
+                shackle.extend(arc((12., 7.5), 4.5, 180., 360.));
+                shackle.push((16.5, 11.));
+                pen.curve(&shackle, false);
+                body(&rect((4., 10.), (20., 21.), 3.));
+                pen.dot(12., 14.75, 1.75);
+                pen.line((12., 15.5), (12., 17.75));
             }
             // A keyboard: three keys over a space bar.
             Self::Keyboard => {
