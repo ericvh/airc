@@ -105,7 +105,7 @@ cargo xtask scenario state-settings state_relay_flags
 ```
 
 On macOS the relocation scenario exercised the real Unix socket.
-The non-Unix fixture uses the daemon lock and remains unexecuted on
-Windows. The migration record links the original observations and mutation
+The non-Unix fixture uses the daemon lock. The Windows GNU target
+type-checks, and the scenario has yet to run on Windows. The migration record links the original observations and mutation
 patches.
 [State migration record](../crate-behaviour-migration.md#state)

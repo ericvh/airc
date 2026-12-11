@@ -207,12 +207,11 @@ fn relocate(from: &Path, to: &Path) -> Result<(), Error> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, not(target_os = "android")))]
 mod tests {
     use super::*;
 
     /// The platform's base directory is the one [`UNIX_BASES`] names for it.
-    #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn the_unix_bases_name_the_platform_state_base() {
         use etcetera::BaseStrategy;
