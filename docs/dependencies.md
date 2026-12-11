@@ -53,7 +53,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `base64` 0.22 | `airc-api` | Canonical base64url for compact key sharing tokens | A hand-written encoder and decoder |
 | `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets`. CLI tests observe compact grant commit events to stop a fixture daemon at a known point | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node`, `airc-gui`, and `airc-testing` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-api`, `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-api` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |

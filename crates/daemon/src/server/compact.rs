@@ -443,7 +443,9 @@ impl Shared {
         redeemed.insert(holder.identity, grant.clone());
         let mut state = core.compact.clone();
         state.issued.insert(verifier, issued);
+        tracing::debug!(name: "compact_grant_committing", "committing compact grant");
         self.commit_compact(core, state)?;
+        tracing::debug!(name: "compact_grant_committed", "committed compact grant");
         Ok(grant)
     }
 

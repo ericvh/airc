@@ -281,6 +281,20 @@ before the private update commits. The issuer stops, its record
 count and private capability are unchanged, and a retry after restart
 consumes one use.
 
+Two process tests stop the issuer immediately before the journal
+transaction and immediately after it commits, with no reply sent in
+either case. Before commit, the journal remains unchanged. After
+commit, one grant and an updated capability survive the stop. The
+holder retries from its pending record after restart. A repeat leaves
+the issuer's journal unchanged, a second holder consumes the other
+use, and a third holder is refused. The tests use loopback directly by
+default. Both passed with direct transport disabled through a local
+iroh-relay 1.6.0 instance, using a 249-character invitation. Set
+`AIRC_TEST_COMPACT_RELAY` to a self-hosted relay URL and select
+`compact::crash::` in the `airc-cli` crate's `cli` test target to
+repeat the relay run.
+[Recovery tests](../../crates/cli/tests/cli/behaviour/gherkin/compact/crash.rs)
+
 The contact restore scenario verifies that a live token from the
 backup is refused after withdrawal and restore. A fresh token for
 the same identity resolves on the same route. Loopback transport
@@ -343,10 +357,6 @@ boundaries.
   a classical-only peer, and an `airc/2` peer without compact support.
   Verify both sides' required pin checks and that a matching hybrid
   exchange succeeds. Change and remove pins during a queued operation.
-- Repeat compact redemption across the self-hosted relay. Stop the
-  issuer immediately before commit and again after commit but before
-  sending the reply. Retry and verify a single committed grant and
-  debit.
 - Measure token length and connection traffic for default, direct-only,
   and custom relay routes. Refuse an unapproved route before dialing
   and confirm that a failed exchange leaves the address book and

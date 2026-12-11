@@ -6,6 +6,8 @@ use cucumber::{given, then, when};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod crash;
+
 #[derive(Default)]
 pub(super) struct Exchange {
     parties: BTreeMap<String, Party>,
