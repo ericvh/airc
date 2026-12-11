@@ -229,7 +229,13 @@ reserve capacity for configured peers. Apply ADR 0038 to admitted
 datagrams, including refused requests that reach that boundary. Cap
 the sizes and number of outstanding issuances, lookups, contact
 responses, and pending exchanges. Bound dialing and retry work, and
-charge failed attempts within the same budget.
+charge failed attempts within the same budget. Per one-second window,
+accept up to 32 proof attempts from unconfigured endpoints and 16 from
+configured endpoints or local dials, with four per endpoint. A configured
+endpoint has an approved address-book route or an explicit pin. After
+proof verification, independently accept up to 24 requests from other
+endpoints and 12 from configured endpoints, with three per endpoint. Charge an authenticated
+attempt before reading its request, including refused input.
 [Upgrade rules](0017-versioned-upgrades.md) ·
 [Ingress limits](0038-bound-node-wide-ingress-and-verification-work.md)
 
@@ -269,7 +275,18 @@ endpoint's pin, reply expiry, and refusal by a peer that offers only
 the ordinary protocol. The text fixtures fix the compact encodings
 and check the input ceiling, noncanonical encodings, and newer
 token versions. The store feature checks commit and rollback of a
-private update with the appended record.
+private update with the appended record. The CLI injects a journal
+failure after the grant record is inserted into the transaction and
+before the private update commits. The issuer stops, its record count and private capability
+are unchanged, and a retry after restart consumes one use.
+
+The contact restore scenario verifies that a live token from the
+backup is refused after withdrawal and restore. A fresh token for
+the same identity resolves on the same route. Loopback transport
+tests exhaust the unconfigured proof and authenticated-request
+allowances separately. An unconfigured peer cannot dispatch a request
+and a configured peer still completes an exchange in each case.
+These tests exercise compact admission after the QUIC handshake.
 [CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
 [Transport tests](../../crates/net/src/iroh/compact/tests.rs) ·
 [Private state transactions](../../crates/store/tests/features/journal/private-state.feature)
@@ -297,16 +314,14 @@ eligibility.
   exchange succeeds. Change and remove pins during a queued operation.
 - Redeem an invitation across loopback and a self-hosted relay. Check
   expiry, use counts under concurrent requests, history limits, and a
-  legacy invitation after upgrade. Stop before journal commit and
-  after commit before reply. Retry and verify a single committed grant
-  and debit. Restore a backup taken before a debit or withdrawal and
-  verify that the old compact capability is refused.
+  legacy invitation after upgrade. Stop the issuer immediately before
+  commit and again after commit but before sending the reply. Retry
+  and verify a single committed grant and debit.
 - Measure token length and connection traffic for default, direct-only,
   and custom relay routes. Refuse an unapproved route before dialing
   and confirm that a failed exchange leaves the address book and
-  discovery state intact. Saturate the pre-authentication proof budget
-  and the authenticated lookup budget separately, and verify that
-  configured peers can still complete exchanges.
+  discovery state intact. Verify progress of configured peers while
+  the earlier QUIC handshake admission limit is saturated.
 - Resolve a contact, verify its grant and direct-message paths, and
   reuse it after its issuer goes offline. Refuse a mismatched signing
   key or KEM key, an expired or withdrawn lookup, and unsolicited

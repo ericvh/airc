@@ -145,3 +145,79 @@ async fn cancellation_closes_only_the_selected_exchange() {
         .await
         .unwrap();
 }
+
+fn fill_unknown(budget: &mut RateBudget, limit: [u8; 2], per_endpoint: u8) {
+    // Keep the filled window stable while the loopback exchange is scheduled.
+    let at = Instant::now() + 3 * TIMEOUT;
+    for marker in 0..limit[0] {
+        let peer = ::iroh::SecretKey::from_bytes(&[marker; 32]).public();
+        assert!(budget.take(peer, false, at, limit, per_endpoint));
+    }
+}
+
+async fn configured_peer_can_exchange(setup: impl FnOnce(&mut State)) {
+    let (unknown, configured, issuer) = tokio::join!(endpoint(), endpoint(), endpoint());
+    let mut incoming = issuer.compact_requests();
+    issuer.add_private_peer(&configured.addr()).unwrap();
+    setup(&mut issuer.shared.compact.lock().expect("lock"));
+    let issuer_addr = issuer.addr();
+    let fingerprint = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+
+    let refused = unknown.compact_exchange(&issuer_addr, fingerprint, now_ms() + 30_000, lookup());
+    tokio::select! {
+        result = refused => assert!(result.is_err()),
+        _ = incoming.recv() => panic!("a request exceeded its budget"),
+    }
+
+    let accepted =
+        configured.compact_exchange(&issuer_addr, fingerprint, now_ms() + 30_000, lookup());
+    let reply = async {
+        let request = incoming.recv().await.unwrap();
+        assert_eq!(
+            request.connection.remote_id(),
+            endpoint_id(&configured.peer_id()).unwrap()
+        );
+        request.reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(accepted, reply) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Ok(ExchangeReply::Refused)));
+}
+
+#[tokio::test]
+async fn proof_capacity_is_reserved_for_configured_peers() {
+    configured_peer_can_exchange(|state| {
+        fill_unknown(
+            &mut state.proofs,
+            PROOFS_PER_SECOND,
+            PROOFS_PER_ENDPOINT_PER_SECOND,
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn request_capacity_is_reserved_for_configured_peers() {
+    configured_peer_can_exchange(|state| {
+        fill_unknown(
+            &mut state.requests,
+            REQUESTS_PER_SECOND,
+            REQUESTS_PER_ENDPOINT_PER_SECOND,
+        );
+    })
+    .await;
+}
+
+#[test]
+fn rate_budget_refills_the_endpoint_and_its_class_together() {
+    let start = Instant::now();
+    let peer = ::iroh::SecretKey::from_bytes(&[1; 32]).public();
+    let mut budget = RateBudget::default();
+    let limit = [2, 1];
+
+    assert!(budget.take(peer, false, start, limit, 1));
+    assert!(!budget.take(peer, false, start, limit, 1));
+    assert!(!budget.take(peer, true, start, limit, 1));
+    assert!(budget.take(peer, false, start + Duration::from_secs(1), limit, 1));
+}

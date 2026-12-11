@@ -42,6 +42,20 @@ Feature: Compact hybrid key sharing through the command line
       And Carol presents the same compact invitation
       Then the issuer refuses compact redemption
 
+    @compact-journal-rollback
+    Scenario: A failed journal append leaves the invitation unspent
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And Alice's journal refuses the compact redemption update
+      And Bob presents the same compact invitation
+      Then Bob receives no successful redemption
+      And the failed redemption leaves no grant record or use debit
+      When Alice restarts after the failed append
+      And Bob and Carol update Alice's direct route
+      Then Bob becomes a member
+      When Carol presents the same compact invitation
+      Then the issuer refuses compact redemption
+
     Scenario: A conflicting explicit pin leaves the invitation available
       Given Alice creates a hybrid group
       When Alice issues a one-use compact invitation
@@ -155,3 +169,17 @@ Feature: Compact hybrid key sharing through the command line
       Then Alice sees Bob as a member
       When Alice sends a direct message using the resolved contact
       Then Alice can read the direct message
+
+    Scenario: Restoring a backup does not restore a withdrawn contact
+      When Bob issues a compact contact
+      And Alice resolves the compact contact
+      Then the resolved contact identifies Bob
+      When Bob backs up the hybrid daemon
+      And Bob withdraws the compact contact
+      Then Carol cannot resolve the compact contact
+      When Bob restores the backed-up hybrid daemon
+      And Alice and Carol update Bob's direct route
+      Then Carol cannot resolve the compact contact
+      When Bob issues a compact contact
+      And Alice resolves the compact contact
+      Then the resolved contact identifies Bob

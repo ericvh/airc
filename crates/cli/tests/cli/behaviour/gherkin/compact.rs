@@ -19,6 +19,7 @@ pub(super) struct Exchange {
     concurrent: Option<[(Value, i32); 2]>,
     admitted: Option<&'static str>,
     before_pin_replacement: Option<Vec<u8>>,
+    before_failed_redemption: Option<(i64, Vec<u8>)>,
 }
 
 #[given("Alice, Bob and Carol run hybrid daemons")]
@@ -196,13 +197,13 @@ fn restart_before_pin_cleanup(s: &mut Scenario) {
     bob.start();
 }
 
-#[when("Bob and Carol update Alice's direct route")]
-fn route(s: &mut Scenario) {
+#[when(regex = r"^(Alice|Bob) and Carol update (Alice|Bob)'s direct route$")]
+fn route(s: &mut Scenario, holder: String, issuer: String) {
     let addr = text(
-        &s.compact.parties["Alice"].json(&["daemon", "status"]),
+        &s.compact.parties[&issuer].json(&["daemon", "status"]),
         "addr",
     );
-    for name in ["Bob", "Carol"] {
+    for name in [holder.as_str(), "Carol"] {
         s.compact.parties[name].json(&["peer", "add", &addr]);
     }
 }
@@ -329,19 +330,89 @@ fn assert_refused((answer, code): (Value, i32)) {
     );
 }
 
-#[when("Alice backs up the hybrid daemon")]
-fn backup(s: &mut Scenario) {
+#[when(regex = r"^(Alice|Bob) backs up the hybrid daemon$")]
+fn backup(s: &mut Scenario, operator: String) {
     let backup = Party::uninitialized("compact-restored");
-    s.compact.parties["Alice"].json(&["daemon", "backup", "--to", backup.dir.to_str().unwrap()]);
+    s.compact.parties[&operator].json(&["daemon", "backup", "--to", backup.dir.to_str().unwrap()]);
     s.compact.backup = Some(backup);
 }
 
-#[when("Alice restores the backed-up hybrid daemon")]
-fn restore(s: &mut Scenario) {
-    s.compact.parties.get_mut("Alice").unwrap().stop();
+#[when(regex = r"^(Alice|Bob) restores the backed-up hybrid daemon$")]
+fn restore(s: &mut Scenario, operator: String) {
+    s.compact.parties.get_mut(&operator).unwrap().stop();
     let mut restored = s.compact.backup.take().unwrap();
     restored.start();
-    s.compact.parties.insert("Alice".to_owned(), restored);
+    s.compact.parties.insert(operator, restored);
+}
+
+const COMPACT_STATE_KEY: &[u8] = b"compact-capabilities/v1";
+
+fn issuer_database(s: &Scenario) -> rusqlite::Connection {
+    let database = Paths::at(&s.compact.parties["Alice"].dir).journal();
+    rusqlite::Connection::open(database).unwrap()
+}
+
+fn redemption_records(db: &rusqlite::Connection) -> (i64, Vec<u8>) {
+    let count = db
+        .query_row("SELECT count(*) FROM records", [], |row| row.get(0))
+        .unwrap();
+    let capability = db
+        .query_row(
+            "SELECT value FROM private_state WHERE key = ?1",
+            [COMPACT_STATE_KEY],
+            |row| row.get(0),
+        )
+        .unwrap();
+    (count, capability)
+}
+
+#[when("Alice's journal refuses the compact redemption update")]
+fn refuse_append(s: &mut Scenario) {
+    let db = issuer_database(s);
+    s.compact.before_failed_redemption = Some(redemption_records(&db));
+    // The store has appended the grant inside the open transaction by
+    // the time this trigger refuses the invitation debit.
+    db.execute_batch(
+        "CREATE TRIGGER refuse_compact_redemption BEFORE UPDATE ON private_state
+         WHEN NEW.key = CAST('compact-capabilities/v1' AS BLOB)
+         BEGIN SELECT RAISE(ABORT, 'fixture refused compact redemption'); END;",
+    )
+    .unwrap();
+}
+
+#[then("Bob receives no successful redemption")]
+fn no_success(s: &mut Scenario) {
+    let (answer, code) = s.compact.response.take().unwrap();
+    assert_eq!(code, 1);
+    assert_eq!(answer["ok"], false);
+    assert!(!answer.to_string().contains(&s.compact.invitation));
+}
+
+#[then("the failed redemption leaves no grant record or use debit")]
+fn unchanged_after_failure(s: &mut Scenario) {
+    let issuer = s.compact.parties.get_mut("Alice").unwrap();
+    issuer.daemon_exit();
+    assert!(
+        issuer
+            .daemon_log()
+            .contains("fixture refused compact redemption")
+    );
+    let (records, capability) = redemption_records(&issuer_database(s));
+    let (previous_records, previous_capability) =
+        s.compact.before_failed_redemption.take().unwrap();
+    assert_eq!(records, previous_records, "the failed grant left a record");
+    assert!(
+        capability == previous_capability,
+        "the failed grant changed the capability"
+    );
+}
+
+#[when("Alice restarts after the failed append")]
+fn restart_after_failed_append(s: &mut Scenario) {
+    issuer_database(s)
+        .execute_batch("DROP TRIGGER refuse_compact_redemption;")
+        .unwrap();
+    s.compact.parties.get_mut("Alice").unwrap().start();
 }
 
 #[when("Bob issues a compact contact")]

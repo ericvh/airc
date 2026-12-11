@@ -27,6 +27,8 @@ const MAX_UNKNOWN: usize = 16;
 const MAX_PER_ENDPOINT: usize = 2;
 const PROOFS_PER_SECOND: [u8; 2] = [32, 16];
 const PROOFS_PER_ENDPOINT_PER_SECOND: u8 = 4;
+const REQUESTS_PER_SECOND: [u8; 2] = [24, 12];
+const REQUESTS_PER_ENDPOINT_PER_SECOND: u8 = 3;
 const READY: u8 = 1;
 
 type PinSet = HashMap<EndpointId, BTreeSet<KeyFingerprint>>;
@@ -39,9 +41,8 @@ pub(super) struct State {
     operator: PinSet,
     owners: PinSet,
     fingerprint_peers: BTreeSet<EndpointId>,
-    proof_window: Option<Instant>,
-    proof_attempts: [u8; 2],
-    proofs_by_endpoint: HashMap<EndpointId, u8>,
+    proofs: RateBudget,
+    requests: RateBudget,
 }
 
 impl State {
@@ -68,26 +69,42 @@ impl State {
                 .flatten()
                 .all(|keys| keys.contains(&actual))
     }
+}
 
-    fn admit_proof(&mut self, peer: EndpointId, known: bool, now: Instant) -> bool {
+#[derive(Default)]
+struct RateBudget {
+    window: Option<Instant>,
+    attempts: [u8; 2],
+    by_endpoint: HashMap<EndpointId, u8>,
+}
+
+impl RateBudget {
+    fn take(
+        &mut self,
+        peer: EndpointId,
+        known: bool,
+        now: Instant,
+        limit: [u8; 2],
+        per_endpoint: u8,
+    ) -> bool {
         if self
-            .proof_window
-            .is_none_or(|start| now.duration_since(start) >= Duration::from_secs(1))
+            .window
+            .is_none_or(|start| now.saturating_duration_since(start) >= Duration::from_secs(1))
         {
-            self.proof_window = Some(now);
-            self.proof_attempts = [0; 2];
-            self.proofs_by_endpoint.clear();
+            self.window = Some(now);
+            self.attempts = [0; 2];
+            self.by_endpoint.clear();
         }
         let class = usize::from(known);
-        if self.proof_attempts[class] >= PROOFS_PER_SECOND[class] {
+        if self.attempts[class] >= limit[class] {
             return false;
         }
-        let count = self.proofs_by_endpoint.entry(peer).or_default();
-        if *count >= PROOFS_PER_ENDPOINT_PER_SECOND {
+        let count = self.by_endpoint.entry(peer).or_default();
+        if *count >= per_endpoint {
             return false;
         }
         *count += 1;
-        self.proof_attempts[class] += 1;
+        self.attempts[class] += 1;
         true
     }
 }
@@ -154,15 +171,23 @@ impl Session {
         peer: EndpointId,
         connection: Option<Connection>,
     ) -> Result<Self, Error> {
+        let configured = shared.addresses.lock().expect("lock").contains(&peer);
         let mut state = shared.compact.lock().expect("lock");
         let known = connection.is_none()
+            || configured
             || state.operator.contains_key(&peer)
             || state.owners.contains_key(&peer);
         let active = state.active.values();
         if active.len() >= MAX_ACTIVE
             || active.clone().filter(|gate| gate.peer == peer).count() >= MAX_PER_ENDPOINT
             || !known && active.filter(|gate| !gate.known).count() >= MAX_UNKNOWN
-            || !state.admit_proof(peer, known, Instant::now())
+            || !state.proofs.take(
+                peer,
+                known,
+                Instant::now(),
+                PROOFS_PER_SECOND,
+                PROOFS_PER_ENDPOINT_PER_SECOND,
+            )
         {
             return Err(Error::CompactExchange);
         }
@@ -210,6 +235,24 @@ impl Session {
 
     fn allows(&self, key: KeyFingerprint, needs_pin: bool) -> bool {
         self.allowed(&self.shared.compact.lock().expect("lock"), key, needs_pin)
+    }
+
+    fn admit_request(&self, key: KeyFingerprint, needs_pin: bool) -> Result<(), Error> {
+        let mut state = self.shared.compact.lock().expect("lock");
+        if !self.allowed(&state, key, needs_pin) {
+            return Err(Error::PeerAuthUnpinned);
+        }
+        let Gate { peer, known, .. } = state.active[&self.id];
+        if !state.requests.take(
+            peer,
+            known,
+            Instant::now(),
+            REQUESTS_PER_SECOND,
+            REQUESTS_PER_ENDPOINT_PER_SECOND,
+        ) {
+            return Err(Error::CompactExchange);
+        }
+        Ok(())
     }
 
     async fn write(
@@ -303,9 +346,8 @@ impl Shared {
             .await
             .map_err(Error::PeerAuthFailed)?;
             let fingerprint = KeyFingerprint::peer_auth(&proven);
-            if !session.allows(fingerprint, self.require_peer_auth) {
-                return Err(Error::PeerAuthUnpinned);
-            }
+            // Charge an authenticated attempt before reading even its hello.
+            session.admit_request(fingerprint, self.require_peer_auth)?;
             let (mut send, mut recv) = connection
                 .accept_bi()
                 .await

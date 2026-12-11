@@ -365,10 +365,12 @@ impl Shared {
         if self.transport.peer_id().0 != issuer {
             return Err(refused());
         }
-        let mut state = core.compact.clone();
-        let issued = state
+        let verifier = secret.invitation_verifier();
+        let mut issued = core
+            .compact
             .issued
-            .get_mut(&secret.invitation_verifier())
+            .get(&verifier)
+            .cloned()
             .ok_or_else(refused)?;
         let at = now();
         if issued.expires_ms <= at
@@ -441,6 +443,8 @@ impl Shared {
             .map_err(node_error)?;
         *remaining -= 1;
         redeemed.insert(holder.identity, grant.clone());
+        let mut state = core.compact.clone();
+        state.issued.insert(verifier, issued);
         self.commit_compact(core, state)?;
         Ok(grant)
     }
