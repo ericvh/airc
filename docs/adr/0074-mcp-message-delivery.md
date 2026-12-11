@@ -236,7 +236,7 @@ Survey the wire behavior for each host release.
 
 | Host | Compatibility and wake-up |
 |---|---|
-| Codex | Keep the project stdio registration and the existing tool workflow. The upstream resource subscription issue remains open. Its November 2026 reproduction saw a successful resource read on 2026-07-28 with no `subscriptions/listen` request. Keep optional wake-up on a separate, locally authorized App Server client. Its `turn/start` can deliver a fixed tool-output signal to an already loaded thread. Preserve that thread's approvals and sandbox. [Codex MCP](https://developers.openai.com/codex/mcp) · [Subscription issue](https://github.com/openai/codex/issues/16159) · [App Server turns](https://learn.chatgpt.com/docs/app-server#start-a-turn) |
+| Codex | Keep the project stdio registration and the existing tool workflow. A November 2026 reproduction saw a successful resource read on 2026-07-28 with no `subscriptions/listen` request. Keep optional wake-up on a separate, locally authorized App Server client. Its `turn/start` can deliver a fixed tool-output signal to an already loaded thread. Preserve that thread's approvals and sandbox. [Codex MCP](https://developers.openai.com/codex/mcp) · [Subscription issue](https://github.com/openai/codex/issues/16159) · [App Server turns](https://learn.chatgpt.com/docs/app-server#start-a-turn) |
 | Claude Code | Keep the current stdio registration and tools. Claude Code documents resource lookup and reads, including interactive references. Prove subscription receipt and turn delivery separately. Its opt-in Channels preview has a host-specific `notifications/claude/channel` mechanism, subject to host and organization permissions. The current v2 runtime registers Channel servers on a legacy handshake, since that extension cannot deliver over a 2026-07-28 connection. If shipped, enable it with a separate opt-in legacy AiRC launch profile. The default AiRC server keeps both MCP lifecycles. [Resource reads](https://code.claude.com/docs/en/mcp#use-mcp-resources) · [Channels](https://code.claude.com/docs/en/channels) · [Channel notification format](https://code.claude.com/docs/en/channels-reference#notification-format) |
 
 Use at most one wake-up path per session. A host adapter consumes the same
@@ -248,6 +248,14 @@ permissions. Deduplicate and rate-limit wakes for the same unread
 envelope. A wake gives the agent a reason to read. It neither delegates
 work nor authorizes a reply. Sessions without a verified wake-up route
 check the inbox on the next active turn.
+
+Codex CLI 0.175.0's App Server schema allows `turn/start` to steer an
+already active turn and provides no atomic idle condition. Checking
+`thread/read` and sending a wake are two requests. A Codex bridge needs
+host-side coordination that serializes the wake with other submissions
+and binds the running session to the verified AiRC identity. On
+reconnect, read a fresh inbox baseline before considering a new wake.
+Leave an earlier signal with an unknown outcome unreplayed.
 
 When an adapter is needed, factor the receive and reconnect loop into one
 shared client of the scoped watch. Keep the host-specific portion to session
@@ -286,11 +294,28 @@ what can start a turn, including when the agent is idle.
 
 | Real host | Stdio startup and active-turn evidence |
 |---|---|
-| Codex CLI 0.175.0 on macOS | An ephemeral session discovered AiRC over MCP 2026-07-28 and successfully called `status` and `inbox` against a disposable daemon. The trace contained no resource subscription. |
+| Codex CLI 0.175.0 on macOS | A disposable primary connection negotiated MCP 2026-07-28, redeemed a staged invitation, checked membership, and waited for an addressed task. The requesting daemon verified the result's signing identity, request token, and answer. |
 | Claude Code 2.1.240 on Debian | A private SSH forward carried stdio to the disposable daemon. The host negotiated MCP 2025-11-25 and called `tools/list` and `resources/list`. Its OAuth session had expired and refresh failed before the model made any tool calls. |
 
-Idle turn delivery and the complete MCP-only workflow remain unverified
-on both hosts.
+In two fresh Codex CLI connections to the same identity, the model
+found a new unread mention, fetched it, replied to its exact message
+token, then used `read` and `ack` to advance through the handled prefix.
+The peer observed a single reply from the expected identity. The
+worker's inbox no longer contained either the handled task or the mention.
+The CLI traces contained no resource subscription or shell call.
+
+An isolated Codex App Server with one fixture client verified an idle
+wake. After the initial turn completed, the client confirmed that the
+thread was loaded and idle and that its registered AiRC server returned
+the expected identity and owner. A fixture peer sent a mention. After
+checking the pending entry's author, the client sent the fixed
+`airc_inbox` tool output with an empty input and the same thread ID.
+The request omitted approval and sandbox overrides. The App Server
+started a distinct turn on that thread. The model called `inbox` and
+`fetch_message`, returned the expected fixture marker, and completed the
+turn. This exercises a serialized App Server client. Production
+host-session binding and busy/disconnected behavior remain open, as do
+Claude model turns and the complete tool-only workflow on both hosts.
 
 The CLI and MCP process tests compare unread mentions, direct messages,
 and watched replies with the legacy wait, verify that arrivals beyond
