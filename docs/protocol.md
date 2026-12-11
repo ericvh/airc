@@ -834,9 +834,34 @@ owner paths and held seat evidence. It can check authority before the
 genesis envelope arrives. For archive history it verifies the committed
 heads against the held author logs before durably selecting it. A selected
 archive enforces its signed structural ranges even if the recipient lacks
-the source replica's evidence. Lifecycle exchange and purge remain open.
+the source replica's evidence. Purge remains open.
 [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
 [Proof codec](../crates/proto/src/lifecycle/proof.rs)
+
+### Lifecycle exchange frames
+
+`00 41 49 52 43 08 01` precedes a canonical postcard payload with `Offer`,
+`Read`, `Page`, and `Known`, in that order. The group ID and a digest of the
+encoded proof under `airc/channel-lifecycle-proof/v1` identify one proof
+including its approvals. Renewal can change this digest while keeping the
+same statement. The new frame family leaves existing sync and envelope
+versions unchanged.
+
+`Read` and `Page` start at offsets aligned to the 1 MiB page size. The last
+page carries the remaining bytes. A complete proof is at most 34 MiB. One
+endpoint answers at most eight page requests a second. A node pulls one
+proof per endpoint and keeps at most two transfers across endpoints. An
+idle pull expires at one minute, a pull still in progress at two minutes.
+
+Only authenticated group routes carry offers, reads, pages, or receipt
+acknowledgements. A signed current or former member binding authorizes
+proof exchange. Sponsored mailbox routes require their transport key.
+A recipient sends `Known` only for a selected or pending durable receipt
+matching the offered digest. The acknowledgement permits ordinary archive
+backfill under the sender's existing history authorization. The exchange
+carries deletions and archives with signed structural ranges.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Frame codec](../crates/proto/src/lifecycle/exchange.rs)
 
 ### Name advertisement frames
 

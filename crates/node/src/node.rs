@@ -38,6 +38,7 @@ mod identities;
 mod ingest;
 mod leases;
 mod lifecycle;
+mod lifecycle_exchange;
 mod mailboxes;
 mod membership;
 mod migration;
@@ -165,8 +166,9 @@ pub struct Node {
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
     lifecycle: lifecycle::LifecycleReceipts,
-    /// Deleted replicas awaiting purge. Accessible only to checkpointing and
-    /// lifecycle authority verification, with their opened state discarded.
+    lifecycle_transfers: lifecycle_exchange::Transfers,
+    /// Deleted replicas awaiting purge, with their opened history discarded.
+    /// Their signed evidence supports checkpointing and proof-only routing.
     retired_channels: BTreeMap<ChannelId, Channel>,
     /// Sources with a committed tombstone later in the journal tail.
     replay_deletions: BTreeSet<ChannelId>,
@@ -257,6 +259,7 @@ impl Node {
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
             lifecycle: lifecycle::LifecycleReceipts::default(),
+            lifecycle_transfers: lifecycle_exchange::Transfers::default(),
             retired_channels: BTreeMap::new(),
             replay_deletions: BTreeSet::new(),
             archive_imports: history_archive::ArchiveImports::new(),
@@ -898,6 +901,7 @@ impl Node {
         self.expire_names(now_ms);
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
+        self.lifecycle_transfers.expire(now_ms);
         self.maintain(now_ms);
         self.expire_subs(now_ms);
         self.coordinate(now_ms);

@@ -535,9 +535,15 @@ impl Node {
                 replica.apply_archive(history.clone());
             }
         }
-        for (channel, history) in self.lifecycle.archive_boundaries(true) {
-            if let Some(replica) = self.channels.get_mut(channel) {
-                replica.set_pending_archive(Some(history.clone()));
+        let waiting: Vec<_> = self
+            .lifecycle
+            .archive_boundaries(true)
+            .map(|(channel, history)| (channel.clone(), history.clone()))
+            .collect();
+        for (channel, history) in waiting {
+            if let Some(replica) = self.channels.get_mut(&channel) {
+                replica.set_pending_archive(Some(history));
+                self.recheck_archive_after_history(&channel);
             }
         }
         for (id, replica) in &mut self.channels {

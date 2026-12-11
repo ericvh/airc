@@ -30,6 +30,9 @@ Feature: Keep shared history inside the selected archive
     And Ben can recover the excluded entry "Offline report" with file contents "Local notes"
     When the network reconnects
     And the replicas synchronize
+    And Cara records received lifecycle evidence
+    And the replicas synchronize
+    And Cara records received lifecycle evidence
     Then Cara reads these messages: "Shared report"
     When Ben restarts from the checkpoint
     Then Ben reads these messages: "Shared report"

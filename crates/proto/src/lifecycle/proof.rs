@@ -68,6 +68,15 @@ impl LifecycleProof {
         Ok(proof)
     }
 
+    /// Reads the statement format to filter transfers before verifying a proof.
+    /// This check establishes no authority or validity of the detached evidence.
+    pub fn permits_peer_exchange(bytes: &[u8], registry: &Registry) -> Result<bool> {
+        let (statement, _) = take::<&[u8]>(PROOF.payload(bytes)?)?;
+        Ok(LifecycleStatement::from_bytes(statement, registry)?
+            .action()
+            .permits_peer_exchange())
+    }
+
     /// Decodes a bounded, canonical proof for the group the recipient
     /// expected. The genesis and evidence are sufficient to verify its
     /// signatures without opening a channel body.

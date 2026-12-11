@@ -587,10 +587,6 @@ impl Shared {
         let outbox = {
             let mut core = self.core();
             let stored = core.node.take_stored();
-            let streams = core.node.take_readable_streams();
-            let addresses = core.node.take_addressed_changes();
-            let sub_addresses = core.node.take_subchannel_addressed_changes();
-            let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
                 core.node.take_outbound();
@@ -604,7 +600,11 @@ impl Shared {
                 self.fail_journal(&mut core);
                 return false;
             }
-            if !stored.is_empty() {
+            let streams = core.node.take_readable_streams();
+            let addresses = core.node.take_addressed_changes();
+            let sub_addresses = core.node.take_subchannel_addressed_changes();
+            let invalidated = core.node.take_stream_invalidations();
+            if !stored.is_empty() || !invalidated.is_empty() {
                 self.touch();
             }
             self.invalidate_inboxes(

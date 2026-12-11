@@ -426,6 +426,18 @@ impl Channel {
         !current.members.contains_key(identity) && current.cutoffs.contains_key(identity)
     }
 
+    /// Current and former verified holders may learn a lifecycle decision.
+    /// This does not grant history access.
+    pub(crate) fn lifecycle_member<'a>(
+        &mut self,
+        identities: impl IntoIterator<Item = &'a PublicKey>,
+    ) -> bool {
+        let current = self.acl.current();
+        identities
+            .into_iter()
+            .any(|identity| current.was_admitted(identity))
+    }
+
     /// The channel's hop limit.
     pub fn max_hops(&self) -> u8 {
         self.max_hops

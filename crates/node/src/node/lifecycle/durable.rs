@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use airc_crypto::{Digest, PublicKey, Registry};
 use airc_proto::lifecycle::{
-    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleSeatTransfer,
+    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleProofRef,
+    LifecycleSeatTransfer,
 };
 use airc_proto::owner::{OwnerRecord, VerifiedOwnerHistory};
 use airc_proto::{ChannelId, Error as ProtocolError};
@@ -40,6 +41,7 @@ pub(super) struct Received {
 }
 
 struct Decision {
+    reference: LifecycleProofRef,
     bytes: Vec<u8>,
     action: LifecycleAction,
     boundary: Option<Arc<ArchiveBoundary>>,
@@ -309,6 +311,7 @@ fn decode_decision(
             let proof = LifecycleProof::from_bytes(&bytes, channel, registry)?;
             let digest = proof.statement().commitment(registry)?;
             Ok(Decision {
+                reference: LifecycleProofRef::new(channel.clone(), &bytes, registry)?,
                 bytes,
                 action: proof.statement().action().clone(),
                 boundary: proof.evidence().boundary.clone().map(Arc::new),
@@ -398,6 +401,31 @@ fn decode_owner(records: &[Vec<u8>], registry: &Registry) -> Result<Option<Verif
 impl Node {
     fn lifecycle_action(&self, channel: &ChannelId) -> Option<&LifecycleAction> {
         Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
+    }
+
+    pub(in crate::node) fn offered_lifecycle_proof(
+        &self,
+        channel: &ChannelId,
+    ) -> Option<(&LifecycleProofRef, &[u8])> {
+        let selected = self.lifecycle.group(channel)?.decision.as_ref()?;
+        selected
+            .action
+            .permits_peer_exchange()
+            .then_some((&selected.reference, &selected.bytes))
+    }
+
+    pub(in crate::node) fn knows_lifecycle_proof(&self, reference: &LifecycleProofRef) -> bool {
+        self.lifecycle
+            .group(&reference.channel)
+            .is_some_and(|group| {
+                group
+                    .decision
+                    .iter()
+                    .chain(&group.pending_archive)
+                    .any(|decision| {
+                        decision.action.permits_peer_exchange() && &decision.reference == reference
+                    })
+            })
     }
 
     /// Revision of the local archive view, for discarding staged transfers
@@ -624,6 +652,7 @@ impl Node {
         if was_live && self.require_not_deleted(&channel).is_err() {
             self.retire_channel(&channel);
         } else if let Some(replica) = self.channels.get_mut(&channel) {
+            let pending = waiting.is_some();
             replica.set_pending_archive(waiting);
             if let Some(history) = history
                 && replica.apply_archive(history)
@@ -631,6 +660,9 @@ impl Node {
                 replica.restore_keys(&self.kem_secrets, &self.registry);
                 replica.refresh_dirty(&self.kem_secrets, &self.registry);
                 self.invalidate_archive_streams(&channel);
+            }
+            if pending {
+                self.recheck_archive_after_history(&channel);
             }
         }
         Ok(())

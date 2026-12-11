@@ -374,6 +374,19 @@ fn package_lifecycle(s: &mut Scenario, include_history: String, label: String) {
     example.portable = Some(bytes);
 }
 
+#[when(regex = r"^(\w+) records received lifecycle evidence$")]
+fn record_lifecycle_evidence(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    let node = c.world.node(&c.participants[&actor].0);
+    while let Some((channel, proof)) = node.take_lifecycle_candidate() {
+        let receipt = node.prepare_lifecycle_receipt(&channel, &proof).unwrap();
+        receipt.authority.unwrap();
+        if let Some(record) = receipt.record {
+            node.restore(record).unwrap();
+        }
+    }
+}
+
 #[when(
     regex = r#"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$"#
 )]

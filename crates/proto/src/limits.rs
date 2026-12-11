@@ -51,6 +51,8 @@ pub const MAX_ARCHIVE_BOUNDARY_BYTES: usize = MAX_MIGRATION_HISTORY_BYTES + 2 * 
 /// Total encoding budget for a lifecycle proof, including history and authorities.
 pub const MAX_LIFECYCLE_PROOF_BYTES: usize =
     MAX_MIGRATION_HISTORY_BYTES + MAX_OWNER_TRANSFER_BYTES + 2 * 1024 * 1024;
+/// Most encoded lifecycle-proof bytes in one exchange page.
+pub const LIFECYCLE_PAGE_BYTES: usize = 1024 * 1024;
 /// Maximum byte length of a migration policy file.
 pub const MAX_MIGRATION_POLICY_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of a migration approvals file.

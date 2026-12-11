@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{KeyFingerprint, PublicKey, Registry};
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::NameAdvertisement;
+use airc_proto::lifecycle::LifecycleExchange;
 use airc_proto::migration::MigrationExchange;
 use airc_proto::owner::OwnerExchange;
 use airc_proto::{
@@ -147,8 +148,13 @@ impl ChannelPages {
 impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
+        self.lifecycle_transfers.expire(now_ms);
         let frames = self.sync_messages(peer, false, now_ms)?;
         self.emit_frames(peer, &frames)?;
+        let retired: Vec<_> = self.retired_channels.keys().cloned().collect();
+        for channel in retired {
+            self.offer_lifecycle(peer, &channel, now_ms);
+        }
         self.sync_owner_contact(peer, now_ms)
     }
 
@@ -215,6 +221,12 @@ impl Node {
         if MigrationExchange::recognizes(&datagram.bytes) {
             if let Ok(frame) = MigrationExchange::from_bytes(&datagram.bytes) {
                 self.on_migration_exchange(&datagram.from, frame, now_ms);
+            }
+            return;
+        }
+        if LifecycleExchange::recognizes(&datagram.bytes) {
+            if let Ok(frame) = LifecycleExchange::from_bytes(&datagram.bytes) {
+                self.on_lifecycle_exchange(&datagram.from, frame, now_ms);
             }
             return;
         }
@@ -332,6 +344,12 @@ impl Node {
         let received = summaries.len();
         for (index, summary) in summaries.iter().chain(&unopened).enumerate() {
             if !self.mailbox_tracks(&summary.channel) {
+                continue;
+            }
+            if index < received && summary.main && summary.window.after.is_none() {
+                self.offer_lifecycle(from, &summary.channel, now_ms);
+            }
+            if !self.archived_peer_ready(from, &summary.channel, now_ms) {
                 continue;
             }
             let seat = self.seat_access(&summary.channel, &identities);
@@ -476,6 +494,17 @@ impl Node {
         if !self.mailbox_tracks(channel) {
             return;
         }
+        if !ids.is_empty() {
+            self.recheck_archive_after_history(channel);
+        }
+        let archive = self
+            .channels
+            .get(channel)
+            .filter(|replica| replica.is_archived())
+            .and_then(|_| {
+                self.offered_lifecycle_proof(channel)
+                    .map(|(proof, _)| proof.clone())
+            });
         let Some(replica) = self.channels.get_mut(channel) else {
             return;
         };
@@ -503,7 +532,12 @@ impl Node {
         }
         let mut out = Vec::new();
         for (peer, identities) in &self.peers {
-            if Some(peer) == source {
+            if Some(peer) == source
+                || (replica.is_archived()
+                    && archive.as_ref().is_none_or(|proof| {
+                        !self.lifecycle_transfers.peer_knows(peer, proof, now_ms)
+                    }))
+            {
                 continue;
             }
             let mailbox = replica.authenticated_mailbox_access(

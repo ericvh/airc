@@ -12,10 +12,12 @@ use crate::owner::OwnerRecordId;
 use crate::{ChannelId, Error, Result, Signable, Signed, limits};
 
 mod archive;
+mod exchange;
 mod proof;
 mod transfer;
 
 pub use archive::{ArchiveBoundary, ArchiveStructuralRange};
+pub use exchange::{LifecycleExchange, LifecycleProofRef};
 pub use proof::{LifecycleEvidence, LifecycleProof};
 pub use transfer::{LifecycleSeatTransfer, SeatTransferStatement};
 
@@ -39,6 +41,13 @@ pub enum LifecycleAction {
         /// Commitment to the heads and structural ranges.
         boundary: Digest,
     },
+}
+
+impl LifecycleAction {
+    /// Whether this format carries the scope required for peer delivery.
+    pub fn permits_peer_exchange(&self) -> bool {
+        !matches!(self, Self::Archive { .. })
+    }
 }
 
 /// A group transition whose identity stays the same when authorities

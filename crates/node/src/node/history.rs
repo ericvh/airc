@@ -110,6 +110,12 @@ impl Node {
         if !self.mailbox_tracks(channel) {
             return Ok(());
         }
+        if self.require_not_deleted(channel).is_err()
+            || !self.archived_peer_ready(from, channel, now_ms)
+        {
+            self.offer_lifecycle(from, channel, now_ms);
+            return Ok(());
+        }
         let Some(replica) = self.channels.get_mut(channel) else {
             return Ok(());
         };

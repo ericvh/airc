@@ -226,6 +226,10 @@ impl Resolution {
             .push((by.clone(), through));
     }
 
+    pub(crate) fn was_admitted(&self, identity: &PublicKey) -> bool {
+        self.members.contains_key(identity) || self.former.contains_key(identity)
+    }
+
     pub(crate) fn role_limit(
         &self,
         author: &PublicKey,

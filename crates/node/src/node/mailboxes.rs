@@ -12,6 +12,25 @@ use airc_proto::{
 use super::{Error, Node, Stored};
 use crate::channel::MailboxAccess;
 
+fn mailbox_route(
+    value: &MailboxRegistration,
+    transport: airc_proto::TransportKind,
+    endpoint: &[u8],
+) -> Option<(PeerAddr, PublicKey)> {
+    if value.transport != transport || value.endpoint == endpoint {
+        return None;
+    }
+    let address = value.address.as_ref()?;
+    Some((
+        PeerAddr {
+            peer: PeerId(value.endpoint.clone()),
+            relays: address.relays.clone(),
+            direct: address.direct.clone(),
+        },
+        address.peer_auth_key.clone(),
+    ))
+}
+
 /// A registration and its effective authorization in the channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailboxStatus {
@@ -209,7 +228,8 @@ impl Node {
         result
     }
 
-    /// Routes and expected authentication keys for active sponsored mailboxes.
+    /// Authenticated mailbox dial routes for live channels and for proof
+    /// delivery while a deleted replica retains its routing evidence.
     pub fn sponsored_mailbox_routes(&mut self) -> Vec<(PeerAddr, PublicKey)> {
         let joined: BTreeSet<_> = self
             .channels
@@ -220,28 +240,30 @@ impl Node {
                     .then_some(id.clone())
             })
             .collect();
-        self.mailbox_registrations()
+        let transport = self.transport;
+        let endpoint = self.peer.0.clone();
+        let mut routes: Vec<_> = self
+            .mailbox_registrations()
             .into_iter()
-            .filter_map(|status| {
-                let value = status.registration;
-                if !status.active
-                    || !joined.contains(&value.channel)
-                    || value.transport != self.transport
-                    || value.endpoint == self.peer.0
-                {
-                    return None;
-                }
-                let address = value.address?;
-                Some((
-                    PeerAddr {
-                        peer: PeerId(value.endpoint),
-                        relays: address.relays,
-                        direct: address.direct,
-                    },
-                    address.peer_auth_key,
-                ))
-            })
-            .collect()
+            .filter(|status| status.active && joined.contains(&status.registration.channel))
+            .filter_map(|status| mailbox_route(&status.registration, transport, &endpoint))
+            .collect();
+        let active: BTreeSet<_> = routes
+            .iter()
+            .map(|(address, _)| address.peer.clone())
+            .collect();
+        for replica in self.retired_channels.values_mut() {
+            if !replica.lifecycle_member(self.locals.keys()) {
+                continue;
+            }
+            routes.extend(
+                replica
+                    .lifecycle_mailbox_registrations()
+                    .filter_map(|value| mailbox_route(value, transport, &endpoint))
+                    .filter(|(address, _)| !active.contains(&address.peer)),
+            );
+        }
+        routes
     }
 
     pub(super) fn receive_mailbox_registration_frame(

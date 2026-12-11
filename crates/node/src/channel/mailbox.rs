@@ -237,6 +237,57 @@ impl Channel {
             .is_active()
     }
 
+    /// Recognizes held sponsorship or a verified former mailbox for proof
+    /// delivery alone. A sponsored route still requires its authentication key.
+    pub(crate) fn lifecycle_mailbox_access(
+        &mut self,
+        transport: TransportKind,
+        endpoint: &[u8],
+        key: Option<&PublicKey>,
+    ) -> MailboxAccess {
+        let current = self.acl.current();
+        let mut sponsored = false;
+        for address in self.lifecycle_mailbox_registrations().filter_map(|value| {
+            if value.transport == transport && value.endpoint == endpoint {
+                value.address.as_ref()
+            } else {
+                None
+            }
+        }) {
+            sponsored = true;
+            if transport == TransportKind::InMemory {
+                return MailboxAccess::Active;
+            }
+            if key == Some(&address.peer_auth_key) {
+                return MailboxAccess::Sponsored(KeyFingerprint::peer_auth(&address.peer_auth_key));
+            }
+        }
+        if !sponsored
+            && current
+                .known_mailboxes
+                .get(&transport)
+                .is_some_and(|peers| peers.contains(endpoint))
+        {
+            MailboxAccess::Active
+        } else {
+            MailboxAccess::None
+        }
+    }
+
+    pub(crate) fn lifecycle_mailbox_registrations(
+        &mut self,
+    ) -> impl Iterator<Item = &MailboxRegistration> {
+        let current = self.acl.current();
+        self.mailbox_registrations
+            .values()
+            .map(|record| &record.value)
+            .filter(move |value| {
+                value.address.is_some()
+                    && current.valid.contains(&value.authority)
+                    && current.valid.contains(&value.admission)
+            })
+    }
+
     pub(crate) fn authenticated_mailbox_access(
         &mut self,
         transport: TransportKind,

@@ -14,7 +14,10 @@ preserve this isolation and the proof authority evidence. Archives enforce
 their selected branch and the applied cutover, preserve locally known
 restrictions, and keep excluded entries available to their local authors.
 New proofs also commit to the structural positions the preview retains.
-Proof delivery, client integration, and purge remain open.
+Bounded peer exchange delivers proofs on authenticated group routes and
+records them before archived backfill. Deleted replicas retain proof-only
+access while their verified routing evidence is held. Invitation replies,
+proof-only routes after purge, client integration, and purge remain open.
 
 ## Context
 
@@ -434,14 +437,40 @@ evidence. Earlier journals and checkpoints are readable. The shared
 runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
-Receipts close authoring and filter shared reads and transfers. Purge,
-peer exchange of receipts, and operator-facing APIs remain open.
+Receipts close authoring and filter shared reads and transfers. Purge
+and operator-facing APIs remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
 The Node, Protocol, Runtime and Store suites, the CLI runtime cases, and
 strict Clippy passed. Five mutation patches triggered scenario failures.
 [Durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature) ·
+[Runtime journal](../../crates/runtime/src/journal.rs)
+
+### Peer delivery and durable backfill
+
+An authenticated current or former holder can receive a proof on an
+existing group route. A sponsored mailbox still proves its registered
+transport key. Held routing evidence permits proof exchange after
+retirement and replay. A deleted holder keeps sponsored mailbox routes
+when another live registration for that endpoint does not take precedence.
+The exchange serves the selected proof, and its digest includes renewed
+approvals. Heads-only archives remain readable locally. The peer exchange
+requires portable signed ranges before serving archived history.
+
+The recipient appends the receipt before acknowledging it. A durable
+pending archive can acknowledge the proof to request history while the
+replica verifies the boundary. Backfill, explicit history import, and
+restart can recheck a pending boundary. The sender waits for the exact
+receipt acknowledgement before ordinary archived history transfers.
+
+The Node scenarios exercise authentication, former holders, durable
+backfill acknowledgement and checkpoint promotion. The Runtime journal
+test reopens a keyless mailbox and verifies that it delivers the deletion
+with the owner offline in the in-memory transport. A sponsored reconnect
+through the real transport remains to be checked.
+
+[Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
 
 ## Consequences

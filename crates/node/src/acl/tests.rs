@@ -60,6 +60,25 @@ const B: u8 = 2;
 const C: u8 = 3;
 
 #[test]
+fn only_a_prior_admission_authorizes_proof_delivery_after_revocation() {
+    let revoke = |subject| Op::Revoke {
+        subject: key(subject),
+        through: None,
+        dependents: Vec::new(),
+    };
+    let state = graph(&[
+        (10, A, 0, &[], create()),
+        (11, A, 1, &[10], grant(B, Role::Reader)),
+        (12, A, 2, &[11], revoke(B)),
+        (13, A, 3, &[12], revoke(C)),
+    ])
+    .current();
+    assert!(state.cutoffs.contains_key(&key(C)));
+    assert!(state.was_admitted(&key(B)));
+    assert!(!state.was_admitted(&key(C)));
+}
+
+#[test]
 fn an_operator_cannot_remove_a_member_after_their_promotion() {
     let revoke = || Op::Revoke {
         subject: key(C),

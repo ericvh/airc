@@ -504,8 +504,7 @@ mod tests {
     use airc_crypto::{Registry, suites::Classic};
     use airc_proto::Content;
 
-    #[test]
-    fn lifecycle_receipt_commits_after_queued_entries_and_survives_checkpoint() {
+    fn deletion_proof(node: &Node, channel: &ChannelId, seed: &[u8]) -> Vec<u8> {
         use airc_crypto::SeededEntropy;
         use airc_proto::lifecycle::{
             LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
@@ -513,6 +512,51 @@ mod tests {
         };
         use airc_proto::{AclOp, Body, Envelope};
 
+        let registry = node.registry();
+        let genesis_entry = node
+            .pending_records()
+            .iter()
+            .find_map(Stored::envelope)
+            .unwrap();
+        let Body::Acl(AclOp::Create(genesis, _)) = Envelope::open(genesis_entry, registry)
+            .unwrap()
+            .envelope
+            .body
+        else {
+            panic!("expected the group genesis")
+        };
+        let statement = LifecycleStatement::delete(channel.clone(), registry).unwrap();
+        let (secret, _) = registry
+            .get(Classic::ID)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(seed))
+            .unwrap();
+        let approval = statement
+            .endorse(
+                LifecycleApprover::CreatingOwner,
+                LifecycleAuthorityHead::Genesis,
+                &secret,
+                registry,
+            )
+            .unwrap();
+        LifecycleProof::new(
+            statement,
+            LifecycleEvidence {
+                genesis,
+                boundary: None,
+                approvals: vec![approval],
+                seat_transfers: Vec::new(),
+                owner_history: Vec::new(),
+            },
+            registry,
+        )
+        .unwrap()
+        .to_bytes(registry)
+        .unwrap()
+    }
+
+    #[test]
+    fn lifecycle_receipt_commits_after_queued_entries_and_survives_checkpoint() {
         for (retention_changed, checkpoint_before_deletion) in
             [(false, false), (true, false), (false, true)]
         {
@@ -526,47 +570,7 @@ mod tests {
             if retention_changed {
                 node.set_retention(&channel, Some(1), retry_key(2)).unwrap();
             }
-            let registry = node.registry();
-            let genesis_entry = node
-                .pending_records()
-                .iter()
-                .find_map(Stored::envelope)
-                .unwrap();
-            let Body::Acl(AclOp::Create(genesis, _)) = Envelope::open(genesis_entry, registry)
-                .unwrap()
-                .envelope
-                .body
-            else {
-                panic!("expected the group genesis")
-            };
-            let statement = LifecycleStatement::delete(channel.clone(), registry).unwrap();
-            let (secret, _) = registry
-                .get(Classic::ID)
-                .unwrap()
-                .sig_keygen(&mut SeededEntropy::new(seed))
-                .unwrap();
-            let approval = statement
-                .endorse(
-                    LifecycleApprover::CreatingOwner,
-                    LifecycleAuthorityHead::Genesis,
-                    &secret,
-                    registry,
-                )
-                .unwrap();
-            let proof = LifecycleProof::new(
-                statement,
-                LifecycleEvidence {
-                    genesis,
-                    boundary: None,
-                    approvals: vec![approval],
-                    seat_transfers: Vec::new(),
-                    owner_history: Vec::new(),
-                },
-                registry,
-            )
-            .unwrap()
-            .to_bytes(registry)
-            .unwrap();
+            let proof = deletion_proof(&node, &channel, seed);
             let (mut journal, _) = Journal::open(&paths).unwrap();
             let id = node
                 .send(
@@ -681,6 +685,103 @@ mod tests {
             assert_eq!(restored.lifecycle_proof(&channel), Some(proof.as_slice()));
             assert!(restored.export(&channel, &id).is_none());
         }
+    }
+
+    #[test]
+    fn a_keyless_mailbox_records_and_serves_a_deletion_after_restart() {
+        use airc_crypto::SeededEntropy;
+        use airc_net::PeerId;
+        use airc_node::MemberAdmission;
+        use airc_proto::{HistoryAccess, Role, TransportKind};
+
+        fn mailbox() -> Node {
+            Node::new_mailbox(
+                Registry::default(),
+                PeerId(b"mailbox".to_vec()),
+                TransportKind::InMemory,
+                Box::new(SeededEntropy::new(b"mailbox")),
+            )
+        }
+
+        fn synchronize(a: &mut Node, b: &mut Node, start_ms: u64) {
+            for now in start_ms..start_ms + 6 {
+                a.sync(b.peer_id(), now).unwrap();
+                b.sync(a.peer_id(), now).unwrap();
+                loop {
+                    let left = a.take_outbox();
+                    let right = b.take_outbox();
+                    if left.is_empty() && right.is_empty() {
+                        break;
+                    }
+                    for packet in left {
+                        b.handle(&packet, now);
+                    }
+                    for packet in right {
+                        a.handle(&packet, now);
+                    }
+                }
+            }
+        }
+
+        let seed = b"owner";
+        let (mut owner, root) = seeded_node(seed);
+        let (mut member, reader) = seeded_node(b"member");
+        let mut broker = mailbox();
+        let channel = owner
+            .create_channel(&root, "Shared", &[], retry_key(1), 1)
+            .unwrap();
+        owner
+            .grant(
+                &root,
+                &channel,
+                MemberAdmission {
+                    subject: &reader,
+                    kem_key: &member.kem_key(&reader).unwrap(),
+                    chain: &[],
+                    role: Role::Reader,
+                    history: HistoryAccess::Full,
+                },
+                retry_key(2),
+                2,
+            )
+            .unwrap();
+        owner
+            .set_mailbox(&root, &channel, broker.peer_id(), true, retry_key(3), 3)
+            .unwrap();
+        member.join(&channel);
+        broker.join(&channel);
+        synchronize(&mut owner, &mut member, 10);
+        synchronize(&mut owner, &mut broker, 20);
+
+        let proof = deletion_proof(&owner, &channel, seed);
+        let receipt = owner.prepare_lifecycle_receipt(&channel, &proof).unwrap();
+        receipt.authority.unwrap();
+        owner.restore(receipt.record.unwrap()).unwrap();
+        synchronize(&mut owner, &mut broker, 30);
+        assert!(broker.lifecycle_proof(&channel).is_none());
+
+        let (_directory, paths) = scratch("mailbox-lifecycle-proof");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let stored = broker.take_stored();
+        crate::driver::record(&mut journal, &mut broker, &stored).unwrap();
+        assert_eq!(broker.lifecycle_proof(&channel), Some(proof.as_slice()));
+        journal.checkpoint(&mut broker).unwrap();
+        drop(journal);
+
+        let (_, saved) = Journal::open(&paths).unwrap();
+        let mut restored = mailbox();
+        restored
+            .restore_journal(saved.checkpoint.as_ref(), saved.records)
+            .unwrap();
+        synchronize(&mut restored, &mut member, 40);
+        assert!(member.lifecycle_proof(&channel).is_none());
+        let (_directory, paths) = scratch("member-lifecycle-proof");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let stored = member.take_stored();
+        crate::driver::record(&mut journal, &mut member, &stored).unwrap();
+        assert_eq!(member.lifecycle_proof(&channel), Some(proof.as_slice()));
     }
 
     #[test]

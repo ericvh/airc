@@ -117,50 +117,51 @@ remains a separate step.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | When | `^the parties package the portable lifecycle proof( with owner history)?(?: as "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L345) |
-| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L377) |
-| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|refuses the held archive history\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L410) |
-| When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L434) |
-| Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L478) |
+| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L390) |
+| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|refuses the held archive history\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L423) |
+| When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L447) |
+| Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L491) |
 
 ## Record lifecycle decisions and authority evidence
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^(\w+) prepares receipt of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L486) |
-| When | `the prepared receipt is replayed after commit` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L500) |
-| Then | `the retry prepares no new receipt record` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L512) |
-| Then | `^the replica for (\w+) (holds no selected lifecycle proof\|selects "([^"]+)"\|awaits history for "([^"]+)"\|holds no pending archive)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L517) |
-| Then | `^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L538) |
-| Given | `the earlier detached lifecycle transfers are set aside` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L562) |
+| When | `^(\w+) records received lifecycle evidence$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L377) |
+| When | `^(\w+) prepares receipt of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L499) |
+| When | `the prepared receipt is replayed after commit` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L513) |
+| Then | `the retry prepares no new receipt record` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L525) |
+| Then | `^the replica for (\w+) (holds no selected lifecycle proof\|selects "([^"]+)"\|awaits history for "([^"]+)"\|holds no pending archive)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L530) |
+| Then | `^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L551) |
+| Given | `the earlier detached lifecycle transfers are set aside` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L575) |
 
 ## Read archived history and recover excluded entries
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `^(\w+) cannot look up or transfer the archived group's entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L855) |
-| Then | `^(\w+) can recover the excluded entry "([^"]+)" with file contents "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L871) |
-| Then | `^(\w+) cannot recover the excluded entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L893) |
-| Then | `^(\w+) can use "([^"]+)" only as an archive dependency( under the signed boundary)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L908) |
+| Then | `^(\w+) cannot look up or transfer the archived group's entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L868) |
+| Then | `^(\w+) can recover the excluded entry "([^"]+)" with file contents "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L884) |
+| Then | `^(\w+) cannot recover the excluded entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L906) |
+| Then | `^(\w+) can use "([^"]+)" only as an archive dependency( under the signed boundary)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L921) |
 
 ## Block deleted history and cancel pending transfers
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^(\w+) saves single and multipart history archives$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L747) |
-| When | `^(\w+) queues an answer to (\w+)'s fetch for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L768) |
-| Then | `the queued history answer cannot be sent` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L800) |
-| Then | `^(\w+) cannot access the deleted group's history for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L812) |
+| When | `^(\w+) saves single and multipart history archives$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L760) |
+| When | `^(\w+) queues an answer to (\w+)'s fetch for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L781) |
+| Then | `the queued history answer cannot be sent` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L813) |
+| Then | `^(\w+) cannot access the deleted group's history for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L825) |
 
 ## Close channel operations and preserve verified succession
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `^the node (accepts the send\|refuses the send because the group is (archived\|deleted))$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L567) |
-| Then | `^(\w+) cannot perform these channel operations because the group is (archived\|deleted):$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L588) |
-| When | `^(\w+) commits a vote lock for the drafted cutover$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L659) |
-| Then | `^(\w+)'s offline authority refuses a cutover vote since the group is (archived\|deleted)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L673) |
-| When | `^(\w+) receives the certified cutover(?: (with a mismatched history boundary))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L693) |
-| Then | `^the certified cutover is (applied\|retained\|unavailable\|refused for mismatched history) on (\w+)'s replica$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L720) |
+| Then | `^the node (accepts the send\|refuses the send because the group is (archived\|deleted))$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L580) |
+| Then | `^(\w+) cannot perform these channel operations because the group is (archived\|deleted):$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L601) |
+| When | `^(\w+) commits a vote lock for the drafted cutover$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L672) |
+| Then | `^(\w+)'s offline authority refuses a cutover vote since the group is (archived\|deleted)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L686) |
+| When | `^(\w+) receives the certified cutover(?: (with a mismatched history boundary))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L706) |
+| Then | `^the certified cutover is (applied\|retained\|unavailable\|refused for mismatched history) on (\w+)'s replica$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L733) |
 
 ## Preview and verify archive boundaries
 
