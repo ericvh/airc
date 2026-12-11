@@ -349,7 +349,7 @@ identity from the credential store. This is not verified.
   is followed by its announcement token, so a rename does not end it.
 - **Details → Tasks** creates requests and offers progress, completion,
   failure, and eligible cancellation on open tasks. **Show task** in a
-  task message's menu opens its task in that pane.
+  task message's menu scrolls that pane to the task.
 - **Details → Leases** opens an owner vote for review. The review shows
   the deadline and any recorded ballot. An eligible signing identity may
   approve or reject an open vote.
@@ -362,8 +362,8 @@ identity from the credential store. This is not verified.
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
   participant pane names its issuer and end time. **Channel actions →
-  Helpers…** lets the issuer create, renew, and remove its helpers. To act
-  as a helper, use the command line (`airc sub`, `--as`). Channels
+  Helpers…** lets the issuer create and remove helpers. Renew a helper
+  from the daemon that holds its keys. To act as a helper, use the command line (`airc sub`, `--as`). Channels
   it creates use the default sub-identity limits.
 - Enter sends a message. After the daemon commits it, the composer briefly
   shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to

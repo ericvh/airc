@@ -265,3 +265,46 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
             .then_some(())
     });
 }
+
+#[test]
+fn showing_a_task_reveals_it_beyond_the_visible_inspector_rows() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Task history");
+    let request = |text: String| {
+        daemon
+            .call_as::<Written>(&Request::TaskRequest {
+                channel: channel.clone(),
+                text,
+                mentions: Vec::new(),
+                deadline_ms: None,
+                idem: None,
+            })
+            .unwrap()
+    };
+    let target = request("Earlier task to reveal".into());
+    for index in 0..18 {
+        request(format!("Later task {index}"));
+    }
+
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Task history");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Tasks");
+    screen.wait_for_label("latest task in the inspector", |label, position| {
+        label == "Later task 17" && position.x > 905.0
+    });
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, position)| { label == "Earlier task to reveal" && position.x > 905.0 })
+    );
+    screen.chat.act(crate::app::actions::Action::Message(
+        crate::message::Action::ShowTask(target.id),
+    ));
+    screen.wait_for_label("earlier task in the inspector", |label, position| {
+        label == "Earlier task to reveal" && position.x > 905.0
+    });
+}

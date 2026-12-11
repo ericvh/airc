@@ -254,7 +254,7 @@ impl Chat {
             Action::Info(InfoAction::Close) => self.app.details_open = false,
             Action::Info(InfoAction::Tab(tab)) => {
                 self.app.inspector.tab = tab;
-                self.app.inspector.highlight_task(None);
+                self.app.inspector.reveal_task(None);
                 self.app.details = None;
                 self.app.detail_error = None;
                 self.app.refresh_inspector();
@@ -283,16 +283,10 @@ impl Chat {
                     )));
                 }
             }
-            Action::Info(InfoAction::Task {
-                operation,
-                task,
-                name,
-            }) => {
+            Action::Info(InfoAction::Task(operation)) => {
                 if let Some(stream) = &self.app.stream {
                     self.app.open(Content::Task(crate::dialog::TaskForm::new(
                         stream.channel.clone(),
-                        task,
-                        name,
                         operation,
                         self.app.people(),
                     )));
@@ -304,8 +298,7 @@ impl Chat {
                 self.app.thread = None;
                 self.app.details_open = true;
                 self.act(Action::Info(InfoAction::Tab(crate::daemon::Detail::Tasks)));
-                self.app.inspector.highlight_task(Some(task));
-                self.app.refresh_inspector();
+                self.app.inspector.reveal_task(Some(task));
             }
             Action::Info(InfoAction::ReleaseLease(lease)) => {
                 if let Some(stream) = &self.app.stream {

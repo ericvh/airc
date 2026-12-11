@@ -35,6 +35,7 @@ impl Chat {
         self.app.timeline.reset(true);
         self.page_poll.invalidate();
         if !same_group {
+            self.app.inspector.reveal_task(None);
             self.app.group = None;
             self.app.group_error = None;
             self.app.details = None;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +77,8 @@ pub(crate) struct Workspace {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Group {
     pub members: Vec<api::Member>,
+    /// Active helpers this daemon holds for the acting member in this group.
+    pub renewable_helpers: Result<BTreeSet<String>, String>,
     pub cards: Vec<api::Card>,
     pub statuses: Vec<api::MemberStatus>,
     pub subchannels: Vec<api::Subchannel>,
@@ -1038,6 +1040,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         // sub-channels.
         return Ok(Group {
             members: Vec::new(),
+            renewable_helpers: Ok(BTreeSet::new()),
             cards,
             statuses: Vec::new(),
             subchannels: Vec::new(),
@@ -1053,6 +1056,23 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         cards,
         statuses,
     } = lists::roster(client, channel)?;
+    let renewable_helpers = match members.iter().find(|member| member.me) {
+        Some(me)
+            if members
+                .iter()
+                .any(|member| member.issuer.as_deref() == Some(&me.identity)) =>
+        {
+            lists::subs(client)
+                .map(|subs| {
+                    subs.into_iter()
+                        .filter(|sub| sub.channel == channel && sub.member)
+                        .map(|sub| sub.identity)
+                        .collect()
+                })
+                .map_err(|error| error.to_string())
+        }
+        _ => Ok(BTreeSet::new()),
+    };
     let subchannels = lists::subchannels(client, channel)?;
     let subscriptions = client.call_as(&Request::SubchannelSubscriptions {
         channel: channel.to_owned(),
@@ -1065,6 +1085,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         .ok();
     Ok(Group {
         members,
+        renewable_helpers,
         cards,
         statuses,
         subchannels,

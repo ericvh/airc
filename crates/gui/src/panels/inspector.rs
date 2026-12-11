@@ -10,7 +10,7 @@ use egui::{
 
 use crate::daemon::{Detail, Details, Group};
 use crate::dialog::LeaseRelease;
-use crate::dialog::{TaskOperation, Vote};
+use crate::dialog::{TaskChange, TaskOperation, Vote};
 use crate::icons::Icon;
 use crate::theme::{self, WARNING, caption, literal, short};
 
@@ -26,7 +26,7 @@ const MEMBER_AVATAR: f32 = 36.0;
 pub(crate) struct Inspector {
     pub tab: Detail,
     rows: Vec<InfoRow>,
-    highlighted_task: Option<String>,
+    task_to_reveal: Option<String>,
     may_request_task: bool,
 }
 
@@ -58,7 +58,7 @@ impl Default for Inspector {
         Self {
             tab: Detail::Members,
             rows: Vec::new(),
-            highlighted_task: None,
+            task_to_reveal: None,
             may_request_task: false,
         }
     }
@@ -74,11 +74,7 @@ pub(crate) enum InfoAction {
         name: String,
     },
     ReleaseLease(LeaseRelease),
-    Task {
-        operation: TaskOperation,
-        task: String,
-        name: String,
-    },
+    Task(TaskOperation),
     Inspect(String, String),
     ReviewVote(Vote, String),
     /// Open the direct channel with an identity, shown under a name.
@@ -88,8 +84,8 @@ pub(crate) enum InfoAction {
 }
 
 impl Inspector {
-    pub(crate) fn highlight_task(&mut self, task: Option<String>) {
-        self.highlighted_task = task;
+    pub(crate) fn reveal_task(&mut self, task: Option<String>) {
+        self.task_to_reveal = task;
     }
     pub fn refresh(
         &mut self,
@@ -129,18 +125,11 @@ impl Inspector {
                 rows
             }
             Detail::Tasks => match details {
-                Some(Details::Tasks(tasks)) => {
-                    let mut tasks = tasks.iter().rev().collect::<Vec<_>>();
-                    if let Some(task) = &self.highlighted_task
-                        && let Some(at) = tasks.iter().position(|item| item.task == *task)
-                    {
-                        tasks[..=at].rotate_right(1);
-                    }
-                    tasks
-                        .into_iter()
-                        .map(|task| task_row(task, actor))
-                        .collect()
-                }
+                Some(Details::Tasks(tasks)) => tasks
+                    .iter()
+                    .rev()
+                    .map(|task| task_row(task, actor))
+                    .collect(),
                 _ => Vec::new(),
             },
             Detail::Leases => match details {
@@ -155,7 +144,7 @@ impl Inspector {
     }
 
     pub fn show(
-        &self,
+        &mut self,
         ui: &mut Ui,
         loading: bool,
         error: Option<&str>,
@@ -193,13 +182,9 @@ impl Inspector {
         if self.tab == Detail::Tasks
             && online
             && self.may_request_task
-            && ui.button(TaskOperation::Request.title()).clicked()
+            && ui.button("New task…").clicked()
         {
-            action = Some(InfoAction::Task {
-                operation: TaskOperation::Request,
-                task: String::new(),
-                name: String::new(),
-            });
+            action = Some(InfoAction::Task(TaskOperation::Request));
         }
         ui.separator();
         if let Some(error) = error {
@@ -216,7 +201,19 @@ impl Inspector {
                 }
             }));
         }
-        ScrollArea::vertical()
+        let mut scroll = ScrollArea::vertical();
+        if !ui.is_sizing_pass()
+            && self.tab == Detail::Tasks
+            && let Some(task) = &self.task_to_reveal
+            && let Some(index) = self.rows.iter().position(
+                |row| matches!(&row.administration, Administration::Task(id, _, _) if id == task),
+            )
+        {
+            self.task_to_reveal = None;
+            scroll = scroll
+                .vertical_scroll_offset(index as f32 * (INFO_ROW + ui.spacing().item_spacing.y));
+        }
+        scroll
             .id_salt(self.tab as u8)
             .auto_shrink([false, false])
             .show_rows(ui, INFO_ROW, self.rows.len(), |ui, range| {
@@ -333,19 +330,20 @@ impl Inspector {
                                     };
                                     Icon::More.menu(ui, id, label, reveal, |ui| {
                                         if let Some((task, report, cancel)) = task {
-                                            for (allowed, operation) in [
-                                                (report, TaskOperation::Progress),
-                                                (report, TaskOperation::Succeed),
-                                                (report, TaskOperation::Fail),
-                                                (cancel, TaskOperation::Cancel),
+                                            for (allowed, change) in [
+                                                (report, TaskChange::Progress),
+                                                (report, TaskChange::Succeed),
+                                                (report, TaskChange::Fail),
+                                                (cancel, TaskChange::Cancel),
                                             ] {
-                                                if allowed && ui.button(operation.title()).clicked()
-                                                {
-                                                    action = Some(InfoAction::Task {
-                                                        operation,
-                                                        task: task.clone(),
-                                                        name: row.title.clone(),
-                                                    });
+                                                if allowed && ui.button(change.title()).clicked() {
+                                                    action = Some(InfoAction::Task(
+                                                        TaskOperation::Change {
+                                                            task: task.clone(),
+                                                            name: row.title.clone(),
+                                                            change,
+                                                        },
+                                                    ));
                                                     ui.close();
                                                 }
                                             }

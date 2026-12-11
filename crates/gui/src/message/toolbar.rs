@@ -449,9 +449,9 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     }
     let task = match message.kind {
         airc_api::api::MessageKind::Request => Some(&message.id),
-        airc_api::api::MessageKind::Progress | airc_api::api::MessageKind::Result => {
-            message.refers_to.as_ref()
-        }
+        airc_api::api::MessageKind::Progress
+        | airc_api::api::MessageKind::Result
+        | airc_api::api::MessageKind::Cancel => message.refers_to.as_ref(),
         _ => None,
     };
     if let Some(task) = task

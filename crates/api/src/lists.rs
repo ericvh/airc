@@ -33,6 +33,11 @@ pub fn members(client: &mut Client, channel: &str) -> Result<Vec<api::Member>, E
     list(client, &Request::ChannelMembers { channel }, "members")
 }
 
+/// The acting identity's helpers held by this daemon.
+pub fn subs(client: &mut Client) -> Result<Vec<api::Sub>, Error> {
+    list(client, &Request::SubList, "subs")
+}
+
 /// The cards published in `channel`.
 pub fn cards(client: &mut Client, channel: &str) -> Result<Vec<api::Card>, Error> {
     let channel = channel.to_owned();

@@ -18,7 +18,7 @@ mod vote;
 pub(crate) use administration::{GrantForm, LeaseRelease};
 pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
 pub(crate) use revisions::{EditForm, RetractForm};
-pub(crate) use tasks::{TaskForm, TaskOperation};
+pub(crate) use tasks::{TaskChange, TaskForm, TaskOperation};
 pub(crate) use vote::{Vote, VoteForm};
 
 pub(crate) struct Dialog {

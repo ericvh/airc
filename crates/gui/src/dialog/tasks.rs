@@ -5,19 +5,18 @@ use egui::Ui;
 
 use crate::theme::{caption, literal, short};
 
+/// A change to an existing task.
 #[derive(Clone, Copy)]
-pub(crate) enum TaskOperation {
-    Request,
+pub(crate) enum TaskChange {
     Progress,
     Succeed,
     Fail,
     Cancel,
 }
 
-impl TaskOperation {
+impl TaskChange {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Request => "New task…",
             Self::Progress => "Report progress…",
             Self::Succeed => "Complete task…",
             Self::Fail => "Report failure…",
@@ -26,10 +25,18 @@ impl TaskOperation {
     }
 }
 
+/// A new task or a change bound to the task selected in the inspector.
+pub(crate) enum TaskOperation {
+    Request,
+    Change {
+        task: String,
+        name: String,
+        change: TaskChange,
+    },
+}
+
 pub(crate) struct TaskForm {
     channel: String,
-    task: String,
-    name: String,
     operation: TaskOperation,
     text: String,
     recipients: Vec<(String, String, bool)>,
@@ -38,15 +45,11 @@ pub(crate) struct TaskForm {
 impl TaskForm {
     pub(crate) fn new(
         channel: String,
-        task: String,
-        name: String,
         operation: TaskOperation,
         people: Vec<(String, String)>,
     ) -> Self {
         Self {
             channel,
-            task,
-            name,
             operation,
             text: String::new(),
             recipients: people
@@ -57,84 +60,101 @@ impl TaskForm {
     }
 
     pub(crate) fn title(&self) -> &'static str {
-        self.operation.title()
+        match &self.operation {
+            TaskOperation::Request => "New task…",
+            TaskOperation::Change { change, .. } => change.title(),
+        }
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) -> (&'static str, Option<Request>) {
-        if !self.name.is_empty() {
-            ui.label(literal(&self.name, false));
-        }
-        if matches!(self.operation, TaskOperation::Cancel) {
-            ui.label(caption("Withdraw this task request?"));
-            return (
-                "Cancel task",
-                Some(Request::TaskCancel {
-                    channel: self.channel.clone(),
-                    task: self.task.clone(),
+        let channel = &self.channel;
+        let mut input =
+            |ui: &mut Ui, label| task_input(ui, label, &mut self.text, &mut self.recipients);
+        match &self.operation {
+            TaskOperation::Request => (
+                "Create task",
+                input(ui, "Task request").map(|(text, mentions)| Request::TaskRequest {
+                    channel: channel.clone(),
+                    text,
+                    mentions,
+                    deadline_ms: None,
                     idem: None,
                 }),
-            );
-        }
-        let (field, submit) = match self.operation {
-            TaskOperation::Request => ("Task request", "Create task"),
-            TaskOperation::Progress => ("Progress report", "Post progress"),
-            TaskOperation::Succeed => ("Result", "Complete task"),
-            TaskOperation::Fail => ("Failure report", "Report failure"),
-            TaskOperation::Cancel => unreachable!("handled above"),
-        };
-        super::multiline(ui, &mut self.text, field);
-        if !self.recipients.is_empty() {
-            ui.collapsing("Address participants", |ui| {
-                for (id, name, selected) in &mut self.recipients {
-                    ui.checkbox(
-                        selected,
-                        format!("{} · {}", literal(name, false), short(id)),
-                    );
+            ),
+            TaskOperation::Change { task, name, change } => {
+                ui.label(literal(name, false));
+                match change {
+                    TaskChange::Progress => (
+                        "Post progress",
+                        input(ui, "Progress report").map(|(text, mentions)| {
+                            Request::TaskProgress {
+                                channel: channel.clone(),
+                                task: task.clone(),
+                                text,
+                                mentions,
+                                idem: None,
+                            }
+                        }),
+                    ),
+                    TaskChange::Succeed | TaskChange::Fail => {
+                        let success = matches!(change, TaskChange::Succeed);
+                        let (label, submit) = if success {
+                            ("Result", "Complete task")
+                        } else {
+                            ("Failure report", "Report failure")
+                        };
+                        (
+                            submit,
+                            input(ui, label).map(|(text, mentions)| Request::TaskResult {
+                                channel: channel.clone(),
+                                task: task.clone(),
+                                text,
+                                mentions,
+                                idem: None,
+                                success,
+                            }),
+                        )
+                    }
+                    TaskChange::Cancel => {
+                        ui.label(caption("Withdraw this task request?"));
+                        (
+                            "Cancel task",
+                            Some(Request::TaskCancel {
+                                channel: channel.clone(),
+                                task: task.clone(),
+                                idem: None,
+                            }),
+                        )
+                    }
                 }
-            });
+            }
         }
-        if self.text.trim().is_empty() {
-            return (submit, None);
-        }
-        let Self {
-            channel,
-            task,
-            text,
-            recipients,
-            operation,
-            ..
-        } = self;
-        let (channel, task, text) = (channel.clone(), task.clone(), text.clone());
+    }
+}
+
+fn task_input(
+    ui: &mut Ui,
+    label: &str,
+    text: &mut String,
+    recipients: &mut [(String, String, bool)],
+) -> Option<(String, Vec<String>)> {
+    super::multiline(ui, text, label);
+    if !recipients.is_empty() {
+        ui.collapsing("Address participants", |ui| {
+            for (id, name, selected) in &mut *recipients {
+                ui.checkbox(
+                    selected,
+                    format!("{} · {}", literal(name, false), short(id)),
+                );
+            }
+        });
+    }
+    (!text.trim().is_empty()).then(|| {
         let mentions = recipients
             .iter()
             .filter(|(_, _, selected)| *selected)
             .map(|(id, _, _)| id.clone())
             .collect();
-        let request = match operation {
-            TaskOperation::Request => Request::TaskRequest {
-                channel,
-                text,
-                mentions,
-                deadline_ms: None,
-                idem: None,
-            },
-            TaskOperation::Progress => Request::TaskProgress {
-                channel,
-                task,
-                text,
-                mentions,
-                idem: None,
-            },
-            TaskOperation::Succeed | TaskOperation::Fail => Request::TaskResult {
-                channel,
-                task,
-                text,
-                mentions,
-                idem: None,
-                success: matches!(operation, TaskOperation::Succeed),
-            },
-            TaskOperation::Cancel => unreachable!("handled above"),
-        };
-        (submit, Some(request))
-    }
+        (text.clone(), mentions)
+    })
 }

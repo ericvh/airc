@@ -534,7 +534,7 @@ impl Chat {
         });
     }
 
-    fn inspector(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn inspector(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let (loading, error) = match self.app.inspector.tab {
             Detail::Members => (self.group_poll.busy, self.app.group_error.as_deref()),
             _ => (
@@ -1050,6 +1050,7 @@ impl Chat {
                                                         stream.channel.clone(),
                                                         actor,
                                                         &group.members,
+                                                        group.renewable_helpers.clone(),
                                                     ),
                                                 )));
                                                 ui.close();

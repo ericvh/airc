@@ -1,14 +1,17 @@
 //! Manage the short-lived sub-identities issued by the current participant.
 
+use std::collections::BTreeSet;
+
 use airc_api::api::{Member, Request, Role};
 use egui::Ui;
 
-use crate::theme::{caption, short, time};
+use crate::theme::{caption, literal, short, time};
 
 pub(crate) struct Helpers {
     channel: String,
     role: Role,
     members: Vec<Member>,
+    renewable: Result<BTreeSet<String>, String>,
     selected: Option<usize>,
     remove: bool,
     ttl: String,
@@ -17,7 +20,12 @@ pub(crate) struct Helpers {
 }
 
 impl Helpers {
-    pub(crate) fn new(channel: String, issuer: &Member, members: &[Member]) -> Self {
+    pub(crate) fn new(
+        channel: String,
+        issuer: &Member,
+        members: &[Member],
+        renewable: Result<BTreeSet<String>, String>,
+    ) -> Self {
         let allow_writer = issuer.role != Role::Reader;
         Self {
             channel,
@@ -32,6 +40,7 @@ impl Helpers {
                 .filter(|member| member.issuer.as_deref() == Some(&issuer.identity))
                 .cloned()
                 .collect(),
+            renewable,
             selected: None,
             remove: false,
             ttl: String::new(),
@@ -69,26 +78,38 @@ impl Helpers {
         }
         ui.separator();
         let helper = self.selected.and_then(|index| self.members.get(index));
-        if helper.is_some() {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.remove, false, "Renew");
-                ui.selectable_value(&mut self.remove, true, "Remove");
-            });
-        }
-        if let Some(member) = helper
-            && self.remove
-        {
-            ui.label(caption(
-                "Remove this helper and end its access to new messages?",
-            ));
-            return (
-                "Remove helper",
-                Some(Request::ChannelRevoke {
-                    channel: self.channel.clone(),
-                    identity: member.identity.clone(),
-                    idem: None,
-                }),
-            );
+        if let Some(member) = helper {
+            let can_renew = self
+                .renewable
+                .as_ref()
+                .is_ok_and(|held| held.contains(&member.identity));
+            if can_renew {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.remove, false, "Renew");
+                    ui.selectable_value(&mut self.remove, true, "Remove");
+                });
+            } else {
+                match &self.renewable {
+                    Ok(_) => ui.label(caption("Renew from a daemon that holds this helper.")),
+                    Err(error) => ui.label(caption(format!(
+                        "Could not check which helpers this daemon holds. {}",
+                        literal(error, false)
+                    ))),
+                };
+            }
+            if !can_renew || self.remove {
+                ui.label(caption(
+                    "Remove this helper and end its access to new messages?",
+                ));
+                return (
+                    "Remove helper",
+                    Some(Request::ChannelRevoke {
+                        channel: self.channel.clone(),
+                        identity: member.identity.clone(),
+                        idem: None,
+                    }),
+                );
+            }
         }
         let operation = if helper.is_none() {
             "Create helper"
