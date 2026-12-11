@@ -397,10 +397,10 @@ fn send(
 }
 
 #[given(
-    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$"#
 )]
 #[when(
-    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$"#
 )]
 fn send_in_stream(
     s: &mut Scenario,
@@ -408,6 +408,7 @@ fn send_in_stream(
     text: String,
     scope: String,
     stream: String,
+    parent: String,
     target: String,
 ) {
     let (channel, sub) = s.stream(&scope, &stream);
@@ -416,7 +417,7 @@ fn send_in_stream(
             &sender,
             &text,
             (!target.is_empty()).then_some(target.as_str()),
-            None,
+            (!parent.is_empty()).then_some(parent.as_str()),
             channel.as_ref(),
             sub.as_ref(),
         )

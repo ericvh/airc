@@ -19,12 +19,16 @@ impl ChannelMutes {
         self.entire_channel
     }
 
+    pub(super) fn mutes_subchannel(&self, sub: &MsgId) -> bool {
+        self.entire_channel || self.subchannels.contains(sub)
+    }
+
     pub(super) fn mutes_item(&self, item: &Item) -> bool {
         let sub = match &item.body {
             Body::SubMention { sub, .. } => Some(sub),
             _ => item.envelope.sub.as_ref(),
         };
-        self.entire_channel || sub.is_some_and(|sub| self.subchannels.contains(sub))
+        self.entire_channel || sub.is_some_and(|sub| self.mutes_subchannel(sub))
     }
 }
 

@@ -662,9 +662,12 @@ fn wait(value: Value) -> Result<Output, Failure> {
 fn inbox(value: Value) -> Result<Output, Failure> {
     let inbox: api::Inbox = typed(&value)?;
     let plain = records(inbox.items.iter().map(|item| {
-        let (sub, message) = item.origin.as_ref().map_or(("", ""), |origin| {
-            (origin.sub.as_str(), origin.message.as_str())
-        });
+        let (sub, message) = item
+            .origin
+            .as_ref()
+            .map_or((item.sub.as_deref().unwrap_or_default(), ""), |origin| {
+                (origin.sub.as_str(), origin.message.as_str())
+            });
         vec![
             item.channel.clone(),
             item.message.clone(),
@@ -677,9 +680,13 @@ fn inbox(value: Value) -> Result<Output, Failure> {
         .items
         .iter()
         .map(|item| {
+            let destination = item.sub.as_ref().map_or_else(
+                || item.channel.clone(),
+                |sub| format!("{} / {sub}", item.channel),
+            );
             format!(
                 "{}  {}  position {}",
-                item.channel, item.message, item.position
+                destination, item.message, item.position
             )
         })
         .collect();

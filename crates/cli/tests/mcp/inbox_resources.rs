@@ -100,6 +100,132 @@ fn open_connections(party: &Party, number: usize) {
 }
 
 #[test]
+fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notice() {
+    use airc_api::api::Request;
+
+    let (mut sender, mut receiver, channel) = pair(("sub-watch-sender", "sub-watch-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let sub = text(
+        &sender.json(&["subchannel", "create", &channel, "build"]),
+        "id",
+    );
+    receiver.json(&["subchannel", "subscribe", &channel, &sub]);
+    let send = |body: &str, parent: Option<&str>, mention: bool| -> String {
+        let sent: Value = sender.call(&Request::MessageSend {
+            channel: channel.clone(),
+            sub: Some(sub.clone()),
+            text: body.to_owned(),
+            mentions: mention.then(|| identity.clone()).into_iter().collect(),
+            reply_to: parent.map(str::to_owned),
+            idem: None,
+        });
+        text(&sent, "id")
+    };
+    let root = send("Build topic", None, false);
+    receiver.until(&["message", "history", &channel, "--sub", &sub], |page| {
+        page["items"][0]["id"] == root
+    });
+    let mut mcp = start_inline(&receiver, &["mcp"]);
+    let listener = listen(&mut mcp);
+    let before = snapshot(&mut mcp);
+
+    let reply = send("Build details", Some(&root), false);
+    receiver.until(&["message", "thread", &channel, &root], |page| {
+        page["replies"][0]["id"] == reply
+    });
+    assert_eq!(snapshot(&mut mcp), before);
+    quiet(&mut mcp);
+    mcp.call(
+        "watch",
+        json!({"channel":channel,"message":root,"watch":true}),
+    );
+    observe(&mut mcp, Some(listener));
+    let ready = snapshot(&mut mcp);
+    let entry = &ready["items"][0];
+    assert_eq!(entry["message"], reply);
+    assert_eq!(entry["sub"], sub);
+    assert!(entry.get("origin").is_none());
+    assert_eq!(mcp.call("wait", json!({}))["items"], json!([]));
+    let plain = receiver.plain(&["--plain", "message", "inbox"], None);
+    assert_eq!(
+        plain,
+        (
+            format!("{channel}\t{reply}\t{}\t{sub}\t\n", entry["position"]),
+            String::new(),
+            0
+        )
+    );
+
+    // A later edit adding an explicit mention writes no notice.
+    sender.json(&[
+        "message",
+        "edit",
+        &channel,
+        &reply,
+        "Build details edited",
+        "--mention",
+        &identity,
+    ]);
+    receiver.until(&["message", "thread", &channel, &root], |page| {
+        page["replies"][0]["text"] == "Build details edited"
+    });
+    assert_eq!(snapshot(&mut mcp), ready);
+    quiet(&mut mcp);
+    mcp.call(
+        "set_mute",
+        json!({"channel":channel,"sub":sub,"active":true}),
+    );
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp)["items"], json!([]));
+    mcp.call(
+        "set_mute",
+        json!({"channel":channel,"sub":sub,"active":false}),
+    );
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp), ready);
+    mcp.call(
+        "ack",
+        json!({"channel":channel,"position":entry["position"]}),
+    );
+    assert_eq!(snapshot(&mut mcp), ready);
+
+    let mention = send("Mention in the watched thread", Some(&root), true);
+    observe(&mut mcp, Some(listener));
+    receiver.until(&["message", "thread", &channel, &root], |page| {
+        items(page, "replies")
+            .iter()
+            .any(|item| item["id"] == mention)
+    });
+    let with_notice = snapshot(&mut mcp);
+    assert_eq!(items(&with_notice, "items").len(), 2);
+    let notice = &with_notice["items"][0];
+    assert_eq!(notice["origin"], json!({"sub":sub,"message":mention}));
+    assert!(notice.get("sub").is_none());
+    mcp.call(
+        "ack",
+        json!({"channel":channel,"position":notice["position"]}),
+    );
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp), ready);
+
+    assert_eq!(mcp.close(), 0);
+    receiver.stop();
+    receiver.start();
+    let mut mcp = start_inline(&receiver, &["mcp"]);
+    assert_eq!(snapshot(&mut mcp)["items"], ready["items"]);
+    let listener = listen(&mut mcp);
+    mcp.call(
+        "ack",
+        json!({"channel":channel,"sub":sub,"position":entry["position"]}),
+    );
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp)["items"], json!([]));
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
 fn notification_mutes_scope_inbox_updates_using_the_original_conversation() {
     let (mut sender, mut receiver, channel) = pair(("mute-sender", "mute-receiver"));
     let identity = text(&receiver.json(&["identity", "show"]), "identity");

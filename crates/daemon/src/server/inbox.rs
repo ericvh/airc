@@ -1,21 +1,50 @@
 //! Read-only inbox snapshots and identity-scoped change waits.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::pending;
 use std::hash::{BuildHasher, Hash, Hasher};
 
 use airc_crypto::PublicKey;
-use airc_node::{ReadableStream, Stored};
-use airc_proto::{Body, ChannelId};
+use airc_node::{Item, ReadableStream, Stored};
+use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 use tokio::time::Instant;
 
 use super::connection::admission_ended;
 use super::mutes::ChannelMutes;
+use super::reading::interleave;
 use super::waiting::{self, Wait};
 use super::{Core, Request, Shared, api, page_limit, result, text};
 
 const REVISION_PREFIX: &str = "inbox:v1.";
+
+struct InboxChannel {
+    id: ChannelId,
+    subchannels: Vec<MsgId>,
+}
+
+impl InboxChannel {
+    fn streams(&self) -> impl Iterator<Item = Option<&MsgId>> {
+        std::iter::once(None).chain(self.subchannels.iter().map(Some))
+    }
+}
+
+fn reference(channel: &str, item: &Item) -> api::InboxEntry {
+    let origin = match &item.body {
+        Body::SubMention { sub, source, .. } => Some(api::InboxOrigin {
+            sub: text::message(sub),
+            message: text::message(source),
+        }),
+        _ => None,
+    };
+    api::InboxEntry {
+        channel: channel.to_owned(),
+        message: text::message(&item.id),
+        position: item.position,
+        sub: item.envelope.sub.as_ref().map(text::message),
+        origin,
+    }
+}
 
 impl Shared {
     pub(super) async fn handle_inbox(&self, request: Request) -> Result<Value, api::Error> {
@@ -44,8 +73,8 @@ impl Shared {
         streams: &BTreeSet<ReadableStream>,
         invalidated: &BTreeSet<ChannelId>,
         addressed: &BTreeSet<PublicKey>,
+        mut readers: BTreeSet<PublicKey>,
     ) {
-        let mut readers = BTreeSet::new();
         if !invalidated.is_empty() {
             readers.insert(self.main.clone());
             readers.extend(
@@ -98,51 +127,76 @@ impl Shared {
         &self,
         core: &mut Core,
         mutes: &BTreeMap<ChannelId, ChannelMutes>,
-    ) -> Result<Vec<ChannelId>, api::Error> {
+    ) -> Result<Vec<InboxChannel>, api::Error> {
         if self.me != self.main {
             self.active_helper(core)?;
         }
-        let mut channels = self.scoped_channels(core)?;
-        channels.retain(|channel| !mutes.get(channel).is_some_and(ChannelMutes::mutes_channel));
-        Ok(channels)
+        Ok(self
+            .scoped_channels(core)?
+            .into_iter()
+            .filter_map(|id| {
+                let mute = mutes.get(&id);
+                if mute.is_some_and(ChannelMutes::mutes_channel) {
+                    return None;
+                }
+                let mut subchannels = core
+                    .node
+                    .addressed_subchannels(&self.me, &id)
+                    .unwrap_or_default();
+                subchannels.retain(|sub| !mute.is_some_and(|rules| rules.mutes_subchannel(sub)));
+                Some(InboxChannel { id, subchannels })
+            })
+            .collect())
     }
 
     fn inbox_revision(
         &self,
         core: &mut Core,
-        channels: &[ChannelId],
+        channels: &[InboxChannel],
         mutes: &BTreeMap<ChannelId, ChannelMutes>,
     ) -> u64 {
         let mut hash = self.inbox_revisions.build_hasher();
         self.me.hash(&mut hash);
         for channel in channels {
-            let ignores = self.channel_ignores(core, channel);
-            let mute = mutes.get(channel);
-            let marker = if ignores.is_empty() && mute.is_none() {
-                core.node
-                    .unread_addressed_revision(&self.me, channel)
-                    .ok()
-                    .flatten()
-            } else {
-                #[expect(
-                    clippy::disallowed_types,
-                    reason = "matches the node's process-local fingerprint before computing a revision"
-                )]
-                let mut filtered = std::hash::DefaultHasher::new();
-                let mut found = false;
-                self.visit_addressed(core, channel, &ignores, usize::MAX, |_, item| {
-                    if mute.is_some_and(|mute| mute.mutes_item(item)) {
-                        return false;
-                    }
-                    found = true;
-                    (item.position, &item.id).hash(&mut filtered);
-                    true
-                });
-                found.then(|| filtered.finish())
-            };
-            if let Some(marker) = marker {
-                channel.hash(&mut hash);
-                marker.hash(&mut hash);
+            let ignores = self.channel_ignores(core, &channel.id);
+            for sub in channel.streams() {
+                // A tagged stream is either included or skipped as a whole.
+                // A main-stream notice can point into a muted sub-channel.
+                let mute = mutes.get(&channel.id).filter(|_| sub.is_none());
+                let marker = if ignores.is_empty() && mute.is_none() {
+                    core.node
+                        .unread_addressed_revision_in(&self.me, &channel.id, sub)
+                        .ok()
+                        .flatten()
+                } else {
+                    #[expect(
+                        clippy::disallowed_types,
+                        reason = "matches the node's process-local fingerprint before computing a revision"
+                    )]
+                    let mut filtered = std::hash::DefaultHasher::new();
+                    let mut found = false;
+                    self.visit_addressed(
+                        core,
+                        &channel.id,
+                        sub,
+                        &ignores,
+                        usize::MAX,
+                        |_, item| {
+                            if mute.is_some_and(|mute| mute.mutes_item(item)) {
+                                return false;
+                            }
+                            found = true;
+                            (item.position, &item.id).hash(&mut filtered);
+                            true
+                        },
+                    );
+                    found.then(|| filtered.finish())
+                };
+                if let Some(marker) = marker {
+                    channel.id.hash(&mut hash);
+                    sub.hash(&mut hash);
+                    marker.hash(&mut hash);
+                }
             }
         }
         hash.finish()
@@ -153,25 +207,33 @@ impl Shared {
         let mutes = self.inbox_mutes(&core);
         let channels = self.inbox_channels(&mut core, &mutes)?;
         let revision = self.inbox_revision(&mut core, &channels, &mutes);
-        let mut items =
-            self.addressed_page(&mut core, &channels, limit + 1, |_, id, channel, item| {
-                if mutes.get(id).is_some_and(|mute| mute.mutes_item(item)) {
-                    return None;
-                }
-                let origin = match &item.body {
-                    Body::SubMention { sub, source, .. } => Some(api::InboxOrigin {
-                        sub: text::message(sub),
-                        message: text::message(source),
-                    }),
-                    _ => None,
-                };
-                Some(api::InboxEntry {
-                    channel: channel.to_owned(),
-                    message: text::message(&item.id),
-                    position: item.position,
-                    origin,
-                })
-            });
+        let mut found = Vec::new();
+        for channel in &channels {
+            let ignores = self.channel_ignores(&core, &channel.id);
+            let token = text::channel(&channel.id);
+            let mut streams = Vec::new();
+            for sub in channel.streams() {
+                let mute = mutes.get(&channel.id).filter(|_| sub.is_none());
+                let mut items = VecDeque::new();
+                self.visit_addressed(
+                    &mut core,
+                    &channel.id,
+                    sub,
+                    &ignores,
+                    limit + 1,
+                    |_, item| {
+                        if mute.is_some_and(|mute| mute.mutes_item(item)) {
+                            return false;
+                        }
+                        items.push_back(reference(&token, item));
+                        true
+                    },
+                );
+                streams.push(items);
+            }
+            found.push(interleave(streams, limit + 1).into());
+        }
+        let mut items = interleave(found, limit + 1);
         let more = items.len() > limit;
         items.truncate(limit);
         result(api::Inbox {

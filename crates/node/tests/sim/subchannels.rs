@@ -2,6 +2,209 @@ use super::*;
 use airc_node::Subscription;
 
 #[test]
+fn tagged_addressing_converges_when_the_parent_arrives_after_its_reply() {
+    let mut world = World::new(239);
+    let (channel, parties) = shared_channel(&mut world, &["author", "first", "second"]);
+    let [(a, author), (b, first), (c, second)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let sub = world
+        .node(a)
+        .create_subchannel(
+            author,
+            &channel,
+            SubchannelDraft {
+                parent: None,
+                name: "build".to_owned(),
+                description: String::new(),
+            },
+            idem(1_011),
+            NOW,
+        )
+        .unwrap();
+    for (peer, reader, retry) in [(b, first, idem(1_014)), (c, second, idem(1_015))] {
+        world
+            .node(peer)
+            .set_subscriptions(
+                reader,
+                &channel,
+                retry,
+                [Subscription::Exact(sub.clone())].into(),
+            )
+            .unwrap();
+    }
+    world.settle();
+    let mut content = Content::text("Readers watch this topic by default");
+    content
+        .mentions
+        .extend([first, second].map(|identity| Mention {
+            target: MentionTarget::Identity(identity.clone()),
+            span: None,
+        }));
+    let root = world
+        .node(a)
+        .author_in(
+            author,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content,
+                reply_to: None,
+            },
+            Some(idem(1_012)),
+            NOW,
+        )
+        .unwrap();
+    let reply = world
+        .node(a)
+        .author_in(
+            author,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("Details"),
+                reply_to: Some(root.clone()),
+            },
+            Some(idem(1_013)),
+            NOW,
+        )
+        .unwrap();
+    let parent = world.node(a).export(&channel, &root).unwrap();
+    let response = world.node(a).export(&channel, &reply).unwrap();
+    for (peer, reader, order, position) in [
+        (b, first, [(&root, &parent), (&reply, &response)], 2),
+        (c, second, [(&reply, &response), (&root, &parent)], 1),
+    ] {
+        for (index, (id, envelope)) in order.into_iter().enumerate() {
+            world.inject(a, peer, &Wire::Envelopes(vec![envelope.clone()]));
+            let node = world.node(peer);
+            assert!(node.export(&channel, id).is_some());
+            let wakes = node.take_subchannel_addressed_changes();
+            let addresses = node
+                .read_addressed_in(reader, &channel, Some(&sub), 0, 10)
+                .unwrap();
+            if index == 0 {
+                assert!(wakes.is_empty());
+                assert!(addresses.is_empty());
+            } else {
+                assert_eq!(wakes, [reader.clone()].into());
+                assert_eq!(
+                    addresses
+                        .iter()
+                        .map(|item| (&item.id, item.position))
+                        .collect::<Vec<_>>(),
+                    [(&reply, position)]
+                );
+            }
+        }
+    }
+}
+
+// Inspect the separate node wake queues. The daemon folds both into inbox
+// updates, so an inbox process test cannot detect a skipped tagged wake here.
+#[test]
+fn local_delegation_refreshes_the_subchannel_address_wake_queue() {
+    let mut world = World::new(237);
+    let (channel, parties) = shared_channel(&mut world, &["author", "reader"]);
+    let [(a, author), (b, reader)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let sub = world
+        .node(a)
+        .create_subchannel(
+            author,
+            &channel,
+            SubchannelDraft {
+                parent: None,
+                name: "thread".to_owned(),
+                description: String::new(),
+            },
+            idem(1_001),
+            NOW,
+        )
+        .unwrap();
+    world
+        .node(b)
+        .set_subscriptions(
+            reader,
+            &channel,
+            idem(1_002),
+            [Subscription::Exact(sub.clone())].into(),
+        )
+        .unwrap();
+    world.settle();
+    let root = world
+        .node(a)
+        .author_in(
+            author,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("Topic"),
+                reply_to: None,
+            },
+            Some(idem(1_003)),
+            NOW,
+        )
+        .unwrap();
+    let mut content = Content::text("For the owner");
+    content.mentions.push(Mention {
+        target: MentionTarget::Owner(author.clone()),
+        span: None,
+    });
+    let reply = world
+        .node(a)
+        .author_in(
+            author,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content,
+                reply_to: Some(root.clone()),
+            },
+            Some(idem(1_004)),
+            NOW,
+        )
+        .unwrap();
+    let delegation = Signed::seal(
+        &Delegation {
+            issuer: author.clone(),
+            subject: reader.clone(),
+            kind: ParticipantKind::Human,
+            may_delegate: false,
+            channels: ChannelScope::Any,
+            not_before_ms: NOW,
+            not_after_ms: None,
+            sub: false,
+        },
+        &key("author").0,
+        &world.registry,
+    )
+    .unwrap();
+    world.settle();
+    let node = world.node(b);
+    node.watch_thread(reader, &channel, &root, Some(true))
+        .unwrap()
+        .unwrap();
+    let expected_wake = [reader.clone()].into();
+    assert_eq!(node.take_subchannel_addressed_changes(), expected_wake);
+    for (chain, expected) in [
+        (std::slice::from_ref(&delegation), &[][..]),
+        (&[][..], std::slice::from_ref(&reply)),
+    ] {
+        node.set_delegation(reader, chain, NOW).unwrap();
+        assert_eq!(node.take_subchannel_addressed_changes(), expected_wake);
+        let actual: Vec<_> = node
+            .read_addressed_in(reader, &channel, Some(&sub), 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
     let mut world = World::new(221);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dan"]);

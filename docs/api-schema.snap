@@ -7293,11 +7293,11 @@ source: crates/cli/tests/cli/output.rs
           "description": "A reference to an addressed entry, without its text.",
           "properties": {
             "channel": {
-              "description": "Channel holding the main-stream entry.",
+              "description": "Channel holding the entry.",
               "type": "string"
             },
             "message": {
-              "description": "Message token of the main-stream entry.",
+              "description": "Message token of the entry.",
               "type": "string"
             },
             "origin": {
@@ -7312,10 +7312,17 @@ source: crates/cli/tests/cli/output.rs
               "description": "Original sub-channel message when the main-stream entry is a mention notice."
             },
             "position": {
-              "description": "Acknowledgement position in the channel's main stream.",
+              "description": "Acknowledgement position in the entry's stream.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token of the acknowledgement stream.\nAbsent for the main stream, including for signed mention notices.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

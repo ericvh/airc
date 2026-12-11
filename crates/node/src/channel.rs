@@ -112,6 +112,8 @@ struct View {
     #[serde(skip)]
     addressed: addressing::Index,
     #[serde(skip)]
+    sub_addressed: addressing::SubIndexes,
+    #[serde(skip)]
     feed: Option<BTreeMap<MsgId, u64>>,
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,

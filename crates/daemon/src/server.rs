@@ -573,6 +573,7 @@ impl Shared {
             let stored = core.node.take_stored();
             let streams = core.node.take_readable_streams();
             let addresses = core.node.take_addressed_changes();
+            let sub_addresses = core.node.take_subchannel_addressed_changes();
             let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
@@ -590,7 +591,14 @@ impl Shared {
             if !stored.is_empty() {
                 self.touch();
             }
-            self.invalidate_inboxes(&core, &stored, &streams, &invalidated, &addresses);
+            self.invalidate_inboxes(
+                &core,
+                &stored,
+                &streams,
+                &invalidated,
+                &addresses,
+                sub_addresses,
+            );
             // Only what the journal now holds is recorded outside it.
             self.record_signing(&mut core);
             if !streams.is_empty() {

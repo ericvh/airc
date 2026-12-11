@@ -683,13 +683,19 @@ One side adding the other's address is enough; the other side syncs over the con
 references eligible for notifications for the acting identity.
 `--json` includes the opaque
 `revision`, the `items`, and `more`. Each item holds the channel,
-the main-stream message token, and the acknowledgement position.
-A sub-channel mention also names its original sub-channel and message
-under `origin`. Use the main-stream position to acknowledge the
-notice and the original tokens to locate its destination. `--plain`
-prints five tab-separated fields. The order is channel, message,
-position, origin sub-channel, and origin message. The last two fields
-are empty for an ordinary entry.
+message token, and acknowledgement position. A watched reply in a
+sub-channel includes `sub`, the announcement token to pass to
+`message ack --sub`. A signed mention notice uses the main-stream
+position and names its destination under `origin`. It appears once,
+even when the destination is a watched reply. Use the original tokens
+to locate the message and the notice's position to acknowledge it.
+
+`--plain` prints five tab-separated fields in the order channel,
+message, position, sub-channel, and original message. With a nonempty
+fifth field, the position belongs to the main-stream notice and the
+fourth field is its destination. With only the fourth field set, the
+position belongs to that sub-channel. Both fields are empty for other
+main-stream entries.
 
 `airc message inbox-wait REVISION --timeout SECONDS` waits for the
 revision to change, with a maximum of 300 seconds. Omit the timeout or

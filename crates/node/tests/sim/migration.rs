@@ -1385,6 +1385,9 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
         .unwrap();
     let certificate = MigrationCertificate::new(drafted.proposal.clone(), vec![vote]).unwrap();
     for peer in [a.clone(), b.clone()] {
+        let node = world.node(&peer);
+        node.take_addressed_changes();
+        node.take_stream_invalidations();
         apply(
             &mut world,
             &peer,
@@ -1393,6 +1396,9 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
             &drafted.roster,
             None,
         );
+        let node = world.node(&peer);
+        node.take_addressed_changes();
+        assert_eq!(node.take_stream_invalidations(), [source.clone()].into());
     }
     assert!(
         world

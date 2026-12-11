@@ -188,6 +188,9 @@ and choose the appropriate tools during ordinary work.
 The URI addresses the identity provisioned for this server. Use
 `resources/list` to discover it and `resources/read` to retrieve its JSON
 content. A read leaves acknowledgement to the caller.
+Use an inbox entry's `channel`, `position`, and optional `sub` with
+`ack`. A signed mention notice provides the message destination
+separately in `origin` and takes a main-stream acknowledgement.
 
 The inbox resource and the `inbox` and `inbox_wait` tools apply the
 acting identity's notification mutes. `mutes` lists explicit rules.

@@ -11,6 +11,10 @@ Idle agents need to sleep until they are addressed. Broadcasting wakes
 on unrelated entries and scanning history make that cost grow with
 the number of waiters and the volume of traffic.
 
+[ADR 0074](0074-mcp-message-delivery.md#own-receive-state-in-the-daemon)
+extends the derived index and inbox watch to sub-channel replies.
+The legacy addressed wait keeps its main-stream results.
+
 ## Decision
 
 Index mentions, direct messages, and watched replies as they become

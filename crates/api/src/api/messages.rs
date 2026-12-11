@@ -472,12 +472,16 @@ pub struct Inbox {
 /// A reference to an addressed entry, without its text.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct InboxEntry {
-    /// Channel holding the main-stream entry.
+    /// Channel holding the entry.
     pub channel: String,
-    /// Message token of the main-stream entry.
+    /// Message token of the entry.
     pub message: String,
-    /// Acknowledgement position in the channel's main stream.
+    /// Acknowledgement position in the entry's stream.
     pub position: u64,
+    /// Sub-channel announcement token of the acknowledgement stream.
+    /// Absent for the main stream, including for signed mention notices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
     /// Original sub-channel message when the main-stream entry is a mention notice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<InboxOrigin>,

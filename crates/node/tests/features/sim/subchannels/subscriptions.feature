@@ -33,3 +33,28 @@ Feature: Sub-channel subscriptions and mentions
     Then Ben receives an addressed sub-channel notice for "@Ben, the build is ready"
     And the replica for Ben does not hold "@Ben, the build is ready"
     And the addressed read for Cara returns no messages
+
+  @subchannel_watched_replies
+  Scenario: A watch addresses replies in a readable sub-channel
+    Given Ben subscribes to "project.build"
+    And the replicas synchronize
+    And Alice sends "Topic" in sub-channel "project.build"
+    And the replicas synchronize
+    When Alice sends "Build details" in sub-channel "project.build" as a reply to "Topic"
+    And the replicas synchronize
+    Then the addressed read for Ben in sub-channel "project.build" returns no messages
+
+    When Ben starts watching the thread at "Topic"
+    Then the addressed read for Ben in sub-channel "project.build" returns "Build details"
+    And the addressed read for Ben returns no messages
+
+    When Alice sends "For Ben" in sub-channel "project.build" as a reply to "Topic" with a mention of Ben
+    And the replicas synchronize
+    Then the replica for Ben holds the header and body of "For Ben"
+    And the addressed read for Ben in sub-channel "project.build" returns "Build details"
+    And Ben receives an addressed sub-channel notice for "For Ben"
+    And the addressed read for Cara in sub-channel "project.build" returns no messages
+
+    When Ben stops watching the thread at "Topic"
+    Then the addressed read for Ben in sub-channel "project.build" returns no messages
+    And Ben receives an addressed sub-channel notice for "For Ben"

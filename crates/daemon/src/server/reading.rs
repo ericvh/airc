@@ -263,46 +263,33 @@ impl Shared {
             let ignores = self.channel_ignores(core, id);
             let channel = text::channel(id);
             let mut found = VecDeque::new();
-            self.visit_addressed(core, id, &ignores, limit, |core, item| {
+            self.visit_addressed(core, id, None, &ignores, limit, |core, item| {
                 let mapped = project(core, id, &channel, item);
                 let included = mapped.is_some();
                 found.extend(mapped);
                 included
             });
-            if !found.is_empty() {
-                matches.push(found);
-            }
+            matches.push(found);
         }
-        let mut out = Vec::new();
-        while out.len() < limit && !matches.is_empty() {
-            for found in &mut matches {
-                if out.len() == limit {
-                    break;
-                }
-                if let Some(item) = found.pop_front() {
-                    out.push(item);
-                }
-            }
-            matches.retain(|found| !found.is_empty());
-        }
-        out
+        interleave(matches, limit)
     }
 
-    /// Visits indexed, unignored addresses after the main-stream cursor.
+    /// Visits indexed, unignored addresses after the selected stream's cursor.
     /// A visitor returning true counts the entry towards its limit.
     pub(super) fn visit_addressed(
         &self,
         core: &mut Core,
         id: &ChannelId,
+        sub: Option<&MsgId>,
         ignores: &ChannelIgnores,
         mut remaining: usize,
         mut visit: impl FnMut(&mut Core, &airc_node::Item) -> bool,
     ) {
         const CHUNK: usize = 256;
-        let mut after = core.node.cursor(&self.me, id);
+        let mut after = core.node.cursor_in(&self.me, id, sub);
         while remaining != 0 {
             let batch = remaining.min(CHUNK);
-            let Ok(items) = core.node.read_addressed(&self.me, id, after, batch) else {
+            let Ok(items) = core.node.read_addressed_in(&self.me, id, sub, after, batch) else {
                 break;
             };
             let Some(last) = items.last() else {
@@ -322,4 +309,23 @@ impl Shared {
             }
         }
     }
+}
+
+/// Returns one item from each nonempty queue in turn up to the result limit.
+pub(super) fn interleave<T>(matches: Vec<VecDeque<T>>, limit: usize) -> Vec<T> {
+    let mut matches: VecDeque<_> = matches
+        .into_iter()
+        .filter(|found| !found.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    while out.len() < limit {
+        let Some(mut queue) = matches.pop_front() else {
+            break;
+        };
+        out.extend(queue.pop_front());
+        if !queue.is_empty() {
+            matches.push_back(queue);
+        }
+    }
+    out
 }

@@ -36,10 +36,33 @@ impl Node {
         me: &PublicKey,
         channel: &ChannelId,
     ) -> crate::Result<Option<u64>> {
-        let cursor = self.cursor(me, channel);
+        self.unread_addressed_revision_in(me, channel, None)
+    }
+
+    /// A fingerprint of unread addresses in a main stream or watched
+    /// replies in a sub-channel. An empty stream contributes no fingerprint.
+    pub fn unread_addressed_revision_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+    ) -> crate::Result<Option<u64>> {
+        let cursor = self.cursor_in(me, channel, sub);
         self.refresh_pending_addressing(channel);
         let (reader, replica, registry) = self.reading(me, channel)?;
-        Ok(replica.addressed_revision(reader, cursor, registry))
+        Ok(replica.addressed_revision(reader, sub, cursor, registry))
+    }
+
+    /// Readable sub-channel streams with indexed watched replies.
+    pub fn addressed_subchannels(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<MsgId>> {
+        self.refresh_pending_addressing(channel);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        replica.refresh_sub_addresses(reader, registry);
+        Ok(replica.indexed_sub_addresses(me))
     }
 
     pub(super) fn refresh_pending_addressing(&mut self, channel: &ChannelId) {
@@ -56,10 +79,23 @@ impl Node {
         after: u64,
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
+        self.read_addressed_in(me, channel, None, after, limit)
+    }
+
+    /// Reads addresses in a main stream or watched replies in a sub-channel
+    /// after its read position. Signed mention notices use the main stream.
+    pub fn read_addressed_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
         self.refresh_pending_addressing(channel);
         let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
-            .addressed(reader, after, limit, registry)
+            .addressed(reader, sub, after, limit, registry)
             .into_iter()
             .map(|entry| Self::read_item(replica, &reader, registry, entry))
             .collect())

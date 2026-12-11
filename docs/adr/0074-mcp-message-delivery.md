@@ -256,10 +256,18 @@ a one-item page advance its revision,
 and check that reads leave cursors and Activity seen marks intact. They
 also cover unrelated traffic, ignored mentions, helper scope, and the
 separate main-stream acknowledgement position of an unfollowed
-sub-channel mention. The current inbox uses the existing main-stream
-address index. Watched replies confined to a sub-channel still need
-coverage and support.
-[Inbox process tests](../../crates/cli/tests/mcp.rs)
+sub-channel mention. The inbox also indexes watched replies in readable
+sub-channel streams and uses their own acknowledgement positions.
+The legacy wait keeps its main-stream results. An explicit mention in
+a watched reply uses its signed main-stream notice even when the
+original is readable. Adding a mention in a later edit leaves the
+watch-only reference in its original stream. The node tests deliver a
+reply before and after its parent, check the scoped wake after a
+delegation change, and verify that a certified cutover invalidates the
+source channel.
+[Inbox process tests](../../crates/cli/tests/mcp.rs) ·
+[Sub-channel index tests](../../crates/node/tests/sim/subchannels.rs) ·
+[Cutover test](../../crates/node/tests/sim/migration.rs)
 
 Real stdio tests cover the handshake and inline subscription paths,
 including an inline request selecting an older application revision.

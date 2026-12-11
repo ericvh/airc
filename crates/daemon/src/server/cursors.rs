@@ -17,7 +17,7 @@ impl Shared {
         core.node.ack_in(&self.me, id, sub, position);
         let cursor = core.node.cursor_in(&self.me, id, sub);
         self.save_cursor(core, id, sub, cursor)?;
-        if sub.is_none() && cursor != before {
+        if cursor != before {
             self.publish_inboxes([self.me.clone()]);
         }
         Ok(cursor)

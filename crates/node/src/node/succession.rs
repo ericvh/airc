@@ -381,6 +381,7 @@ impl Node {
             .collect();
         if let Some(replica) = self.channels.get_mut(&source) {
             replica.close(heads);
+            self.addressing_pending.insert(source.clone());
         }
         self.cutovers.applied.insert(
             source,
