@@ -1,5 +1,6 @@
 //! Locates, installs, and invokes the CLI used by the settings window.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -350,12 +351,36 @@ pub(super) fn invoke(
     state: Option<&Path>,
     args: &[&str],
 ) -> Result<serde_json::Value, String> {
+    invoke_os(tool, state, args.iter().map(OsStr::new), limit(args))
+}
+
+pub(super) fn backup(tool: &Path, state: &Path, to: &Path) -> Result<(), String> {
+    invoke_os(
+        tool,
+        Some(state),
+        [
+            OsStr::new("daemon"),
+            OsStr::new("backup"),
+            OsStr::new("--to"),
+            to.as_os_str(),
+        ],
+        None,
+    )
+    .map(drop)
+}
+
+fn invoke_os<'a>(
+    tool: &Path,
+    state: Option<&Path>,
+    args: impl IntoIterator<Item = &'a OsStr>,
+    duration: Option<Duration>,
+) -> Result<serde_json::Value, String> {
     let mut command = Command::new(tool);
     command.args(["--json", "--no-input"]);
     if let Some(dir) = state {
         command.arg("--state-dir").arg(dir);
     }
-    let output = output_within(command.args(args), limit(args))
+    let output = output_within(command.args(args), duration)
         .map_err(|error| format!("{} {error}", tool.display()))?;
     match answer(&output.stdout) {
         Some(Ok(result)) => Ok(result),

@@ -51,6 +51,7 @@ pub(super) enum Action {
     Ack(u64),
     Reconnect,
     Daemon,
+    OtherDaemons,
     PeerVersions,
     SwitchDaemon(std::path::PathBuf),
     ConnectSsh(crate::RemoteDaemon),
@@ -642,19 +643,16 @@ impl Chat {
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
             Action::Daemon => self.open_settings(Pane::Daemon),
+            Action::OtherDaemons => self.open_settings(Pane::Daemons),
             Action::PeerVersions => self.open_settings(Pane::Peers),
             Action::SwitchDaemon(directory) => {
-                if let Err(error) = self.switch_daemon(&directory)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.switch_daemon(&directory) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::ConnectSsh(profile) => {
-                if let Err(error) = self.connect_ssh(profile)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.connect_ssh(profile) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::AddDirectPeer(addr, retry) => {

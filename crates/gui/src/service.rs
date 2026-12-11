@@ -19,6 +19,7 @@ use egui::{Context, RichText, Ui};
 use crate::theme::accent;
 use crate::widgets;
 
+mod backup;
 mod command;
 mod connections;
 mod job;
@@ -141,6 +142,7 @@ pub(crate) struct DaemonPane {
     suite: Suite,
     keys: Keys,
     busy: Option<&'static str>,
+    backup: Option<backup::Backup>,
     error: Option<Failure>,
     notice: Option<String>,
     send: Sender<Outcome>,
@@ -189,6 +191,7 @@ impl DaemonPane {
             suite: Suite::Classic,
             keys: Keys::File,
             busy: None,
+            backup: None,
             error,
             notice: None,
             send,
@@ -282,6 +285,7 @@ impl DaemonPane {
         shown: bool,
     ) -> Option<PaneAction> {
         let action = self.collect().then_some(PaneAction::Reconnect);
+        self.poll_backup(ctx);
         if let Some(error) = self.discovery.collect() {
             self.connection_error(&format!(
                 "Could not read the local daemon registry: {error}"

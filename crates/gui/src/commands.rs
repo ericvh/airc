@@ -93,6 +93,8 @@ commands! {
     CopyContact => "copy-contact" in "AiRC" as "Copy Contact Token" chord option(C) symbol "doc.on.doc";
     /// Open the daemon status and controls.
     Daemon => "daemon" in "AiRC" as "Daemon…" symbol "server.rack";
+    /// Open recent daemon connections.
+    SwitchDaemon => "switch-daemon" in "AiRC" as "Switch Daemon…" chord shift(D) symbol "server.rack";
     /// Open the channel creation form.
     NewChannel => "new-channel" in "File" as "New Channel…" chord key(N) symbol "number";
     /// Start a direct conversation.

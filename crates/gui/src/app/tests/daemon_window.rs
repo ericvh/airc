@@ -242,10 +242,10 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
             .all(|message| message.kind != api::MessageKind::Chat)
     );
 
-    screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    open_daemon_menu(&mut screen);
-    // The launcher's own state directory is the default daemon.
-    screen.click("Default");
+    screen
+        .chat
+        .invoke_command(crate::commands::Command::SwitchDaemon);
+    screen.click("Default · This computer");
     screen.until("Draft for the first identity");
     let settings = crate::settings::Settings::load(&first).unwrap();
     assert_eq!(

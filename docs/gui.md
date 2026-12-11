@@ -932,7 +932,8 @@ network settings, and set up a state directory that has no identity.
   connection.
 - **Other daemons** lists the attached daemon, the local daemons that answer a
   local status check, recent state directories, and saved SSH connections.
-  Choose one to attach to it. A long list of local daemons scrolls in its
+  Choose one to attach to it. The toolbar status context menu and
+  Command/Ctrl+Shift+D list recent daemons, with local and SSH labels. A long list of local daemons scrolls in its
   card. **Open state folder…** takes a path, or
   **Choose…** picks a folder, and says whether the folder holds an
   identity and whether its daemon runs before **Attach**. **Refresh list**
@@ -1017,6 +1018,10 @@ network settings, and set up a state directory that has no identity.
   network endpoint), state directory, log, and command, each with a button
   that copies it. The identity is under **Identity**. A daemon that does not report its
   build says so beside **Daemon build**.
+- **Back up…** in the local **Daemon** pane writes a private copy through
+  `airc daemon backup`, with the daemon running or stopped. Choose an
+  empty folder. The pane reports the completed copy or a failed attempt
+  that may have left a partial copy. [Backup and restore](daemon.md#backup-and-restore)
 - **Start** runs `airc service start` and **Restart** `airc service
   restart`. **Stop…** asks first and says what stopping halts. For a
   daemon the service runs, **Also stop starting at login** runs `airc

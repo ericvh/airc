@@ -161,10 +161,16 @@ impl Chat {
             self.change_connection(paths, &settings, Some(remote));
             Ok(())
         });
-        if let Err(error) = result
-            && let Some(window) = &mut self.app.settings
-        {
-            window.daemon().connection_error(&error);
+        if let Err(error) = result {
+            self.report_connection_error(&error);
+        }
+    }
+
+    pub(super) fn report_connection_error(&mut self, error: &str) {
+        if let Some(window) = &mut self.app.settings {
+            window.daemon().connection_error(error);
+        } else {
+            self.app.note = Some((literal(error, false), true));
         }
     }
 

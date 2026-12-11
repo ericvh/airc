@@ -560,8 +560,8 @@ pub(crate) struct Chip {
 }
 
 /// The toolbar's status button: the daemon's state, name, location, and
-/// connection, right-aligned in `rect`. True when it was clicked.
-pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (bool, Rect) {
+/// connection, right-aligned in `rect`.
+pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> egui::Response {
     let painter = ui.painter();
     let size = 11.5;
     let name = painter.layout_no_wrap(
@@ -614,9 +614,7 @@ pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (b
         state,
         foreground,
     );
-    let clicked = response
+    response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(theme::literal(&chip.detail, false))
-        .clicked();
-    (clicked, hit)
 }

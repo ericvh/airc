@@ -438,10 +438,14 @@ impl Chat {
                     self.remote.is_some(),
                     self.connections.connecting.is_some(),
                 );
-                let (clicked, chip) = panels::status(ui, status, presence, &chip);
-                if clicked {
+                let status = panels::status(ui, status, presence, &chip);
+                if status.clicked() {
                     actions.push(Action::Daemon);
                 }
+                if self.command_enabled(crate::commands::Command::SwitchDaemon) {
+                    self.daemon_switcher(&status, actions);
+                }
+                let chip = status.rect;
                 // The notices button sits before the status button.
                 let status = self
                     .app
@@ -464,6 +468,48 @@ impl Chat {
                     None => {}
                 }
             });
+    }
+
+    fn daemon_switcher(&self, status: &egui::Response, actions: &mut Vec<Action>) {
+        let open = status
+            .secondary_clicked()
+            .then_some(egui::SetOpenCommand::Toggle);
+        egui::Popup::menu(status).open_memory(open).show(|ui| {
+            let active = self.remote.is_none().then_some(&self.paths);
+            for path in self.connections.alternatives(active) {
+                let label = crate::daemon_label::local_name(&path, self.connections.home());
+                if ui
+                    .button(format!("{} · This computer", literal(&label, false)))
+                    .on_hover_text(literal(&path.display().to_string(), false))
+                    .clicked()
+                {
+                    actions.push(Action::SwitchDaemon(path));
+                    ui.close();
+                }
+            }
+            for remote in self.connections.ssh.iter().take(8) {
+                let attached = self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|tunnel| tunnel.profile.name == remote.name);
+                if ui
+                    .add_enabled(
+                        !attached,
+                        egui::Button::new(format!("{} · SSH", literal(&remote.name, false))),
+                    )
+                    .on_hover_text(literal(&remote.host, false))
+                    .clicked()
+                {
+                    actions.push(Action::ConnectSsh(remote.clone()));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Other daemons…").clicked() {
+                actions.push(Action::OtherDaemons);
+                ui.close();
+            }
+        });
     }
 
     fn inspector(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

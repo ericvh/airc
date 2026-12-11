@@ -43,6 +43,11 @@ impl Chat {
         match command {
             Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
             Command::CopyContact => self.app.online && self.app.workspace.is_some() && !overlay,
+            Command::SwitchDaemon => {
+                !overlay
+                    && self.app.pending_write.is_none()
+                    && self.connections.connecting.is_none()
+            }
             Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
             Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
             Command::Attach => self
@@ -112,6 +117,11 @@ impl Chat {
                 return;
             }
             Command::Daemon => Action::Daemon,
+            Command::SwitchDaemon => {
+                let id = egui::Id::unique(crate::panels::DAEMON_STATUS).with("popup");
+                egui::Popup::toggle_id(&self.ctx, id);
+                return;
+            }
             Command::NewChannel => Action::Navigation(NavAction::Create),
             Command::NewDirect => Action::Navigation(NavAction::Direct),
             Command::Join => Action::Navigation(NavAction::Join),
