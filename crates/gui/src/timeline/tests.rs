@@ -642,7 +642,10 @@ fn painted_at(
     needle: &str,
     previews: Option<&mut previews::Cache>,
 ) -> Option<f32> {
-    let output = draw(ctx, timeline, index, 0.0, previews);
+    painted_y(&draw(ctx, timeline, index, 0.0, previews), needle)
+}
+
+fn painted_y(output: &egui::FullOutput, needle: &str) -> Option<f32> {
     fn find(shape: &egui::Shape, needle: &str) -> Option<f32> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text.contains(needle) => Some(text.pos.y),
@@ -954,6 +957,45 @@ fn a_late_preview_does_not_cancel_a_wheel_event() {
         offset > timeline.row_top(2),
         "the wheel movement must be carried forward"
     );
+}
+
+#[test]
+fn loading_a_preview_under_the_viewport_keeps_following_text_in_place() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let (page, image) = image_page(1);
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    let following = "message-3";
+    draw(&ctx, &mut timeline, 0, 0.0, Some(&mut cache));
+
+    // The reader has scrolled into the loading image. The next message
+    // is visible below the placeholder.
+    let height = timeline.rows[&image.position].height;
+    timeline.next_offset = Some(timeline.row_top(2) - 90.0);
+    let before = painted_at(&ctx, &mut timeline, 1, following, Some(&mut cache)).unwrap();
+    cache.seed(&ctx, "test channel", &image);
+    let loaded = draw(&ctx, &mut timeline, 2, -24.0, Some(&mut cache));
+    let after = painted_y(&loaded, following).unwrap();
+    assert!(
+        (after - before).abs() < 1.0,
+        "text jumped from {before} to {after}"
+    );
+    assert_eq!(timeline.rows[&image.position].height, height);
+    let scrolled = painted_at(&ctx, &mut timeline, 3, following, Some(&mut cache)).unwrap();
+    assert!(scrolled < after, "the wheel must still scroll the timeline");
+
+    // Off screen, the row can adopt the fitted height. It keeps that
+    // compact height when the reader scrolls back to it.
+    timeline.next_offset = Some(timeline.row_top(2));
+    draw(&ctx, &mut timeline, 4, 0.0, Some(&mut cache));
+    let compact = timeline.rows[&image.position].height;
+    assert!(compact < height);
+    timeline.next_offset = Some(0.0);
+    draw(&ctx, &mut timeline, 5, 0.0, Some(&mut cache));
+    assert_eq!(timeline.rows[&image.position].height, compact);
 }
 
 #[test]

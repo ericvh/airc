@@ -419,7 +419,8 @@ pub(crate) struct Layout {
     entries: Vec<Item>,
     width: f32,
     pub height: f32,
-    revision: Option<u64>,
+    revision: Option<(u64, bool)>,
+    visible_frame: Option<u64>,
 }
 
 struct Item {
@@ -518,14 +519,31 @@ impl Layout {
             width,
             height,
             revision: None,
+            visible_frame: None,
         }
     }
 
-    pub(crate) fn fit(&mut self, message: &Message, view: &View<'_>) -> f32 {
-        if self.entries.is_empty() || self.revision == Some(view.cache.revision) {
+    pub(crate) fn fit(
+        &mut self,
+        message: &Message,
+        view: &View<'_>,
+        visible_frame: Option<u64>,
+    ) -> f32 {
+        if self.entries.is_empty() {
             return 0.0;
         }
-        self.revision = Some(view.cache.revision);
+        // Keep the footprint of a row already on screen. Painting can
+        // use the decoded texture immediately, and the first measurement
+        // outside the viewport can reclaim any extra placeholder space.
+        let keep_height = visible_frame
+            .zip(self.visible_frame)
+            .is_some_and(|(frame, previous)| frame.saturating_sub(previous) <= 1);
+        self.visible_frame = visible_frame;
+        let revision = (view.cache.revision, keep_height);
+        if self.revision == Some(revision) {
+            return 0.0;
+        }
+        self.revision = Some(revision);
         let mut change = 0.0;
         for (index, (slot, attachment)) in self
             .entries
@@ -537,11 +555,12 @@ impl Layout {
                 continue;
             };
             let before = image.height();
+            let was_collapsed = image.collapsed;
             image.collapsed =
                 view.cache
                     .collapsed
                     .contains(&disclosure_id(view.channel, message, index));
-            if !image.collapsed {
+            if !image.collapsed && (!keep_height || was_collapsed) {
                 let key = key(view.channel, message, attachment);
                 image.expanded_height = match view.cache.measured.get(&key.image) {
                     Some(Extent::Image(pixels)) => {

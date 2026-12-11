@@ -1302,9 +1302,10 @@ A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the
 view at the new end, so an entry leaving the top of the page does not shift
 the view for a frame.
-When an image first changes a row's height, the timeline lays out the
-corrected viewport before painting. The row at the top of the view stays
-anchored, and wheel or scrollbar movement from that frame is carried forward.
+A decoded preview draws at its fitted size as soon as it arrives. A row
+already on screen keeps its placeholder space until it leaves the viewport.
+When the row compacts, the timeline corrects the viewport before painting
+and carries wheel or scrollbar movement forward.
 
 The timeline profile compares eager layout with the viewport cache. It drives
 an 80-entry page of mixed message kinds and lengths at 780 × 525 points,
