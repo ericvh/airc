@@ -235,6 +235,12 @@ impl LifecycleReceipts {
         self.0.get(channel)
     }
 
+    pub(in crate::node) fn has_tombstone(&self, channel: &ChannelId) -> bool {
+        self.group(channel)
+            .and_then(|group| group.decision.as_ref())
+            .is_some_and(|decision| decision.action == LifecycleAction::Delete)
+    }
+
     pub(in crate::node) fn archive_boundaries(
         &self,
         pending: bool,

@@ -20,15 +20,18 @@ fn mailbox_route(
     if value.transport != transport || value.endpoint == endpoint {
         return None;
     }
-    let address = value.address.as_ref()?;
-    Some((
+    Some(address_route(&value.endpoint, value.address.as_ref()?))
+}
+
+fn address_route(endpoint: &[u8], address: &MailboxAddress) -> (PeerAddr, PublicKey) {
+    (
         PeerAddr {
-            peer: PeerId(value.endpoint.clone()),
+            peer: PeerId(endpoint.to_vec()),
             relays: address.relays.clone(),
             direct: address.direct.clone(),
         },
         address.peer_auth_key.clone(),
-    ))
+    )
 }
 
 /// A registration and its effective authorization in the channel.
@@ -260,6 +263,19 @@ impl Node {
                 replica
                     .lifecycle_mailbox_registrations()
                     .filter_map(|value| mailbox_route(value, transport, &endpoint))
+                    .filter(|(address, _)| !active.contains(&address.peer)),
+            );
+        }
+        for group in self
+            .purged_groups
+            .values()
+            .filter(|group| group.has_holder(self.locals.keys()))
+        {
+            routes.extend(
+                group
+                    .sponsored()
+                    .filter(|(kind, peer, _)| *kind == transport && *peer != endpoint)
+                    .map(|(_, peer, address)| address_route(peer, address))
                     .filter(|(address, _)| !active.contains(&address.peer)),
             );
         }

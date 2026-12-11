@@ -1,9 +1,7 @@
 --- a/crates/node/src/node/lifecycle/receipt.rs
 +++ b/crates/node/src/node/lifecycle/receipt.rs
-@@ -283,5 +283,5 @@
-                     current = successor;
+@@ -312,3 +312,3 @@
                  }
 -                (Some(_), None) => return Err(Error::UnavailableSigner),
 +                (Some(_), None) => return Ok(current),
                  (None, Some(transfer)) => {
-                     if self.group.entry(&transfer.rotation).is_some()

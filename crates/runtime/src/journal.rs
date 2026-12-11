@@ -58,6 +58,16 @@ const CHECKPOINT_INTERVAL: usize = 256;
 /// about the same per record however long the history.
 const CHECKPOINT_FRACTION: usize = 16;
 const COMPACTION_RETRY_DELAY: Duration = Duration::from_secs(5);
+const PURGE_KEY: &[u8] = b"journal/lifecycle-purge";
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum HistoryPurge {
+    Idle,
+    /// A durable marker was left by an earlier process. Inspect the node.
+    Resume,
+    Checkpoint,
+    Compact,
+}
 
 enum Compaction {
     Idle,
@@ -82,6 +92,8 @@ pub struct Journal {
     log: Arc<Mutex<airc_store::Log>>,
     tail_len: usize,
     compaction: Compaction,
+    history_purge: HistoryPurge,
+    purge_retry_at: Option<Instant>,
     /// The compaction running on its own thread, if any.
     compacting: Option<JoinHandle<Result<(), Error>>>,
 }
@@ -209,12 +221,19 @@ impl Journal {
             .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
             .collect::<Result<Vec<Stored>, Error>>()?;
         let tail_len = records.len();
+        let history_purge = if log.private(PURGE_KEY)?.is_some() {
+            HistoryPurge::Resume
+        } else {
+            HistoryPurge::Idle
+        };
         Ok((
             Self {
                 path,
                 log: Arc::new(Mutex::new(log)),
                 tail_len,
                 compaction: Compaction::Idle,
+                history_purge,
+                purge_retry_at: None,
                 compacting: None,
             },
             JournalContents {
@@ -324,13 +343,72 @@ impl Journal {
             } else {
                 self.checkpoint_if_due(node)?;
             }
-            self.compact_if_due();
+            if !node.has_retired_history() {
+                self.compact_if_due();
+            }
         }
         Ok(match prepared.authority {
             Ok(()) if prepared.waiting_for_history => LifecycleReceiptOutcome::AwaitingHistory,
             Ok(()) => LifecycleReceiptOutcome::Authorized,
             Err(error) => LifecycleReceiptOutcome::Refused(error),
         })
+    }
+
+    /// Whether a deletion's journal reclamation still has a durable marker.
+    pub fn history_purge_pending(&self) -> bool {
+        self.history_purge != HistoryPurge::Idle
+    }
+
+    /// Replaces retired replica history with its proof and routing evidence.
+    /// The marker outlives both the checkpoint and any blocked compaction.
+    pub(crate) fn maintain_history_purge(&mut self, node: &mut Node) {
+        if self
+            .purge_retry_at
+            .is_some_and(|retry| Instant::now() < retry)
+        {
+            return;
+        }
+        if let Err(error) = self.checkpoint_retired_history(node) {
+            self.purge_retry_at = Some(Instant::now() + COMPACTION_RETRY_DELAY);
+            tracing::warn!(%error, "deleted history checkpoint failed; will retry");
+        } else {
+            self.purge_retry_at = None;
+        }
+    }
+
+    fn checkpoint_retired_history(&mut self, node: &mut Node) -> Result<(), Error> {
+        if node.has_retired_history() {
+            if self.history_purge == HistoryPurge::Idle {
+                // Commit the marker before removing any checkpoint rows.
+                self.append_with_private(
+                    &[],
+                    Some(airc_store::Change::Put(PURGE_KEY, b"pending")),
+                )?;
+            }
+            self.history_purge = HistoryPurge::Checkpoint;
+            node.purge_retired_history();
+        }
+        if self.history_purge == HistoryPurge::Checkpoint {
+            self.checkpoint(node)?;
+            self.history_purge = HistoryPurge::Compact;
+        }
+        if self.history_purge == HistoryPurge::Resume {
+            // No retired replica was restored. The checkpoint committed;
+            // reclamation or removal of the marker was interrupted.
+            self.history_purge = HistoryPurge::Compact;
+            self.compaction = Compaction::Pending;
+        }
+        Ok(())
+    }
+
+    fn complete_history_purge(&mut self) -> Result<(), Error> {
+        if self.history_purge == HistoryPurge::Compact
+            && matches!(self.compaction, Compaction::Idle)
+        {
+            self.append_with_private(&[], Some(airc_store::Change::Delete(PURGE_KEY)))?;
+            self.history_purge = HistoryPurge::Idle;
+        }
+        Ok(())
     }
 
     /// Looks up state held alongside the journal for its local driver.
@@ -413,7 +491,7 @@ impl Journal {
             self.log().compact()?;
             self.compaction = Compaction::Idle;
         }
-        Ok(())
+        self.complete_history_purge()
     }
 
     /// Starts pending compaction on a thread of its own unless one is
@@ -465,7 +543,7 @@ impl Journal {
                 "the compaction thread panicked",
             )))
         });
-        if let Err(error) = outcome {
+        if let Err(error) = outcome.and_then(|()| self.complete_history_purge()) {
             self.compaction_failed(&error);
         }
     }
@@ -766,6 +844,7 @@ mod tests {
         let stored = broker.take_stored();
         crate::driver::record(&mut journal, &mut broker, &stored).unwrap();
         assert_eq!(broker.lifecycle_proof(&channel), Some(proof.as_slice()));
+        assert!(!broker.has_retired_history());
         journal.checkpoint(&mut broker).unwrap();
         drop(journal);
 
@@ -782,6 +861,157 @@ mod tests {
         let stored = member.take_stored();
         crate::driver::record(&mut journal, &mut member, &stored).unwrap();
         assert_eq!(member.lifecycle_proof(&channel), Some(proof.as_slice()));
+        assert!(!member.has_retired_history());
+    }
+
+    #[test]
+    fn deletion_purge_resumes_before_checkpoint_and_before_compaction() {
+        use airc_proto::{AclOp, Body, Envelope};
+
+        fn includes_history(paths: &Paths, ciphertext: &[u8]) -> bool {
+            [paths.journal(), paths.dir.join("journal.db-wal")]
+                .iter()
+                .filter_map(|path| fs::read(path).ok())
+                .any(|bytes| {
+                    ciphertext.windows(16).any(|fragment| {
+                        bytes
+                            .windows(fragment.len())
+                            .any(|window| window == fragment)
+                    })
+                })
+        }
+
+        let (_directory, paths) = scratch("deletion-purge");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let seed = b"deletion purge";
+        let (mut node, me) = seeded_node(seed);
+        let deleted = node
+            .create_channel(&me, "Retired group", &[], retry_key(1), 1)
+            .unwrap();
+        let proof = deletion_proof(&node, &deleted, seed);
+        let genesis = node
+            .pending_records()
+            .iter()
+            .find_map(Stored::envelope)
+            .unwrap();
+        let genesis = Envelope::open(genesis, node.registry()).unwrap().envelope;
+        let Body::Acl(AclOp::Create(_, keys)) = genesis.body else {
+            panic!("expected genesis")
+        };
+        let wrap = &keys.wraps[0].ciphertext;
+        assert!(wrap.len() >= 16);
+        let live = node
+            .create_channel(&me, "Other group", &[], retry_key(2), 1)
+            .unwrap();
+        let message = node
+            .send(
+                &me,
+                &deleted,
+                Content::text("private report"),
+                None,
+                retry_key(3),
+                2,
+            )
+            .unwrap();
+        let live_message = node
+            .send(
+                &me,
+                &live,
+                Content::text("retained report"),
+                None,
+                retry_key(4),
+                2,
+            )
+            .unwrap();
+        let signed = node.export(&deleted, &message).unwrap();
+        let envelope = Envelope::open(&signed, node.registry()).unwrap().envelope;
+        let encrypted = &envelope.body.sealed().unwrap().ciphertext;
+        assert!(encrypted.len() >= 16);
+
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        assert_eq!(
+            journal
+                .record_lifecycle_receipt(&mut node, &deleted, &proof)
+                .unwrap(),
+            LifecycleReceiptOutcome::Authorized
+        );
+        let older = node.checkpoint_at_version(15).unwrap();
+        journal.write_checkpoint(&mut node, &older).unwrap();
+        journal
+            .append_with_private(&[], Some(airc_store::Change::Put(PURGE_KEY, b"pending")))
+            .unwrap();
+        assert!(includes_history(&paths, encrypted));
+        assert!(includes_history(&paths, wrap));
+        drop(journal);
+
+        let (mut journal, contents) = Journal::open(&paths).unwrap();
+        let (mut node, _) = seeded_node(seed);
+        node.restore_journal(contents.checkpoint.as_ref(), contents.records)
+            .unwrap();
+        assert!(node.has_retired_history());
+        assert!(journal.history_purge_pending());
+        let reader = rusqlite::Connection::open_with_flags(
+            paths.journal(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let rows: i64 = reader
+            .query_row("SELECT count(*) FROM rows", [], |row| row.get(0))
+            .unwrap();
+        assert!(rows > 2);
+        journal.checkpoint_retired_history(&mut node).unwrap();
+        assert!(!node.has_retired_history());
+        assert!(journal.history_purge_pending());
+        assert!(includes_history(&paths, encrypted));
+        assert!(includes_history(&paths, wrap));
+        let Err(Error::Store(error)) = journal.compact() else {
+            panic!("the held reader must block compaction");
+        };
+        assert!(matches!(
+            error.downcast_ref::<airc_store::Error>(),
+            Some(airc_store::Error::Busy(_))
+        ));
+        assert!(journal.history_purge_pending());
+        assert!(journal.private(PURGE_KEY).unwrap().is_some());
+        assert!(includes_history(&paths, encrypted));
+        assert!(includes_history(&paths, wrap));
+        drop(reader);
+        drop(journal);
+
+        let (mut journal, contents) = Journal::open(&paths).unwrap();
+        let (mut node, _) = seeded_node(seed);
+        node.join(&deleted);
+        let checkpoint = contents.checkpoint.as_ref().unwrap();
+        assert!(contents.records.is_empty());
+        assert_eq!(
+            checkpoint.rows.len(),
+            2,
+            "only the live group and its message remain"
+        );
+        node.restore_journal(Some(checkpoint), contents.records)
+            .unwrap();
+        assert!(!node.has_retired_history());
+        assert_eq!(node.lifecycle_proof(&deleted), Some(proof.as_slice()));
+        assert!(
+            node.verify_lifecycle_proof_authority(&deleted, &proof)
+                .is_ok()
+        );
+        assert!(node.export(&live, &live_message).is_some());
+        assert_eq!(
+            node.history_entry(&me, &deleted, &message, 3).map(|_| ()),
+            Err(airc_node::Error::DeletedChannel)
+        );
+        assert!(journal.history_purge_pending());
+        journal.checkpoint_retired_history(&mut node).unwrap();
+        journal.compact().unwrap();
+        assert!(!journal.history_purge_pending());
+        assert!(!includes_history(&paths, encrypted));
+        assert!(!includes_history(&paths, wrap));
+        drop(journal);
+
+        let (journal, _) = Journal::open(&paths).unwrap();
+        assert!(!journal.history_purge_pending());
     }
 
     #[test]
@@ -797,6 +1027,7 @@ mod tests {
             (29, 12),
             (30, 13),
             (32, 14),
+            (33, 15),
         ] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
@@ -872,7 +1103,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&15));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&16));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -1246,7 +1477,7 @@ mod tests {
         let (journal, contents) = Journal::open(&paths).unwrap();
         assert!(contents.records.is_empty());
         let checkpoint = contents.checkpoint.unwrap();
-        assert_eq!(checkpoint.state.first(), Some(&15));
+        assert_eq!(checkpoint.state.first(), Some(&16));
         assert!(
             !checkpoint
                 .state
@@ -1513,7 +1744,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&15)
+            Some(&16)
         );
         let restarted = load(contents);
         assert!(

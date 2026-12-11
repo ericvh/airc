@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Node,
     contacts::{Contacts, SavedContacts, SavedContactsRef},
-    lifecycle::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef},
+    lifecycle::{LifecycleReceipts, PurgedGroups, SavedLifecycle, SavedLifecycleRef},
     migration::{
         BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations, SavedMigrationsRef,
     },
@@ -52,7 +52,9 @@ const VERSION_WITH_ABANDONMENTS: u8 = 13;
 /// Version 14 keeps signed mailbox registrations and withdrawals.
 const VERSION_WITH_MAILBOX_REGISTRATIONS: u8 = 14;
 /// Version 15 keeps lifecycle receipts and their scoped authority evidence.
-const VERSION: u8 = 15;
+const VERSION_WITH_LIFECYCLE: u8 = 15;
+/// Version 16 retains proof routing and seat evidence after removing history.
+const VERSION: u8 = 16;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -62,7 +64,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 10] = [
+const EARLIER_VERSIONS: [(u8, Guard); 11] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -84,6 +86,12 @@ const EARLIER_VERSIONS: [(u8, Guard); 10] = [
     (VERSION_WITH_EVIDENCE, |_| Ok(())),
     (VERSION_WITH_ABANDONMENTS, |_| Ok(())),
     (VERSION_WITH_MAILBOX_REGISTRATIONS, |_| Ok(())),
+    (VERSION_WITH_LIFECYCLE, |node| {
+        refuse(
+            !node.purged_groups.is_empty(),
+            "version 15 cannot store purged tombstone evidence",
+        )
+    }),
     (VERSION_WITH_HOLD, |node| {
         refuse(
             !node.migrations.abandonments.is_empty(),
@@ -168,6 +176,7 @@ struct Decoded {
     abandonments: SavedAbandonments,
     mailbox_registrations: Vec<Signed<MailboxRegistration>>,
     lifecycle: SavedLifecycle,
+    purged_groups: PurgedGroups,
 }
 
 impl Decoded {
@@ -186,6 +195,7 @@ impl Decoded {
             abandonments: SavedAbandonments::default(),
             mailbox_registrations: Vec::new(),
             lifecycle: SavedLifecycle::new(),
+            purged_groups: PurgedGroups::new(),
         }
     }
 }
@@ -205,6 +215,7 @@ struct Parts<'a, S> {
     abandonments: SavedAbandonmentsRef<'a>,
     mailbox_registrations: Vec<&'a Signed<MailboxRegistration>>,
     lifecycle: SavedLifecycleRef<'a>,
+    purged_groups: &'a PurgedGroups,
 }
 
 /// Generates `decode_state` and `encode_state` from one list of layouts:
@@ -242,7 +253,8 @@ layouts! {
     VERSION_WITH_HOLD => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold);
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
     VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
-    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
+    VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
+    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
@@ -300,7 +312,7 @@ impl Node {
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 14, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 15, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -348,7 +360,7 @@ impl Node {
             )
             .into());
         }
-        if version < VERSION && !self.lifecycle.is_empty() {
+        if version < VERSION_WITH_LIFECYCLE && !self.lifecycle.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store lifecycle receipts",
             )
@@ -376,6 +388,7 @@ impl Node {
             abandonments: self.migrations.abandonments.snapshot(),
             mailbox_registrations,
             lifecycle: self.lifecycle.snapshot(),
+            purged_groups: &self.purged_groups,
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
             encode_state(version, &parts)?
@@ -484,11 +497,17 @@ impl Node {
             abandonments,
             mailbox_registrations,
             lifecycle,
+            purged_groups,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
         let receipts = LifecycleReceipts::restore(lifecycle, &self.registry)?;
+        if purged_groups.keys().any(|channel| {
+            snapshot.channels.contains_key(channel) || !receipts.has_tombstone(channel)
+        }) {
+            return Err(incompatible().into());
+        }
         let contacts = Contacts::restore(owners, &self.registry)?;
         let migrations = Migrations::from_saved(
             migrations,
@@ -508,6 +527,10 @@ impl Node {
                 .ok_or_else(incompatible)?;
             replica.restore_entry(id, entry);
         }
+        // Startup can pre-join channels from settings before the journal
+        // tells it that one of those groups was already purged.
+        self.channels
+            .retain(|channel, _| !purged_groups.contains_key(channel));
         self.channels.extend(snapshot.channels);
         self.cursors = snapshot.cursors;
         self.renewing = snapshot.renewing;
@@ -515,6 +538,7 @@ impl Node {
         self.retention_retries = snapshot.retention_retries;
         self.contacts = contacts;
         self.lifecycle = receipts;
+        self.purged_groups = purged_groups;
         self.migrations = migrations;
         self.owner_exchanges = super::owner_exchange::Exchanges::default();
         let deleted: Vec<_> = self

@@ -230,6 +230,10 @@ impl Resolution {
         self.members.contains_key(identity) || self.former.contains_key(identity)
     }
 
+    pub(crate) fn admitted_identities(&self) -> impl Iterator<Item = &PublicKey> {
+        self.members.keys().chain(self.former.keys())
+    }
+
     pub(crate) fn role_limit(
         &self,
         author: &PublicKey,

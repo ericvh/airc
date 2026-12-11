@@ -1,0 +1,8 @@
+--- a/crates/runtime/src/journal.rs
++++ b/crates/runtime/src/journal.rs
+@@ -392,3 +392,4 @@
+             self.checkpoint(node)?;
+-            self.history_purge = HistoryPurge::Compact;
++            self.append_with_private(&[], Some(airc_store::Change::Delete(PURGE_KEY)))?;
++            self.history_purge = HistoryPurge::Idle;
+         }

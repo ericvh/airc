@@ -170,6 +170,7 @@ pub struct Node {
     /// Deleted replicas awaiting purge, with their opened history discarded.
     /// Their signed evidence supports checkpointing and proof-only routing.
     retired_channels: BTreeMap<ChannelId, Channel>,
+    purged_groups: lifecycle::PurgedGroups,
     /// Sources with a committed tombstone later in the journal tail.
     replay_deletions: BTreeSet<ChannelId>,
     /// Imports of multi-part history archives, by manifest ID.
@@ -261,6 +262,7 @@ impl Node {
             lifecycle: lifecycle::LifecycleReceipts::default(),
             lifecycle_transfers: lifecycle_exchange::Transfers::default(),
             retired_channels: BTreeMap::new(),
+            purged_groups: lifecycle::PurgedGroups::new(),
             replay_deletions: BTreeSet::new(),
             archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),

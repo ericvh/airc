@@ -438,6 +438,10 @@ impl Channel {
             .any(|identity| current.was_admitted(identity))
     }
 
+    pub(crate) fn lifecycle_routing(&mut self) -> Arc<crate::acl::Resolution> {
+        self.acl.current()
+    }
+
     /// The channel's hop limit.
     pub fn max_hops(&self) -> u8 {
         self.max_hops

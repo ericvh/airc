@@ -1,10 +1,12 @@
 //! Verify approvals against the replica's genesis, ACL, and trusted histories.
 
 mod durable;
+mod purge;
 mod receipt;
 
 pub use durable::PreparedLifecycleReceipt;
 pub(super) use durable::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef, journal_deletions};
+pub(super) use purge::PurgedGroups;
 
 use std::collections::{BTreeMap, btree_map::Entry};
 

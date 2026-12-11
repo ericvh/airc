@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Digest, KeyFingerprint, PublicKey};
 use airc_proto::{
-    MailboxRegistration, MailboxStatistics, MailboxStatisticsFrame, Opened, Signed, TransportKind,
-    limits,
+    MailboxAddress, MailboxRegistration, MailboxStatistics, MailboxStatisticsFrame, Opened, Signed,
+    TransportKind, limits,
 };
 
 use super::{Channel, MailboxAccess};
@@ -246,32 +246,18 @@ impl Channel {
         key: Option<&PublicKey>,
     ) -> MailboxAccess {
         let current = self.acl.current();
-        let mut sponsored = false;
-        for address in self.lifecycle_mailbox_registrations().filter_map(|value| {
+        let legacy = current
+            .known_mailboxes
+            .get(&transport)
+            .is_some_and(|peers| peers.contains(endpoint));
+        let addresses = self.lifecycle_mailbox_registrations().filter_map(|value| {
             if value.transport == transport && value.endpoint == endpoint {
                 value.address.as_ref()
             } else {
                 None
             }
-        }) {
-            sponsored = true;
-            if transport == TransportKind::InMemory {
-                return MailboxAccess::Active;
-            }
-            if key == Some(&address.peer_auth_key) {
-                return MailboxAccess::Sponsored(KeyFingerprint::peer_auth(&address.peer_auth_key));
-            }
-        }
-        if !sponsored
-            && current
-                .known_mailboxes
-                .get(&transport)
-                .is_some_and(|peers| peers.contains(endpoint))
-        {
-            MailboxAccess::Active
-        } else {
-            MailboxAccess::None
-        }
+        });
+        proof_mailbox_access(legacy, transport, key, addresses)
     }
 
     pub(crate) fn lifecycle_mailbox_registrations(
@@ -322,5 +308,30 @@ impl Channel {
             access = MailboxAccess::Revoked;
         }
         access
+    }
+}
+
+/// Sponsored routes require the held key, even where the endpoint was also
+/// authorized with a legacy ACL operation.
+pub(crate) fn proof_mailbox_access<'a>(
+    legacy: bool,
+    transport: TransportKind,
+    key: Option<&PublicKey>,
+    addresses: impl Iterator<Item = &'a MailboxAddress>,
+) -> MailboxAccess {
+    let mut sponsored = false;
+    for address in addresses {
+        sponsored = true;
+        if transport == TransportKind::InMemory {
+            return MailboxAccess::Active;
+        }
+        if key == Some(&address.peer_auth_key) {
+            return MailboxAccess::Sponsored(KeyFingerprint::peer_auth(&address.peer_auth_key));
+        }
+    }
+    if !sponsored && legacy {
+        MailboxAccess::Active
+    } else {
+        MailboxAccess::None
     }
 }

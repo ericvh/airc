@@ -16,8 +16,9 @@ restrictions, and keep excluded entries available to their local authors.
 New proofs also commit to the structural positions the preview retains.
 Bounded peer exchange delivers proofs on authenticated group routes and
 records them before archived backfill. Deleted replicas retain proof-only
-access while their verified routing evidence is held. Invitation replies,
-proof-only routes after purge, client integration, and purge remain open.
+access after journal purge. The journal removes retired replica history
+and restarts reclamation when interrupted. Invitation replies, managed
+history files, backup admission, and client integration remain open.
 
 ## Context
 
@@ -437,8 +438,8 @@ evidence. Earlier journals and checkpoints are readable. The shared
 runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
-Receipts close authoring and filter shared reads and transfers. Purge
-and operator-facing APIs remain open.
+Receipts close authoring and filter shared reads and transfers.
+Operator-facing APIs and managed-file cleanup remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -472,6 +473,31 @@ through the real transport remains to be checked.
 
 [Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
+
+### Live journal purge
+
+Journal format 34 writes checkpoint version 16. Version 15 checkpoints
+and earlier journals remain readable. A deletion marks journal reclamation
+pending before the checkpoint replaces the retired replica and its rows
+with the tombstone and proof-only routing and authority evidence. The
+checkpoint transaction also disposes of the tail it subsumes. Successful
+SQLite compaction truncates the old WAL before the driver clears the
+pending marker. A blocked reader delays reclamation while the deletion
+continues to close the group. Reopen resumes work from the marker or an
+unpurged retired replica.
+
+A purged holder can verify renewal under updated trusted owner history and
+previously recorded seat continuity. A new detached seat move whose source
+log has already been removed requires a holder with that evidence.
+
+The Runtime fixture opens a version 15 checkpoint with a pending deletion,
+restarts before checkpoint replacement and before compaction, and holds a
+SQLite reader across the checkpoint. It verifies that the marker survives
+the blocked compaction, the live database and WAL lose the retired chat
+ciphertext and genesis key wrap, and an unrelated group stays readable.
+The mailbox fixture serves a deletion after journal purge and restart.
+
+[Runtime purge and mailbox tests](../../crates/runtime/src/journal.rs)
 
 ## Consequences
 

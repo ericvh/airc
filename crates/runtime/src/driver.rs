@@ -56,10 +56,11 @@ pub fn record(
         journal.append(stored)?;
         journal.checkpoint_if_due(node)?;
     }
-    journal.compact_if_due();
     while let Some((channel, proof)) = node.take_lifecycle_candidate() {
         journal.record_lifecycle_receipt(node, &channel, &proof)?;
     }
+    journal.maintain_history_purge(node);
+    journal.compact_if_due();
     Ok(())
 }
 

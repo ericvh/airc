@@ -90,6 +90,22 @@ impl Node {
         if channel.is_direct() || !self.mailbox_tracks(channel) {
             return MailboxAccess::None;
         }
+        let signers = peer_signers(&self.peers, peer, now_ms)
+            .filter(|signer| self.contacts.accepts_signing_key(signer));
+        if let Some(group) = self.purged_groups.get(channel) {
+            if self.mailbox
+                && !group
+                    .mailbox_access(self.transport, &self.peer.0, self.mailbox_key.as_ref())
+                    .is_active()
+            {
+                return MailboxAccess::None;
+            }
+            return if group.has_holder(signers) {
+                MailboxAccess::Active
+            } else {
+                group.mailbox_access(self.transport, &peer.0, self.mailbox_peer_keys.get(peer))
+            };
+        }
         let Some(replica) = self
             .channels
             .get_mut(channel)
@@ -104,8 +120,6 @@ impl Node {
         {
             return MailboxAccess::None;
         }
-        let signers = peer_signers(&self.peers, peer, now_ms)
-            .filter(|signer| self.contacts.accepts_signing_key(signer));
         if replica.lifecycle_member(signers) {
             MailboxAccess::Active
         } else {

@@ -11,6 +11,7 @@ use airc_proto::owner::VerifiedOwnerHistory;
 use airc_proto::{ChannelId, Error as ProtocolError, Signable};
 
 use super::durable::{Learned, LearnedSeats};
+use super::purge::PurgedGroup;
 use super::{Error, Node, Rotations, check_terminal_seat, owner_history_authority};
 use crate::channel::Channel;
 use crate::node::contacts::Contacts;
@@ -34,7 +35,8 @@ impl Node {
     pub(super) fn require_lifecycle_group(&self, expected: &ChannelId) -> crate::Result<()> {
         if !self.mailbox_tracks(expected)
             || !(self.channels.contains_key(expected)
-                || self.retired_channels.contains_key(expected))
+                || self.retired_channels.contains_key(expected)
+                || self.purged_groups.contains_key(expected))
         {
             return Err(Error::UnknownChannel);
         }
@@ -47,12 +49,13 @@ impl Node {
         expected: &ChannelId,
         proof: &LifecycleProof,
     ) -> BTreeSet<PublicKey> {
-        let group = self
-            .channels
-            .get_mut(expected)
-            .or_else(|| self.retired_channels.get_mut(expected))
-            .expect("tracked group");
-        let held = group.permanent_rotations();
+        let (group, held) = seat_history(
+            self.channels
+                .get_mut(expected)
+                .or_else(|| self.retired_channels.get_mut(expected)),
+            self.purged_groups.get(expected),
+        )
+        .expect("tracked group");
         let received = self.lifecycle.group(expected);
         let learned = received.map(|group| &group.seats);
         let scoped = received.map(|group| &group.owners);
@@ -83,11 +86,12 @@ impl Node {
         expected: &ChannelId,
         proof: &LifecycleProof,
     ) -> crate::Result<()> {
-        let group = self
-            .channels
-            .get_mut(expected)
-            .or_else(|| self.retired_channels.get_mut(expected))
-            .ok_or(Error::UnknownChannel)?;
+        let (group, rotations) = seat_history(
+            self.channels
+                .get_mut(expected)
+                .or_else(|| self.retired_channels.get_mut(expected)),
+            self.purged_groups.get(expected),
+        )?;
         let received = self.lifecycle.group(expected);
         let scoped = received.map(|group| &group.owners);
         let owner = proof.creating_owner();
@@ -98,7 +102,6 @@ impl Node {
             .approvals()
             .split_first()
             .expect("proof has owner approval");
-        let rotations = group.permanent_rotations();
         let signers = SignerEvidence::new(&self.contacts, scoped, proof, history);
         let seats = SeatEvidence::new(
             group,
@@ -200,8 +203,25 @@ impl<'a> SignerEvidence<'a> {
     }
 }
 
+enum SeatHistory<'a> {
+    Replica(&'a Channel),
+    Purged(&'a PurgedGroup),
+}
+
+fn seat_history<'a>(
+    replica: Option<&'a mut Channel>,
+    purged: Option<&'a PurgedGroup>,
+) -> crate::Result<(SeatHistory<'a>, Rotations)> {
+    if let Some(replica) = replica {
+        let rotations = replica.permanent_rotations();
+        return Ok((SeatHistory::Replica(replica), rotations));
+    }
+    let purged = purged.ok_or(Error::UnknownChannel)?;
+    Ok((SeatHistory::Purged(purged), purged.rotations.clone()))
+}
+
 struct SeatEvidence<'a> {
-    group: &'a Channel,
+    group: SeatHistory<'a>,
     registry: &'a Registry,
     held: &'a Rotations,
     held_successors: BTreeSet<&'a PublicKey>,
@@ -212,7 +232,7 @@ struct SeatEvidence<'a> {
 
 impl<'a> SeatEvidence<'a> {
     fn new(
-        group: &'a Channel,
+        group: SeatHistory<'a>,
         held: &'a Rotations,
         proof: &'a LifecycleProof,
         registry: &'a Registry,
@@ -292,21 +312,40 @@ impl<'a> SeatEvidence<'a> {
                 }
                 (Some(_), None) => return Err(Error::UnavailableSigner),
                 (None, Some(transfer)) => {
-                    if self.group.entry(&transfer.rotation).is_some()
-                        || self.held_successors.contains(&transfer.successor)
+                    if self.held_successors.contains(&transfer.successor)
+                        || matches!(&self.group, SeatHistory::Replica(replica) if replica.entry(&transfer.rotation).is_some())
                     {
                         return Err(rotation_mismatch());
                     }
                     if known.is_none() && !self.signers.trusts_move(transfer) {
                         return Err(Error::UnavailableSigner);
                     }
-                    if self.group.fork(current).is_some() {
-                        return Err(Error::NotSynced);
+                    match &self.group {
+                        SeatHistory::Replica(replica) => {
+                            if replica.fork(current).is_some() {
+                                return Err(Error::NotSynced);
+                            }
+                        }
+                        SeatHistory::Purged(purged) => {
+                            if purged.forks.contains(current) || known.is_none() {
+                                // A purged replica can use recorded continuity.
+                                // A new log claim cannot replace removed evidence.
+                                return Err(Error::NotSynced);
+                            }
+                        }
                     }
                     current = &transfer.successor;
                 }
                 (None, None) => {
-                    check_terminal_seat(self.group, current, self.registry)?;
+                    match &self.group {
+                        SeatHistory::Replica(replica) => {
+                            check_terminal_seat(replica, current, self.registry)?
+                        }
+                        SeatHistory::Purged(purged) if purged.disputed_seats.contains(current) => {
+                            return Err(Error::UnavailableSigner);
+                        }
+                        SeatHistory::Purged(_) => {}
+                    }
                     return Ok(current);
                 }
             }

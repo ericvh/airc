@@ -151,7 +151,12 @@ impl Node {
         self.lifecycle_transfers.expire(now_ms);
         let frames = self.sync_messages(peer, false, now_ms)?;
         self.emit_frames(peer, &frames)?;
-        let retired: Vec<_> = self.retired_channels.keys().cloned().collect();
+        let retired: Vec<_> = self
+            .retired_channels
+            .keys()
+            .chain(self.purged_groups.keys())
+            .cloned()
+            .collect();
         for channel in retired {
             self.offer_lifecycle(peer, &channel, now_ms);
         }
