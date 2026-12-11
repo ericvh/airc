@@ -358,7 +358,12 @@ identity from the credential store. This is not verified.
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
   Individual message actions also reveal on hover or keyboard focus.
-  **Channel actions** in the header is always shown.
+  **Channel actions** in the header is always shown. Its items are in four
+  groups, each item with a glyph: reading (**Jump to first unread**, mute,
+  **Ignored chat…**), participation (**Invite participants…**, **Grant
+  access…**, **Helpers…**, **Request channel keys…**), sub-channels, and,
+  for an admin, **Channel settings…**. A direct conversation shows only
+  **Jump to first unread** and **Ignored chat…**.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its

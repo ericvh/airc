@@ -354,20 +354,25 @@ fn in_context(ui: &mut Ui, context: Rect) {
             egui::containers::menu::menu_style(ui.style_mut());
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(200.0);
-                for (icon, label) in [
-                    (Icon::ShieldCheck, "Grant access…"),
-                    (Icon::PersonAdd, "Invite participants…"),
-                    (Icon::Branch, "Create sub-channel here…"),
-                ] {
-                    icon.menu_item(ui, label);
-                }
-                ui.separator();
-                for (icon, label) in [
-                    (Icon::BellOff, "Mute notifications"),
-                    (Icon::Key, "Request channel keys…"),
-                    (Icon::Feed, "Follow sub-channels…"),
-                ] {
-                    icon.menu_item(ui, label);
+                let groups: [&[(Icon, &str)]; 2] = [
+                    &[
+                        (Icon::Unread, "Jump to first unread"),
+                        (Icon::BellOff, "Mute notifications"),
+                        (Icon::EyeOff, "Ignored chat…"),
+                    ],
+                    &[
+                        (Icon::PersonAdd, "Invite participants…"),
+                        (Icon::ShieldCheck, "Grant access…"),
+                        (Icon::Key, "Request channel keys…"),
+                    ],
+                ];
+                for (index, group) in groups.into_iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    for (icon, label) in group {
+                        icon.menu_item(ui, label);
+                    }
                 }
             });
         },
