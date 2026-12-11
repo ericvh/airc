@@ -178,6 +178,50 @@ pub(super) fn notifications(ui: &mut Ui, next: &mut Preferences) {
     ));
 }
 
+pub(super) fn import_mutes(ui: &mut Ui, import: &super::MuteImport<'_>, idle: bool) -> bool {
+    use crate::settings::DaemonLocation;
+    use crate::theme::{literal, short};
+
+    let destination = match &import.target.location {
+        DaemonLocation::Local { directory } => directory.display().to_string(),
+        DaemonLocation::Ssh { host, socket } => format!("{host} · {socket}"),
+    };
+    let mut clicked = false;
+    group(ui, |ui| {
+        ui.label("Legacy notification mutes");
+        ui.label(caption(literal(&destination, false)));
+        let identity = &import.target.identity;
+        ui.label(caption(format!(
+            "Identity {}",
+            literal(short(identity), false)
+        )))
+        .on_hover_text(literal(identity, false));
+        if import.remaining > 0 {
+            ui.label(caption(format!(
+                "{} local {} awaiting import for this identity.",
+                import.remaining,
+                if import.remaining == 1 {
+                    "mute"
+                } else {
+                    "mutes"
+                },
+            )));
+            let button = ui.add_enabled(
+                idle && import.ready,
+                egui::Button::new("Import legacy mutes"),
+            );
+            clicked = button.clicked();
+            if import.legacy_daemon {
+                ui.label(caption("Import requires a newer AiRC daemon."));
+            }
+        }
+        for line in import.report {
+            ui.label(caption(line.as_str()));
+        }
+    });
+    clicked
+}
+
 /// What leaves this device and what the system is given. `advertised` is
 /// whether the attached local daemon sends the profile name to endpoints
 /// that connect, when that is known.

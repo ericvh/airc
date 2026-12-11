@@ -723,6 +723,10 @@ The daemon stores rules locally, without writing a channel entry or
 altering message reads, unread counts, or Activity. Removing a rule can
 make unread messages visible in the inbox again.
 
+`airc --json activity --include-mutes` includes `notification_mutes`
+with the acting `identity` and explicit `mutes` from the same read.
+Activity rows and unread counts keep their usual meaning.
+
 ### Compact key sharing
 
 `airc channel invite CHANNEL --compact` issues an `invite:v4.` token for

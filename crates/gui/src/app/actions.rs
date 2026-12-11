@@ -43,6 +43,7 @@ pub(super) enum Action {
     ReadIgnores,
     ShowIgnored,
     SetIgnore(airc_api::api::IgnoreScope, bool),
+    ImportMutes,
     CloseActivity,
     OpenActivity(Target),
     MarkActivityRead(String),
@@ -498,6 +499,7 @@ impl Chat {
                 Request::IgnoreSet { scope, active },
                 PendingWrite::Ignore(None),
             ),
+            Action::ImportMutes => self.import_mutes(),
             Action::Message(message::Action::Edit(id)) => {
                 let item = self.app.item(&id).cloned();
                 if let (Some(item), Some(stream)) = (item, &self.app.stream) {

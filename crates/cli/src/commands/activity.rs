@@ -20,6 +20,7 @@ pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, F
         ));
     }
     let value = session.call(Request::ActivityList {
+        include_mutes: args.include_mutes,
         kind: args.kind.map(Into::into),
         unread_only: args.unread,
         query: args.query,

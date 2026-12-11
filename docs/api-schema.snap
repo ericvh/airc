@@ -3336,6 +3336,10 @@ source: crates/cli/tests/cli/output.rs
             "default": null,
             "description": "Position after which to continue paging towards older rows."
           },
+          "include_mutes": {
+            "description": "Include the acting identity and notification mutes sampled with the page.",
+            "type": "boolean"
+          },
           "kind": {
             "anyOf": [
               {
@@ -5058,6 +5062,24 @@ source: crates/cli/tests/cli/output.rs
             }
           ]
         },
+        "ActivityMutes": {
+          "description": "The private notification policy of the acting identity at an Activity read.",
+          "properties": {
+            "identity": {
+              "description": "Identity token whose policy and Activity were read.",
+              "type": "string"
+            },
+            "mutes": {
+              "$ref": "#/$defs/Mutes",
+              "description": "Explicit notification mutes sampled with the page."
+            }
+          },
+          "required": [
+            "identity",
+            "mutes"
+          ],
+          "type": "object"
+        },
         "ActivityReaction": {
           "description": "Summary of a group of active reactions.",
           "properties": {
@@ -5120,6 +5142,43 @@ source: crates/cli/tests/cli/output.rs
             "format",
             "bytes",
             "token"
+          ],
+          "type": "object"
+        },
+        "Mute": {
+          "additionalProperties": false,
+          "description": "A conversation with notification delivery muted.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        },
+        "Mutes": {
+          "description": "The acting identity's explicit notification mutes.",
+          "properties": {
+            "items": {
+              "description": "The stored rules, ordered by channel and sub-channel token.",
+              "items": {
+                "$ref": "#/$defs/Mute"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
           ],
           "type": "object"
         },
@@ -5197,6 +5256,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "Position for fetching the next page, when more rows match."
+        },
+        "notification_mutes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityMutes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mutes sampled with the activity, when requested."
         },
         "unread": {
           "description": "Total unread activity, including events outside this page's filter.",

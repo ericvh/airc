@@ -195,6 +195,8 @@ acting identity's notification mutes. `mutes` lists explicit rules.
 list uses the same tokens as the command line. Clearing a mute can
 expose unread backlog and invalidate the resource. Reads, Activity, and
 the legacy `wait` tool still include readable muted messages.
+`activity` takes optional `include_mutes: true` to sample the rules and
+their acting identity together with the unfiltered Activity view.
 [Notification mutes](daemon.md#notification-mutes)
 
 On the inline lifecycle, send `subscriptions/listen` with the URI in

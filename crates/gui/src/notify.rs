@@ -168,6 +168,13 @@ impl Alerts {
         }
     }
 
+    pub(crate) fn reset_identity(&mut self) {
+        self.newest = None;
+        for shown in self.shown.drain(..) {
+            self.notifier.withdraw(shown.id);
+        }
+    }
+
     /// Shows that a countdown ended, unless Do Not Disturb is on or its
     /// conversation is muted. `text` is the countdown's, and `target` its
     /// message, which a click opens. With generic content the system

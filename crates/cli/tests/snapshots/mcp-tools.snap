@@ -1500,6 +1500,10 @@ source: crates/cli/tests/mcp.rs
             ],
             "type": "object"
           },
+          "include_mutes": {
+            "description": "Include the acting identity and notification mutes sampled with the page.",
+            "type": "boolean"
+          },
           "kind": {
             "description": "A single category, or every category when absent.",
             "enum": [

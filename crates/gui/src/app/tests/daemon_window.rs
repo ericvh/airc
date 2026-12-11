@@ -81,6 +81,7 @@ fn activity_asks_for_a_daemon_upgrade_and_recovers_when_supported() {
     screen.chat.handle(Event::Activity(
         filter.clone(),
         Ok(api::ActivityPage {
+            notification_mutes: None,
             items: Vec::new(),
             next: None,
             unread: 0,
@@ -270,6 +271,15 @@ fn ssh_connection_pins_the_daemon_and_leaves_the_local_session_on_mismatch() {
     let local_status: Status = local_api.call_as(&Request::Status).unwrap();
     let remote_status: Status = remote_api.call_as(&Request::Status).unwrap();
     let channel = remote_api.create("Remote workspace");
+    remote_api.share(&local_api, &channel);
+    let local_channel = local_api.create("Local only");
+    let shared_rule = Stream::main(channel.clone());
+    let local_rule = Stream::main(local_channel.clone());
+    crate::settings::Settings::update(&local, |settings| {
+        settings.muted.set(&shared_rule, true);
+        settings.muted.set(&local_rule, true);
+    })
+    .unwrap();
 
     // On ordinary test runs, a disposable helper maps the requested local
     // socket to the real fixture daemon. An SSH executable configured for
@@ -363,6 +373,45 @@ exit 1
         remote_status.identity
     );
     assert!(screen.chat.countdowns.to_keep().is_empty());
+    let mute_list = |api: &super::fixture::FixtureApi<'_>| {
+        let mutes: api::Mutes = api.call_as(&Request::MuteList).unwrap();
+        mutes.items
+    };
+    assert!(mute_list(&remote_api).is_empty());
+    assert!(screen.chat.app.muted.lists(&shared_rule));
+    screen
+        .chat
+        .open_settings(crate::settings_window::Pane::Notifications);
+    screen.wait_for("daemon mute confirmation", |screen| {
+        screen.chat.mutes.import_available().then_some(())
+    });
+    screen.click("Import legacy mutes");
+    screen.until("Imported 1 mute.");
+    screen.wait_for_label("report of the unmapped conversation", |label, _| {
+        label.contains(&local_channel) && label.contains("unknown channel")
+    });
+    assert_eq!(
+        mute_list(&remote_api),
+        [api::Mute {
+            channel: channel.clone(),
+            sub: None
+        }]
+    );
+    assert!(mute_list(&local_api).is_empty());
+    remote_api
+        .call(&Request::MuteSet {
+            channel: channel.clone(),
+            sub: None,
+            active: false,
+        })
+        .unwrap();
+    screen.wait_for("the imported mute cleared at the daemon", |screen| {
+        (!screen.chat.app.muted.lists(&shared_rule)).then_some(())
+    });
+    screen.click("Import legacy mutes");
+    screen.until("Imported 0 mutes.");
+    assert!(mute_list(&remote_api).is_empty());
+    screen.click_control(Id::unique(crate::settings_window::CLOSE));
     let remote_countdown = countdown("remote countdown");
     screen
         .chat
@@ -412,6 +461,17 @@ exit 1
     );
     screen.chat.switch_daemon(&local.dir).unwrap();
     assert_eq!(screen.chat.countdowns.to_keep(), [local_countdown]);
+    screen.wait_for("the other identity retains its legacy fallback", |screen| {
+        (screen.chat.mutes.import_available() && screen.chat.app.muted.lists(&shared_rule))
+            .then_some(())
+    });
+    // An explicit unmute of a fallback-only rule affects this target alone.
+    screen.chat.set_muted(&shared_rule, false);
+    screen.wait_for("the local fallback cleared explicitly", |screen| {
+        (!screen.chat.app.muted.lists(&shared_rule)).then_some(())
+    });
+    let saved = crate::settings::Settings::load(&local).unwrap();
+    assert!(saved.muted.lists(&shared_rule));
     attach(
         &mut screen,
         crate::RemoteDaemon {
@@ -420,6 +480,7 @@ exit 1
         },
     );
     assert_eq!(screen.chat.countdowns.to_keep(), [remote_countdown]);
+    assert!(!screen.chat.app.muted.lists(&shared_rule));
 }
 
 #[test]

@@ -100,7 +100,11 @@ impl Chat {
         self.alerts_poll.watch(
             &worker.lookups,
             Slot::Alerts,
-            online.then_some(Watch::Alerts),
+            self.app
+                .workspace
+                .as_ref()
+                .filter(|_| online)
+                .map(|workspace| Watch::Alerts(workspace.identity.identity.clone())),
             ACTIVITY_REFRESH,
         );
         self.later_poll.watch(
@@ -210,9 +214,11 @@ impl Chat {
                             self.stash_drafts();
                             self.clear_connection_caches();
                             self.app = App::default();
+                            self.alerts.reset_identity();
                             self.ignores_poll.invalidate();
                         }
                         if self.app.workspace.is_none() {
+                            self.select_mute_target(&workspace.identity.identity);
                             self.restore_drafts(&workspace.identity.identity);
                         }
                         if !self.app.online {
@@ -544,12 +550,17 @@ impl Chat {
             Event::IgnoreOwners(result) => {
                 self.app.ignore_owners = Some(result.map_err(|error| error_text(&error)));
             }
-            Event::Alerts(result) => {
+            Event::Alerts(identity, result) => {
                 self.alerts_poll.busy = false;
-                if let Ok(page) = result {
+                if let Ok(page) = result
+                    && self.receive_mutes(&identity, &page)
+                {
                     self.notify(&page);
                     self.countdowns.receive(&page, airc_api::text::now_ms());
                 }
+            }
+            Event::MutesChanged(serial, target, result) => {
+                self.finish_mutes(serial, &target, result)
             }
             Event::Activity(filter, result) => {
                 if filter != self.app.activity.watch() {

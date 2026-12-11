@@ -156,6 +156,7 @@ impl Chat {
                 online: self.app.online,
                 ignores: self.app.ignores.as_ref(),
                 ignore_owners: self.app.ignore_owners.as_ref(),
+                mute_import: self.mutes.import_view(),
                 known_names: &self.app.known,
                 choices,
             };
@@ -167,6 +168,7 @@ impl Chat {
                     WindowAction::Profile(action) => Action::Profile(action),
                     WindowAction::ReadIgnores => Action::ReadIgnores,
                     WindowAction::SetIgnore(scope, active) => Action::SetIgnore(scope, active),
+                    WindowAction::ImportMutes => Action::ImportMutes,
                     WindowAction::IssueContact => Action::Dialog(Content::IssueContact),
                     WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
                     WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),

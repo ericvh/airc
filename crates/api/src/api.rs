@@ -52,7 +52,8 @@ mod runtime;
 mod schema;
 
 pub use activity::{
-    ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
+    ActivityCursor, ActivityItem, ActivityKind, ActivityMutes, ActivityPage, ActivityReaction,
+    ActivityRead,
 };
 pub use channels::{
     Channel, ChannelKind, ChannelPolicy, CompactContactIssued, CompactContactResolved,

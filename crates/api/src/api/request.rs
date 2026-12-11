@@ -1062,6 +1062,9 @@ pub enum Request {
     },
     /// Lists activity for the acting identity. Result: [`ActivityPage`].
     ActivityList {
+        /// Include the acting identity and notification mutes sampled with the page.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_mutes: bool,
         /// A single category, or every category when absent.
         #[serde(default)]
         kind: Option<ActivityKind>,

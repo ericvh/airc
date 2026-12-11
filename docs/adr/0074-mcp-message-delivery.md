@@ -4,8 +4,8 @@
 
 Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
-subscription lifecycles. The daemon, CLI, and MCP share notification
-mutes. Desktop integration and the authorized workflows remain open.
+subscription lifecycles. The daemon, CLI, MCP, and desktop share
+notification mutes. Authorized workflows and host delivery remain open.
 Completion requires an agent to carry out its authorized
 AiRC work through MCP alone. Standard MCP
 delivery and host wake-up are separate compatibility checks. This
@@ -19,8 +19,8 @@ the read cursors to the caller. The cooperation skill asks an agent to run
 a series of background CLI waits, filter the result against local
 authorization, deduplicate, and call a host wake-up mechanism when one
 is available. The repository's example worker also loops on `message wait`.
-Both repeat the receive loop outside the daemon. The desktop separately
-watches Activity and applies its own mutes from `gui.yaml`.
+Both repeat the receive loop outside the daemon. The desktop initially
+applied its own mutes from `gui.yaml` to unread Activity.
 [Addressed waits](0020-addressed-waits.md) ·
 [Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md#stay-reachable-between-turns) ·
 [Example worker](../../scripts/examples/worker.sh) ·
@@ -281,9 +281,15 @@ Real stdio tests verify that an unread notice from a muted, unfollowed
 sub-channel leaves both the page and revision unchanged after a rename.
 Removing the rule exposes the notice at its existing acknowledgment
 position. Ordinary reads, legacy waits, and unread Activity keep the
-notice. Desktop integration and legacy import are pending.
+notice. The desktop reads the rules and unread Activity in one daemon
+snapshot. The legacy import merges applicable rules, reports unmapped
+streams, and records handled rules for the selected destination.
+The desktop fixtures cover hidden-window policy updates, clearing a mute
+without replaying unread backlog, and import scoped to a pinned daemon.
 [State upgrade test](../../crates/daemon/src/state/saved.rs) ·
 [Mute CLI test](../../crates/cli/tests/cli/mutes.rs) ·
+[Desktop tests](../../crates/gui/src/app/tests/notify.rs) ·
+[Daemon switching tests](../../crates/gui/src/app/tests/daemon_window.rs) ·
 [Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
 
 1. Compare the old wait and the new inbox against two loopback daemons.

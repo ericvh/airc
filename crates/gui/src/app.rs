@@ -29,6 +29,7 @@ mod connections;
 mod drop;
 mod events;
 mod menu;
+mod mutes;
 mod notify;
 mod view;
 mod workspace;
@@ -53,6 +54,7 @@ pub struct Chat {
     /// Desktop notifications of this workspace.
     alerts: crate::notify::Alerts,
     alerts_poll: Poll,
+    mutes: mutes::DesktopMutes,
     /// The countdowns whose end this client notifies its user of.
     countdowns: crate::countdown::Watch,
     worker: Option<Worker>,
@@ -248,6 +250,7 @@ impl Chat {
             focused: true,
             alerts,
             alerts_poll: Poll::default(),
+            mutes: mutes::DesktopMutes::from_settings(settings),
             countdowns,
             worker,
             now: Instant::now(),

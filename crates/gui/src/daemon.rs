@@ -14,6 +14,9 @@ use airc_api::{
 
 use crate::{activity::Filter, attachment, participant, people, previews};
 
+mod mutes;
+pub(crate) use mutes::MuteChanges;
+
 pub(crate) const PAGE_SIZE: usize = 80;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -121,7 +124,7 @@ pub(crate) enum Watch {
     Activity(Filter),
     /// The unread Activity that notifications are raised from. Read while
     /// the window is hidden too.
-    Alerts,
+    Alerts(String),
     /// The messages saved for later.
     Later,
     Ignores,
@@ -166,6 +169,11 @@ pub(crate) enum Query {
     /// watches are not read.
     Visible(bool),
     Write(Request),
+    ChangeMutes {
+        serial: u64,
+        target: crate::settings::MuteTarget,
+        edits: Vec<(api::Mute, bool)>,
+    },
     LoadAttachment(attachment::Destination, PathBuf, attachment::Mode),
     SaveAttachment(String, String, api::AttachmentRef, PathBuf),
     Upload(attachment::Upload),
@@ -228,7 +236,8 @@ pub(crate) enum Event {
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
-    Alerts(Result<api::ActivityPage, Error>),
+    Alerts(String, Result<api::ActivityPage, Error>),
+    MutesChanged(u64, crate::settings::MuteTarget, Result<MuteChanges, Error>),
     Later(Result<api::LaterList, Error>),
     Participant(String, Result<Box<participant::Participant>, Error>),
     MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
@@ -399,13 +408,30 @@ impl Watch {
                 }
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
                 Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
-                Self::Alerts => Answer::Alerts(client.call_as(&Request::ActivityList {
-                    kind: None,
-                    unread_only: true,
-                    query: None,
-                    before: None,
-                    limit: Some(crate::notify::PAGE),
-                })?),
+                Self::Alerts(identity) => {
+                    let activity: api::ActivityPage = client.call_as(&Request::ActivityList {
+                        include_mutes: true,
+                        kind: None,
+                        unread_only: true,
+                        query: None,
+                        before: None,
+                        limit: Some(crate::notify::PAGE),
+                    })?;
+                    let same_identity = if let Some(mutes) = &activity.notification_mutes {
+                        mutes.identity == *identity
+                    } else {
+                        let status = client.check_version()?;
+                        status.identity == *identity && status.sub.is_none()
+                    };
+                    if !same_identity {
+                        return Err(api::Error::new(
+                            "unknown_identity",
+                            "the daemon changed identities while reading notifications",
+                        )
+                        .into());
+                    }
+                    Answer::Alerts(activity)
+                }
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
@@ -434,7 +460,7 @@ impl Watch {
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
-            Self::Alerts => Event::Alerts(take!(Alerts)),
+            Self::Alerts(identity) => Event::Alerts(identity.clone(), take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
             Self::Ignores => Event::Ignores(take!(Ignores)),
             Self::Participant(identity) => Event::Participant(identity.clone(), take!(Participant)),
@@ -457,7 +483,7 @@ impl Watched {
     /// Whether the watch is read now: notifications are raised from a
     /// hidden window too, the views it shows are not.
     fn read_while(&self, visible: bool) -> bool {
-        visible || self.watch == Watch::Alerts
+        visible || matches!(self.watch, Watch::Alerts(_))
     }
 }
 
@@ -584,7 +610,11 @@ fn serve(
                 // A write or a read cursor changes what the watches show.
                 let changes = matches!(
                     query,
-                    Query::Write(_) | Query::Upload(_) | Query::Ack(..) | Query::ActivityRead(..)
+                    Query::Write(_)
+                        | Query::ChangeMutes { .. }
+                        | Query::Upload(_)
+                        | Query::Ack(..)
+                        | Query::ActivityRead(..)
                 );
                 let event = answer(ctx, &mut connection, query);
                 // A cursor that moved needs no frame of its own: the
@@ -621,6 +651,14 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
+        Query::ChangeMutes {
+            serial,
+            target,
+            edits,
+        } => {
+            let result = mutes::change(connection, &target.identity, edits);
+            Event::MutesChanged(serial, target, result)
+        }
         Query::LoadAttachment(destination, path, mode) => {
             Event::AttachmentLoaded(destination, attachment::read(&path, mode))
         }

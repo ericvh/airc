@@ -46,6 +46,17 @@ fn notification_mute_commands_converge_and_preserve_their_output_contract() {
         .stderr("");
     let expected = json!({"items":[{"channel": channel}]});
     assert_eq!(party.json(&["mute", "add", &channel]), expected);
+    let identity = text(&party.json(&["identity", "show"]), "identity");
+    assert_eq!(
+        party.json(&["activity", "--include-mutes"])["notification_mutes"],
+        json!({"identity":identity,"mutes":expected}),
+    );
+    assert!(
+        party
+            .json(&["activity"])
+            .get("notification_mutes")
+            .is_none()
+    );
     assert_eq!(
         party.plain(&["--plain", "mute", "list"], None),
         (format!("{channel}\t-\n"), String::new(), 0),

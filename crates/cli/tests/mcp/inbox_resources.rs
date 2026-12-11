@@ -180,6 +180,16 @@ fn notification_mutes_scope_inbox_updates_using_the_original_conversation() {
     mcp.call("set_mute", json!({"channel":channel,"active":true}));
     observe(&mut mcp, Some(listener));
     assert_eq!(snapshot(&mut mcp)["items"], json!([]));
+    let alerts = mcp.call("activity", json!({"include_mutes":true}));
+    assert_eq!(alerts["notification_mutes"]["identity"], identity);
+    assert_eq!(
+        alerts["notification_mutes"]["mutes"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(alerts["unread"], activity["unread"]);
     mcp.call("set_mute", json!({"channel":channel,"active":false}));
     observe(&mut mcp, Some(listener));
     assert_eq!(snapshot(&mut mcp), before);

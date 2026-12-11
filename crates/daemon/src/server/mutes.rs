@@ -77,16 +77,7 @@ impl Shared {
                 self.touch();
             }
         }
-        result(api::Mutes {
-            items: core
-                .saved
-                .mutes
-                .get(&acting)
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect(),
-        })
+        result(listed_mutes(&core, &acting))
     }
 
     pub(super) fn inbox_mutes(&self, core: &Core) -> BTreeMap<ChannelId, ChannelMutes> {
@@ -113,5 +104,18 @@ impl Shared {
             }
         }
         channels
+    }
+}
+
+pub(super) fn listed_mutes(core: &Core, identity: &str) -> api::Mutes {
+    api::Mutes {
+        items: core
+            .saved
+            .mutes
+            .get(identity)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect(),
     }
 }

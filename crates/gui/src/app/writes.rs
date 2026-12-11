@@ -25,6 +25,10 @@ pub(super) enum PendingWrite {
     Later,
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
+    Mutes {
+        serial: u64,
+        import: bool,
+    },
     Dialog,
     CancelJoin,
     Direct(String),

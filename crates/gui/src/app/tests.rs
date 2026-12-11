@@ -629,6 +629,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     });
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
+            include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: true,
             query: None,
@@ -677,6 +678,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert!(!reader.chat.app.finder.open);
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
+            include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: false,
             query: Some("Can you check this build?".into()),

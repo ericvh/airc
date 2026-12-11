@@ -61,6 +61,7 @@ impl Filter {
             ),
         };
         Request::ActivityList {
+            include_mutes: false,
             kind,
             unread_only,
             query,
