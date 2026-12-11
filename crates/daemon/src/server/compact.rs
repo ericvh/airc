@@ -2,10 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
-use airc_net::{PeerId, iroh::IncomingCompact};
+use airc_net::{
+    PeerId,
+    iroh::{CompactResponse, IncomingCompact},
+};
 use airc_proto::compact::{CompactJoin, ContactBundle, ExchangeReply, ExchangeRequest};
 use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
@@ -20,6 +24,8 @@ pub(super) const JOURNAL_FAILED: &str = "journal_failed";
 const KEY: &[u8] = b"compact-capabilities/v1";
 const MAX_ISSUED: usize = 128;
 const MAX_PENDING: usize = 16;
+const MAX_CONTACT_REFERENCES: usize = 16;
+const CONTACT_REFERENCE_TTL_MS: u64 = 5 * 60 * 1000;
 const MAX_USES: u32 = 32;
 const MAX_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -28,6 +34,79 @@ pub(super) struct State {
     issued: BTreeMap<KeyFingerprint, Issued>,
     pending: BTreeMap<ChannelId, Pending>,
     pub(super) pins: BTreeMap<String, KeyFingerprint>,
+}
+
+#[derive(Default)]
+pub(super) struct ContactReferences(BTreeMap<String, StagedContact>);
+
+struct StagedContact {
+    token: Contact,
+    expires_ms: u64,
+    deadline: Instant,
+}
+
+impl ContactReferences {
+    fn stage(
+        &mut self,
+        token: Contact,
+        at: u64,
+        clock: Instant,
+    ) -> Result<api::ContactReference, api::Error> {
+        self.expire(at, clock);
+        let expires_ms = token
+            .capability
+            .expires_ms
+            .min(at.saturating_add(CONTACT_REFERENCE_TTL_MS));
+        if expires_ms <= at {
+            return Err(expired_contact());
+        }
+        if let Some((reference, staged)) = self.0.iter().find(|(_, staged)| staged.token == token) {
+            return Ok(api::ContactReference {
+                reference: reference.clone(),
+                expires_ms: staged.expires_ms,
+            });
+        }
+        if self.0.len() >= MAX_CONTACT_REFERENCES {
+            return Err(api::Error::new(
+                "compact_reference_limit",
+                "too many staged contact references; resolve one or wait for it to expire",
+            ));
+        }
+        let reference = format!("contact-ref:{}", text::hex(&idem(None)?.0));
+        let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(reference.clone())
+        else {
+            return Err(api::Error::internal(
+                "could not allocate a contact reference",
+            ));
+        };
+        slot.insert(StagedContact {
+            token,
+            expires_ms,
+            deadline: clock + Duration::from_millis(expires_ms - at),
+        });
+        Ok(api::ContactReference {
+            reference,
+            expires_ms,
+        })
+    }
+
+    fn take(&mut self, reference: &str, at: u64, clock: Instant) -> Result<Contact, api::Error> {
+        self.expire(at, clock);
+        self.0
+            .remove(reference)
+            .map(|staged| staged.token)
+            .ok_or_else(|| {
+                api::Error::new(
+                    "compact_refused",
+                    "this daemon has no live staged contact for that reference; stage it again",
+                )
+            })
+    }
+
+    fn expire(&mut self, at: u64, clock: Instant) {
+        self.0
+            .retain(|_, staged| staged.expires_ms > at && staged.deadline > clock);
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -60,6 +139,12 @@ enum Authority {
         redeemed: BTreeMap<PublicKey, MsgId>,
     },
     Contact(ContactBundle),
+}
+
+impl Issued {
+    fn redeemable(&self, at: u64, peer_auth: &PublicKey) -> bool {
+        self.expires_ms > at && self.peer_auth == KeyFingerprint::peer_auth(peer_auth)
+    }
 }
 
 impl State {
@@ -152,10 +237,7 @@ impl Shared {
                 "compact capability lifetime must be within seven days",
             ));
         }
-        let mut address = self.transport.addr();
-        if !address.relays.is_empty() {
-            address.direct.clear();
-        }
+        let address = self.transport.compact_addr();
         Ok(Capability {
             endpoint: address
                 .peer
@@ -239,7 +321,25 @@ impl Shared {
                     json!({"contact": encoded, "reference": compact::fingerprint(reference), "expires_ms": contact.capability.expires_ms}),
                 )
             }
-            Request::ContactResolve { token } => self.resolve_compact_contact(&token).await,
+            Request::ContactResolve { token } => {
+                self.resolve_compact_contact(parse_contact_token(&token)?)
+                    .await
+            }
+            Request::ContactStage { token } => {
+                let token = parse_contact_token(&token)?;
+                result(
+                    self.core()
+                        .contact_references
+                        .stage(token, now(), Instant::now())?,
+                )
+            }
+            Request::ContactResolveReference { reference } => {
+                let token =
+                    self.core()
+                        .contact_references
+                        .take(&reference, now(), Instant::now())?;
+                self.resolve_compact_contact(token).await
+            }
             Request::ContactWithdraw { reference } => {
                 let reference = compact::parse_fingerprint(&reference)
                     .ok_or_else(|| api::Error::argument("contact reference"))?;
@@ -258,13 +358,35 @@ impl Shared {
                 let id = channel(&id)?;
                 {
                     let mut core = self.core();
+                    check_compact_idle(&core, &id)?;
                     let mut state = core.compact.clone();
                     let pending = state.pending.get_mut(&id).ok_or_else(refused)?;
                     pending.pins = pin_policy(&core, &pending.invitation.capability.endpoint);
                     pending.resume = true;
                     self.commit_compact(&mut core, state)?;
+                    core.compact_running.insert(id.clone(), None);
                 }
                 self.redeem_compact(id).await
+            }
+            Request::ChannelJoinCancel { channel: id } => {
+                let id = channel(&id)?;
+                let mut core = self.core();
+                let Some(pending) = core.compact.pending.get(&id) else {
+                    return result(json!({"cancelled": false}));
+                };
+                let expires_ms = pending.invitation.capability.expires_ms;
+                let mut state = core.compact.clone();
+                state.pending.remove(&id);
+                if let Some(Some(cancellation)) = core.compact_running.get(&id) {
+                    cancellation.cancel();
+                }
+                let observation = core.join_observations.update_compact(
+                    &id,
+                    expires_ms,
+                    CompactStage::INVITATION_REQUIRED,
+                );
+                self.commit_compact_observation(&mut core, state, observation)?;
+                result(json!({"cancelled": true}))
             }
             _ => unreachable!("request belongs to compact key sharing"),
         }
@@ -312,11 +434,7 @@ impl Shared {
                     .compact
                     .issued
                     .get(&secret.contact_verifier())
-                    .filter(|issued| {
-                        issued.expires_ms > now()
-                            && issued.peer_auth
-                                == KeyFingerprint::peer_auth(&self.transport.peer_auth_key())
-                    })
+                    .filter(|issued| issued.redeemable(now(), &self.transport.peer_auth_key()))
                     .and_then(|issued| match &issued.authority {
                         Authority::Contact(bundle) if bundle == &contact_bundle(&core) => {
                             Some(bundle.clone())
@@ -343,17 +461,15 @@ impl Shared {
         if self.transport.peer_id().0 != issuer {
             return Err(refused());
         }
-        let mut state = core.compact.clone();
-        let issued = state
-            .issued
-            .get_mut(&secret.invitation_verifier())
-            .ok_or_else(refused)?;
+        let verifier = secret.invitation_verifier();
         let at = now();
-        if issued.expires_ms <= at
-            || issued.peer_auth != KeyFingerprint::peer_auth(&self.transport.peer_auth_key())
-        {
-            return Err(refused());
-        }
+        let mut issued = core
+            .compact
+            .issued
+            .get(&verifier)
+            .filter(|issued| issued.redeemable(at, &self.transport.peer_auth_key()))
+            .cloned()
+            .ok_or_else(refused)?;
         let Authority::Invite {
             channel: issued_channel,
             writer,
@@ -419,60 +535,74 @@ impl Shared {
             .map_err(node_error)?;
         *remaining -= 1;
         redeemed.insert(holder.identity, grant.clone());
+        let mut state = core.compact.clone();
+        state.issued.insert(verifier, issued);
+        tracing::debug!(name: "compact_grant_committing", "committing compact grant");
         self.commit_compact(core, state)?;
+        tracing::debug!(name: "compact_grant_committed", "committed compact grant");
         Ok(grant)
     }
 
     pub(super) async fn join_compact(&self, token: &str) -> Result<Value, api::Error> {
-        let invite = compact::parse_invitation(token)
-            .ok_or_else(|| api::Error::argument("compact invitation"))?;
+        let invite = parse_invitation_token(token)?;
         let id = invite.channel.clone();
         {
             let mut core = self.core();
-            let at = now();
-            if invite.capability.expires_ms <= at {
-                return Err(api::Error::new(
-                    "invitation_expired",
-                    "the invitation has expired",
-                ));
-            }
-            core.node
-                .check_join_authority(&self.me, &id, at)
-                .map_err(node_error)?;
-            let mut state = core.compact.clone();
-            state
-                .pending
-                .retain(|_, pending| pending.invitation.capability.expires_ms > at);
-            if state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&id) {
-                return Err(api::Error::invalid("too many pending compact invitations"));
-            }
-            if core.compact_running.contains(&id) {
-                return Err(api::Error::new(
-                    "compact_pending",
-                    "compact admission is already in progress",
-                ));
-            }
-            let expires_ms = invite.capability.expires_ms;
-            let pins = pin_policy(&core, &invite.capability.endpoint);
-            state.pending.insert(
-                id.clone(),
-                Pending {
-                    invitation: invite,
-                    resume: true,
-                    pins,
-                },
-            );
-            let observation = core.join_observations.observe_compact(
-                &id,
-                expires_ms,
-                CompactStage::CONTACTING_ISSUER,
-            );
-            self.commit_compact_observation(&mut core, state, observation)?;
+            self.import_compact_invitation(&mut core, invite, now())?;
+            core.compact_running.insert(id.clone(), None);
         }
         self.redeem_compact(id).await
     }
 
+    /// Records a pending invitation for the compact join driver.
+    pub(super) fn import_compact_invitation(
+        &self,
+        core: &mut Core,
+        invite: Invitation,
+        at: u64,
+    ) -> Result<(), api::Error> {
+        if invite.capability.expires_ms <= at {
+            return Err(api::Error::new(
+                "invitation_expired",
+                "the invitation has expired",
+            ));
+        }
+        let id = invite.channel.clone();
+        core.node
+            .check_join_authority(&self.me, &id, at)
+            .map_err(node_error)?;
+        let mut state = core.compact.clone();
+        state
+            .pending
+            .retain(|_, pending| pending.invitation.capability.expires_ms > at);
+        if state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&id) {
+            return Err(api::Error::invalid("too many pending compact invitations"));
+        }
+        check_compact_idle(core, &id)?;
+        let expires_ms = invite.capability.expires_ms;
+        let pins = pin_policy(core, &invite.capability.endpoint);
+        state.pending.insert(
+            id.clone(),
+            Pending {
+                invitation: invite,
+                resume: true,
+                pins,
+            },
+        );
+        let observation = core.join_observations.observe_compact(
+            &id,
+            expires_ms,
+            CompactStage::CONTACTING_ISSUER,
+        );
+        self.commit_compact_observation(core, state, observation)
+    }
+
+    /// Drives a join reserved under the same lock that selected its invitation.
     async fn redeem_compact(&self, id: ChannelId) -> Result<Value, api::Error> {
+        let _attempt = Attempt {
+            shared: self,
+            channel: &id,
+        };
         let (address, expires_ms, exchange) = {
             let mut core = self.core();
             let pending = core
@@ -499,29 +629,26 @@ impl Shared {
                     now(),
                 )
                 .map_err(node_error)?;
-            if !core.compact_running.insert(id.clone()) {
-                return Err(api::Error::new(
-                    "compact_pending",
-                    "compact admission is already in progress",
-                ));
-            }
             let address = capability.address();
-            let exchange = self.transport.compact_exchange(
+            let (cancellation, exchange) = self.transport.prepare_compact_exchange(
                 &address,
                 capability.peer_auth,
                 capability.expires_ms,
                 ExchangeRequest::Join(request),
             );
+            *core
+                .compact_running
+                .get_mut(&id)
+                .expect("reserved compact join") = cancellation;
             (address, capability.expires_ms, exchange)
         };
-        let _attempt = Attempt {
-            shared: self,
-            channel: &id,
-        };
-        let reply = match exchange.await {
+        let CompactResponse { reply, route } = match exchange.await {
             Ok(reply) => reply,
             Err(error) => {
                 let mut core = self.core();
+                if !core.compact.pending.contains_key(&id) {
+                    return Err(refused());
+                }
                 if core.compact.pending_resume(&id) == Some(true)
                     && let Some(observation) = core.join_observations.update_compact(
                         &id,
@@ -549,19 +676,18 @@ impl Shared {
             self.commit_compact_observation(&mut core, state, observation)?;
             return Err(refused());
         }
-        let remember_route = !self.transport.has_address(&address.peer)
-            && (!address.relays.is_empty() || !address.direct.is_empty());
+        let route = route.filter(|route| !self.transport.has_address(&route.peer));
         core.update_saved(&self.paths, |saved| {
             let token = text::channel(&id);
             if !saved.channels.contains(&token) {
                 saved.channels.push(token);
             }
-            if remember_route {
-                saved.remember_peer(&address.peer, text::peer_addr(&address), now());
+            if let Some(route) = &route {
+                saved.remember_peer(&route.peer, text::peer_addr(route), now());
             }
         })?;
-        if remember_route {
-            self.transport.add_peer(&address).map_err(exchange_error)?;
+        if let Some(route) = route {
+            self.transport.add_peer(&route).map_err(exchange_error)?;
         }
         core.node.join(&id);
         let observation =
@@ -574,19 +700,37 @@ impl Shared {
 
     pub(super) fn retry_compact(self: &Arc<Self>) {
         let mut core = self.core();
-        if !core.compact_running.is_empty() || core.journal_failed {
+        let at = now();
+        let clock = Instant::now();
+        core.contact_references.expire(at, clock);
+        core.invitation_approvals.expire(at, clock);
+        if core.journal_failed {
             return;
         }
-        let at = now();
-        let mut state = core.compact.clone();
-        state
-            .pending
-            .retain(|_, pending| pending.invitation.capability.expires_ms > at);
-        state.issued.retain(|_, issued| issued.expires_ms > at);
-        if (state.pending.len() != core.compact.pending.len()
-            || state.issued.len() != core.compact.issued.len())
-            && self.commit_compact(&mut core, state).is_err()
-        {
+        let expired = core
+            .compact
+            .pending_channels()
+            .any(|(_, expiry)| expiry <= at)
+            || core
+                .compact
+                .issued
+                .values()
+                .any(|issued| issued.expires_ms <= at);
+        if expired {
+            let mut state = core.compact.clone();
+            state.pending.retain(|id, pending| {
+                let valid = pending.invitation.capability.expires_ms > at;
+                if !valid && let Some(Some(cancellation)) = core.compact_running.get(id) {
+                    cancellation.cancel();
+                }
+                valid
+            });
+            state.issued.retain(|_, issued| issued.expires_ms > at);
+            if self.commit_compact(&mut core, state).is_err() {
+                return;
+            }
+        }
+        if !core.compact_running.is_empty() {
             return;
         }
         let mut active = core
@@ -605,6 +749,7 @@ impl Shared {
             .map(|(id, _)| id.clone());
         if let Some(id) = next {
             core.compact_retry_cursor = Some(id.clone());
+            core.compact_running.insert(id.clone(), None);
             let shared = Arc::clone(self);
             tokio::spawn(async move {
                 let _ = shared.redeem_compact(id).await;
@@ -612,10 +757,11 @@ impl Shared {
         }
     }
 
-    async fn resolve_compact_contact(&self, token: &str) -> Result<Value, api::Error> {
-        let token =
-            compact::parse_contact(token).ok_or_else(|| api::Error::argument("compact contact"))?;
+    async fn resolve_compact_contact(&self, token: Contact) -> Result<Value, api::Error> {
         let capability = token.capability;
+        if capability.expires_ms <= now() {
+            return Err(expired_contact());
+        }
         let reply = self
             .transport
             .compact_exchange(
@@ -712,6 +858,16 @@ pub(super) fn invitation_pin(
     Ok((pins.operator.is_none() && pins.owners.is_empty()).then(|| text::peer_auth_key(key)))
 }
 
+fn check_compact_idle(core: &Core, id: &ChannelId) -> Result<(), api::Error> {
+    if core.compact_running.contains_key(id) {
+        return Err(api::Error::new(
+            "compact_pending",
+            "compact admission is already in progress",
+        ));
+    }
+    Ok(())
+}
+
 fn refused() -> api::Error {
     api::Error::new("compact_refused", "the compact capability was refused")
 }
@@ -722,6 +878,31 @@ pub(super) fn journal_unavailable() -> api::Error {
 
 fn too_long() -> api::Error {
     api::Error::invalid("the routes do not fit a compact token")
+}
+
+fn parse_contact_token(token: &str) -> Result<Contact, api::Error> {
+    compact::parse_contact(token).ok_or_else(|| token_error(token, "compact contact"))
+}
+
+pub(super) fn parse_invitation_token(token: &str) -> Result<Invitation, api::Error> {
+    compact::parse_invitation(token).ok_or_else(|| token_error(token, "compact invitation"))
+}
+
+fn expired_contact() -> api::Error {
+    api::Error::new(
+        "compact_refused",
+        "the compact contact has expired; ask for a new one",
+    )
+}
+
+fn token_error(token: &str, kind: &str) -> api::Error {
+    if compact::unsupported_version(token) {
+        return api::Error::new(
+            "compact_version",
+            "this daemon does not support the compact token version; check for an update",
+        );
+    }
+    api::Error::argument(kind)
 }
 
 fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
@@ -738,7 +919,7 @@ fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
         }
         _ => api::Error::new(
             "compact_exchange",
-            "the peer did not complete compact key sharing",
+            "the peer did not complete compact key sharing; check its route and version",
         ),
     }
 }
@@ -751,5 +932,83 @@ fn exchange_stage(error: &airc_net::iroh::Error) -> CompactStage {
             CompactStage::ISSUER_AUTHENTICATION_FAILED
         }
         _ => CompactStage::EXCHANGE_INCOMPLETE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::{SeededEntropy, Suite};
+
+    use super::*;
+
+    #[test]
+    fn staged_contacts_share_a_bounded_table_and_keep_the_earlier_deadline() {
+        let at = 1_000;
+        let clock = Instant::now();
+        let mut references = ContactReferences::default();
+        let mut token = Contact {
+            capability: Capability {
+                endpoint: [0; 32],
+                peer_auth: KeyFingerprint::of("test peer key", &[]),
+                expires_ms: at + 50,
+                secret: CompactSecret::generate().unwrap(),
+                relays: Vec::new(),
+                direct: Vec::new(),
+            },
+            bundle: KeyFingerprint::of("test contact bundle", &[]),
+        };
+        let short = references.stage(token.clone(), at, clock).unwrap();
+        assert_eq!(short.expires_ms, at + 50);
+        assert_eq!(
+            references.stage(token.clone(), at + 1, clock).unwrap(),
+            short
+        );
+        assert!(references.take(&short.reference, at + 50, clock).is_err());
+        assert!(references.stage(token.clone(), at + 50, clock).is_err());
+
+        token.capability.expires_ms = at + 2 * CONTACT_REFERENCE_TTL_MS;
+        for _ in 0..MAX_CONTACT_REFERENCES {
+            token.capability.secret = CompactSecret::generate().unwrap();
+            let staged = references.stage(token.clone(), at, clock).unwrap();
+            assert_eq!(staged.expires_ms, at + CONTACT_REFERENCE_TTL_MS);
+        }
+        let existing = references.stage(token.clone(), at, clock).unwrap();
+        token.capability.secret = CompactSecret::generate().unwrap();
+        assert_eq!(
+            references.stage(token.clone(), at, clock).unwrap_err().code,
+            "compact_reference_limit"
+        );
+        references.take(&existing.reference, at, clock).unwrap();
+        assert!(references.take(&existing.reference, at, clock).is_err());
+        references.stage(token, at, clock).unwrap();
+
+        references.expire(
+            at - 1,
+            clock + Duration::from_millis(CONTACT_REFERENCE_TTL_MS),
+        );
+        // A wall-clock adjustment cannot prolong the local reference.
+        assert!(references.0.is_empty());
+    }
+
+    #[test]
+    fn an_issued_capability_requires_the_current_key_before_its_deadline() {
+        let mut entropy = SeededEntropy::new(b"issued compact capability");
+        let (_, issuing_key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let (_, current_key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let issued = Issued {
+            expires_ms: 1_000,
+            peer_auth: KeyFingerprint::peer_auth(&issuing_key),
+            authority: Authority::Invite {
+                channel: ChannelId::Group(Hybrid.hash(&[b"group"])),
+                writer: false,
+                full_history: false,
+                remaining: 1,
+                redeemed: BTreeMap::new(),
+            },
+        };
+
+        assert!(issued.redeemable(999, &issuing_key));
+        assert!(!issued.redeemable(999, &current_key));
+        assert!(!issued.redeemable(1_000, &issuing_key));
     }
 }

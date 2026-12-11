@@ -198,7 +198,7 @@ fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
 
 /// Completes at expiry or when the daemon forgets the admission. Renewal
 /// moves the deadline without granting a new connection or identity.
-async fn admission_ended(mut expires: watch::Receiver<u64>) {
+pub(super) async fn admission_ended(mut expires: watch::Receiver<u64>) {
     loop {
         let remaining = expires.borrow_and_update().saturating_sub(now());
         if remaining == 0 {
@@ -490,7 +490,12 @@ impl Shared {
                     Ok(actor) => {
                         let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
-                        let outcome = actor.dispatch(call.request).await;
+                        let inbox_wait = matches!(call.request, Request::InboxWait { wait_ms, .. } if wait_ms > 0);
+                        let outcome = tokio::select! {
+                            biased;
+                            outcome = actor.dispatch(call.request) => outcome,
+                            () = connection.input_arrives(), if inbox_wait => return,
+                        };
                         busy = Some(self.answering(dispatching));
                         stop = stopping && outcome.is_ok();
                         outcome

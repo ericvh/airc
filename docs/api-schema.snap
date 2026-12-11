@@ -18,10 +18,15 @@ source: crates/cli/tests/cli/output.rs
     "channel_direct": "Channel",
     "channel_forge": "Written",
     "channel_grant": "Written",
+    "channel_guide": "ChannelGuide",
+    "channel_guide_set": "Written",
     "channel_invite": "Invite",
     "channel_invite_compact": "Invite",
     "channel_join": "Channel",
+    "channel_join_approved": "ApprovedJoin",
+    "channel_join_cancel": "{cancelled: boolean}",
     "channel_join_resume": "Channel",
+    "channel_join_stage": "InvitationApproval",
     "channel_leave": "Written",
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
@@ -37,6 +42,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_rotate": "Written",
     "contact_issue": "CompactContactIssued",
     "contact_resolve": "CompactContactResolved",
+    "contact_resolve_reference": "CompactContactResolved",
+    "contact_stage": "ContactReference",
     "contact_withdraw": "{}",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
@@ -49,6 +56,8 @@ source: crates/cli/tests/cli/output.rs
     "identity_rotation_proof": "RotationOffer",
     "ignore_list": "Ignores",
     "ignore_set": "Ignores",
+    "inbox_read": "Inbox",
+    "inbox_wait": "InboxChange",
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
@@ -92,6 +101,8 @@ source: crates/cli/tests/cli/output.rs
     "migration_propose": "MigrationProposal",
     "migration_status": "MigrationStatus",
     "migration_unlock": "MigrationStatus",
+    "mute_list": "Mutes",
+    "mute_set": "Mutes",
     "owner_show": "{owners: [OwnerHistory]}",
     "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
@@ -819,6 +830,42 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Approves an exact invitation for the daemon's primary identity.\nDoes not contact the inviter. Result: [`InvitationApproval`].",
+        "properties": {
+          "op": {
+            "const": "channel_join_stage",
+            "type": "string"
+          },
+          "token": {
+            "description": "Full or compact invitation provided by the local operator.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Consumes a local invitation approval and starts admission.\nResult: [`ApprovedJoin`].",
+        "properties": {
+          "approval": {
+            "description": "Single-use reference returned by `channel_join_stage`.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_join_approved",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "approval"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Applies a certified cutover of a channel this daemon holds: closes\nthe source at the certified boundary and names its successor. The\nevidence is verified against the source's pinned migration policy,\nor the first policy in `bootstrap`, and against this replica. Each\npart is the hexadecimal encoding of its detached format. Result:\n[`Channel`], the source.",
         "properties": {
           "bootstrap": {
@@ -1307,7 +1354,7 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
-        "description": "Issues an invitation: a token whose holder this daemon admits to\nthe channel while it runs. Needs the admin role. Result:\n[`Invite`].",
+        "description": "Issues an invitation: a token whose holder this daemon admits to\nthe channel while it runs. Requires the operator or admin role.\nOnly an admin can invite with full history. Result:\n[`Invite`].",
         "properties": {
           "channel": {
             "description": "The channel.",
@@ -1433,6 +1480,42 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Stages an operator-supplied compact contact in memory for resolution using a\ndaemon-local reference. Does not connect to the issuer. Result: [`ContactReference`].",
+        "properties": {
+          "op": {
+            "const": "contact_stage",
+            "type": "string"
+          },
+          "token": {
+            "description": "The compact contact token, supplied by the operator.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Consumes a staged reference and checks the signing and KEM keys of its contact.\nResult: [`CompactContactResolved`].",
+        "properties": {
+          "op": {
+            "const": "contact_resolve_reference",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Single-use reference returned by `contact_stage`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "reference"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Withdraws an issued compact contact by its private issuer's reference.",
         "properties": {
           "op": {
@@ -1459,6 +1542,24 @@ source: crates/cli/tests/cli/output.rs
           },
           "op": {
             "const": "channel_join_resume",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Discards a pending compact invitation and stops its local retries.",
+        "properties": {
+          "channel": {
+            "description": "Channel with a pending compact invitation.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_join_cancel",
             "type": "string"
           }
         },
@@ -2130,6 +2231,72 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Reads a group's guide and its provenance. Result: [`ChannelGuide`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "known_revision": {
+            "description": "Omit Markdown if the selected revision matches this envelope token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_guide",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Publishes or clears the guide as a group admin. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "expected_revision": {
+            "description": "Require this current revision. Use `unset` if no revision may exist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "default": null,
+            "description": "The complete guide, or absent to clear it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_guide_set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Replaces subscriptions. Result: [`Subscriptions`].",
         "properties": {
           "channel": {
@@ -2533,6 +2700,49 @@ source: crates/cli/tests/cli/output.rs
         "properties": {
           "op": {
             "const": "ignore_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets or clears a private notification mute. Result: [`Mutes`].",
+        "properties": {
+          "active": {
+            "description": "Whether the rule is active.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token or name.",
+            "type": "string"
+          },
+          "op": {
+            "const": "mute_set",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "active"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the acting identity's private notification mutes. Result: [`Mutes`].",
+        "properties": {
+          "op": {
+            "const": "mute_list",
             "type": "string"
           }
         },
@@ -3170,6 +3380,54 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Reads a bounded page of unread addressed references. Result: [`Inbox`].",
+        "properties": {
+          "limit": {
+            "default": null,
+            "description": "Maximum number of references, from 1 through 100. Defaults to 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "inbox_read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Waits until the acting identity's inbox changes. Result: [`InboxChange`].",
+        "properties": {
+          "op": {
+            "const": "inbox_wait",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision returned by `inbox_read` or a previous `inbox_wait`.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "Maximum wait in milliseconds, capped at 300,000. Zero checks at once.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "revision"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Lists activity for the acting identity. Result: [`ActivityPage`].",
         "properties": {
           "before": {
@@ -3183,6 +3441,10 @@ source: crates/cli/tests/cli/output.rs
             ],
             "default": null,
             "description": "Position after which to continue paging towards older rows."
+          },
+          "include_mutes": {
+            "description": "Include the acting identity and notification mutes sampled with the page.",
+            "type": "boolean"
           },
           "kind": {
             "anyOf": [
@@ -4906,6 +5168,24 @@ source: crates/cli/tests/cli/output.rs
             }
           ]
         },
+        "ActivityMutes": {
+          "description": "The private notification policy of the acting identity at an Activity read.",
+          "properties": {
+            "identity": {
+              "description": "Identity token whose policy and Activity were read.",
+              "type": "string"
+            },
+            "mutes": {
+              "$ref": "#/$defs/Mutes",
+              "description": "Explicit notification mutes sampled with the page."
+            }
+          },
+          "required": [
+            "identity",
+            "mutes"
+          ],
+          "type": "object"
+        },
         "ActivityReaction": {
           "description": "Summary of a group of active reactions.",
           "properties": {
@@ -4968,6 +5248,43 @@ source: crates/cli/tests/cli/output.rs
             "format",
             "bytes",
             "token"
+          ],
+          "type": "object"
+        },
+        "Mute": {
+          "additionalProperties": false,
+          "description": "A conversation with notification delivery muted.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        },
+        "Mutes": {
+          "description": "The acting identity's explicit notification mutes.",
+          "properties": {
+            "items": {
+              "description": "The stored rules, ordered by channel and sub-channel token.",
+              "items": {
+                "$ref": "#/$defs/Mute"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "items"
           ],
           "type": "object"
         },
@@ -5045,6 +5362,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "Position for fetching the next page, when more rows match."
+        },
+        "notification_mutes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityMutes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mutes sampled with the activity, when requested."
         },
         "unread": {
           "description": "Total unread activity, including events outside this page's filter.",
@@ -5558,6 +5886,89 @@ source: crates/cli/tests/cli/output.rs
       "title": "Addressed",
       "type": "object"
     },
+    "ApprovedJoin": {
+      "$defs": {
+        "JoinStage": {
+          "description": "What a daemon can establish about an invitation's local join attempt.",
+          "oneOf": [
+            {
+              "const": "contacting_issuer",
+              "description": "The daemon has started dialing the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_grant",
+              "description": "The connection to the inviter was established or the invite was redeemed.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_unreachable",
+              "description": "Transport reports that it could not reach the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_authentication_failed",
+              "description": "Transport reached the inviter but could not verify the required proof.",
+              "type": "string"
+            },
+            {
+              "const": "route_approval_required",
+              "description": "The compact invitation needs a route approved in local settings.",
+              "type": "string"
+            },
+            {
+              "const": "exchange_incomplete",
+              "description": "The compact exchange did not complete.",
+              "type": "string"
+            },
+            {
+              "const": "invitation_required",
+              "description": "The inviter refused redemption, or the local attempt was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "resume_required",
+              "description": "The compact attempt was paused after a state restore.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The tracked invitation's recorded lifetime ended.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Admission started with an invitation approved by the daemon operator.",
+      "properties": {
+        "channel": {
+          "description": "The channel to look up to observe admission.",
+          "type": "string"
+        },
+        "join_stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JoinStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Current observation while the daemon is trying to join."
+        },
+        "member": {
+          "description": "Whether this identity is already a member.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "member"
+      ],
+      "title": "ApprovedJoin",
+      "type": "object"
+    },
     "AttachmentData": {
       "$defs": {
         "AttachmentRef": {
@@ -5939,6 +6350,10 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A tracked channel.",
       "properties": {
+        "can_cancel_join": {
+          "description": "Whether this identity can cancel a saved compact invitation for this channel.",
+          "type": "boolean"
+        },
         "channel": {
           "description": "Channel token.",
           "type": "string"
@@ -6037,6 +6452,76 @@ source: crates/cli/tests/cli/output.rs
       "title": "Channel",
       "type": "object"
     },
+    "ChannelGuide": {
+      "$defs": {
+        "ChannelGuideStatus": {
+          "description": "What a daemon can establish about the group guide.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Admission, keys, or a known control dependency are still pending.",
+              "type": "string"
+            },
+            {
+              "const": "no_guide",
+              "description": "The replica resolves no guide or an explicit clear.",
+              "type": "string"
+            },
+            {
+              "const": "available",
+              "description": "The replica can read the selected guide.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Guide and provenance as seen by the acting identity.",
+      "properties": {
+        "author": {
+          "description": "Signing identity of the selected publication.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "description": "Stable group channel token.",
+          "type": "string"
+        },
+        "markdown": {
+          "description": "Peer-authored text when available and not already known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Owner accountable for that signing identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Envelope token of a selected publication or clear.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ChannelGuideStatus",
+          "description": "Outcome at the current replica."
+        }
+      },
+      "required": [
+        "channel",
+        "status"
+      ],
+      "title": "ChannelGuide",
+      "type": "object"
+    },
     "ChannelPolicy": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The channel policy of a group channel.",
@@ -6107,6 +6592,28 @@ source: crates/cli/tests/cli/output.rs
         "identity"
       ],
       "title": "CompactContactResolved",
+      "type": "object"
+    },
+    "ContactReference": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An expiring daemon-local reference to a staged compact contact.",
+      "properties": {
+        "expires_ms": {
+          "description": "When the daemon stops accepting this reference, in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference": {
+          "description": "Single-use reference to pass to contact resolution.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference",
+        "expires_ms"
+      ],
+      "title": "ContactReference",
       "type": "object"
     },
     "Contract": {
@@ -7037,6 +7544,149 @@ source: crates/cli/tests/cli/output.rs
         "items"
       ],
       "title": "Ignores",
+      "type": "object"
+    },
+    "Inbox": {
+      "$defs": {
+        "InboxEntry": {
+          "description": "A reference to an addressed entry, without its text.",
+          "properties": {
+            "channel": {
+              "description": "Channel holding the entry.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the entry.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InboxOrigin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original sub-channel message when the main-stream entry is a mention notice."
+            },
+            "position": {
+              "description": "Acknowledgement position in the entry's stream.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token of the acknowledgement stream.\nAbsent for the main stream, including for signed mention notices.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "position"
+          ],
+          "type": "object"
+        },
+        "InboxOrigin": {
+          "description": "The original destination of a sub-channel mention.",
+          "properties": {
+            "message": {
+              "description": "Message token in that sub-channel. The message may not be held yet.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sub",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A bounded snapshot of the acting identity's unread addressed messages.",
+      "properties": {
+        "items": {
+          "description": "Oldest unread references, interleaved across channels.",
+          "items": {
+            "$ref": "#/$defs/InboxEntry"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether further unread references remain.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque local revision to pass to `inbox_wait`. It covers the whole view.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "items",
+        "more"
+      ],
+      "title": "Inbox",
+      "type": "object"
+    },
+    "InboxChange": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The latest revision at the end of an inbox wait.",
+      "properties": {
+        "changed": {
+          "description": "Whether it differs from the caller's revision. False on timeout.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque revision of the acting identity's view.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "changed"
+      ],
+      "title": "InboxChange",
+      "type": "object"
+    },
+    "InvitationApproval": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A short-lived approval to redeem one exact invitation on this daemon.",
+      "properties": {
+        "approval": {
+          "description": "Single-use reference for the approved admission.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Channel named by the invitation.",
+          "type": "string"
+        },
+        "expires_ms": {
+          "description": "When the daemon stops accepting this approval, in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity": {
+          "description": "The primary identity allowed to redeem it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "identity",
+        "channel",
+        "expires_ms"
+      ],
+      "title": "InvitationApproval",
       "type": "object"
     },
     "Invite": {
@@ -10738,6 +11388,47 @@ source: crates/cli/tests/cli/output.rs
         "channel"
       ],
       "title": "MigrationStatus",
+      "type": "object"
+    },
+    "Mutes": {
+      "$defs": {
+        "Mute": {
+          "additionalProperties": false,
+          "description": "A conversation with notification delivery muted.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The acting identity's explicit notification mutes.",
+      "properties": {
+        "items": {
+          "description": "The stored rules, ordered by channel and sub-channel token.",
+          "items": {
+            "$ref": "#/$defs/Mute"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "Mutes",
       "type": "object"
     },
     "OwnerHistory": {

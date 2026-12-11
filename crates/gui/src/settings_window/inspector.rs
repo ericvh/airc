@@ -12,7 +12,7 @@
 
 use egui::{Align2, FontId, Pos2, Rect, pos2, vec2};
 
-use super::{Pane, SettingsWindow, Shown};
+use super::{MuteImport, Pane, SettingsWindow, Shown};
 use crate::icons::Duotone;
 use crate::icons::settings::Glyph;
 use crate::preferences::{Accent, Preferences};
@@ -78,6 +78,16 @@ fn settings_inspector() {
     };
     // A path that names no machine, for a sheet the documentation shows.
     let paths = airc_state::Paths::at(std::path::PathBuf::from("/home/sample/.local/state/airc"));
+    let mute_target = crate::settings::MuteTarget {
+        location: crate::settings::DaemonLocation::Local {
+            directory: paths.dir.clone(),
+        },
+        identity: workspace.identity.identity.clone(),
+    };
+    let mute_report = [
+        "Imported 1 mute.".to_owned(),
+        "ch:0123456789abcd / msg:0123456789abcd • unknown sub-channel".to_owned(),
+    ];
     let mailboxes = sample_mailboxes();
     logicraft_ui::set_accent(crate::accent::controls(crate::theme::palette()));
     let panes: Vec<Pane> = Pane::GROUPS
@@ -115,6 +125,13 @@ fn settings_inspector() {
                 online: true,
                 ignores: Some(&ignores),
                 ignore_owners: Some(&ignore_owners),
+                mute_import: (pane == Pane::Notifications).then_some(MuteImport {
+                    target: &mute_target,
+                    remaining: 1,
+                    ready: true,
+                    legacy_daemon: false,
+                    report: &mute_report,
+                }),
                 known_names: &known_names,
                 choices: crate::service::Choices {
                     target: airc_api::connection::Target::local(paths.clone()),

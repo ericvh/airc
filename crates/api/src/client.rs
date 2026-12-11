@@ -142,7 +142,7 @@ pub async fn call_as(
 ) -> Result<serde_json::Value, Error> {
     let mut stream = async_connection(paths).await?;
     let answer = exchange(&mut stream, request, identity).await?;
-    response_value(&answer.ok_or(Error::Protocol)?)
+    async_response(answer)
 }
 
 /// Binds a connection to a currently admitted helper and sends one request
@@ -153,7 +153,7 @@ pub async fn call_helper(
     request: &Request,
 ) -> Result<serde_json::Value, Error> {
     let mut stream = bind_helper(paths, identity).await?;
-    bound_response(exchange(&mut stream, request, None).await?)
+    async_response(exchange(&mut stream, request, None).await?)
 }
 
 /// An asynchronous connection. The buffered reader lets a relay watch for
@@ -182,7 +182,7 @@ async fn exchange(
     Ok(local::next_line(stream).await?)
 }
 
-fn bound_response(answer: Option<Bytes>) -> Result<serde_json::Value, Error> {
+fn async_response(answer: Option<Bytes>) -> Result<serde_json::Value, Error> {
     let Some(answer) = answer else {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
@@ -198,7 +198,7 @@ async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error>
         identity: identity.to_owned(),
     };
     let bound: api::Sub =
-        serde_json::from_value(bound_response(exchange(&mut stream, &bind, None).await?)?)
+        serde_json::from_value(async_response(exchange(&mut stream, &bind, None).await?)?)
             .map_err(|_| Error::Protocol)?;
     let canonical = crate::text::parse_identity(identity).map(|key| crate::text::identity(&key));
     if canonical.as_deref() != Some(&bound.identity) || !bound.member {

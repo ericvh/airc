@@ -16,6 +16,7 @@ mod attachments;
 mod checkpoint;
 mod contracts;
 mod epochs;
+mod guide;
 pub(crate) mod mailbox;
 mod migration;
 mod quorum;
@@ -28,6 +29,7 @@ mod views;
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
 pub(crate) use checkpoint::{decode_row, row_key, version_3};
+pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
@@ -111,6 +113,8 @@ struct View {
     social: BTreeMap<Option<MsgId>, social::Index>,
     #[serde(skip)]
     addressed: addressing::Index,
+    #[serde(skip)]
+    sub_addressed: addressing::SubIndexes,
     #[serde(skip)]
     feed: Option<BTreeMap<MsgId, u64>>,
     order: Vec<MsgId>,

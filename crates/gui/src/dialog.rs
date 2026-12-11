@@ -616,6 +616,7 @@ impl Retry {
         | Request::VoteCastInEpoch { idem: key, .. }
         | Request::ChannelPolicySet { idem: key, .. }
         | Request::ChannelForge { idem: key, .. }
+        | Request::ChannelGuideSet { idem: key, .. }
         | Request::SubCreate { idem: key, .. }
         | Request::SubRenew { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }

@@ -37,6 +37,25 @@ pub(crate) struct IgnoreArgs {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum MuteCommand {
+    /// Suppress notifications from a conversation.
+    Add(MuteArgs),
+    /// Clear an explicit mute for a conversation.
+    Remove(MuteArgs),
+    /// List explicit mutes for the acting identity.
+    List,
+}
+
+#[derive(Args)]
+pub(crate) struct MuteArgs {
+    /// Channel name or token (ch:…). Without --sub the rule covers its sub-channels.
+    pub(crate) channel: String,
+    /// Sub-channel announcement token (msg:…).
+    #[arg(long, value_name = "SUBCHANNEL")]
+    pub(crate) sub: Option<String>,
+}
+
+#[derive(Subcommand)]
 pub(crate) enum MessageCommand {
     /// Send a message with an attachment from a local file.
     Attach(AttachArgs),
@@ -389,6 +408,20 @@ pub(crate) enum MessageCommand {
         /// The maximum number of entries.
         #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
+    },
+    /// Read addressed message references without moving any cursor.
+    Inbox {
+        /// Maximum number of references, from 1 through 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// Wait for the addressed inbox to change.
+    InboxWait {
+        /// The revision returned by 'airc --json message inbox'.
+        revision: String,
+        /// Maximum wait in seconds, capped at 300. 0 checks at once.
+        #[arg(long, default_value_t = 0, value_name = "SECONDS")]
+        timeout: u64,
     },
     /// List the unread mentions in group channels and the messages that
     /// contain them.

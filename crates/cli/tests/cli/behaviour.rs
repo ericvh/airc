@@ -110,12 +110,6 @@ impl Channel {
         );
     }
 
-    fn restart(&mut self, participant: &str) {
-        let party = self.parties.get_mut(participant).unwrap();
-        party.stop();
-        party.start();
-    }
-
     fn stop(mut self) {
         for party in self.parties.values_mut() {
             if party.daemon_running() {

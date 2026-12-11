@@ -124,15 +124,29 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
         shared_stream.clone(),
         true,
     )));
-    let saved = Settings::load(&owner).unwrap();
-    assert!(saved.muted.lists(&shared_stream));
+    screen.wait_for("the daemon-backed mute", |screen| {
+        screen.chat.app.muted.lists(&shared_stream).then_some(())
+    });
+    let mutes: api::Mutes = owner_api.call_as(&Request::MuteList).unwrap();
+    assert_eq!(
+        mutes.items,
+        [api::Mute {
+            channel: shared.clone(),
+            sub: None
+        }]
+    );
+    assert!(Settings::load(&owner).unwrap().muted.is_empty());
     let muted = mention(&friend_api, &owner_api, &owner_key, &shared, "muted");
     assert!(shown_after(&mut screen, &muted, true).is_empty());
     screen.chat.act(Action::Navigation(NavAction::Mute(
         shared_stream.clone(),
         false,
     )));
-    assert!(Settings::load(&owner).unwrap().muted.is_empty());
+    screen.wait_for("the daemon-backed mute cleared", |screen| {
+        (!screen.chat.app.muted.lists(&shared_stream)).then_some(())
+    });
+    let mutes: api::Mutes = owner_api.call_as(&Request::MuteList).unwrap();
+    assert!(mutes.items.is_empty());
 
     // Do Not Disturb holds every notification back.
     let mut preferences = screen.chat.preferences.clone();
@@ -158,6 +172,45 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
 
     // A hidden window runs no frames and still notifies.
     screen.chat.set_visible(false);
+    let external_mute = |active| {
+        owner_api
+            .call(&Request::MuteSet {
+                channel: shared.clone(),
+                sub: None,
+                active,
+            })
+            .unwrap();
+    };
+    external_mute(true);
+    let muted_hidden = mention(
+        &friend_api,
+        &owner_api,
+        &owner_key,
+        &shared,
+        "hidden and muted",
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while screen.chat.alerts.newest() != Some(muted_hidden.as_str()) {
+        assert!(
+            Instant::now() < deadline,
+            "a hidden window read no Activity while muted"
+        );
+        screen.chat.logic();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(Recording::of(&screen.ctx).lock().unwrap().shown.is_empty());
+    assert!(screen.chat.app.muted.lists(&shared_stream));
+    external_mute(false);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while screen.chat.app.muted.lists(&shared_stream) {
+        assert!(
+            Instant::now() < deadline,
+            "a hidden window kept stale mute rules"
+        );
+        screen.chat.logic();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(Recording::of(&screen.ctx).lock().unwrap().shown.is_empty());
     let hidden = mention(&friend_api, &owner_api, &owner_key, &shared, "hidden");
     let deadline = Instant::now() + Duration::from_secs(15);
     while screen.chat.alerts.newest() != Some(hidden.as_str()) {
@@ -187,6 +240,53 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
     for api in [&owner_api, &friend_api] {
         api.call(&Request::Stop).unwrap();
     }
+}
+
+#[test]
+fn an_import_reply_after_identity_replacement_records_only_its_original_target() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("mute-target");
+    let owner_api = fixture.start(&owner);
+    let stream = Stream::main(owner_api.create("Shared"));
+    Settings::update(&owner, |settings| settings.muted.set(&stream, true)).unwrap();
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    let now: api::Status = owner_api.call_as(&Request::Status).unwrap();
+    let current_target = crate::settings::MuteTarget {
+        location: screen.chat.location(),
+        identity: now.identity,
+    };
+    let original_target = crate::settings::MuteTarget {
+        identity: "previous daemon identity".to_owned(),
+        ..current_target.clone()
+    };
+    let rule = api::Mute {
+        channel: stream.channel.clone(),
+        sub: None,
+    };
+    screen.chat.handle(Event::MutesChanged(
+        1,
+        original_target.clone(),
+        Ok(crate::daemon::MuteChanges {
+            accepted: vec![rule.clone()],
+            mutes: Some(api::Mutes { items: vec![rule] }),
+            ..crate::daemon::MuteChanges::default()
+        }),
+    ));
+    let saved = Settings::load(&owner).unwrap();
+    assert!(
+        saved
+            .mute_imports
+            .pending(&saved.muted, &original_target)
+            .is_empty()
+    );
+    assert!(
+        saved
+            .mute_imports
+            .pending(&saved.muted, &current_target)
+            .lists(&stream)
+    );
+    assert!(screen.chat.app.muted.lists(&stream));
 }
 
 /// Paints until the window has shown a notification of a countdown that

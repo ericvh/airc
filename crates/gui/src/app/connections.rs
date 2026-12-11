@@ -8,7 +8,7 @@ use airc_state::Paths;
 use airc_state::settings::SettingsFile;
 
 use crate::attachment::Destination;
-use crate::settings::Settings;
+use crate::settings::{DaemonLocation, Settings};
 use crate::theme::literal;
 use airc_api::ssh::{RemoteDaemon, Tunnel};
 
@@ -16,18 +16,12 @@ use super::{Chat, Draft};
 
 const RECENT: usize = 8;
 
-#[derive(Eq, Hash, PartialEq)]
-enum Location {
-    Local(PathBuf),
-    Ssh(String, String),
-}
-
 pub(super) struct Connections {
     home: Paths,
     recent: Vec<PathBuf>,
     pub(super) ssh: Vec<RemoteDaemon>,
     pub(super) connecting: Option<Receiver<Result<Tunnel, String>>>,
-    drafts: HashMap<(Location, String), HashMap<Destination, Draft>>,
+    drafts: HashMap<(DaemonLocation, String), HashMap<Destination, Draft>>,
 }
 
 impl Connections {
@@ -189,12 +183,15 @@ impl Chat {
         self.ctx.request_repaint();
     }
 
-    fn location(&self) -> Location {
+    pub(super) fn location(&self) -> DaemonLocation {
         match &self.remote {
-            Some(tunnel) => {
-                Location::Ssh(tunnel.profile.host.clone(), tunnel.profile.socket.clone())
-            }
-            None => Location::Local(directory(&self.paths.dir)),
+            Some(tunnel) => DaemonLocation::Ssh {
+                host: tunnel.profile.host.clone(),
+                socket: tunnel.profile.socket.clone(),
+            },
+            None => DaemonLocation::Local {
+                directory: directory(&self.paths.dir),
+            },
         }
     }
 

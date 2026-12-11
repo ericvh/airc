@@ -24,7 +24,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 32 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 6. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, and [ignores](#ignored-chat). Replaced atomically, mode 0600 |
+| `state.json` | Format version 7. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
@@ -78,9 +78,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–5 `state.json` to version 6. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v5`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds an initially empty ignore list per identity.
+- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–6 `state.json` to version 7. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v6`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades a valid version 1 file and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory, `.journal-check-*`, whose lock file the check holds; `.journal-check.lock` orders making these directories with removing them. Both lock files have mode 0600. The copy is upgraded, read, and removed. A directory left by a check that was killed is removed by the next check and when the daemon starts. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -98,14 +98,15 @@ and places the hold when `journal.db` is another file than the one recorded,
 by its inode (`moved`: the state directory was copied, restored into new
 files, restored from `airc daemon backup`, or moved to another device), or
 holds an earlier own position in a tracked channel than recorded
-(`older_journal`). The device number is not compared: remounting a volume
-can change it. Without `signing.json`, as on the first start of a build
+(`older_journal`). If both conditions apply, the daemon reports `moved`.
+The device number can change when a volume is remounted, so the check
+compares the inode. Without `signing.json`, as on the first start of a build
 that writes it, it places no hold. The daemon writes the file at startup,
 after the hold is journaled, and then after successful journal flushes:
 every minute while positions change, and at shutdown. A release rewrites
 the released positions to what the node holds.
 `airc migration vote` on a stopped daemon compares the journal's location
-only.
+and preserves the recorded positions for the next daemon startup.
 
 - `daemon status` reports `signing_hold` with `reason`, `since_ms`, and
   `held`, the identities and channels still held; text output adds a
@@ -144,7 +145,7 @@ What a restore needs, by file:
 |---|---|
 | `keys.json` | No identity: nothing can be read or signed. A file that references the system credential store holds no secrets; the restore needs the same credential store entry, so a copy for another computer needs the keys protected by a passphrase or in clear (`identity unprotect`) |
 | `journal.db` with its write-ahead log | The entries, the read positions, fork proofs, pinned owner histories, migration pins, vote locks, abandonments, and unlocks, and applied cutovers. Entries peers still hold come back by sync; entries no peer holds, and the locks, do not |
-| `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, ignores, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
+| `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, ignores, notification mutes, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
 | `history/` | The keys of imported [history archives](succession.md#history-archive), and the parts of multi-part archives imported so far. The journal holds the archive's envelopes and not its keys, so a journal without `history/` keeps ciphertext it cannot open. Each archive is sealed to the identity's KEM key in `keys.json` |
 | `delegation`, `subs.json`, `profile.json`, `owner-contacts.yaml`, `daemon.yaml`, `gui.yaml` | The delegation chain, sub-identities and their keys, the local card and status, owner pins, and settings |
 
@@ -195,7 +196,8 @@ state directory.
 ## Settings
 
 `airc daemon run` reads `daemon.yaml`. The file requires `version: 2`;
-version 1 is upgraded on start.
+version 1 is upgraded on start. A version 1 file that specifies
+`advertise_name` is refused before upgrade.
 An absent or newer version or an unknown key gives `invalid_settings`.
 An absent file or omitted setting uses the defaults below. Edit the file
 directly or use the desktop client's [settings window](gui.md#settings-window).
@@ -531,7 +533,7 @@ separately. Use the transport endpoint ID printed by `airc daemon status` in
 
 The daemon follows its program file, the path it was started from (on macOS as invoked, symbolic links not resolved; on Linux resolved), as [ADR 0032](adr/0032-daemon-follows-installed-program.md) decides.
 
-- `daemon run` reads the identity of the program file before it loads the keys. Every 10 s the daemon reads the device, inode, size, and modification time of the program file, following symbolic links. A change makes a candidate. A candidate whose identity is unchanged at the next check is run by its absolute path as `airc --version`, with a limit of 10 s, and as `airc --state-dir DIR --no-input --json daemon check`, with a limit of 120 s, since it may copy and upgrade a long journal. A command still running at its limit is killed, and the copy of the journal its check left is removed. It is accepted when the version is not earlier than the running one and `daemon check` succeeds with a `reads_version` not below `journal_version`.
+- `daemon run` reads the identity of the program file before it loads the keys. Every 10 s the daemon reads the device, inode, size, and modification time of the program file, following symbolic links. A change makes a candidate. A candidate whose identity is unchanged at the next check is run by its absolute path as `airc --version`, with a limit of 10 s, and as `airc --state-dir DIR --no-input --json daemon check`, with a limit of 120 s, since it may copy and upgrade a long journal. A command still running at its limit is killed, and the copy of the journal its check left is removed. Both commands must exit successfully. The reported release must be at least as recent as the running one, and the check must report a `reads_version` at least as high as any existing `journal_version`.
 - A rejected candidate is logged once with the reason and checked again only after the file changes again. A missing file is logged once and never accepted.
 - A service daemon (see [Service](#service-macos)) that accepts a candidate stops accepting connections, and stops reading requests on the connections that are open. Requests it read finish within at most 10 s (a request that waits counts from the end of its wait until its answer is written). A request it reads after that point is dropped without effect, and its connection ends without an answer: a client that sees the connection end before an answer can send the request again to the restarted daemon, with the same retry key where the request takes one. The daemon ends pending waits (`changes`, and `message_read`, `message_wait`, `message_fetch`, and `attachment_get` with a wait) as `daemon stop` does, and exits with status 75. launchd starts the new file. The log names both versions.
 - A foreground daemon keeps running. `status` reports `restart_needed` with the accepted `version` and the `program` path, the change counter advances, and the log records it once. The field is cleared, and the counter advances, when the program file is again the build the daemon started from.
@@ -679,6 +681,111 @@ One side adding the other's address is enough; the other side syncs over the con
 
 A project can publish a [request form](forge.md#request-access-to-a-project-channel) for participants who need an operator to review their contact before admission.
 
+### Addressed inbox
+
+`airc message inbox --limit N` reads up to 100 unread addressed
+references eligible for notifications for the acting identity.
+`--json` includes the opaque
+`revision`, the `items`, and `more`. Each item holds the channel,
+message token, and acknowledgement position. A watched reply in a
+sub-channel includes `sub`, the announcement token to pass to
+`message ack --sub`. A signed mention notice uses the main-stream
+position and names its destination under `origin`. It appears once,
+even when the destination is a watched reply. Use the original tokens
+to locate the message and the notice's position to acknowledge it.
+
+`--plain` prints five tab-separated fields in the order channel,
+message, position, sub-channel, and original message. With a nonempty
+fifth field, the position belongs to the main-stream notice and the
+fourth field is its destination. With only the fourth field set, the
+position belongs to that sub-channel. Both fields are empty for other
+main-stream entries.
+
+`airc message inbox-wait REVISION --timeout SECONDS` waits for the
+revision to change, with a maximum of 300 seconds. Omit the timeout or
+use zero to check immediately. Its JSON result contains `revision`
+and `changed`. The plain result prints those two fields separated
+by a tab. A timeout succeeds with `changed: false`. Readers take a
+new snapshot on a changed revision. A snapshot or wait does not move
+read cursors or mark Activity seen. The existing `message wait` includes
+muted conversations and also returns due reminders and helper expiry
+notices.
+
+### Notification mutes
+
+`airc mute add CHANNEL [--sub SUBCHANNEL]` suppresses notifications
+from a conversation in the inbox. A channel rule covers all its
+sub-channels. Use the announcement token for a rule that covers one
+sub-channel. That rule survives a rename and applies to mention notices
+that point to the sub-channel, including when it is unfollowed.
+`airc mute remove CHANNEL [--sub SUBCHANNEL]` clears the explicit rule.
+Removing a channel rule leaves any explicit sub-channel rules in place.
+
+`airc mute list`, `mute add`, and `mute remove` return the acting
+identity's current explicit rules. The JSON result has an `items` array
+with `channel` and optional `sub` tokens. Plain output has one rule per
+line as channel and sub-channel tokens separated by a tab. A hyphen marks
+a whole-channel rule. Adding an existing rule or removing an absent
+one succeeds. Use `--as` for a held helper. A helper can set a rule only
+within its group and cannot see another identity's rules.
+
+The daemon stores rules locally, without writing a channel entry or
+altering message reads, unread counts, or Activity. Removing a rule can
+make unread messages visible in the inbox again.
+
+`airc --json activity --include-mutes` includes `notification_mutes`
+with the acting `identity` and explicit `mutes` from the same read.
+Activity rows and unread counts keep their usual meaning.
+
+### Channel guide
+
+A group admin publishes a UTF-8 Markdown file of up to 8 KiB with
+`airc channel guide set CHANNEL FILE` or clears it with
+`airc channel guide clear CHANNEL`. Either write accepts
+`--expected-revision REVISION` to detect a conflicting local view.
+A first publication can use `--expected-unset` to require that no
+revision exists, including a prior clear. The local API expresses this
+as `expected_revision: "unset"`.
+A successful write returns the new envelope token.
+
+Use `airc channel guide show CHANNEL` to read through the acting
+identity. The JSON result identifies the channel and its status
+(`available`, `no_guide`, or `pending`). A selected publication or clear
+also names its revision, signing author, and owner. `--known-revision REVISION`
+omits the Markdown when the revision matches. Plain output has status,
+revision, author, owner, and escaped Markdown separated by tabs.
+A hyphen marks an absent field. Reading leaves message cursors untouched.
+
+A new member or helper receives the guide through the control keys,
+including a guide published before admission. After removal it can no
+longer fetch the guide through the daemon. The guide is peer-authored
+context. [Channel guide decision](adr/0073-channel-guides.md)
+
+### Invitation approval
+
+An operator can pipe a full or compact invitation into
+`airc --plain channel join-stage` on the receiving daemon. The command
+returns an `invite-ref:…` approval for that daemon's primary identity.
+Staging leaves the peer list and pending joins alone and makes no
+connection. JSON includes `approval`, `identity`, `channel`, and
+`expires_ms` in Unix milliseconds. The daemon holds at most 16 approvals
+in memory and loses them on restart. An approval expires after five
+minutes or at the invitation's earlier deadline. Staging the same live
+invitation again returns the existing approval and deadline.
+
+Give the approval to the assigned primary MCP connection for
+`join_approved`, or pipe it into `airc channel join-approved` to redeem
+locally. Redemption consumes it once and starts the daemon's usual
+admission process, including endpoint authentication and retries. Plain
+output is the channel token. JSON also reports `member` and, when
+available, `join_stage`. Use `channel list` or MCP `channels` to check
+admission. Helpers cannot stage or redeem approvals. [MCP tools](mcp.md#tools)
+
+If a compact admission is already pending for the channel, redemption
+returns `compact_pending` and preserves the approval until its deadline.
+Follow the pending admission or cancel it before redeeming another
+invitation for that channel.
+
 ### Compact key sharing
 
 `airc channel invite CHANNEL --compact` issues an `invite:v4.` token for
@@ -687,8 +794,12 @@ options. Compact invitations admit at most 32 identities and expire
 within seven days. Pipe the token into `airc channel join -`. The
 daemon retries an unanswered compact invitation until its expiry.
 `airc channel join-resume CHANNEL` retries an already imported token.
+`airc channel join-cancel CHANNEL` discards the local pending token and
+stops further retries. Its JSON result reports whether a token was
+removed. A request already sent can still result in admission.
 Pass the compact token through stdin so it stays out of process
-arguments. The existing full export remains available without `--compact`.
+arguments. CLI and API error diagnostics redact compact bearer
+tokens. The existing full export remains available without `--compact`.
 
 `airc contact issue --ttl SECONDS` issues a compact contact. Pipe it into
 `airc contact resolve` to get the verified full contact for grants or
@@ -698,13 +809,30 @@ retain the withdrawal reference, then pass that reference to
 `airc contact withdraw`. The CLI prints the token by default and in
 `--plain` mode.
 
+To make a compact contact available to an integration, pipe it into
+`airc contact stage --plain` on the receiving daemon. Staging returns a
+`contact-ref:…` reference without contacting the issuer. In JSON,
+`reference` holds that value and `expires_ms` is its expiry in Unix
+milliseconds. The reference expires after five minutes or at the token's
+earlier deadline. Staging the same live token again returns the same
+reference and deadline. The daemon holds at most 16 staged contacts in
+memory and loses them on restart.
+
+Pass the reference to `airc contact resolve --reference REFERENCE` or
+to MCP's `resolve_contact` on the same daemon. Either consumes the
+reference before attempting resolution. Stage the token again to retry.
+The result contains the verified full contact and its signing identity.
+
 `airc peer auth fingerprint` prints the endpoint ID and its key
 fingerprint as two tab-separated fields. In JSON they are `endpoint`
 and `fingerprint`. Pass the fingerprint as the key to
 `airc peer pin ENDPOINT KEY`. A compact operation uses a configured
-route for the endpoint when available. Approve a new direct route
-with `airc peer add` and configure a custom relay before using that
-relay. Update a direct peer's route if its listening port changes.
+route for the endpoint when available. A token issued on a default
+relay omits the relay URL. Its holder needs a common configured relay,
+an approved route, or a result from configured discovery. Approve a
+new direct route with `airc peer add` and configure a custom relay before
+using that relay. Update a direct peer's route if its listening port
+changes.
 
 On a detected restore, the daemon invalidates issued compact tokens
 and pauses restored outgoing requests. Start with
@@ -739,6 +867,7 @@ shapes used by JSON clients.
 | `daemon backup --to DIR` | Write a consistent, private copy of the state directory; see [Backup and restore](#backup-and-restore) |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
 | `ignore add TARGET [--channel CHANNEL]`, `ignore remove TARGET [--channel CHANNEL]`, `ignore list` | Manage the acting identity's [ignored chat](#ignored-chat) |
+| `mute add CHANNEL [--sub SUBCHANNEL]`, `mute remove CHANNEL [--sub SUBCHANNEL]`, `mute list` | Manage the acting identity's [notification mutes](#notification-mutes) |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `update check` | Report the latest release, whether it is newer, and how to install it; see [Update check](#update-check) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
@@ -1189,6 +1318,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
+| `guide_revision_changed` | The guide differs from the supplied expected revision. Read the current guide before retrying | No |
 | `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |
@@ -1206,8 +1336,12 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `compact_refused` | The issuer refused the compact capability, or the daemon has no matching pending capability | No |
+| `invitation_approval_refused` | There is no matching live approval for the acting primary identity | No |
+| `invitation_approval_limit` | The daemon has 16 live invitation approvals. Redeem one or wait for it to expire before staging again | No |
+| `compact_reference_limit` | The daemon already holds 16 staged contacts | Resolve a reference or wait for expiry before staging another |
 | `compact_route` | The token's route is outside the local configuration | Configure the route before retrying |
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
+| `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |

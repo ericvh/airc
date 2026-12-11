@@ -629,6 +629,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     });
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
+            include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: true,
             query: None,
@@ -677,6 +678,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert!(!reader.chat.app.finder.open);
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
+            include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: false,
             query: Some("Can you check this build?".into()),
@@ -1312,6 +1314,51 @@ fn join_explains_expiry_and_an_unreachable_inviter() {
     screen.input(&usable);
     screen.click("Join channel");
     screen.until("The inviter could not be reached.");
+}
+
+#[test]
+fn the_desktop_cancels_a_pending_compact_join() {
+    let fixture = Fixture::new(2);
+    let owner = airc_state::Paths::at(fixture.root.path().join("issuer"));
+    let reader = airc_state::Paths::at(fixture.root.path().join("joiner"));
+    for paths in [&owner, &reader] {
+        Keys::create_with_suite(paths, airc_crypto::suites::Hybrid::ID, None).unwrap();
+    }
+    let issuer = fixture.start(&owner);
+    let joiner = fixture.start(&reader);
+    let channel = issuer.create("Invited");
+    let invite: Invite = issuer
+        .call_as(&Request::ChannelInviteCompact {
+            channel: channel.clone(),
+            role: api::Role::Writer,
+            history: api::History::New,
+            ttl_ms: 120_000,
+            uses: 1,
+        })
+        .unwrap();
+    let mut token = airc_api::text::compact::parse_invitation(&invite.invite).unwrap();
+    token.capability.direct = vec!["192.0.2.1:443".parse().unwrap()];
+    let channel_token = airc_api::text::compact::invitation(&token).unwrap();
+    assert!(matches!(
+        joiner.call(&Request::ChannelJoin { channel: channel_token }),
+        Err(airc_api::client::Error::Api(error)) if error.code == "compact_route"
+    ));
+
+    let mut screen = Screen::new(&reader);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(channel.clone()));
+    screen.click("Cancel join");
+    screen.until("Ask the inviter for a valid invitation.");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "Cancel join")
+    );
+    assert!(matches!(
+        joiner.call(&Request::ChannelJoinResume { channel }),
+        Err(airc_api::client::Error::Api(error)) if error.code == "compact_refused"
+    ));
 }
 
 #[test]

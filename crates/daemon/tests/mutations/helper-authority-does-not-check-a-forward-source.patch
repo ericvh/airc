@@ -1,0 +1,14 @@
+--- a/crates/daemon/src/server/requests.rs
++++ b/crates/daemon/src/server/requests.rs
+@@ -252,9 +252,8 @@
+             )),
+             RequestScope::Identity => Ok(()),
+             RequestScope::Channel(channel) => self.require_channel(&mut core, &allowed, channel),
+-            RequestScope::Forward { channel, from } => {
+-                self.require_channel(&mut core, &allowed, channel)?;
+-                self.require_channel(&mut core, &allowed, from)
++            RequestScope::Forward { channel, .. } => {
++                self.require_channel(&mut core, &allowed, channel)
+             }
+         }
+     }

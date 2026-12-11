@@ -7,14 +7,16 @@ use crate::{
     QuorumOp, Result, Role, Signable, Signed, limits,
 };
 
-/// Latest envelope version written by this build.
-pub const PROTOCOL_VERSION: u8 = 21;
+/// Protocol revision implemented by this build. Revision 22 adds an
+/// encrypted channel guide while keeping the version-20 outer envelope.
+pub const PROTOCOL_VERSION: u8 = 22;
 
 /// First envelope version whose sealed bodies are detachable, with edits,
 /// retractions, moderation notices, and channel policies.
 pub const DETACHABLE_ENVELOPE_VERSION: u8 = 21;
 
-/// Envelope version reserved for forge settings of a channel or sub-channel.
+/// Envelope version reserved for signed channel settings, including forges
+/// and channel guides.
 pub const FORGE_ENVELOPE_VERSION: u8 = 20;
 
 /// Envelope version reserved for history-key deliveries in a successor.
@@ -36,7 +38,7 @@ pub const FORWARD_VERSION: u8 = 16;
 pub const LEGACY_ENVELOPE_VERSION: u8 = 15;
 
 /// Highest envelope version this build can open.
-pub const MAX_ENVELOPE_VERSION: u8 = PROTOCOL_VERSION;
+pub const MAX_ENVELOPE_VERSION: u8 = DETACHABLE_ENVELOPE_VERSION;
 
 /// One entry in an author's log of one channel.
 ///
@@ -294,7 +296,7 @@ impl Envelope {
 
     /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
-        let forge = matches!(body, Body::Subchannel(op) if op.admin_only());
+        let setting = matches!(body, Body::Subchannel(op) if op.admin_only());
         let revision = matches!(
             body,
             Body::Edit { .. }
@@ -317,11 +319,11 @@ impl Envelope {
                         Body::Chat { .. } | Body::Reaction { .. } | Body::BlobChunk(_)
                     )
             }
-            FORGE_ENVELOPE_VERSION => forge,
+            FORGE_ENVELOPE_VERSION => setting,
             HISTORY_KEYS_ENVELOPE_VERSION => matches!(body, Body::HistoryKeys { .. }),
             DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
             OPERATOR_ENVELOPE_VERSION => {
-                !forge
+                !setting
                     && !revision
                     && !matches!(
                         body,

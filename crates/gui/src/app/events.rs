@@ -72,6 +72,7 @@ impl Poll {
 impl Chat {
     /// Declares what the worker keeps fresh for the current view.
     pub(super) fn poll(&mut self) {
+        self.poll_guide();
         let Some(worker) = &self.worker else {
             return;
         };
@@ -100,7 +101,11 @@ impl Chat {
         self.alerts_poll.watch(
             &worker.lookups,
             Slot::Alerts,
-            online.then_some(Watch::Alerts),
+            self.app
+                .workspace
+                .as_ref()
+                .filter(|_| online)
+                .map(|workspace| Watch::Alerts(workspace.identity.identity.clone())),
             ACTIVITY_REFRESH,
         );
         self.later_poll.watch(
@@ -152,6 +157,56 @@ impl Chat {
         );
     }
 
+    /// Uses the workspace's acting member, while its membership is resolved.
+    pub(super) fn guide_identity(&self) -> Option<&str> {
+        let window = self.app.channel_window.as_ref()?;
+        if !self.app.online
+            || self.app.group_error.is_some()
+            || self.app.stream.as_ref() != Some(window.stream())
+            || self
+                .app
+                .channel()
+                .is_none_or(|channel| channel.kind != ChannelKind::Group || !channel.member)
+        {
+            return None;
+        }
+        let identity = &self.app.workspace.as_ref()?.identity.identity;
+        self.app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .any(|member| member.me && &member.identity == identity)
+            .then_some(identity)
+    }
+
+    fn poll_guide(&mut self) {
+        let Some(identity) = self.guide_identity().map(str::to_owned) else {
+            if let Some(window) = &mut self.app.channel_window {
+                window.reset_guide();
+            }
+            return;
+        };
+        let Some(window) = self
+            .app
+            .channel_window
+            .as_ref()
+            .filter(|window| window.needs_guide(self.now))
+        else {
+            return;
+        };
+        self.lookup_serial += 1;
+        let serial = self.lookup_serial;
+        if self.enqueue(Query::ChannelGuide(
+            serial,
+            window.stream().channel.clone(),
+            identity,
+        )) && let Some(window) = &mut self.app.channel_window
+        {
+            window.reading_guide(serial);
+        }
+    }
+
     pub(super) fn enqueue(&self, query: Query) -> bool {
         self.worker
             .as_ref()
@@ -198,7 +253,27 @@ impl Chat {
 
     pub(super) fn handle(&mut self, event: Event) {
         match event {
+            Event::DaemonConnectionChanged => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.reset_guide();
+                }
+            }
             Event::Preview(key, result) => self.app.previews.complete(key, result),
+            Event::ChannelGuide(serial, result) => {
+                if self.guide_identity().is_some()
+                    && let Some(window) = &mut self.app.channel_window
+                {
+                    let result = result.map_err(|error| match &error {
+                        airc_api::client::Error::Api(error) if error.code == "invalid_request" => {
+                            "The connected daemon does not support channel guides.".to_owned()
+                        }
+                        _ => error_text(&error),
+                    });
+                    if let Some(after) = window.read_guide(serial, result, self.now) {
+                        self.ctx.request_repaint_after(after);
+                    }
+                }
+            }
             Event::Workspace(result) => {
                 self.workspace_poll.busy = false;
                 match *result {
@@ -210,9 +285,11 @@ impl Chat {
                             self.stash_drafts();
                             self.clear_connection_caches();
                             self.app = App::default();
+                            self.alerts.reset_identity();
                             self.ignores_poll.invalidate();
                         }
                         if self.app.workspace.is_none() {
+                            self.select_mute_target(&workspace.identity.identity);
                             self.restore_drafts(&workspace.identity.identity);
                         }
                         if !self.app.online {
@@ -248,6 +325,9 @@ impl Chat {
                     Err(error) => {
                         self.app.online = false;
                         self.app.connection_error = Some(error_text(&error));
+                        if let Some(window) = &mut self.app.channel_window {
+                            window.reset_guide();
+                        }
                     }
                 }
             }
@@ -544,12 +624,17 @@ impl Chat {
             Event::IgnoreOwners(result) => {
                 self.app.ignore_owners = Some(result.map_err(|error| error_text(&error)));
             }
-            Event::Alerts(result) => {
+            Event::Alerts(identity, result) => {
                 self.alerts_poll.busy = false;
-                if let Ok(page) = result {
+                if let Ok(page) = result
+                    && self.receive_mutes(&identity, &page)
+                {
                     self.notify(&page);
                     self.countdowns.receive(&page, airc_api::text::now_ms());
                 }
+            }
+            Event::MutesChanged(serial, target, result) => {
+                self.finish_mutes(serial, &target, result)
             }
             Event::Activity(filter, result) => {
                 if filter != self.app.activity.watch() {

@@ -266,6 +266,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -303,6 +304,7 @@ dependencies = [
  "airc-runtime",
  "airc-state",
  "airc-store",
+ "airc-testing",
  "hex",
  "secrecy",
  "serde",
@@ -320,6 +322,7 @@ name = "airc-gui"
 version = "0.3.0"
 dependencies = [
  "airc-api",
+ "airc-crypto",
  "airc-daemon",
  "airc-net",
  "airc-proto",
@@ -474,6 +477,7 @@ version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
+ "airc-testing",
  "etcetera",
  "serde",
  "serde_json",
@@ -3629,8 +3633,6 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "iroh"
 version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b47ccc5094758ea037a2b87086a36f8f1964b64a0088b3e7e01533f290f7b6ad"
 dependencies = [
  "axum",
  "backon",

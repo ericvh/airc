@@ -290,9 +290,19 @@ impl Node {
         if let Some(replica) = self.channels.get_mut(channel) {
             replica.set_watch(me, root.clone(), choice);
             if let Some(local) = self.locals.get(me)
-                && replica.refresh_addressed_thread(local.reader(me), &root, &self.registry)
+                && let Some(sub) = replica.entry(&root).map(|entry| entry.envelope.sub.clone())
+                && replica.refresh_addressed_thread(
+                    local.reader(me),
+                    sub.as_ref(),
+                    &root,
+                    &self.registry,
+                )
             {
-                self.addressed_changes.insert(me.clone());
+                if sub.is_some() {
+                    self.sub_addressed_changes.insert(me.clone());
+                } else {
+                    self.addressed_changes.insert(me.clone());
+                }
             }
         }
     }

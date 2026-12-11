@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/inbox.rs
++++ b/crates/daemon/src/server/inbox.rs
+@@ -254,7 +254,7 @@
+             .inbox_watches
+             .lock()
+             .expect("inbox watches")
+-            .subscribe(self.me.clone());
++            .subscribe(self.main.clone());
+         tokio::select! {
+             outcome = waiting::until(changes, || {
+                 let mut core = self.core();

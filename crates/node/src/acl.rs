@@ -184,6 +184,8 @@ pub(crate) struct Resolution {
     /// Sub-identities one issuer may have as members at a time.
     pub max_subs: u8,
     pub members: BTreeMap<PublicKey, Member>,
+    /// Identities that held the admin role in the resolved history.
+    pub(crate) admin_history: BTreeSet<PublicKey>,
     pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Endpoints disabled by an admin, including those without a prior admin grant.
@@ -953,6 +955,7 @@ impl<'a> Pass {
             return Step::Skip;
         }
         state.creator = Some(at.entry.author.clone());
+        state.admin_history.insert(at.entry.author.clone());
         state.max_subs = *max_subs;
         state.changes.insert(id.clone());
         state.members.insert(
@@ -1054,6 +1057,9 @@ impl<'a> Pass {
                     },
                 );
             }
+        }
+        if *granted == Role::Admin {
+            state.admin_history.insert(subject.clone());
         }
         Step::Apply(None)
     }
@@ -1202,6 +1208,9 @@ impl<'a> Pass {
         previous.admitted_by = at.id.clone();
         previous.role_by = at.id.clone();
         previous.writer_since = (previous.role >= Role::Writer).then(|| at.id.clone());
+        if previous.role == Role::Admin {
+            state.admin_history.insert(successor.clone());
+        }
         state.members.insert(successor.clone(), previous);
         Step::Apply(Some((&entry.author, Some(entry.seq))))
     }

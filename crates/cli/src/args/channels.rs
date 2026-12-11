@@ -1,5 +1,7 @@
 //! Channel roles, membership, and sub-channel grammar.
 
+use std::path::PathBuf;
+
 use airc_api::api;
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -169,6 +171,11 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Read or publish the group guide.
+    Guide {
+        #[command(subcommand)]
+        command: ChannelGuideCommand,
+    },
     /// Show which content this peer keeps for a channel.
     ///
     /// The result shows the requested cutoff and the key epoch where the
@@ -212,8 +219,18 @@ pub(crate) enum ChannelCommand {
         /// from stdin. Use stdin for compact invitations.
         channel: String,
     },
+    /// Read a full or compact invitation from stdin and approve it for the
+    /// primary identity. Prints a single-use reference and makes no connection.
+    JoinStage,
+    /// Read a single-use invitation approval from stdin and start admission.
+    JoinApproved,
     /// Retry a compact invitation previously supplied to this daemon.
     JoinResume {
+        /// The channel token.
+        channel: String,
+    },
+    /// Cancel retries for a compact invitation previously supplied to this daemon.
+    JoinCancel {
         /// The channel token.
         channel: String,
     },
@@ -363,6 +380,43 @@ pub(crate) enum ChannelCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum ChannelGuideCommand {
+    /// Show the guide and its provenance as the acting identity.
+    Show {
+        /// The group channel token or name.
+        channel: String,
+        /// Omit the Markdown if this revision is still current.
+        #[arg(long, value_name = "REVISION")]
+        known_revision: Option<String>,
+    },
+    /// Publish a UTF-8 Markdown file as the group guide. Admins only.
+    Set {
+        /// The group channel token or name.
+        channel: String,
+        /// Markdown file of at most 8 KiB.
+        file: PathBuf,
+        /// Refuse the write if this revision has changed.
+        #[arg(long, value_name = "REVISION")]
+        expected_revision: Option<String>,
+        /// Refuse the first publication if a revision already exists.
+        #[arg(long, conflicts_with = "expected_revision")]
+        expected_unset: bool,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Clear the current guide. Admins only.
+    Clear {
+        /// The group channel token or name.
+        channel: String,
+        /// Refuse the write if this revision has changed.
+        #[arg(long, value_name = "REVISION")]
+        expected_revision: Option<String>,
+        #[command(flatten)]
+        idem: Idem,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ContactCommand {
     /// Issue a compact bearer token for this daemon's hybrid identity.
     Issue {
@@ -370,8 +424,14 @@ pub(crate) enum ContactCommand {
         #[arg(long, default_value_t = 86400, value_name = "SECONDS")]
         ttl: u64,
     },
-    /// Read a compact token from stdin and return its verified full contact.
-    Resolve,
+    /// Read a compact token from stdin and return a reference for MCP without dialing.
+    Stage,
+    /// Return a verified full contact from stdin or from a staged reference.
+    Resolve {
+        /// Consume this daemon's staged contact reference instead of reading stdin.
+        #[arg(long, value_name = "REFERENCE")]
+        reference: Option<String>,
+    },
     /// Withdraw a compact contact. The reference is in the JSON issue result.
     Withdraw {
         /// The issuance reference.

@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -305,7 +305,6 @@
+             Step::Unchanged | Step::Candidate => {}
+             Step::Reverted => {
+                 tracing::warn!(%program, "the program file is again the running build");
+-                accepted.send_replace(None);
+             }
+             Step::Missing => {
+                 tracing::warn!(%program, "the program file is missing; the daemon keeps running");

@@ -153,3 +153,51 @@ pub(super) async fn accept(
     send.finish().map_err(|e| failed(&e))?;
     verdict
 }
+
+#[cfg(test)]
+mod tests {
+    use ::iroh::{Endpoint, RelayMode, endpoint::presets};
+    use airc_crypto::{SeededEntropy, Suite, suites::Hybrid};
+
+    use super::*;
+    use crate::iroh::{compact::ALPN, tls};
+
+    #[tokio::test]
+    async fn a_proof_verifies_only_with_its_own_connections_exporter() {
+        let bind = || {
+            Endpoint::builder(presets::Empty)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .unwrap()
+                .relay_mode(RelayMode::Disabled)
+                .crypto_provider(tls::provider())
+                .early_data(false)
+                .alpns(vec![ALPN.to_vec()])
+                .bind()
+        };
+        let (dialer, acceptor) = tokio::join!(bind(), bind());
+        let (dialer, acceptor) = (dialer.unwrap(), acceptor.unwrap());
+        let connect = || async {
+            let inbound = async { acceptor.accept().await.unwrap().await.unwrap() };
+            let (outbound, inbound) = tokio::join!(dialer.connect(acceptor.addr(), ALPN), inbound);
+            (outbound.unwrap(), inbound)
+        };
+        tokio::time::timeout(TIMEOUT, async {
+            let (outbound, inbound) = connect().await;
+            let registry = Registry::default();
+            let (secret, key) = Hybrid
+                .sig_keygen(&mut SeededEntropy::new(b"compact session proof"))
+                .unwrap();
+            let proof = sign(&outbound, dialer.id(), true, &secret, &registry).unwrap();
+            assert_eq!(
+                verify(&inbound, acceptor.id(), false, &proof, &registry).unwrap(),
+                key
+            );
+
+            let (_next_outbound, next_inbound) = connect().await;
+            assert!(verify(&next_inbound, acceptor.id(), false, &proof, &registry).is_err());
+        })
+        .await
+        .unwrap();
+    }
+}

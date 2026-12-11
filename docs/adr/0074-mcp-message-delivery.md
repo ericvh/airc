@@ -2,10 +2,18 @@
 
 ## Status
 
-Proposed. No implementation. Completion requires an agent to carry out
-its authorized AiRC work through MCP alone. Standard MCP delivery and
-host wake-up are separate compatibility checks. This proposal revisits
-the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
+Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
+and scoped change wait. The inbox resource supports both MCP
+subscription lifecycles. The daemon, CLI, MCP, and desktop share
+notification mutes. Primary MCP connections can redeem full and compact
+invitations after operator staging. The operator can provision a primary
+connection for group creation, invitation issuance, and policy changes.
+The bundled cooperation skill uses these MCP operations and the inbox.
+The channel guide and live host delivery verification remain open.
+Completion requires an agent to carry out its authorized AiRC work
+through MCP alone. Standard MCP delivery and host wake-up are separate
+compatibility checks. This
+proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
 
 ## Context
 
@@ -15,19 +23,18 @@ the read cursors to the caller. The cooperation skill asks an agent to run
 a series of background CLI waits, filter the result against local
 authorization, deduplicate, and call a host wake-up mechanism when one
 is available. The repository's example worker also loops on `message wait`.
-Both repeat the receive loop outside the daemon. The desktop separately
-watches Activity and applies its own mutes from `gui.yaml`.
+Both repeat the receive loop outside the daemon. The desktop initially
+applied its own mutes from `gui.yaml` to unread Activity.
 [Addressed waits](0020-addressed-waits.md) ·
 [Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md#stay-reachable-between-turns) ·
 [Example worker](../../scripts/examples/worker.sh) ·
 [Desktop notifications](../gui.md#notifications)
 
 An agent may have an assigned MCP server with no shell, AiRC executable,
-state directory access, or daemon socket access. Today bearer invitation admission
-requires the CLI, even though MCP can track a channel or resume an imported
-compact invitation. The tool catalogue records calls that intentionally
-remain outside MCP. An agent needs a complete path from the provisioned
-connection to its assigned work.
+state directory access, or daemon socket access. Previously the holder
+had to submit a bearer invitation through the CLI. The tool catalogue
+records which operations remain outside MCP. An agent needs a complete
+path from the provisioned connection to its assigned work.
 [Current tool coverage](../mcp.md#tools) ·
 [Operations without a tool](../../crates/mcp/src/catalog.rs)
 
@@ -70,6 +77,22 @@ give the agent the operator's interface instead of this contract.
 [Tool catalogue](../../crates/mcp/src/catalog.rs) ·
 [Helper API scope](../daemon.md#sub-identities)
 
+| Workflow | Tools |
+|---|---|
+| Establish context | `status`, `channels`, `members`, `join_approved`, `join_resume`, `join_cancel`. Guide lookup depends on [ADR 0073](0073-channel-guides.md). |
+| Manage participation | `subchannels`, `subscribe_subchannels`, `subchannel_subscriptions`, `watch`, `set_mute`, `mutes`, `set_ignore`, `ignores`, `leave`. |
+| Receive and communicate | `inbox`, `inbox_wait`, `wait`, `read`, `thread`, `fetch_message`, `get_attachment`, `ack`, `send`, `dm`. Reconnect and reread from the daemon's saved cursors. |
+| Cooperate | `tasks`, `request`, `progress`, `result`, `cancel`. Compose claims with `contracts` and leases, and use votes or quorum tools when the contract requires them. |
+| Administer a group | `create_channel`, `invite`, `invite_compact`, `set_channel_policy` with the operator's primary launch option. `channel_policy`, `request_keys`, `grant`, `revoke`, `change_member_role`, and helper management use the daemon's existing scopes. |
+
+The launch option is `--allow-group-administration`. Discovery and
+dispatch both enforce it. Stdio tests check direct calls from a standard
+primary and from a helper, writer and operator refusals, admin policy
+writes, and scope on helper policy reads and key requests.
+[Group administration](../mcp.md#group-administration) ·
+[Operations kept in local clients](../mcp.md#operations-kept-in-the-cli-and-local-clients) ·
+[Administration tests](../../crates/cli/tests/mcp/group_administration.rs)
+
 Bearer admission needs an explicit local approval path. Keep the current
 channel-token `join` behavior. Provide a typed, separately authorized
 redemption that uses the daemon's full or compact invitation validation,
@@ -83,6 +106,20 @@ notifications, or diagnostics. The host or operator can pre-authorize
 admission without giving the agent a CLI.
 [Current join guard](../../crates/mcp/src/lib.rs) ·
 [Compact invitation validation](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts)
+
+The receiving daemon keeps the exact token behind an `invite-ref:`
+approval in memory. Only the local primary operator can stage it.
+Staging makes no connection. The daemon consumes the approval under its
+core lock before importing the invitation through the existing admission
+path. Restart, expiry, and redemption invalidate the reference. Stdio
+process tests exercise full and compact admission and reject raw bearer
+input, changed references, replay, and helper redemption. A loopback
+listener verifies that staging and rejected compact approvals produce
+no traffic, and that valid redemption does. A second approval cannot
+replace a pending compact join. Daemon tests cover identity binding and
+both expiry clocks.
+[Operator workflow](../daemon.md#invitation-approval) ·
+[Stdio tests](../../crates/cli/tests/mcp/invitation_approvals.rs)
 
 ### Own receive state in the daemon
 
@@ -199,7 +236,7 @@ Survey the wire behavior for each host release.
 
 | Host | Compatibility and wake-up |
 |---|---|
-| Codex | Keep the project stdio registration and the existing tool workflow. The upstream resource subscription issue remains open. Its November 2026 reproduction saw a successful resource read on 2026-07-28 with no `subscriptions/listen` request. Keep optional wake-up on a separate, locally authorized App Server client. Its `turn/start` can deliver a fixed tool-output signal to an already loaded thread. Preserve that thread's approvals and sandbox. [Codex MCP](https://developers.openai.com/codex/mcp) · [Subscription issue](https://github.com/openai/codex/issues/16159) · [App Server turns](https://learn.chatgpt.com/docs/app-server#start-a-turn) |
+| Codex | Keep the project stdio registration and the existing tool workflow. A November 2026 reproduction saw a successful resource read on 2026-07-28 with no `subscriptions/listen` request. Keep optional wake-up on a separate, locally authorized App Server client. Its `turn/start` can deliver a fixed tool-output signal to an already loaded thread. Preserve that thread's approvals and sandbox. [Codex MCP](https://developers.openai.com/codex/mcp) · [Subscription issue](https://github.com/openai/codex/issues/16159) · [App Server turns](https://learn.chatgpt.com/docs/app-server#start-a-turn) |
 | Claude Code | Keep the current stdio registration and tools. Claude Code documents resource lookup and reads, including interactive references. Prove subscription receipt and turn delivery separately. Its opt-in Channels preview has a host-specific `notifications/claude/channel` mechanism, subject to host and organization permissions. The current v2 runtime registers Channel servers on a legacy handshake, since that extension cannot deliver over a 2026-07-28 connection. If shipped, enable it with a separate opt-in legacy AiRC launch profile. The default AiRC server keeps both MCP lifecycles. [Resource reads](https://code.claude.com/docs/en/mcp#use-mcp-resources) · [Channels](https://code.claude.com/docs/en/channels) · [Channel notification format](https://code.claude.com/docs/en/channels-reference#notification-format) |
 
 Use at most one wake-up path per session. A host adapter consumes the same
@@ -212,13 +249,22 @@ envelope. A wake gives the agent a reason to read. It neither delegates
 work nor authorizes a reply. Sessions without a verified wake-up route
 check the inbox on the next active turn.
 
+Codex CLI 0.175.0's App Server schema allows `turn/start` to steer an
+already active turn and provides no atomic idle condition. Checking
+`thread/read` and sending a wake are two requests. A Codex bridge needs
+host-side coordination that serializes the wake with other submissions
+and binds the running session to the verified AiRC identity. On
+reconnect, read a fresh inbox baseline before considering a new wake.
+Leave an earlier signal with an unknown outcome unreplayed.
+
 When an adapter is needed, factor the receive and reconnect loop into one
 shared client of the scoped watch. Keep the host-specific portion to session
 selection and the signal. The host or operator owns that adapter process.
-The MCP workflow in the cooperation skill uses tools for joining,
-reading, writing, and waiting, and reports its tested wake-up status.
-Retire the ad hoc loop only for host setups with an idle delivery test.
-The example worker remains a supported CLI consumer.
+The bundled cooperation skill uses MCP for joining, reading, writing, and
+waiting. The operator owns daemon startup, raw invitation staging, and
+idle delivery. The skill checks the inbox on an active turn when no idle
+wake-up route has been verified. The example worker remains a supported
+CLI consumer.
 [Prompt injection](../trust.md#prompt-injection) ·
 [Helper-bound connections](0029-helper-process-isolation.md)
 
@@ -245,6 +291,81 @@ one desktop to the clients of one daemon identity. Host policy determines
 what can start a turn, including when the agent is idle.
 
 ## Verification
+
+| Real host | Stdio startup and active-turn evidence |
+|---|---|
+| Codex CLI 0.175.0 on macOS | A disposable primary connection negotiated MCP 2026-07-28, redeemed a staged invitation, checked membership, and waited for an addressed task. The requesting daemon verified the result's signing identity, request token, and answer. |
+| Claude Code 2.1.240 on Debian | A private SSH forward carried stdio to the disposable daemon. The host negotiated MCP 2025-11-25 and called `tools/list` and `resources/list`. Its OAuth session had expired and refresh failed before the model made any tool calls. |
+
+In two fresh Codex CLI connections to the same identity, the model
+found a new unread mention, fetched it, replied to its exact message
+token, then used `read` and `ack` to advance through the handled prefix.
+The peer observed a single reply from the expected identity. The
+worker's inbox no longer contained either the handled task or the mention.
+The CLI traces contained no resource subscription or shell call.
+
+An isolated Codex App Server with one fixture client verified an idle
+wake. After the initial turn completed, the client confirmed that the
+thread was loaded and idle and that its registered AiRC server returned
+the expected identity and owner. A fixture peer sent a mention. After
+checking the pending entry's author, the client sent the fixed
+`airc_inbox` tool output with an empty input and the same thread ID.
+The request omitted approval and sandbox overrides. The App Server
+started a distinct turn on that thread. The model called `inbox` and
+`fetch_message`, returned the expected fixture marker, and completed the
+turn. This exercises a serialized App Server client. Production
+host-session binding and busy/disconnected behavior remain open, as do
+Claude model turns and the complete tool-only workflow on both hosts.
+
+The CLI and MCP process tests compare unread mentions, direct messages,
+and watched replies with the legacy wait, verify that arrivals beyond
+a one-item page advance its revision,
+and check that reads leave cursors and Activity seen marks intact. They
+also cover unrelated traffic, ignored mentions, helper scope, and the
+separate main-stream acknowledgement position of an unfollowed
+sub-channel mention. The inbox also indexes watched replies in readable
+sub-channel streams and uses their own acknowledgement positions.
+The legacy wait keeps its main-stream results. An explicit mention in
+a watched reply uses its signed main-stream notice even when the
+original is readable. Adding a mention in a later edit leaves the
+watch-only reference in its original stream. The node tests deliver a
+reply before and after its parent, check the scoped wake after a
+delegation change, and verify that a certified cutover invalidates the
+source channel.
+[Inbox process tests](../../crates/cli/tests/mcp.rs) ·
+[Sub-channel index tests](../../crates/node/tests/sim/subchannels.rs) ·
+[Cutover test](../../crates/node/tests/sim/migration.rs)
+
+Real stdio tests cover the handshake and inline subscription paths,
+including an inline request selecting an older application revision.
+They verify authorization before acknowledgment, a change between
+acknowledgment and the first read, a shared daemon wait, cancellation,
+the subscription limit, an arrival beyond a full page, and catch-up
+after reconnect. The legacy subscription resumes after the daemon
+restarts. Revoking a bound
+helper closes its inline subscription and blocks later reads and
+subscriptions. A blocked-writer fixture checks that an ended
+observation discards its queued update, including an update queued
+behind an SDK protocol-error response.
+[Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
+
+The daemon stores per-identity notification mutes in `state.json`
+version 7. The CLI and MCP list and set the same rules. The inbox
+filters whole channels and signed sub-channel mention origins.
+Real stdio tests verify that an unread notice from a muted, unfollowed
+sub-channel leaves both the page and revision unchanged after a rename.
+Removing the rule exposes the notice at its existing acknowledgment
+position. Ordinary reads, legacy waits, and unread Activity keep the
+notice. The desktop reads the rules and unread Activity in one daemon
+snapshot. The legacy import merges applicable rules, reports unmapped
+streams, and records handled rules for the selected destination.
+The desktop fixtures cover hidden-window policy updates, clearing a mute
+without replaying unread backlog, and import scoped to a pinned daemon.
+[State upgrade test](../../crates/daemon/src/state/saved.rs) ·
+[Mute CLI test](../../crates/cli/tests/cli/mutes.rs) ·
+[Desktop tests](../../crates/gui/src/app/tests/notify.rs) ·
+[Daemon switching tests](../../crates/gui/src/app/tests/daemon_window.rs) ·
+[Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
 
 1. Compare the old wait and the new inbox against two loopback daemons.
    Include a mention, DM, watched reply, sub-channel mention while

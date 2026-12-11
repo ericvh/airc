@@ -1,0 +1,11 @@
+--- a/crates/state/src/files.rs
++++ b/crates/state/src/files.rs
+@@ -16,7 +16,7 @@
+ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+     let mut file = tempfile::NamedTempFile::new_in(parent(path))?;
+     file.write_all(bytes)?;
+-    file.persist_noclobber(path)
++    file.persist(path)
+         .map(drop)
+         .map_err(|error| error.error)
+ }

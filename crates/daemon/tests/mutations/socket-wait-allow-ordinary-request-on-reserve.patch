@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/connection.rs
++++ b/crates/daemon/src/server/connection.rs
+@@ -408,7 +408,7 @@
+             };
+             let mut stop = false;
+             let outcome = match call {
+-                Ok(call) if matches!(call.request, Request::Status | Request::Stop) => {
++                Ok(call) if matches!(call.request, Request::Status | Request::Stop | Request::InboxRead { .. }) => {
+                     match self.as_identity(call.acting.as_deref()) {
+                         Ok(actor) => {
+                             let stopping = matches!(call.request, Request::Stop);

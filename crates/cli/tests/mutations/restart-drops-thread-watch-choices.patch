@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/startup.rs
++++ b/crates/daemon/src/server/startup.rs
+@@ -107,7 +107,7 @@
+     if saved.mutes.len() != previous_mutes {
+         saved.store(paths)?;
+     }
+-    restore_thread_watches(&mut node, &saved.thread_watches);
++    restore_thread_watches(&mut node, &BTreeMap::new());
+     restore_reads(&mut node, &me, &saved.cursors, &saved.sub_cursors);
+     for (identity, reads) in &saved.subs {
+         if let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i)) {

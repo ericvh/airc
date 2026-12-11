@@ -207,12 +207,11 @@ fn relocate(from: &Path, to: &Path) -> Result<(), Error> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, not(target_os = "android")))]
 mod tests {
     use super::*;
 
     /// The platform's base directory is the one [`UNIX_BASES`] names for it.
-    #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn the_unix_bases_name_the_platform_state_base() {
         use etcetera::BaseStrategy;
@@ -231,70 +230,7 @@ mod tests {
             from_variable.unwrap_or_else(|| home.join(expected.home))
         );
     }
-
-    /// Writes a key file of distinct content: what moves with the directory.
-    fn create_keys(dir: &Path) -> String {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let content = format!(
-            "keys {}",
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        crate::create_state_dir(dir).unwrap();
-        fs::write(Paths::at(dir).keys(), &content).unwrap();
-        content
-    }
-
-    #[test]
-    fn a_state_directory_moves_only_to_a_vacant_place() {
-        let base = tempfile::tempdir().unwrap();
-        let from = base.path().join("old/airc");
-        let to = base.path().join("new/Application Support/airc");
-        let create = |dir: &Path| create_keys(dir);
-        let identity = |dir: &Path| fs::read_to_string(Paths::at(dir).keys()).unwrap();
-
-        // Nothing to move.
-        relocate(&from, &to).unwrap();
-        fs::create_dir_all(&from).unwrap();
-        relocate(&from, &to).unwrap();
-        assert!(from.exists() && !to.exists());
-
-        // To a place that does not exist, with every file.
-        let moved = create(&from);
-        fs::write(from.join("state.json"), "{}").unwrap();
-        relocate(&from, &to).unwrap();
-        assert!(!from.exists());
-        assert_eq!(identity(&to), moved);
-        assert_eq!(fs::read_to_string(to.join("state.json")).unwrap(), "{}");
-        relocate(&from, &to).unwrap();
-
-        // To an empty directory.
-        fs::rename(&to, &from).unwrap();
-        fs::create_dir_all(&to).unwrap();
-        relocate(&from, &to).unwrap();
-        assert_eq!(identity(&to), moved);
-
-        // Not over anything: both stay.
-        let other = create(&from);
-        relocate(&from, &to).unwrap();
-        assert_eq!((identity(&from), identity(&to)), (other, moved));
-        relocate(&to, &to).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_state_directory_stays_while_its_daemon_runs() {
-        let base = tempfile::tempdir().unwrap();
-        let (from, to) = (base.path().join("old"), base.path().join("new"));
-        create_keys(&from);
-        let listener = std::os::unix::net::UnixListener::bind(Paths::at(&from).socket()).unwrap();
-        let error = relocate(&from, &to).unwrap_err();
-        assert!(
-            matches!(&error, Error::RelocationBlocked { from: a, to: b } if (a, b) == (&from, &to)),
-            "{error}"
-        );
-        assert!(from.exists() && !to.exists());
-        drop(listener);
-        relocate(&from, &to).unwrap();
-        assert!(!from.exists() && Paths::at(&to).keys().is_file());
-    }
 }
+
+#[cfg(test)]
+mod behaviour;

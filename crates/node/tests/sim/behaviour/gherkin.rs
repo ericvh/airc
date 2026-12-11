@@ -7,6 +7,7 @@ mod activity;
 mod cutover;
 mod delivery;
 mod direct_recovery;
+mod guides;
 mod leases;
 mod membership;
 mod notices;
@@ -52,6 +53,7 @@ struct Scenario {
     votes: BTreeMap<String, MsgId>,
     contracts: BTreeMap<String, MsgId>,
     subchannels: BTreeMap<String, MsgId>,
+    guides: BTreeMap<String, MsgId>,
     thread_roots: BTreeMap<u64, String>,
 }
 
@@ -356,12 +358,9 @@ fn change_policy(s: &mut Scenario, actor: String, action: String, setting: Strin
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Scenario>::new(
-        "AIRC_NODE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim"),
-    )
-    .run()
-    .await;
+    cucumber::Features::<Scenario>::new("AIRC_NODE_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
 
 #[given(
@@ -397,10 +396,10 @@ fn send(
 }
 
 #[given(
-    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$"#
 )]
 #[when(
-    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: with a mention of (\w+))?$"#
+    regex = r#"^(\w+) sends "([^"]+)" in (channel|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$"#
 )]
 fn send_in_stream(
     s: &mut Scenario,
@@ -408,6 +407,7 @@ fn send_in_stream(
     text: String,
     scope: String,
     stream: String,
+    parent: String,
     target: String,
 ) {
     let (channel, sub) = s.stream(&scope, &stream);
@@ -416,7 +416,7 @@ fn send_in_stream(
             &sender,
             &text,
             (!target.is_empty()).then_some(target.as_str()),
-            None,
+            (!parent.is_empty()).then_some(parent.as_str()),
             channel.as_ref(),
             sub.as_ref(),
         )
@@ -557,3 +557,6 @@ fn chat_count(s: &mut Scenario, actor: String, count: usize) {
     let (peer, key) = &c.participants[&actor];
     assert_eq!(c.world.chats(peer, key, &c.id).len(), count);
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim");
+cucumber::step_usage_test!(Scenario, FEATURES);

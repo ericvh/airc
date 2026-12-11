@@ -32,6 +32,7 @@ zeroize = { version = "1", features = ["derive"] }
 airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
 airc-runtime = { workspace = true, features = ["test-utils"] }
+cucumber = { package = "airc-testing", path = "../testing" }
 
 [lints]
 workspace = true

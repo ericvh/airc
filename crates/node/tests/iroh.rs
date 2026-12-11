@@ -507,17 +507,17 @@ fn no_channels(s: &mut RelayScenario, participants: String) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn scenarios() {
-    cucumber::Features::<RelayScenario>::new(
-        "AIRC_NODE_RELAY_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/relay"),
-    )
-    .after(|world, _| {
-        Box::pin(async move {
-            for peer in world.peers.values_mut() {
-                peer.close().await;
-            }
+    cucumber::Features::<RelayScenario>::new("AIRC_NODE_RELAY_SCENARIO", FEATURES)
+        .after(|world, _| {
+            Box::pin(async move {
+                for peer in world.peers.values_mut() {
+                    peer.close().await;
+                }
+            })
         })
-    })
-    .run()
-    .await;
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/relay");
+cucumber::step_usage_test!(RelayScenario, FEATURES);

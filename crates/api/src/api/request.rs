@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 /// One request line: a [`Request`] and the identity it acts as.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Call {
     /// Identity token of the daemon's own identity or of a sub-identity it
     /// holds. The daemon's own identity when absent on a trusted connection.
@@ -18,6 +18,15 @@ pub struct Call {
     pub request: Request,
 }
 
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("identity_override", &self.acting.is_some())
+            .field("request", &self.request)
+            .finish()
+    }
+}
+
 /// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
 /// request with the same key takes effect once. The daemon picks a random
 /// key when it is absent.
@@ -25,7 +34,7 @@ pub struct Call {
 /// `channel` takes a channel token or, except in `channel_join`, the name of
 /// a tracked channel. A name that no tracked channel has is refused with
 /// `unknown_channel`, and one that several have with `ambiguous_channel`.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Reports [`Status`].
@@ -138,6 +147,18 @@ pub enum Request {
     ChannelJoin {
         /// Channel token or invitation token.
         channel: String,
+    },
+    /// Approves an exact invitation for the daemon's primary identity.
+    /// Does not contact the inviter. Result: [`InvitationApproval`].
+    ChannelJoinStage {
+        /// Full or compact invitation provided by the local operator.
+        token: String,
+    },
+    /// Consumes a local invitation approval and starts admission.
+    /// Result: [`ApprovedJoin`].
+    ChannelJoinApproved {
+        /// Single-use reference returned by `channel_join_stage`.
+        approval: String,
     },
     /// Applies a certified cutover of a channel this daemon holds: closes
     /// the source at the certified boundary and names its successor. The
@@ -351,7 +372,8 @@ pub enum Request {
         channel: String,
     },
     /// Issues an invitation: a token whose holder this daemon admits to
-    /// the channel while it runs. Needs the admin role. Result:
+    /// the channel while it runs. Requires the operator or admin role.
+    /// Only an admin can invite with full history. Result:
     /// [`Invite`].
     ChannelInvite {
         /// The channel.
@@ -393,6 +415,18 @@ pub enum Request {
         /// The compact contact token, supplied by the operator.
         token: String,
     },
+    /// Stages an operator-supplied compact contact in memory for resolution using a
+    /// daemon-local reference. Does not connect to the issuer. Result: [`ContactReference`].
+    ContactStage {
+        /// The compact contact token, supplied by the operator.
+        token: String,
+    },
+    /// Consumes a staged reference and checks the signing and KEM keys of its contact.
+    /// Result: [`CompactContactResolved`].
+    ContactResolveReference {
+        /// Single-use reference returned by `contact_stage`.
+        reference: String,
+    },
     /// Withdraws an issued compact contact by its private issuer's reference.
     ContactWithdraw {
         /// The reference returned when the contact was issued.
@@ -400,6 +434,11 @@ pub enum Request {
     },
     /// Retries an already imported compact invitation for this channel.
     ChannelJoinResume {
+        /// Channel with a pending compact invitation.
+        channel: String,
+    },
+    /// Discards a pending compact invitation and stops its local retries.
+    ChannelJoinCancel {
         /// Channel with a pending compact invitation.
         channel: String,
     },
@@ -616,6 +655,28 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Reads a group's guide and its provenance. Result: [`ChannelGuide`].
+    ChannelGuide {
+        /// The group channel.
+        channel: String,
+        /// Omit Markdown if the selected revision matches this envelope token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known_revision: Option<String>,
+    },
+    /// Publishes or clears the guide as a group admin. Result: [`Written`].
+    ChannelGuideSet {
+        /// The group channel.
+        channel: String,
+        /// The complete guide, or absent to clear it.
+        #[serde(default)]
+        markdown: Option<String>,
+        /// Require this current revision. Use `unset` if no revision may exist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Replaces subscriptions. Result: [`Subscriptions`].
     SubchannelSubscribe {
         /// Group channel token.
@@ -763,6 +824,18 @@ pub enum Request {
     },
     /// Lists the private ignores of the acting identity. Result: [`Ignores`].
     IgnoreList,
+    /// Sets or clears a private notification mute. Result: [`Mutes`].
+    MuteSet {
+        /// Channel token or name.
+        channel: String,
+        /// Sub-channel announcement token. Absent to mute the entire channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Whether the rule is active.
+        active: bool,
+    },
+    /// Lists the acting identity's private notification mutes. Result: [`Mutes`].
+    MuteList,
     /// Reads entries of a channel in read-position order. Result:
     /// [`Messages`].
     MessageRead {
@@ -1008,8 +1081,25 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Reads a bounded page of unread addressed references. Result: [`Inbox`].
+    InboxRead {
+        /// Maximum number of references, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Waits until the acting identity's inbox changes. Result: [`InboxChange`].
+    InboxWait {
+        /// Revision returned by `inbox_read` or a previous `inbox_wait`.
+        revision: String,
+        /// Maximum wait in milliseconds, capped at 300,000. Zero checks at once.
+        #[serde(default)]
+        wait_ms: u64,
+    },
     /// Lists activity for the acting identity. Result: [`ActivityPage`].
     ActivityList {
+        /// Include the acting identity and notification mutes sampled with the page.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_mutes: bool,
         /// A single category, or every category when absent.
         #[serde(default)]
         kind: Option<ActivityKind>,
@@ -1511,6 +1601,16 @@ pub enum Request {
     SubList,
 }
 
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Arguments can carry bearer credentials, including on operations
+        // whose ordinary callers supply only channel or contact identifiers.
+        f.debug_struct("Request")
+            .field("op", &self.operation().as_str())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The longest a request waits, in milliseconds: a longer `wait_ms` is cut
 /// to this.
 pub const MAX_WAIT_MS: u64 = 300_000;
@@ -1523,7 +1623,9 @@ impl Request {
     /// Whether the request may wait for an entry to arrive.
     pub fn waits(&self) -> bool {
         match self {
-            Self::MessageWait { wait_ms, .. } | Self::MessageRead { wait_ms, .. } => *wait_ms > 0,
+            Self::MessageWait { wait_ms, .. }
+            | Self::MessageRead { wait_ms, .. }
+            | Self::InboxWait { wait_ms, .. } => *wait_ms > 0,
             Self::MessageFetch { wait_ms, .. } | Self::AttachmentGet { wait_ms, .. } => {
                 wait_ms.unwrap_or(DEFAULT_FETCH_WAIT_MS) > 0
             }

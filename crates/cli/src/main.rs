@@ -31,12 +31,21 @@ fn main() -> ExitCode {
                 error.kind(),
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             );
+            let message = error.render().to_string();
+            let message = airc_api::text::compact::redact_bearers(&message);
             if !json || shown || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             {
-                error.exit();
+                if matches!(message, std::borrow::Cow::Borrowed(_)) {
+                    error.exit();
+                }
+                if error.use_stderr() {
+                    let _ = std::io::stderr().write_all(message.as_bytes());
+                } else {
+                    let _ = std::io::stdout().write_all(message.as_bytes());
+                }
+                return ExitCode::from(if error.use_stderr() { 2 } else { 0 });
             }
             // The contract of --json holds for a usage error too.
-            let message = error.render().to_string();
             let message = message
                 .lines()
                 .next()
@@ -65,11 +74,15 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    if let Command::Mcp { helper } = cli.command {
-        if helper.is_some() && cli.acting.is_some() {
-            eprintln!("airc: --helper cannot be combined with --as");
-            return ExitCode::from(2);
-        }
+    if let Some(option) = cli.mcp_acting_conflict() {
+        eprintln!("airc: {option} cannot be combined with --as");
+        return ExitCode::from(2);
+    }
+    if let Command::Mcp {
+        helper,
+        allow_group_administration,
+    } = cli.command
+    {
         let paths = match Paths::resolve(cli.state_dir) {
             Ok(paths) => paths,
             Err(error) => {
@@ -84,6 +97,9 @@ fn main() -> ExitCode {
                 let served = runtime.block_on(async {
                     match helper {
                         Some(identity) => airc_mcp::serve_helper(&paths, identity).await,
+                        None if allow_group_administration => {
+                            airc_mcp::serve_group_administration(&paths).await
+                        }
                         None => airc_mcp::serve(&paths, cli.acting).await,
                     }
                 });

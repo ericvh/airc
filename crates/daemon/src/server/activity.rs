@@ -14,6 +14,7 @@ impl Shared {
         let mut core = self.core();
         match request {
             Request::ActivityList {
+                include_mutes,
                 kind,
                 unread_only,
                 query,
@@ -22,6 +23,18 @@ impl Shared {
             } => {
                 let limit = page_limit(limit)?;
                 let before = before.map(parse_cursor).transpose()?;
+                let notification_mutes = if include_mutes {
+                    if self.me != self.main {
+                        self.active_helper(&mut core)?;
+                    }
+                    let identity = text::identity(&self.me);
+                    Some(api::ActivityMutes {
+                        mutes: super::mutes::listed_mutes(&core, &identity),
+                        identity,
+                    })
+                } else {
+                    None
+                };
                 let entries = self.scoped_activity(&mut core)?;
                 let needle = query.unwrap_or_default().trim().to_lowercase();
                 let mut items = Vec::new();
@@ -54,6 +67,7 @@ impl Shared {
                     items,
                     next,
                     unread,
+                    notification_mutes,
                 })
             }
             Request::ActivityRead { event, through } => {

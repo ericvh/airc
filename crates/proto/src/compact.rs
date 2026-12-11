@@ -90,3 +90,40 @@ pub enum ExchangeReply {
     /// Invalid, expired, withdrawn, or exhausted capability.
     Refused,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::suites::Classic;
+
+    #[test]
+    fn a_contact_fingerprint_commits_to_the_canonical_bundle() {
+        // Short fields fix the encoding independently of generated suite keys.
+        let bundle = ContactBundle {
+            identity: PublicKey::new(Hybrid::ID, vec![0xa1, 0xa2]),
+            kem_key: KemPublicKey::new(Hybrid::ID, vec![0xb1, 0xb2, 0xb3]),
+            chain: Vec::new(),
+        };
+        let fingerprint = bundle.fingerprint().unwrap();
+        assert_eq!(
+            fingerprint.to_bytes(),
+            [
+                0x6a, 0x4d, 0xed, 0x8a, 0x00, 0x3a, 0x82, 0x2f, 0xc7, 0xb4, 0x2c, 0x9f, 0xb8, 0x8b,
+                0xaa, 0xa1, 0x31, 0x9b, 0xe8, 0x67, 0xea, 0xd2, 0x7e, 0x69, 0xd1, 0xe9, 0xd1, 0xdd,
+                0xc4, 0xee, 0xa6, 0x86, 0x67, 0x25, 0xd2, 0x63, 0xe9, 0x22, 0x80, 0x36, 0x00, 0x37,
+                0x80, 0x09, 0x8a, 0x50, 0xf5, 0x4f
+            ]
+        );
+        let different_suite = ContactBundle {
+            identity: PublicKey::new(Classic::ID, bundle.identity.bytes.to_vec()),
+            ..bundle.clone()
+        };
+        let different_delivery_key = ContactBundle {
+            kem_key: KemPublicKey::new(Hybrid::ID, vec![0xb1, 0xb2, 0xb4]),
+            ..bundle
+        };
+        assert_ne!(different_suite.fingerprint().unwrap(), fingerprint);
+        assert_ne!(different_delivery_key.fingerprint().unwrap(), fingerprint);
+        assert!(different_suite.validate(&Registry::default()).is_err());
+    }
+}

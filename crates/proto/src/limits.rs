@@ -151,6 +151,8 @@ pub const MAX_LEASE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_SKILLS: usize = 32;
 /// Maximum forge address or repository path, in bytes.
 pub const MAX_FORGE_URL_BYTES: usize = 256;
+/// Maximum Markdown text of a channel guide, in bytes.
+pub const MAX_CHANNEL_GUIDE_BYTES: usize = 8 * 1024;
 /// Maximum card description, in bytes.
 pub const MAX_ABOUT_BYTES: usize = 1024;
 /// Maximum encoded avatar on a card, in bytes.

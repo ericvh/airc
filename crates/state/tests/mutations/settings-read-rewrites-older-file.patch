@@ -1,0 +1,13 @@
+--- a/crates/state/src/settings/daemon.rs
++++ b/crates/state/src/settings/daemon.rs
+@@ -85,6 +85,10 @@
+
+     fn version(&self) -> u32 {
+         self.version
++    }
++
++    fn load(paths: &Paths) -> Result<Self, Error> {
++        Self::open(paths)
+     }
+
+     fn check(&self) -> Result<(), &'static str> {

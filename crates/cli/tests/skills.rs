@@ -14,6 +14,7 @@ use common::command_output;
 
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
 const PREVIOUS_SKILL: &str = include_str!("fixtures/airc-cooperate-before-invite.md");
+const CLI_COOPERATION_SKILL: &str = include_str!("fixtures/airc-cooperate-before-mcp.md");
 
 fn init(project: &Path, host: &str, args: &[&str]) -> Output {
     let mut command = init_command(project, host);
@@ -158,7 +159,6 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .success();
         let current = fs::read_to_string(&path).unwrap();
         let binding = current.strip_prefix(SKILL).unwrap();
-        let previous = format!("{PREVIOUS_SKILL}{binding}");
         let edited = format!("{PREVIOUS_SKILL}\nA local workflow.\n{binding}");
         fs::write(&path, &edited).unwrap();
         init(&root, host, &["--json"])
@@ -167,13 +167,15 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .stdout(contains("\"code\":\"skill_conflict\""));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
 
-        fs::write(&path, previous).unwrap();
-        init(&root, host, &[])
-            .assert()
-            .success()
-            .stdout(contains("Updated airc-cooperate"));
-        assert_eq!(fs::read_to_string(&path).unwrap(), current);
-        assert_eq!(skill_state(&path), state.to_str().unwrap());
+        for previous in [PREVIOUS_SKILL, CLI_COOPERATION_SKILL] {
+            fs::write(&path, format!("{previous}{binding}")).unwrap();
+            init(&root, host, &[])
+                .assert()
+                .success()
+                .stdout(contains("Updated airc-cooperate"));
+            assert_eq!(fs::read_to_string(&path).unwrap(), current);
+            assert_eq!(skill_state(&path), state.to_str().unwrap());
+        }
         init(&root, host, &[])
             .assert()
             .success()
@@ -340,6 +342,38 @@ fn keeps_an_existing_codex_state_directory_and_records_it_in_the_skill() {
     assert_eq!(error["error"]["code"], "codex_config_conflict");
     assert_eq!(fs::read_to_string(&config).unwrap(), saved);
     assert_eq!(skill_state(&skill), state.to_str().unwrap());
+}
+
+#[test]
+fn codex_install_keeps_an_explicit_group_administration_launch() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::create_dir(root.join(".codex")).unwrap();
+    let config = root.join(".codex/config.toml");
+    fs::write(
+        &config,
+        "[mcp_servers.airc]\nargs = ['mcp', '--allow-group-administration', '--state-dir=agent']\n",
+    )
+    .unwrap();
+    init(&root, "codex", &[]).assert().success().stderr("");
+    let saved = fs::read_to_string(&config).unwrap();
+    let doc = saved.parse::<DocumentMut>().unwrap();
+    let server = &doc["mcp_servers"]["airc"];
+    let args = server["args"].as_array().unwrap();
+    assert_eq!(
+        args.get(1).and_then(toml_edit::Value::as_str),
+        Some("--allow-group-administration")
+    );
+    assert_eq!(
+        args.get(2).and_then(toml_edit::Value::as_str),
+        Some(format!("--state-dir={}", root.join("agent").display()).as_str())
+    );
+    assert_eq!(
+        server["default_tools_approval_mode"].as_str(),
+        Some("writes")
+    );
+    init(&root, "codex", &[]).assert().success().stderr("");
+    assert_eq!(fs::read_to_string(&config).unwrap(), saved);
 }
 
 #[test]

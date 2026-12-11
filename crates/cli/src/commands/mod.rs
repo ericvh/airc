@@ -20,6 +20,7 @@ mod leases;
 mod mailbox;
 mod message;
 mod migration;
+mod mutes;
 mod owner;
 mod passphrases;
 mod peers;
@@ -175,6 +176,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Subchannel(command) => subchannels::execute(command, &session),
         Command::Message(command) => return message::execute(command, &session, mode),
         Command::Ignore(command) => ignores::execute(command, &session),
+        Command::Mute(command) => mutes::execute(command, &session),
         Command::Activity(command) => activity::execute(command, &session),
         Command::Task(command) => return task::execute(command, &session, mode),
         Command::Contract(command) => leases::contract(command, &session),

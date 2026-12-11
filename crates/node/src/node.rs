@@ -205,6 +205,7 @@ pub struct Node {
     readable_streams: BTreeSet<ReadableStream>,
     invalidated_streams: BTreeSet<ChannelId>,
     addressed_changes: BTreeSet<PublicKey>,
+    sub_addressed_changes: BTreeSet<PublicKey>,
     addressing_pending: BTreeSet<ChannelId>,
     /// Join requests received since the last [`Node::take_join_requests`].
     joins: Vec<JoinRequest>,
@@ -274,6 +275,7 @@ impl Node {
             readable_streams: BTreeSet::new(),
             invalidated_streams: BTreeSet::new(),
             addressed_changes: BTreeSet::new(),
+            sub_addressed_changes: BTreeSet::new(),
             addressing_pending: BTreeSet::new(),
             joins: Vec::new(),
             quota: Some(Quota::default()),
@@ -547,10 +549,20 @@ impl Node {
 
     /// Identities whose addressed entries changed since the last call.
     pub fn take_addressed_changes(&mut self) -> BTreeSet<PublicKey> {
+        self.refresh_pending_addresses();
+        std::mem::take(&mut self.addressed_changes)
+    }
+
+    /// Identities whose addressed replies in sub-channels changed.
+    pub fn take_subchannel_addressed_changes(&mut self) -> BTreeSet<PublicKey> {
+        self.refresh_pending_addresses();
+        std::mem::take(&mut self.sub_addressed_changes)
+    }
+
+    fn refresh_pending_addresses(&mut self) {
         for channel in std::mem::take(&mut self.addressing_pending) {
             self.refresh_addressing_in(&channel);
         }
-        std::mem::take(&mut self.addressed_changes)
     }
 
     fn record_readable_streams(
@@ -576,6 +588,9 @@ impl Node {
                 if replica.refresh_addressed(local.reader(reader), &self.registry) {
                     self.addressed_changes.insert(reader.clone());
                 }
+                if replica.refresh_sub_addresses(local.reader(reader), &self.registry) {
+                    self.sub_addressed_changes.insert(reader.clone());
+                }
             }
         }
     }
@@ -587,6 +602,7 @@ impl Node {
             replica.take_stream_invalidation();
             for (reader, local) in &self.locals {
                 replica.refresh_addressed(local.reader(reader), &self.registry);
+                replica.refresh_sub_addresses(local.reader(reader), &self.registry);
             }
         }
     }

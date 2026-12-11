@@ -112,14 +112,14 @@ impl Chat {
 
         let pending = self.app.pending_write.is_some();
         let forge = self.forge_in_effect();
+        let can_read_guide = self.guide_identity().is_some();
         if let Some(window) = &mut self.app.channel_window {
             let stream = window.stream().clone();
             let shown = crate::channel_window::Shown {
-                group: self
-                    .app
-                    .group
-                    .as_ref()
-                    .filter(|_| self.app.stream.as_ref() == Some(&stream)),
+                group: self.app.group.as_ref().filter(|_| {
+                    self.app.stream.as_ref() == Some(&stream)
+                        && (!window.shows_guide() || can_read_guide)
+                }),
                 forge: forge.as_ref(),
                 muted: self.app.muted.mutes(&stream),
                 mute_listed: self.app.muted.lists(&stream),
@@ -156,6 +156,7 @@ impl Chat {
                 online: self.app.online,
                 ignores: self.app.ignores.as_ref(),
                 ignore_owners: self.app.ignore_owners.as_ref(),
+                mute_import: self.mutes.import_view(),
                 known_names: &self.app.known,
                 choices,
             };
@@ -167,6 +168,7 @@ impl Chat {
                     WindowAction::Profile(action) => Action::Profile(action),
                     WindowAction::ReadIgnores => Action::ReadIgnores,
                     WindowAction::SetIgnore(scope, active) => Action::SetIgnore(scope, active),
+                    WindowAction::ImportMutes => Action::ImportMutes,
                     WindowAction::IssueContact => Action::Dialog(Content::IssueContact),
                     WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
                     WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),
@@ -711,9 +713,23 @@ impl Chat {
         }
         if self.app.online
             && let Some(channel) = self.app.channel()
-            && let Some(stage) = channel.join_stage
+            && (channel.join_stage.is_some() || channel.can_cancel_join)
         {
-            ui.label(caption(stage.message()));
+            ui.horizontal_wrapped(|ui| {
+                if let Some(stage) = channel.join_stage {
+                    ui.label(caption(stage.message()));
+                }
+                if channel.can_cancel_join
+                    && ui
+                        .add_enabled(
+                            self.app.pending_write.is_none(),
+                            egui::Button::new("Cancel join"),
+                        )
+                        .clicked()
+                {
+                    actions.push(Action::CancelJoin(channel.channel.clone()));
+                }
+            });
         }
         self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {
@@ -1003,6 +1019,10 @@ impl Chat {
                                         {
                                             actions
                                                 .push(Action::OpenChannel(ChannelPane::Following));
+                                            ui.close();
+                                        }
+                                        if Icon::Info.menu_item(ui, "Channel guide…").clicked() {
+                                            actions.push(Action::OpenChannel(ChannelPane::Guide));
                                             ui.close();
                                         }
                                         ui.separator();

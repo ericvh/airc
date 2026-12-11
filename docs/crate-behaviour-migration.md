@@ -1,8 +1,9 @@
 # Crate-local behaviour test migration
 
 The proposals below extend the crate-level approach in
-[ADR 0039](adr/0039-node-behaviour-tests.md). Their Gherkin migrations are
-not yet built. Each applies the [decision rule](#decision-rule) to every
+[ADR 0039](adr/0039-node-behaviour-tests.md). The
+[migration records](#migration-records) track what has landed.
+Each applies the [decision rule](#decision-rule) to every
 test in its crate. The
 [workspace assessment](workspace-behaviour-assessment.md#dispositions-by-crate-and-integration-family)
 retained these suites in Rust because exact bytes, on-disk contents,
@@ -108,6 +109,11 @@ bindings and runner in an integration target when the public interface
 is sufficient. Place them in the crate's own test module when the rule
 needs crate-internal access, and point the runner at the same feature
 directory. Each ADR names which applies.
+
+Keep one `step_catalog.md` in each crate's `tests/features/` directory.
+Group steps by the action or observation they express and link to their
+bindings. The catalog lets authors find an existing matcher before
+adding a step.
 
 Each crate that runs features takes `airc-testing` as a development
 dependency, under the name `cucumber`, and no direct `cucumber` or
@@ -364,6 +370,311 @@ Each crate adds a subsection here with the records from step 6.
 | Unrelated backup and hard link refused, files unchanged | `backups.feature`: outline *The upgrade stops when … is at the copy path* |
 | Stamped empty database, versions 16, 31, 99, a non-database file | `refused-versions.feature`: refusal outline, with 31 in place of 99 |
 | An absent file has no version | `refused-versions.feature`: outline *A reader finds no version for …*, which adds an empty file |
+
+### Daemon
+
+[ADR 0043](adr/0043-daemon-behaviour-tests.md) starts with the public
+offline authority and the journal. The feature runs the same
+endorsement steps with either proposal as the first choice. Both proposals are
+valid under the policy. A durable first vote makes the other fail.
+[Feature](../crates/daemon/tests/features/migration/offline-vote.feature) ·
+[Bindings](../crates/daemon/tests/migration.rs)
+
+| Native observation | Current observation |
+|---|---|
+| Another writer cannot open the directory | The second open returns `AddrInUse` while the first authority holds its lock. |
+| Wrong expected digest and missing pin prevent a vote | The pin is refused as untrusted, then the vote is refused for a missing durable pin. |
+| Repeated pin and endorsement leave two journal records | The tail contains exactly the configured policy and first proposal's lock, with the expected source and voter. |
+| Reopen and compaction preserve the first decision | Both reloads reject the competing vote and return the original vote byte for byte. The first signature verifies against the authenticated policy. |
+| The full node refuses a blank checkpoint after replay | The retained Rust test loads the blank checkpoint into a fresh node, then checks the exact refusal on the node holding the replayed pin and lock. |
+| Replacing the journal with a copy holds votes on both opens | The Unix scenario replaces the closed journal's file and reopens the same state directory twice. Both attempts fail with `SigningHeld`. The daemon reports the replayed hold over its local socket. After whole release and shutdown, the reopened offline authority signs a first vote. The unchanged-journal control also signs a first vote. |
+| Abandonment needs a pin and survives compaction | The scenario checks the refusal before pinning, both vote refusals after abandonment, the committed record for both proposals, and the refusal after compaction. Retrying returns the same declaration and signature with an empty journal tail. |
+| An independently authenticated policy cannot replace the first pin | The replacement has a valid digest for the same source. The first policy remains readable before and after reopening and still authorizes a vote. Pending reservations and a conflicting direct replay stay in Rust. |
+| A bootstrap lock survives replay and compaction | The source replica refuses the competing approval after replay and produces a verifiable approval of the original. After compaction the offline authority refuses the conflicting pin and accepts the original. The native checkpoint test identifies the version 6 refusal exactly and encodes the same lock with version 7. |
+| A signing hold keeps existing votes and blocks new votes | A portable scenario starts with a journaled hold. An otherwise eligible second source fails with `SigningHeld`. The locked source refuses a competing proposal, returns the original vote, and leaves exactly one vote lock in the journal. |
+| A hold still allows pinning and abandonment | The authority pins after placing a hold, proves a new vote is held, and signs a verifiable abandonment. The journal contains the abandonment after close, and reopening returns the same signature. |
+| Owner recovery retires an enrolled voter | An enrolled owner first signs a valid vote. The same vote returns `UnavailableSigner` after signed recovery is configured and again after reopening with the configuration removed. |
+
+The bindings read the write-ahead log size before and after compaction
+while the journal connection remains open. The logical checkpoint
+and empty tail are checked separately. The scenarios observe recorded
+state and replay after a response. The authority implementation sets
+the ordering between the commit and the response.
+
+The initial vote negative check requested a retry of the original
+proposal while expecting a conflict. The conflict assertion reported a
+successful vote. Skipping physical compaction after writing a checkpoint
+failed the WAL truncation assertions.
+
+The six offline migration patches cover false success on a different pin,
+the loss of a checkpointed bootstrap lock, ignored journaled retirement,
+an unrelated vote escaping a signing hold, and a hold incorrectly
+blocking either policy pinning or abandonment.
+Run all daemon patches with
+`cargo xtask mutate airc-daemon crates/daemon/tests/mutations/*.patch`.
+[Mutation patches](../crates/daemon/tests/mutations)
+
+On macOS the native daemon baseline passed 61 tests with four ignored.
+The offline migration feature now uses 200 lines of Gherkin and 637
+lines of integration bindings, including its runner. Its target passed
+12 scenarios and 149 steps in 0.71 seconds, excluding compilation. The
+native timing for the same family was not recorded. The integration
+bindings and the remaining native tests share the electorate and
+bootstrap fixtures. The owner-contact and offline migration targets
+share the signed owner enrollment and recovery fixture.
+
+The signing marker feature replaces seven native tests. It uses journal
+snapshots with real stored entries and reopens the database for each
+check. The full check restores channel entries and holds. The offline
+check restores a hold without channel replicas. The fixture verifies
+the file identity and journal position independently of the marker
+comparison. The marker cases passed 15 scenarios and 150 steps on macOS.
+[Feature](../crates/daemon/tests/features/signing/marker.feature) ·
+[Bindings](../crates/daemon/src/state/signing/behaviour.rs)
+
+| Native observation | Current observation |
+|---|---|
+| First startup and an unchanged journal place no hold | The first check records the channel position. On reopen the check appends neither a hold nor a release record, and a new message advances the replayed journal. |
+| An older journal or a different file places a hold | The outline compares both readers after an in-place rollback, a new file at either position, and a device-number change. In a moved and older file the full check reports `moved`. The offline check keeps the marked positions and uses the file identity. |
+| A moved hold is kept on reopen without a second placement | The offline check commits the hold and updates the marker's inode. The following full check places no new hold, and the replayed hold refuses a message. |
+| Releasing a channel allows writes there and preserves the rest of the hold | The released position lowers to the older journal. The second channel retains its recorded position and refuses writes. Whole release in a separate scenario lowers the marker and survives reopening. |
+| Recorded positions advance and removed channels disappear | A second call to the writer advances a cached position after a committed message. A recording with no tracked channels clears the positions. |
+| Startup refuses a newer marker | The refusal includes the file and both versions. The file retains its original bytes. |
+
+The checker scenarios exercise marker comparison and the persisted
+results. Production startup orders the journal append and the marker
+write in the driver. The seven signing-marker mutation patches target
+the device comparison, hold replay, marker version, offline position
+retention, reason precedence, release lowering, and pruning untracked
+positions.
+[Mutation patches](../crates/daemon/tests/mutations)
+
+The saved-state feature replaces nine native tests. It passed 28
+scenarios and 212 steps on macOS in 0.32 seconds. Its 199 lines of
+feature text use 389 lines of bindings. Each supported earlier version
+has the same read-only, upgrade, private backup, and retry checks. The
+original unversioned fixture is exercised byte for byte. Expected
+values come from the input JSON and the file's empty defaults.
+[Feature](../crates/daemon/tests/features/saved-state/upgrade.feature) ·
+[Bindings](../crates/daemon/src/state/saved/behaviour.rs)
+
+| Native observation | Current observation |
+|---|---|
+| Unversioned and versions 1–6 preserve their saved values | The original values and empty defaults match before and after upgrade. The on-disk version, backup bytes and modes, and unchanged retry output are checked in each row. |
+| Helper cursor and notice, peer history, and peer pin round trip | Separate cases observe the completed upgrade before the next store. The helper's new positions and seen notice share one store and the primary's data remains intact. Each case reopens the file and checks its JSON. |
+| Empty state creates no file before the first store | Read and prepare both leave the absent directory alone. The first store writes empty state in the current format without a backup. |
+| Invalid state is refused exactly and stays on disk | Header cases cover missing JSON content, invalid version forms, duplicate fields, and a non-object root. Malformed cursor maps at every supported version return the correct path. A newer version with a changed cursor representation reports both versions. |
+| Backup path already exists | A matching private backup keeps its bytes and modification time. A conflicting backup causes a refusal and both files keep their original bytes. |
+
+Skipping the upgrade write failed at the current-version observation
+in `upgrade.feature:17`. Decoding before checking the version failed
+at the newer-version error observation in `upgrade.feature:127`.
+The production code was restored for the complete test run.
+
+The backup feature replaces the two native backup tests. Its destination
+outlines check an absent path, an empty directory, a non-empty directory,
+and a file. The result lists the copied files in order. The exact
+directory inventory and byte comparisons verify that upgrade copies and
+unrelated archive files stay out of the backup. The Unix mode checks
+cover the files, the root, and the history directory. The empty-directory
+fixture starts at mode 0755, and backup hardens it to 0700. A source
+without keys leaves an absent destination alone.
+[Feature](../crates/daemon/tests/features/backup/backup.feature) ·
+[Bindings](../crates/daemon/tests/backup.rs)
+
+The journal scenario checkpoints a node and commits a chat message with
+the writer open. A main-database-only control has the checkpoint and
+lacks the committed message. The actual backup has both. The source
+commits another message before the copy is reopened, and the reopened
+copy still has its original checkpoint and tail. The check also covers
+the journal version and its private mode. Substituting a main-file-only
+copy failed at the checkpoint and first-message observation in
+`backup.feature:65`. The production copy was restored before the full
+daemon suite. The 65-line feature passed six scenarios and 38 steps
+on macOS in 0.26 seconds. Its integration target has 347 lines of bindings
+and fixtures.
+
+The owner contact migration replaces three native file tests and three
+native integration tests. The file reader passed 18 examples and 100
+steps. The owner contact history runner passed four examples and 55
+steps through loopback sockets and the journal. Its route table shares
+one step for watch and share routes, using the same terms as the
+configuration file.
+[File feature](../crates/daemon/tests/features/owner-contacts/configuration.feature) ·
+[History feature](../crates/daemon/tests/features/owner-contacts/history.feature)
+
+| Native observation | Current observation |
+|---|---|
+| A legacy token loads without a pin and the original bytes stay | The reader compares the owner and exact address in each route list and reads back the source bytes. |
+| Version 1 refuses maps and version 2 reports the endpoint pin | Both route lists cover maps with and without pins. The version 2 check compares the endpoint ID and key. |
+| Bad routes and newer files return the appropriate error | The file examples distinguish invalid address, key, mapping, and header. A malformed watch address in a file with signed enrollment and recovery preserves the owner-entry diagnostic. |
+| A share without a local signing key cannot start or commit a pin | The offline check passes. Startup refuses before readiness, the probe checks the journal tail and checkpoint for the owner, and startup with the share removed commits the full history once. |
+| A watcher learns recovery without joining a channel and reconnects | The watcher obtains the signed recovery, reopens the saved provider endpoint without hints, and starts with the journal pin. The peer list retains the configured route and the watcher negotiates hybrid key exchange. The journal contains the enrollment and recovery path in order. |
+| A private route receives only owner traffic and stays out of discovery | Two datagrams and the daemon's sync observation are checked while the route is private. Discovery advertises an ordinary peer in the same fixture. The same contact receives a sync reply and the daemon records sync after adding it as an ordinary peer. |
+
+Skipping the version 1 route check failed at the mapping refusal in
+`configuration.feature:31`. Temporarily committing the pin during a
+refused startup failed at the absent-pin observation in
+`history.feature:19`. The production code was restored for the full
+daemon suite.
+
+The delegation adoption runner passed five scenarios and 39 steps.
+Live adoption uses the local socket and checks the accepted chain and
+contact across refusal and restart. Stopped adoption isolates
+configuration, journal tail, and checkpoint evidence in separate
+examples. Each refusal leaves the delegation path absent and journal
+data unchanged. A former owner also tries to issue a new delegation
+after recording its recovery. Moving the delegation write ahead of
+verification failed the absent-file assertion in all three stopped
+examples at `adoption.feature:33`. The original order was restored
+before running the full daemon suite.
+[Adoption feature](../crates/daemon/tests/features/identity/adoption.feature) ·
+[Bindings](../crates/daemon/tests/owner_contacts/adoption.rs)
+
+The program replacement feature replaces nine native tests with 27
+scenarios and 84 steps. The file tables separate inputs from expected
+outcomes, distinguishing when to validate, report absence, skip a
+check, or clear an accepted replacement. Validation rows assert the
+exact candidate identity and apply the given verdict. The version and
+journal examples distinguish malformed output, an older build, an
+unreadable journal, and accepted reports.
+[Program feature](../crates/daemon/tests/features/program/replacement.feature) ·
+[Bindings](../crates/daemon/src/program/behaviour.rs)
+
+The Unix cases use temporary executables with checked arguments. A
+metadata case isolates a change in the linked target's modification
+time. Separate timeout cases verify that no compatibility check follows
+a version timeout, and that the compatibility process has exited and
+its journal copy is gone when validation reports a timeout. Normal
+rehearsal cleanup, including preservation of an active copy, runs in
+the runtime crate.
+[Process bindings](../crates/daemon/src/program/behaviour/process.rs) ·
+[Runtime journal tests](../crates/runtime/src/journal.rs)
+
+The replacement scenarios pause the second executable in its version
+probe, so a restart notice for the first executable can be observed
+before the second completes. The first executable changes the file
+during either probe. The runner observes the second version and path
+when released, then observes a cleared notice when the original inode
+returns.
+
+A replacement that printed a readable journal report and exited
+with status 5 passed validation before the change. The new scenario
+reproduced that result. Validation now checks the exit status after
+reading the report, preserving the detailed diagnostic from a
+structured failure response.
+[Validation](../crates/daemon/src/program.rs)
+
+The program mutation patches exercise candidate stability, rejected
+identity caching, disappearance, modification time, version and journal
+eligibility, exit status, timeout cleanup, stale acceptance, and
+clearing a restart notice after a revert.
+[Mutation patches](../crates/daemon/tests/mutations)
+
+The helper-key case preserves the original atomic-replacement failure
+test. After a directory blocks the write, the live store drops the
+requested helper while a separate reopened store still decrypts both
+original key pairs. Retrying on the live store persists the removal
+and another reopen decrypts the remaining helper's keys.
+[Helper-key feature](../crates/daemon/tests/features/helpers/removal.feature) ·
+[Bindings](../crates/daemon/src/state/subs/behaviour.rs)
+
+The status outline fixes the reader clock to test the exact expiry
+boundary and the difference between a clear and text-only or emoji-only
+status. The real socket cases read the local profile and the status list
+of two genuinely joined channels. They observe published status before
+and after restart, then confirm removal after clear or expiry. The
+expiry case starts with a persistent status, replaces it, and verifies
+that expiry leaves both views empty. Restart observations cover
+persistence across a graceful shutdown.
+[Clock feature](../crates/daemon/tests/features/profile/status.feature) ·
+[Socket feature](../crates/daemon/tests/features/local-requests/profile-status.feature)
+
+The helper authority scenarios keep one bound local connection per
+case. Successful read and forward requests use the admitted group.
+A primary lookup establishes that two groups share a name, and the
+helper resolves that name within its own scope. The cases check both
+operand directions of an out-of-scope forward, an unchanged destination
+after each refusal, and refusal of daemon-wide operations. After a
+refused identity override, both the status and a protected request
+confirm that the same connection retains helper authority.
+[Authority feature](../crates/daemon/tests/features/local-requests/helper-authority.feature) ·
+[Socket bindings](../crates/daemon/tests/local_requests/authority.rs)
+
+The nine mutation patches exercise a lost pending removal, the expiry
+boundary and both status projections, each operand of a forward,
+global profile access, actor overrides, and name ambiguity outside the
+helper's group.
+[Mutation patches](../crates/daemon/tests/mutations)
+
+The seven local socket wait scenarios read back each unrelated stream
+message before checking that the waiting read remains pending. A
+matching message returns the expected ID and next position. The inbox
+cases use separate helper inboxes, compare the changed revision with a
+fresh read, check the requested timeout, and observe the bound socket
+closing on revocation.
+At the 64-connection limit, a reserved socket can read status and gets a
+retryable refusal for an ordinary request. Disconnecting a waiting client
+lets the same request succeed while the other waits remain pending.
+The socket tests cannot detect an unrelated notification that rechecks
+a query without sending a reply. The native watch test checks which
+subscription keys receive notifications.
+[Wait feature](../crates/daemon/tests/features/local-requests/wait.feature) ·
+[Native watch test](../crates/daemon/src/server/waiting.rs)
+
+The daemon wait runner passed seven scenarios and 63 steps in 2.38
+seconds on macOS, excluding compilation. All seven mutations failed
+their wait assertions. They change the stream query or notification key,
+the reader notification key, the reported revision change, the timeout,
+the reserved request list, and disconnect handling.
+[Mutation patches](../crates/daemon/tests/mutations) ·
+[Daemon step catalog](../crates/daemon/tests/features/step_catalog.md)
+
+### State
+
+[ADR 0044](adr/0044-state-behaviour-tests.md) starts with publishing and
+reusing the private backup of a versioned state file. The second case
+uses the same upgrade and observation steps with a conflicting file at
+the backup path. The refusal identifies that path with `AlreadyExists`.
+The file at the backup path and the original state bytes both survive.
+[Backup feature](../crates/state/tests/features/upgrade/backups.feature) ·
+[Bindings](../crates/state/tests/behaviour/backups.rs)
+
+The backup feature has 39 lines and the integration bindings have
+211 lines, including the runner. The two native backup tests from
+`02baa8c` ran in 0.07 seconds on macOS. The feature runner passed
+six scenarios and 33 steps in 0.18 seconds on the same host, including a
+directory, a group-readable file, and a symbolic link at the backup path. A private matching copy keeps its contents and
+modification time across retry. The file-creation scenarios preserve
+the complete binary record and verify that the refused replacement
+leaves no extra files. The dangling-link case checks the link's stored
+target and observes that the target remains absent.
+[File creation](../crates/state/tests/features/files/creation.feature)
+
+| Native observation | Current observation |
+|---|---|
+| A missing or empty source without keys, a missing or empty destination, an occupied destination, and the same path | The relocation scenarios check the result and the files in both locations, including an unrelated file at the destination. Repeating the request after a successful move leaves the same keys and saved state at the new location. |
+| A running daemon prevents a move | The relocation scenario checks both paths in the refusal, then stops the listener and retries. The fixture uses `daemon.lock` on Windows. The macOS run exercises the socket branch. |
+| The platform directory and the parent of a relative file | Two native Rust checks compare the host's state base and flush the parent of a bare filename. |
+| Default values, each settings form, and validation diagnostics | The reading feature compares the complete configuration, including a block relay list with direct paths disabled. The absent file leaves the directory absent after a confirmed read or open. |
+| Settings round trip and serialized list form | The saving feature varies the network options, checks the literal version and list prefix, and observes that switching a relay-only configuration to direct-only keeps name advertising enabled until the operator changes it. |
+| A current file is not rewritten and a future version is refused | Opening a current file preserves the original CRLF and comment. Reading, opening, or saving against a newer file reports the found and supported versions and preserves its bytes. |
+| An older file reads without writes and opens with a backup | The upgrade feature checks the version 2 header, disabled name advertisement, original bytes at `daemon.yaml.v1`, and a successful read after upgrade. A version 1 file specifying `advertise_name` fails before backup creation. |
+| Relay options, URL recognition, and unusual saved relay addresses | The relay feature checks replacements without changing the other routing setting, the direct-path reset for no relay, and URL forms. The reading feature loads the legacy address and reports it as the only unusual address. |
+
+[Relocation feature](../crates/state/tests/features/directory/relocation.feature) ·
+[Settings features](../crates/state/tests/features/settings) ·
+[State step catalog](../crates/state/tests/features/step_catalog.md)
+
+The original reader accepted a version 1 file containing `advertise_name`.
+The new refusal case failed when the read succeeded. The upgrade now marks
+the unsupported option for decoding to report, using the same mechanism
+as the owner-contact format migration. Older files without the option
+still upgrade without key changes. The retained mutations cover private
+backup creation and reuse, path collisions, relocation, settings
+versions, and relay handling. All 15 patches failed at the corresponding
+observation. The four runners passed 73 scenarios and 279 steps on macOS.
+[Mutation patches](../crates/state/tests/mutations)
 
 ### Protocol
 
