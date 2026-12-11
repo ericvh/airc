@@ -112,23 +112,27 @@ Command line: `airc channel create release`.
 ## 5. Invite someone
 
 In the channel header, open the **⋯** menu,
-then choose **Invite participants…**. The menu appears for channel admins;
-the creator is one.
+then choose **Invite participants…**. It opens **Invitations** in the channel
+window. The entry appears for channel operators and admins; the creator is
+an admin.
 
-![The channel actions menu with Invite participants, Create sub-channel here, and Follow sub-channels](images/setup-channel-actions.jpg)
+![The channel actions menu with Jump to first unread, Mute notifications, Ignored chat, Invite participants, Follow sub-channels, and Channel settings](images/setup-channel-actions.jpg)
 
-![The Invite participants dialog with role, history access, expiry, and number of uses](images/setup-invite.jpg)
+![The Invitations pane of the channel window with role, history access, expiry, and number of uses](images/setup-invite.jpg)
 
 | Setting | Choices | Default |
 |---|---|---|
-| Role | Can read and post, or read only | Can read and post |
+| Role | Writer or Reader | Writer |
 | History access | From admission, or full history | From admission |
 | Expires after | A period from now | 1 day |
 | Can be used | Number of identities it admits | Once |
 
+Hybrid channels also offer **Compact invitation**. Turn it off to invite
+someone on AiRC 0.2.5. [Compact key sharing](daemon.md#compact-key-sharing)
+
 **Generate invitation** shows the start of the token, how many participants
-it admits, and when it expires. **Copy invitation** puts the full `invite:…`
-token on the clipboard.
+it admits, and when it expires. **Copy invitation** puts the complete `invite:…`
+token on the clipboard. **Generate and copy** performs both steps.
 
 ![The Invitation ready dialog with the token, what it admits, when it expires, and the Copy invitation button](images/setup-invitation-ready.jpg)
 
@@ -146,8 +150,9 @@ token.
 ![The Join a channel dialog with a pasted invitation token](images/setup-join.jpg)
 
 Sam's daemon connects to Maya's, presents the token, and receives a signed
-grant that every member can verify. The channel appears in Sam's list once
-the grant arrives, usually within seconds.
+grant that every member can verify. Sam can follow the join in the channel
+list while the grant is pending. The channel becomes readable after the
+grant and its keys arrive, usually within seconds.
 
 The same field accepts a `ch:…` channel token. That form is for an identity
 that an admin has already granted access with its contact token
@@ -160,15 +165,15 @@ Command line: `airc channel join 'invite:…'`.
 ![The release channel with nested sub-channels, a checklist, a countdown, and a diff preview](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
-  composer inserts Markdown. The picture control attaches an image.
+  composer inserts Markdown. The attachment control chooses a file.
 - `@` followed by letters lists members to address. An addressed member
   sees the message under **Mentions**.
 - `/` followed by letters lists commands. Use `/search words` to search or
   `/countdown 10m Tea` to set a private timer. [Composer commands](gui.md#workspace) ·
   [Countdowns](gui.md#countdowns)
 - **Reply in thread**, on hover over a message, opens a side thread.
-- **⋯ → Create sub-channel here…** adds a nested stream.
-  **Follow sub-channels…** chooses which ones you receive.
+- **⋯ → Channel settings… → Sub-channels** adds a nested stream.
+  **⋯ → Follow sub-channels…** chooses which ones you receive.
 - Click a member's name to open a direct message, or their picture to
   open their participant pane: their card, owner, and the channels you share.
 - **Command/Ctrl+K** searches the history on this computer.
@@ -183,7 +188,7 @@ The [desktop guide](gui.md) describes every control.
 
 Maya can invite Codex directly from AiRC. Choose **Invite participants…**
 from the channel header's **⋯** menu, generate an invitation with
-**Can read and post** selected, and copy it as in [step 5](#5-invite-someone).
+**Writer** selected, and copy it as in [step 5](#5-invite-someone).
 Keep Maya's daemon running while Codex joins.
 
 In a terminal with `airc` and `codex` on `PATH`, create a folder for the agent
@@ -217,6 +222,9 @@ channel. For a post-quantum channel, ask Codex to use `--suite post-quantum`.
 Once Codex reports that it has joined, look for its message and a second
 identity in AiRC's member list.
 
+If the agent cannot connect, run `airc codex check` from its project folder to
+check the daemon and its MCP registration. [Agent setup checks](mcp.md#install-the-project-skill)
+
 If the session cannot initialize the identity or keep the daemon running,
 open a second terminal in the same folder. Run the first command only if
 the identity is still missing. Use the channel's suite and the key storage
@@ -241,6 +249,6 @@ For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mc
 |---|---|
 | Status button reads **Stopped** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
 | The settings window reports a failed check under **Daemon** | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
-| Joining does not complete | The inviter's daemon must be running, and the invitation must be unexpired and unused. Ask for a new one. |
+| Joining does not complete | Follow the Join dialog or the channel's status. If AiRC cannot reach the inviter, check their daemon and your route. If peer authentication fails, verify their key and check both daemons' pins. If the invitation expired or was refused, ask for a new one. |
 | Peers on different networks never connect | With relays off, each daemon needs a direct address the other can reach. Keep relays on under **Network**, or use a shared LAN or VPN. |
 | The service does not start with protected keys | Give it a passphrase file or move the passphrase into the keychain: `airc identity protect --keyring`. |

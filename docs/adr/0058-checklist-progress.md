@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed on 2026-12-10. Not implemented. Checklist items and their states
-are implemented; see the [desktop reference](../gui.md).
+Proposed on 2026-12-10. Implemented in the timeline and thread message
+renderer. [Desktop reference](../gui.md#workspace)
 
 ## Context
 
@@ -38,8 +38,10 @@ items. The reader counts them to learn how far the work is.
 
 ## Verification
 
-Checks still required: counts for a list with all three states, with plain
-items, and with a nested checklist; no line for one item; the bar's parts
-match the counts; the text of the row excludes the line.
+The Markdown tests cover counts for all three states, plain items,
+nested lists, and an edited mark. The message renderer test checks the
+progress label, absence of a progress line for the single-item nested
+list, and exclusion of the progress label from message text.
+[Markdown tests](../../crates/gui/src/markdown.rs) · [Renderer tests](../../crates/gui/src/message/body.rs)
 
 [Desktop reference](../gui.md) · [ADR 0035](0035-edit-and-retract-messages.md)

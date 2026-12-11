@@ -17,16 +17,44 @@ pub(crate) struct Finder {
     pub jump_error: Option<String>,
     focus: bool,
     text: String,
-    submitted: String,
-    pending: Option<u64>,
-    results: Option<Result<Matches, String>>,
+    search: Option<Search>,
+}
+
+const REFERENCE: &str = "airc:message:v1/";
+
+pub(crate) fn reference(channel: &str, message: &str) -> String {
+    format!("{REFERENCE}{channel}/{message}")
+}
+
+fn parse_reference(text: &str) -> Option<Target> {
+    let (channel, message) = text.strip_prefix(REFERENCE)?.split_once('/')?;
+    let channel = airc_api::text::channel(&airc_api::text::parse_channel(channel)?);
+    let message = airc_api::text::message(&airc_api::text::parse_message(message)?);
+    Some(Target {
+        channel,
+        message,
+        fetch: false,
+        activity: None,
+    })
 }
 
 pub(crate) enum FinderAction {
     Close,
     Search(String),
     RevealIgnored(String),
+    InvalidReference,
     Open(Target),
+}
+
+struct Search {
+    query: String,
+    include_ignored: bool,
+    outcome: SearchOutcome,
+}
+
+enum SearchOutcome {
+    Pending(u64),
+    Finished(Result<Matches, String>),
 }
 
 struct Matches {
@@ -54,11 +82,18 @@ impl Finder {
         text.clone_into(&mut self.text);
     }
 
-    pub fn begin(&mut self, serial: u64, query: String) {
-        self.pending = Some(serial);
-        self.submitted = query;
-        self.results = None;
+    pub fn begin(&mut self, serial: u64, query: String, include_ignored: bool) {
+        self.search = Some(Search {
+            query,
+            include_ignored,
+            outcome: SearchOutcome::Pending(serial),
+        });
         self.jump_error = None;
+    }
+
+    /// Drops a revealed query and any answer still on its way.
+    pub fn hide_ignored(&mut self) {
+        self.search.take_if(|search| search.include_ignored);
     }
 
     pub fn receive(
@@ -68,11 +103,12 @@ impl Finder {
         channels: &[Channel],
         dms: &HashMap<String, String>,
     ) {
-        if self.pending != Some(serial) {
+        let Some(search) = self.search.as_mut().filter(
+            |search| matches!(search.outcome, SearchOutcome::Pending(pending) if pending == serial),
+        ) else {
             return;
-        }
-        self.pending = None;
-        self.results = Some(result.map(|results| {
+        };
+        search.outcome = SearchOutcome::Finished(result.map(|results| {
             Matches {
                 more: results.more,
                 omitted: results.omitted,
@@ -124,44 +160,59 @@ impl Finder {
                     TextEdit::singleline(&mut self.text)
                         .id(Id::unique("global-search-query"))
                         .desired_width((ui.available_width() - 76.0).max(120.0))
-                        .hint_text("Search across conversations…"),
+                        .hint_text("Search across conversations or paste a reference…"),
                 );
                 if !ui.is_sizing_pass() && std::mem::take(&mut self.focus) {
                     field.request_focus();
                 }
                 let pressed = (field.has_focus() || field.lost_focus())
                     && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-                let enabled = !self.text.trim().is_empty()
-                    && (self.pending.is_none() || self.text.trim() != self.submitted);
-                ui.add_enabled(enabled, theme::primary("Search")).clicked() || (enabled && pressed)
+                let text = self.text.trim();
+                let pending = self.search.as_ref().is_some_and(|search| {
+                    search.query == text && matches!(search.outcome, SearchOutcome::Pending(_))
+                });
+                let enabled = !text.is_empty() && !pending && !jumping;
+                let label = if text.starts_with(REFERENCE) {
+                    "Open"
+                } else {
+                    "Search"
+                };
+                ui.add_enabled(enabled, theme::primary(label)).clicked() || (enabled && pressed)
             })
             .inner;
         if submit {
-            return Some(FinderAction::Search(self.text.trim().to_owned()));
+            let text = self.text.trim();
+            return Some(if text.starts_with(REFERENCE) {
+                parse_reference(text).map_or(FinderAction::InvalidReference, FinderAction::Open)
+            } else {
+                FinderAction::Search(text.to_owned())
+            });
         }
         self.jump_status(ui, jumping);
-        if self.text.trim() != self.submitted {
-            return None;
-        }
-        if self.pending.is_some() {
+        let search = self
+            .search
+            .as_ref()
+            .filter(|search| self.text.trim() == search.query)?;
+        let SearchOutcome::Finished(results) = &search.outcome else {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(caption("Searching local history…"));
             });
-        }
-        if let Some(Ok(found)) = &self.results
+            return None;
+        };
+        if let Ok(found) = results
             && found.omitted != 0
             && ui
                 .link(format!("Show {} ignored matches", found.omitted))
                 .clicked()
         {
-            return Some(FinderAction::RevealIgnored(self.submitted.clone()));
+            return Some(FinderAction::RevealIgnored(search.query.clone()));
         }
-        match &self.results {
-            Some(Ok(found)) if found.rows.is_empty() => {
+        match results {
+            Ok(found) if found.rows.is_empty() => {
                 ui.label(caption("No matching messages in local history."));
             }
-            Some(Ok(found)) => {
+            Ok(found) => {
                 if found.more {
                     ui.label(caption(
                         "Showing the newest matches. Refine your search for more specific results.",
@@ -169,10 +220,9 @@ impl Finder {
                 }
                 return show_rows(ui, ctx, "search-results", &found.rows);
             }
-            Some(Err(error)) => {
+            Err(error) => {
                 ui.label(RichText::new(error).color(ERROR));
             }
-            None => {}
         }
         None
     }

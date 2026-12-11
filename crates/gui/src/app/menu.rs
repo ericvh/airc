@@ -7,7 +7,7 @@ use crate::{
     attachment::Destination,
     commands::{self, Command},
     composer,
-    dialog::{Content, InviteForm},
+    dialog::Content,
     finder::FinderAction,
     message,
     panels::{NavAction, RailAction, Scope},
@@ -18,27 +18,41 @@ use crate::{
 use super::{Chat, actions::Action};
 
 impl Chat {
-    /// Whether the command applies to the current workspace.
-    pub fn command_enabled(&self, command: Command) -> bool {
-        let overlay = self.app.modal.is_some()
+    fn has_overlay(&self) -> bool {
+        self.app.modal.is_some()
             || self.app.settings.is_some()
             || self.app.patch.is_some()
-            || self.app.reaction_menu.is_some();
+            || self.app.reaction_menu.is_some()
+    }
+
+    /// Whether this composer can attach a file.
+    pub(super) fn attachment_enabled(&self, destination: &Destination) -> bool {
+        !self.has_overlay()
+            && self.app.can_write()
+            && self.app.pending_write.is_none()
+            && self
+                .app
+                .drafts
+                .get(destination)
+                .is_some_and(|draft| !draft.loading_image)
+    }
+
+    /// Whether the command applies to the current workspace.
+    pub fn command_enabled(&self, command: Command) -> bool {
+        let overlay = self.has_overlay();
         match command {
             Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
+            Command::CopyContact => self.app.online && self.app.workspace.is_some() && !overlay,
+            Command::SwitchDaemon => {
+                !overlay
+                    && self.app.pending_write.is_none()
+                    && self.connections.connecting.is_none()
+            }
             Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
             Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
-            Command::Attach => {
-                !overlay
-                    && self.app.can_write()
-                    && self.app.pending_write.is_none()
-                    && self.composer_destination().is_some_and(|destination| {
-                        self.app
-                            .drafts
-                            .get(&destination)
-                            .is_some_and(|draft| !draft.loading_image)
-                    })
-            }
+            Command::Attach => self
+                .composer_destination()
+                .is_some_and(|destination| self.attachment_enabled(&destination)),
             Command::Details => self.app.is_group() && !overlay,
             Command::Reply | Command::Reaction => {
                 !overlay && self.app.can_write() && self.message_target().is_some()
@@ -55,6 +69,7 @@ impl Chat {
             Command::Follow | Command::Leave => {
                 self.app.online && !overlay && self.app.is_group() && self.app.group.is_some()
             }
+            Command::FirstUnread => self.app.online && !overlay && self.app.stream.is_some(),
             Command::MarkRead => self.app.online && !overlay && self.last_position().is_some(),
             Command::CopyChannel => self.app.stream.is_some() && !overlay,
             Command::Search
@@ -95,24 +110,33 @@ impl Chat {
                 });
                 return;
             }
+            Command::CopyContact => {
+                if let Some(workspace) = &self.app.workspace {
+                    self.ctx.copy_text(workspace.identity.contact.clone());
+                    self.app.note = Some(("Contact token copied.".into(), false));
+                }
+                return;
+            }
             Command::Daemon => Action::Daemon,
+            Command::SwitchDaemon => {
+                let id = egui::Id::unique(crate::panels::DAEMON_STATUS).with("popup");
+                egui::Popup::toggle_id(&self.ctx, id);
+                return;
+            }
             Command::NewChannel => Action::Navigation(NavAction::Create),
             Command::NewDirect => Action::Navigation(NavAction::Direct),
             Command::Join => Action::Navigation(NavAction::Join),
             Command::Invite => {
-                let (Some(stream), Some(role)) = (&self.app.stream, self.invite_role()) else {
+                if self.app.stream.is_none() || self.invite_role().is_none() {
                     return;
-                };
-                Action::Dialog(Content::Invite(InviteForm::new(
-                    stream.channel.clone(),
-                    role == Role::Admin,
-                )))
+                }
+                Action::OpenChannel(crate::channel_window::Pane::Invitations)
             }
             Command::Attach => {
                 let Some(destination) = self.composer_destination() else {
                     return;
                 };
-                Action::Composer(destination, composer::Action::PickImage)
+                Action::Composer(destination, composer::Action::PickFile)
             }
             Command::Search => Action::OpenSearch,
             Command::Filter => {
@@ -174,10 +198,10 @@ impl Chat {
                 Action::Navigation(NavAction::Select(stream))
             }
             Command::Follow => {
-                let Some(form) = self.app.subscriptions() else {
+                if self.app.group.is_none() {
                     return;
-                };
-                Action::Dialog(Content::Subscriptions(form))
+                }
+                Action::OpenChannel(crate::channel_window::Pane::Following)
             }
             Command::Leave => {
                 let Some(stream) = &self.app.stream else {
@@ -194,6 +218,7 @@ impl Chat {
                 }
                 return;
             }
+            Command::FirstUnread => Action::FirstUnread,
             Command::CopyChannel => {
                 if let Some(stream) = &self.app.stream {
                     self.ctx.copy_text(stream.channel.clone());

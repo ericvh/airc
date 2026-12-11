@@ -106,6 +106,43 @@ fn activity_asks_for_a_daemon_upgrade_and_recovers_when_supported() {
 }
 
 #[test]
+fn ignored_chat_explains_an_unsupported_daemon_and_recovers_on_a_new_reply() {
+    use crate::daemon::Event;
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("ignores");
+    let _daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    // Supply ignore-list replies without a live watch.
+    drop(screen.chat.worker.take());
+    screen.chat.app.ignores = None;
+    screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
+    screen.click("Ignored chat");
+    screen.until("Loading ignores…");
+    screen.chat.handle(Event::Ignores(Err(api::Error::new(
+        "invalid_request",
+        "unknown variant `ignore_list`, expected one of `status`, `changes`, `stop` at line 1 column 20",
+    )
+    .into())));
+    screen.until("Ignored chat requires a newer AiRC daemon.");
+    assert!(!screen.labels.iter().any(|(label, _)| {
+        label.contains("expected one of") || matches!(label.as_str(), "Retry" | "Ignore owner")
+    }));
+    screen.click("Show daemon");
+    screen.until("Daemon build");
+
+    screen.click("Ignored chat");
+    screen.until("Ignored chat requires a newer AiRC daemon.");
+    screen
+        .chat
+        .handle(Event::Ignores(Ok(api::Ignores { items: Vec::new() })));
+    screen.until("No active ignores");
+    screen.click("Enter an owner token…");
+    screen.until("Ignore owner");
+}
+
+#[test]
 fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     let fixture = Fixture::new(3);
     let first = fixture.state("first");
@@ -206,10 +243,10 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
             .all(|message| message.kind != api::MessageKind::Chat)
     );
 
-    screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    open_daemon_menu(&mut screen);
-    // The launcher's own state directory is the default daemon.
-    screen.click("Default");
+    screen
+        .chat
+        .invoke_command(crate::commands::Command::SwitchDaemon);
+    screen.click("Default · This computer");
     screen.until("Draft for the first identity");
     let settings = crate::settings::Settings::load(&first).unwrap();
     assert_eq!(
@@ -271,6 +308,14 @@ exit 1
 
     let mut screen = Screen::new(&local);
     screen.until("Connected");
+    let countdown = |text: &str| crate::countdown::Countdown {
+        at_ms: airc_api::text::now_ms() + 600_000,
+        text: text.into(),
+        channel: None,
+        message: None,
+    };
+    let local_countdown = countdown("local countdown");
+    screen.chat.keep_countdown(local_countdown.clone()).unwrap();
     let wrong = crate::RemoteDaemon {
         identity: local_status.identity.clone(),
         ..profile.clone()
@@ -298,11 +343,14 @@ exit 1
         local_status.identity
     );
 
-    let tunnel = airc_api::ssh::Tunnel::start(profile.clone(), &program).unwrap();
-    let (send, receive) = mpsc::channel();
-    screen.chat.connections.connecting = Some(receive);
-    send.send(Ok(tunnel)).unwrap();
-    screen.until("Message #Remote workspace");
+    let attach = |screen: &mut Screen, profile: crate::RemoteDaemon| {
+        let tunnel = airc_api::ssh::Tunnel::start(profile, &program).unwrap();
+        let (send, receive) = mpsc::channel();
+        screen.chat.connections.connecting = Some(receive);
+        send.send(Ok(tunnel)).unwrap();
+        screen.until("Message #Remote workspace");
+    };
+    attach(&mut screen, profile.clone());
     assert_eq!(
         screen
             .chat
@@ -314,6 +362,12 @@ exit 1
             .identity,
         remote_status.identity
     );
+    assert!(screen.chat.countdowns.to_keep().is_empty());
+    let remote_countdown = countdown("remote countdown");
+    screen
+        .chat
+        .keep_countdown(remote_countdown.clone())
+        .unwrap();
     let draft = screen.chat.app.drafts.entry(Destination {
         stream: Stream::main(channel.clone()),
         reply_to: None,
@@ -346,17 +400,31 @@ exit 1
         message.text == "Written through the SSH connection"
             && message.author == remote_status.identity
     }));
+    let saved = crate::settings::Settings::load(&local).unwrap();
+    assert_eq!(saved.ssh_connections, std::slice::from_ref(&profile));
     assert_eq!(
-        crate::settings::Settings::load(&local)
-            .unwrap()
-            .ssh_connections,
-        [profile]
+        saved.countdowns_for(None),
+        std::slice::from_ref(&local_countdown)
     );
+    assert_eq!(
+        saved.countdowns_for(Some(&profile)),
+        std::slice::from_ref(&remote_countdown)
+    );
+    screen.chat.switch_daemon(&local.dir).unwrap();
+    assert_eq!(screen.chat.countdowns.to_keep(), [local_countdown]);
+    attach(
+        &mut screen,
+        crate::RemoteDaemon {
+            name: "Renamed workstation".to_owned(),
+            ..profile
+        },
+    );
+    assert_eq!(screen.chat.countdowns.to_keep(), [remote_countdown]);
 }
 
 #[test]
 #[cfg(unix)]
-fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
+fn mailboxes_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     let fixture = Fixture::new(3);
     let sponsor = fixture.state("ssh-mailbox-sponsor");
     let admin = fixture.state("ssh-mailbox-owner");
@@ -396,7 +464,7 @@ fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     let mut screen = Screen::new(&sponsor);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click_top("Peers");
+    screen.click_top("Mailboxes");
     screen.click("Set up mailbox…");
     screen.until("SSH host alias or user@host");
     screen.until("Channels to sponsor");
@@ -416,39 +484,84 @@ fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
 }
 
 #[test]
-fn peers_settings_shows_a_mailbox_sponsor_and_revokes_the_endpoint() {
+fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     let fixture = Fixture::new(3);
     let admin = fixture.state("mailbox-admin");
     let endpoint = fixture.state("mailbox-endpoint");
+    let writer = fixture.state("mailbox-writer");
     let admin_api = fixture.start(&admin);
     let endpoint_api = fixture.start(&endpoint);
+    let writer_api = fixture.start(&writer);
     let mine: Status = admin_api.call_as(&Request::Status).unwrap();
     let remote: Status = endpoint_api.call_as(&Request::Status).unwrap();
+    let writer_status: Status = writer_api.call_as(&Request::Status).unwrap();
     let auth: api::PeerAuthKey = endpoint_api.call_as(&Request::PeerAuthShow).unwrap();
     let mut address = airc_api::text::parse_peer_addr(&remote.addr).unwrap();
     address.direct.clear();
     address.relays.clear();
-    let channel = admin_api.create("Mailbox channel");
+    let channel = admin_api.create("Mailbox channel with a wide title that fits the channel limit");
+    admin_api.share(&writer_api, &channel);
+    writer_api.send(&channel, "Writer joined", &[]);
+    let register = Request::MailboxRegister {
+        channel,
+        addr: airc_api::text::peer_addr(&address),
+        key: Some(auth.key),
+    };
+    admin_api.call(&register).unwrap();
+    writer_api.call(&register).unwrap();
     admin_api
-        .call(&Request::MailboxRegister {
-            channel,
-            addr: airc_api::text::peer_addr(&address),
-            key: Some(auth.key),
-        })
+        .call(&Request::PeerAdd { addr: remote.addr })
         .unwrap();
+    admin_api.until(
+        &Request::MailboxList,
+        "both registrations for the connected endpoint arrived",
+        |value| {
+            value["registrations"].as_array().is_some_and(|rows| {
+                rows.len() == 2 && rows.iter().all(|row| row["connected"] == true)
+            })
+        },
+    );
 
     let mut screen = Screen::new(&admin);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click_top("Peers");
+    screen.click_top("Mailboxes");
+    screen.until("2 registrations · 1 connected endpoint");
     screen.until("Sponsored by");
     screen.until(short(&mine.identity));
-    screen.click("Revoke mailbox authorization…");
+    screen.until(short(&writer_status.identity));
+    let list: api::MailboxRegistrations = admin_api.call_as(&Request::MailboxList).unwrap();
+    let menu = |sponsor: &str| {
+        let mailbox = list
+            .registrations
+            .iter()
+            .find(|mailbox| mailbox.sponsor == sponsor)
+            .unwrap();
+        Id::unique((
+            "mailbox-options",
+            (&mailbox.channel, &mailbox.endpoint, &mailbox.sponsor),
+        ))
+    };
+    screen.click_control(menu(&mine.identity));
+    screen.click("Retry sync");
+    screen.until("Mailbox sync retry requested.");
+    screen.click_control(menu(&writer_status.identity));
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "Withdraw sponsorship…")
+    );
+    screen.click("Revoke authorization…");
     screen.click("Revoke mailbox authorization");
     admin_api.until(
         &Request::MailboxList,
         "mailbox authorization revoked",
-        |value| value["registrations"][0]["active"] == false,
+        |value| {
+            value["registrations"].as_array().is_some_and(|rows| {
+                rows.len() == 2 && rows.iter().all(|row| row["active"] == false)
+            })
+        },
     );
     screen.until("Revoked");
 }

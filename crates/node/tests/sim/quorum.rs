@@ -487,7 +487,17 @@ fn a_certified_electorate_keeps_its_roster_after_an_acl_fork() {
     for (peer, identity) in voters {
         world
             .node(peer)
-            .cast_ballot(identity, &channel, &vote, true, idem(3), NOW)
+            .cast_ballot(
+                identity,
+                &channel,
+                airc_node::Ballot {
+                    contract: &vote,
+                    epoch: None,
+                    approve: true,
+                },
+                idem(3),
+                NOW,
+            )
             .unwrap();
     }
     world.settle();

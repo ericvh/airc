@@ -22,6 +22,16 @@ impl Pending {
         native::image(ctx)
     }
 
+    /// Opens a chooser for one file.
+    pub fn file(ctx: &Context) -> Option<Self> {
+        native::file(ctx)
+    }
+
+    /// Chooses where to save an original attachment.
+    pub fn save(ctx: &Context) -> Option<Self> {
+        native::save(ctx)
+    }
+
     /// Opens a chooser for one folder. `None` when this build has no native
     /// choosers.
     pub fn folder(ctx: &Context) -> Option<Self> {
@@ -36,6 +46,13 @@ impl Pending {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chosen(path: PathBuf) -> Self {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(Some(path)).unwrap();
+        Self(receiver)
     }
 }
 
@@ -63,6 +80,22 @@ mod native {
             .add_filter("Images", &extensions)
             .pick_file();
         Some(wait(ctx, dialog))
+    }
+
+    pub(super) fn file(ctx: &Context) -> Option<Pending> {
+        Some(wait(
+            ctx,
+            AsyncFileDialog::new().set_title("Attach file").pick_file(),
+        ))
+    }
+
+    pub(super) fn save(ctx: &Context) -> Option<Pending> {
+        Some(wait(
+            ctx,
+            AsyncFileDialog::new()
+                .set_title("Save original attachment")
+                .save_file(),
+        ))
     }
 
     pub(super) fn folder(ctx: &Context) -> Option<Pending> {
@@ -93,6 +126,14 @@ mod native {
     use super::Pending;
 
     pub(super) fn image(_: &Context) -> Option<Pending> {
+        None
+    }
+
+    pub(super) fn file(_: &Context) -> Option<Pending> {
+        None
+    }
+
+    pub(super) fn save(_: &Context) -> Option<Pending> {
         None
     }
 

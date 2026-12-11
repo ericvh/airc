@@ -299,8 +299,13 @@ impl Row {
         self
     }
 
-    pub(crate) fn fit_previews(&mut self, message: &Message, view: &previews::View<'_>) -> bool {
-        let change = self.attachments.fit(message, view);
+    pub(crate) fn fit_previews(
+        &mut self,
+        message: &Message,
+        view: &previews::View<'_>,
+        visible_frame: Option<u64>,
+    ) -> bool {
+        let change = self.attachments.fit(message, view, visible_frame);
         self.height += change;
         change != 0.0
     }

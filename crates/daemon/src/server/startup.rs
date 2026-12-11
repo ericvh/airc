@@ -114,10 +114,14 @@ pub(super) fn prepare_core(
 
     let marker = state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
     let mut compact = super::compact::State::load(&journal, paths)?;
+    let mut join_observations = super::join::State::load(&journal, paths)?;
+    if join_observations.seed(&saved, &compact, now()) {
+        join_observations.store(&mut journal, paths)?;
+    }
     let stored = node.take_stored();
     if restored || marker.restored {
         compact.after_restore();
-        compact.store(&mut journal, &stored)?;
+        compact.store(&mut journal, &stored, None)?;
     } else {
         journal.append(&stored)?;
     }
@@ -137,6 +141,7 @@ pub(super) fn prepare_core(
             profile,
             token_name: None,
             journal,
+            join_observations,
             compact,
             compact_running: Default::default(),
             compact_retry_cursor: None,

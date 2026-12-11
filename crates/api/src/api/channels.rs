@@ -110,6 +110,62 @@ impl ChannelKind {
     }
 }
 
+/// What a daemon can establish about an invitation's local join attempt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinStage {
+    /// The daemon has started dialing the inviter.
+    ContactingIssuer,
+    /// The connection to the inviter was established or the invite was redeemed.
+    AwaitingGrant,
+    /// Transport reports that it could not reach the inviter.
+    IssuerUnreachable,
+    /// Transport reached the inviter but could not verify the required proof.
+    IssuerAuthenticationFailed,
+    /// The compact invitation needs a route approved in local settings.
+    RouteApprovalRequired,
+    /// The compact exchange did not complete.
+    ExchangeIncomplete,
+    /// The inviter refused redemption, or the local attempt was cancelled.
+    InvitationRequired,
+    /// The compact attempt was paused after a state restore.
+    ResumeRequired,
+    /// The tracked invitation's recorded lifetime ended.
+    Expired,
+    /// An observation from a newer build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl JoinStage {
+    /// The observation and, where known, the next step.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::ContactingIssuer => "Trying to reach the inviter’s daemon.",
+            Self::AwaitingGrant => "Waiting for the channel grant to arrive.",
+            Self::IssuerUnreachable => {
+                "The inviter could not be reached. Check that their daemon is running and that you have a route to it."
+            }
+            Self::IssuerAuthenticationFailed => {
+                "Peer authentication failed. Confirm the inviter’s key and check both daemons’ pins."
+            }
+            Self::RouteApprovalRequired => {
+                "The inviter needs an approved route. Check the peer address or relay configuration."
+            }
+            Self::ExchangeIncomplete => {
+                "The invitation exchange is incomplete. Check the inviter’s daemon, route, and build."
+            }
+            Self::InvitationRequired => "Ask the inviter for a valid invitation.",
+            Self::ResumeRequired => {
+                "Invitation retry is paused after a restore. Check the inviter’s key before retrying."
+            }
+            Self::Expired => "The invitation expired. Ask the inviter for a new one.",
+            Self::Unknown => "Waiting for admission.",
+        }
+    }
+}
+
 /// A tracked channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -125,6 +181,9 @@ pub struct Channel {
     pub peer: Option<String>,
     /// Whether this identity is a current member.
     pub member: bool,
+    /// A local join observation. Contains neither the invitation nor its secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_stage: Option<JoinStage>,
     /// The read cursor.
     pub cursor: u64,
     /// Number of readable entries after the cursor written by other

@@ -69,6 +69,9 @@ pub(crate) enum VoteCommand {
         /// Your vote.
         #[arg(value_enum)]
         ballot: BallotArg,
+        /// Refuse to sign if the electorate epoch from 'airc --json vote list' changed.
+        #[arg(long, value_name = "EPOCH")]
+        epoch: Option<String>,
         #[command(flatten)]
         idem: Idem,
     },

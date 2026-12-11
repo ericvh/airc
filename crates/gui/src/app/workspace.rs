@@ -35,6 +35,7 @@ impl Chat {
         self.app.timeline.reset(true);
         self.page_poll.invalidate();
         if !same_group {
+            self.app.inspector.reveal_task(None);
             self.app.group = None;
             self.app.group_error = None;
             self.app.details = None;
@@ -442,20 +443,6 @@ impl App {
             .cloned()
             .or_else(|| self.channel().map(panels::title))
             .unwrap_or_else(|| "Conversation".to_owned())
-    }
-
-    pub(super) fn subscriptions(&self) -> Option<crate::dialog::SubscriptionForm> {
-        let stream = self.stream.as_ref()?;
-        let group = self.group.as_ref()?;
-        Some(crate::dialog::SubscriptionForm::new(
-            stream.channel.clone(),
-            self.channel_title(),
-            &group.subscriptions.patterns,
-            group
-                .subchannels
-                .iter()
-                .map(|sub| (sub.id.clone(), sub.path.clone(), panels::sub_title(sub))),
-        ))
     }
 
     pub(super) fn subchannel(&self) -> Option<&api::Subchannel> {

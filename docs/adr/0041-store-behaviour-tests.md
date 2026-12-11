@@ -134,9 +134,14 @@ The features show when a reader prevents compaction, which rows a
 checkpoint changes, and which versions and backups an upgrade accepts.
 A missing version or backup kind appears as an absent row.
 
-Two Rust tests remain, for the busy timeout restoration and the row
-write count. The crate gains `airc-testing` as a development dependency, as
-[ADR 0047](0047-shared-behaviour-test-crate.md) requires. Step matching is checked at run time.
+The busy timeout restoration and the row write count stay in Rust. A
+Rust test also observes the v31 migration transaction directly. It checks
+that the private table exists inside the step and that rolling back the
+step removes it. Opening the upgraded log creates missing tables, so a
+check after opening would miss this guarantee. The crate gains
+`airc-testing` as a development dependency, as
+[ADR 0047](0047-shared-behaviour-test-crate.md) requires. Step matching
+is checked at run time.
 
 ## Verification
 

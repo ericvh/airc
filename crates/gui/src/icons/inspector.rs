@@ -34,7 +34,7 @@ const CELL: Vec2 = vec2(132.0, 150.0);
 const COLUMNS: usize = 6;
 const LARGE: f32 = 72.0;
 /// Height of the context part of the sheet.
-const CONTEXT: f32 = 420.0;
+const CONTEXT: f32 = 440.0;
 /// The message action that the simulated pointer rests on.
 const HOVERED_ACTION: usize = 1;
 
@@ -42,8 +42,8 @@ const HOVERED_ACTION: usize = 1;
 /// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
 /// shows the glyph at 48 points, then idle, hovered, and chosen at the size
 /// its place paints it, first for mint and then for pink, a light and a dark
-/// accent. The tones are the application's: the body in the accent's
-/// Surface tone in every state, the details and the pill marking the state.
+/// accent. The tones are the application's: the details in the accent's
+/// Surface tone in every state, the body and the pill marking the state.
 ///
 /// ```sh
 /// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
@@ -108,16 +108,7 @@ fn duotone_inspector() {
             let (idle, hover, glyph_size) = duo.place();
             painter.rect_filled(inner, 6.0, idle);
             let large = pos2(inner.center().x, inner.top() + 38.0);
-            duo.paint(
-                painter,
-                large,
-                48.0,
-                Duotone {
-                    primary: MUTED,
-                    secondary: palettes[0].surface(),
-                    background: idle,
-                },
-            );
+            duo.paint(painter, large, 48.0, Duotone::of(palettes[0], MUTED, idle));
             for (row, palette) in palettes.iter().enumerate() {
                 let y = inner.top() + 96.0 + 34.0 * row as f32;
                 let states = [
@@ -125,7 +116,7 @@ fn duotone_inspector() {
                     (Some(hover), TEXT, hover),
                     (Some(palette.selected), TEXT, palette.selected),
                 ];
-                for (column, (pill, primary, background)) in states.into_iter().enumerate() {
+                for (column, (pill, body, background)) in states.into_iter().enumerate() {
                     let center = pos2(inner.center().x + (column as f32 - 1.0) * 40.0, y);
                     if let Some(pill) = pill {
                         painter.rect_filled(
@@ -138,11 +129,7 @@ fn duotone_inspector() {
                         painter,
                         center,
                         glyph_size,
-                        Duotone {
-                            primary,
-                            secondary: palette.surface(),
-                            background,
-                        },
+                        Duotone::of(*palette, body, background),
                     );
                 }
             }
@@ -367,20 +354,25 @@ fn in_context(ui: &mut Ui, context: Rect) {
             egui::containers::menu::menu_style(ui.style_mut());
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(200.0);
-                for (icon, label) in [
-                    (Icon::ShieldCheck, "Grant access…"),
-                    (Icon::PersonAdd, "Invite participants…"),
-                    (Icon::Branch, "Create sub-channel here…"),
-                ] {
-                    icon.menu_item(ui, label);
-                }
-                ui.separator();
-                for (icon, label) in [
-                    (Icon::BellOff, "Mute notifications"),
-                    (Icon::Key, "Request channel keys…"),
-                    (Icon::Feed, "Follow sub-channels…"),
-                ] {
-                    icon.menu_item(ui, label);
+                let groups: [&[(Icon, &str)]; 3] = [
+                    &[
+                        (Icon::Unread, "Jump to first unread"),
+                        (Icon::BellOff, "Mute notifications"),
+                        (Icon::EyeOff, "Ignored chat…"),
+                    ],
+                    &[
+                        (Icon::PersonAdd, "Invite participants…"),
+                        (Icon::Feed, "Follow sub-channels…"),
+                    ],
+                    &[(Icon::Gear, "Channel settings…")],
+                ];
+                for (index, group) in groups.into_iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    for (icon, label) in group {
+                        icon.menu_item(ui, label);
+                    }
                 }
             });
         },

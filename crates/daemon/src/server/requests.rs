@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::{Answer, Core, Request, Shared, api, kind_out, result, text};
 
 /// The authority a request needs at the local API boundary.
-pub(super) enum RequestScope<'a> {
+enum RequestScope<'a> {
     Daemon,
     DaemonChannel(&'a mut String),
     Identity,
@@ -20,34 +20,36 @@ pub(super) enum RequestScope<'a> {
 }
 
 /// How the local API boundary treats one request.
-pub(super) struct RequestClass<'a> {
+struct RequestClass<'a> {
     /// The authority the request needs, with its channel arguments.
-    pub scope: RequestScope<'a>,
-    /// Whether a successful request changes what clients read without
-    /// storing an entry, so that the change counter advances.
-    pub changes_local_state: bool,
+    scope: RequestScope<'a>,
+    /// Which readers a successful request wakes without storing an entry.
+    wake: Wake,
+}
+
+enum Wake {
+    None,
+    Readers,
+    Addressed,
 }
 
 /// Generates `classify` and `Shared::route` from one row per request: its
-/// variant with the channel arguments its scope checks, its scope, `local`
-/// when a successful request changes local state, and its handler.
+/// variant with the channel arguments its scope checks, its scope, the
+/// readers a successful request wakes, and its handler.
 /// Listing every request requires a new one to choose its authority,
 /// whether it changes local state, and its handler.
 macro_rules! requests {
     ($($variant:ident $({ $($field:ident),+ })? => [$scope:expr $(, $local:ident)?]
         $handler:ident $(.$wait:tt)?;)+) => {
         /// The one classification of requests.
-        pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
+        fn classify(request: &mut Request) -> RequestClass<'_> {
             use RequestScope::{Channel, Daemon, DaemonChannel, Forward, Identity};
-            let (scope, changes_local_state) = match request {
+            let (scope, wake) = match request {
                 $(Request::$variant { $($($field,)+)? .. } => {
-                    ($scope, requests!(@local $($local)?))
+                    ($scope, requests!(@wake $($local)?))
                 })+
             };
-            RequestClass {
-                scope,
-                changes_local_state,
-            }
+            RequestClass { scope, wake }
         }
 
         impl Shared {
@@ -61,8 +63,9 @@ macro_rules! requests {
             }
         }
     };
-    (@local) => { false };
-    (@local local) => { true };
+    (@wake) => { Wake::None };
+    (@wake local) => { Wake::Readers };
+    (@wake addressed) => { Wake::Addressed };
 }
 
 // `Identity` requests use only the acting identity and its channel view.
@@ -161,7 +164,7 @@ requests! {
     MessageFetch { channel } => [Channel(channel)] handle_message.await;
     MessageThread { channel } => [Channel(channel)] handle_message.await;
     MessageWatch { channel } => [Channel(channel), local] handle_message.await;
-    MessageSave { channel } => [Channel(channel), local] handle_message.await;
+    MessageSave { channel } => [Channel(channel), addressed] handle_message.await;
     MessageLater => [Identity] handle_message.await;
     MessageReact { channel } => [Channel(channel)] handle_message.await;
     MessageEdit { channel } => [Channel(channel)] handle_message.await;
@@ -190,6 +193,7 @@ requests! {
 
     VoteDeclare { channel } => [Channel(channel)] handle_quorum;
     VoteCast { channel } => [Channel(channel)] handle_quorum;
+    VoteCastInEpoch { channel } => [Channel(channel)] handle_quorum;
     QuorumDeclare { channel } => [Channel(channel)] handle_quorum;
     QuorumList { channel } => [Channel(channel)] handle_quorum;
     VoteList { channel } => [Channel(channel)] handle_quorum;
@@ -218,8 +222,7 @@ requests! {
 }
 
 impl Shared {
-    fn authorize_request(&self, request: &mut Request) -> Result<(), api::Error> {
-        let scope = classify(request).scope;
+    fn authorize_request(&self, scope: RequestScope<'_>) -> Result<(), api::Error> {
         if self.me == self.main {
             return match scope {
                 RequestScope::Daemon | RequestScope::Identity => Ok(()),
@@ -384,14 +387,6 @@ impl Shared {
         })
     }
 
-    pub(super) async fn handle(
-        self: &Arc<Self>,
-        mut request: Request,
-    ) -> Result<Answer, api::Error> {
-        self.authorize_request(&mut request)?;
-        self.route(request).await
-    }
-
     /// Answers the requests about the daemon itself.
     async fn handle_daemon(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         match request {
@@ -406,6 +401,39 @@ impl Shared {
             _ => unreachable!("request belongs to the daemon dispatcher"),
         }
     }
+}
+
+impl Shared {
+    pub(super) async fn dispatch(
+        self: &Arc<Self>,
+        mut request: Request,
+    ) -> Result<Answer, api::Error> {
+        // Requests that do not wait for an entry go before the next datagram.
+        // The guard ends before change notifications and the socket write.
+        let dispatching = (!waits_for_change(&request)).then(|| self.precedence.dispatching());
+        let RequestClass { scope, wake } = classify(&mut request);
+        let outcome = match self.authorize_request(scope) {
+            Ok(()) => self.route(request).await,
+            Err(error) => Err(error),
+        };
+        drop(dispatching);
+        if outcome.is_ok() {
+            match wake {
+                Wake::None => {}
+                Wake::Readers => self.touch(),
+                Wake::Addressed => {
+                    self.touch();
+                    self.publish_addresses([self.me.clone()]);
+                }
+            }
+        }
+        outcome
+    }
+}
+
+/// Whether the daemon may hold this request until its state changes.
+pub(super) fn waits_for_change(request: &Request) -> bool {
+    request.waits() || matches!(request, Request::Changes { wait_ms, .. } if *wait_ms > 0)
 }
 
 /// An identity and a channel as the local API reports them.

@@ -8,17 +8,16 @@
 //!   tests of the package, and restores the files. A patch whose tests
 //!   pass shows a behaviour that no test states.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 const USAGE: &str = "\
 usage: cargo xtask <task>
 
   check                          format check, clippy, build, and tests
   scenario <target> [tag]        features of a target, or of one tag
-  mutate <package> <patch>...    tests of the package under each patch
-
-scenario targets: store, proto, node, relay, cli";
+  mutate <package> <patch>...    tests of the package under each patch";
 
 /// The features of one test target: the scenario selector and the
 /// arguments of `cargo test` that run its runner alone.
@@ -28,7 +27,7 @@ struct Features {
     test: &'static [&'static str],
 }
 
-const FEATURES: [Features; 5] = [
+const FEATURES: &[Features] = &[
     Features {
         name: "store",
         selector: "AIRC_STORE_SCENARIO",
@@ -68,15 +67,22 @@ const FEATURES: [Features; 5] = [
     },
 ];
 
+fn usage() -> String {
+    let targets: Vec<_> = FEATURES.iter().map(|features| features.name).collect();
+    format!("{USAGE}\n\nscenario targets: {}", targets.join(", "))
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments.as_slice() {
-        ["check"] => check(),
-        ["scenario", target] => scenario(target, None),
-        ["scenario", target, tag] => scenario(target, Some(tag)),
-        ["mutate", package, patches @ ..] if !patches.is_empty() => mutate(package, patches),
-        _ => Err(USAGE.to_owned()),
+        ["check"] => in_workspace(|root, _| check(root)),
+        ["scenario", target] => in_workspace(|root, _| scenario(root, target, None)),
+        ["scenario", target, tag] => in_workspace(|root, _| scenario(root, target, Some(tag))),
+        ["mutate", package, patches @ ..] if !patches.is_empty() => {
+            in_workspace(|root, directory| mutate(root, directory, package, patches))
+        }
+        _ => Err(usage()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -87,19 +93,45 @@ fn main() -> ExitCode {
     }
 }
 
-/// The root of the workspace: two levels above this crate.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("the crate is in crates/xtask")
-        .to_owned()
+fn in_workspace(task: impl FnOnce(&Path, &Path) -> Result<(), String>) -> Result<(), String> {
+    let directory = std::env::current_dir().map_err(|error| error.to_string())?;
+    let root = workspace_root(&directory)?;
+    task(&root, &directory)
 }
 
-/// `cargo` with `arguments`, run in the workspace root.
-fn cargo(arguments: &[&str]) -> Command {
+/// Uses Cargo's workspace discovery from the invocation directory. A
+/// compiled xtask can be shared by checkouts through a common build cache.
+fn workspace_root(directory: &Path) -> Result<PathBuf, String> {
+    let output = Command::new(env!("CARGO"))
+        .args(["locate-project", "--workspace", "--message-format", "plain"])
+        .current_dir(directory)
+        .output()
+        .map_err(|error| format!("cargo locate-project: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .trim_end()
+            .to_owned());
+    }
+    let manifest = String::from_utf8(output.stdout)
+        .map_err(|error| format!("reading the workspace manifest path: {error}"))?;
+    let root = Path::new(manifest.trim_end_matches(['\r', '\n']))
+        .parent()
+        .ok_or_else(|| "Cargo did not report a workspace manifest.".to_owned())?;
+    let airc = std::fs::read_to_string(root.join("crates/cli/Cargo.toml"))
+        .is_ok_and(|cli| cli.contains("\"airc-cli\""));
+    if !airc {
+        return Err(format!("{} is not an AiRC workspace.", root.display()));
+    }
+    Ok(root.to_owned())
+}
+
+/// `cargo` with `arguments`, run in the workspace root without inherited selectors.
+fn cargo(root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO"));
-    command.args(arguments).current_dir(root());
+    command.args(arguments).current_dir(root);
+    for features in FEATURES {
+        command.env_remove(features.selector);
+    }
     command
 }
 
@@ -116,59 +148,100 @@ fn run(mut command: Command) -> Result<(), String> {
     }
 }
 
-fn check() -> Result<(), String> {
+fn check(root: &Path) -> Result<(), String> {
     let steps: [&[&str]; 4] = [
         &["fmt", "--all", "--", "--check"],
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--all-features",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        &["build", "--workspace", "--all-targets", "--locked"],
-        &["test", "--workspace", "--locked"],
+        &["lint"],
+        &["build-all"],
+        &["test-all"],
     ];
-    steps.iter().try_for_each(|step| run(cargo(step)))
+    steps.iter().try_for_each(|step| run(cargo(root, step)))
 }
 
-fn scenario(target: &str, tag: Option<&str>) -> Result<(), String> {
+fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
     let features = FEATURES
         .iter()
         .find(|features| features.name == target)
-        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{USAGE}"))?;
-    let mut command = cargo(&["test", "--locked"]);
-    command.args(features.test).args(["--", "--exact"]);
-    match tag {
-        Some(tag) => command.env(features.selector, tag),
-        None => command.env_remove(features.selector),
-    };
-    run(command)
-}
-
-/// The contents of files, written back when the value is dropped.
-struct Restore(Vec<(PathBuf, Vec<u8>)>);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        for (path, contents) in &self.0 {
-            if let Err(error) = std::fs::write(path, contents) {
-                eprintln!("{} is not restored: {error}", path.display());
-            }
-        }
+        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
+    let mut command = cargo(root, &["test", "--locked"]);
+    command
+        .args(features.test)
+        .args(["--", "--exact", "--color", "never"])
+        .stderr(Stdio::inherit());
+    if let Some(tag) = tag {
+        command.env(features.selector, tag);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("cargo test: {error}"))?;
+    std::io::stdout()
+        .write_all(&output.stdout)
+        .map_err(|error| format!("showing scenario output: {error}"))?;
+    if !output.status.success() {
+        Err(format!("cargo test for {target}: {}", output.status))
+    } else if !one_scenario_runner_passed(&output.stdout) {
+        Err(format!("expected one scenario runner to pass for {target}"))
+    } else {
+        Ok(())
     }
 }
 
-/// The files that the unified diff `patch` changes, from its `+++ b/` lines.
-fn changed_files(patch: &str) -> Vec<PathBuf> {
-    patch
-        .lines()
-        .filter_map(|line| line.strip_prefix("+++ b/"))
-        .map(|path| root().join(path.trim_end()))
-        .collect()
+fn one_scenario_runner_passed(stdout: &[u8]) -> bool {
+    stdout
+        .split(|&byte| byte == b'\n')
+        .any(|line| line.starts_with(b"test result: ok. 1 passed;"))
+}
+
+/// Applies the same patch bytes in both directions, regardless of later edits to
+/// the patch file. Git restores the affected hunks and file modes.
+fn apply(workspace: &Path, patch: &[u8], reverse: bool) -> Result<(), String> {
+    let mut git = Command::new("git");
+    git.arg("apply").arg("--whitespace=nowarn");
+    if reverse {
+        git.arg("--reverse");
+    }
+    let mut child = git
+        .arg("-")
+        .current_dir(workspace)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("git apply: {error}"))?;
+    let mut input = child.stdin.take().expect("stdin is piped");
+    let write = input.write_all(patch);
+    if write.is_err() {
+        // Do not let Git treat a partially written patch as complete.
+        let _ = child.kill();
+    }
+    drop(input);
+    let status = child
+        .wait()
+        .map_err(|error| format!("git apply: {error}"))?;
+    write.map_err(|error| format!("writing patch to git apply: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("git apply: {status}"))
+    }
+}
+
+fn with_patch<T>(
+    workspace: &Path,
+    patch: &Path,
+    test: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let contents = std::fs::read(patch).map_err(|error| format!("{}: {error}", patch.display()))?;
+    apply(workspace, &contents, false)?;
+    let result = test();
+    match apply(workspace, &contents, true) {
+        Ok(()) => result,
+        Err(error) => {
+            let restore = format!("could not reverse {}: {error}", patch.display());
+            Err(match result {
+                Err(test_error) => format!("{restore}\n{test_error}"),
+                Ok(_) => restore,
+            })
+        }
+    }
 }
 
 /// What the tests of a package did under one patch.
@@ -177,68 +250,59 @@ enum Outcome {
     Failed(Vec<String>),
     /// The tests passed: no test states the behaviour that the patch removes.
     Passed,
-    /// The patched code did not compile.
-    NoBuild(String),
 }
 
 /// The failed steps, each after the title of its scenario, and the failed
-/// Rust tests in the output of `cargo test`.
-fn failures(output: &str) -> Vec<String> {
+/// Rust tests in a failing libtest run. Build and invocation errors produce
+/// no failure summary.
+fn failures(output: &str) -> Option<Vec<String>> {
     let mut scenario = "";
     let mut failed = Vec::new();
+    let mut failure_summary = false;
     for line in output.lines().map(str::trim) {
-        if line.starts_with("Scenario") {
+        if line.starts_with("test result: FAILED.") {
+            failure_summary = true;
+        } else if line.starts_with("Scenario") {
             scenario = line;
         } else if line.starts_with('✘') {
             failed.push(format!("{scenario} | {line}"));
-        } else if line.starts_with("test ") && line.ends_with("FAILED") && failed.is_empty() {
+        } else if line.starts_with("test ") && line.ends_with(" ... FAILED") {
             failed.push(line.to_owned());
         }
     }
-    failed
+    failure_summary.then_some(failed)
 }
 
-fn test_under(package: &str, patch: &Path) -> Result<Outcome, String> {
-    let text =
-        std::fs::read_to_string(patch).map_err(|error| format!("{}: {error}", patch.display()))?;
-    let files = changed_files(&text);
-    if files.is_empty() {
-        return Err(format!("{} changes no file", patch.display()));
-    }
-    let saved = files
-        .into_iter()
-        .map(|path| {
-            std::fs::read(&path)
-                .map(|contents| (path.clone(), contents))
-                .map_err(|error| format!("{}: {error}", path.display()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let _restore = Restore(saved);
-    let mut apply = Command::new("git");
-    apply.arg("apply").arg(patch).current_dir(root());
-    run(apply)?;
-    let output = cargo(&["test", "--locked", "-p", package])
+fn test_package(root: &Path, package: &str) -> Result<Outcome, String> {
+    let output = cargo(root, &["test", "--locked", "-p", package])
+        .env("CARGO_TERM_COLOR", "never")
         .output()
         .map_err(|error| format!("cargo test: {error}"))?;
+    if output.status.success() {
+        return Ok(Outcome::Passed);
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
+    if output.status.code() == Some(101)
+        && let Some(lines) = failures(&stdout)
+    {
+        return Ok(Outcome::Failed(lines));
+    }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    Ok(if output.status.success() {
-        Outcome::Passed
-    } else if stderr.contains("could not compile") {
-        Outcome::NoBuild(stderr.into_owned())
-    } else {
-        Outcome::Failed(failures(&stdout))
-    })
+    Err(format!(
+        "cargo test exited with {} without a test failure:\n{stderr}{stdout}",
+        output.status
+    ))
 }
 
-fn mutate(package: &str, patches: &[&str]) -> Result<(), String> {
-    let directory = std::env::current_dir().map_err(|error| error.to_string())?;
+fn mutate(root: &Path, directory: &Path, package: &str, patches: &[&str]) -> Result<(), String> {
     let mut undetected = 0_usize;
     for patch in patches {
         // Cargo runs this program in the directory of the caller.
         let path = directory.join(patch);
         println!("== {patch}");
-        match test_under(package, &path)? {
+        match with_patch(root, &path, || test_package(root, package))
+            .map_err(|error| format!("{patch}: {error}"))?
+        {
             Outcome::Failed(lines) if lines.is_empty() => {
                 println!("   the tests failed; the output names no step or test");
             }
@@ -251,9 +315,6 @@ fn mutate(package: &str, patches: &[&str]) -> Result<(), String> {
                 undetected += 1;
                 println!("   NO TEST FAILED");
             }
-            Outcome::NoBuild(errors) => {
-                return Err(format!("{patch} does not compile:\n{errors}"));
-            }
         }
     }
     if undetected == 0 {
@@ -263,5 +324,112 @@ fn mutate(package: &str, patches: &[&str]) -> Result<(), String> {
             "{undetected} of {} patches failed no test",
             patches.len()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_commands_clear_every_scenario_selector() {
+        let command = cargo(Path::new("."), &["test"]);
+        for features in FEATURES {
+            assert_eq!(
+                command
+                    .get_envs()
+                    .find(|(name, _)| *name == features.selector),
+                Some((features.selector.as_ref(), None))
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_the_workspace_from_a_crate_subdirectory() {
+        let directory = std::env::current_dir().unwrap();
+        let workspace = workspace_root(&directory).unwrap();
+        let crate_dir = workspace.join("crates/xtask/src");
+        assert_eq!(workspace_root(&crate_dir).unwrap(), workspace);
+        assert!(directory.starts_with(&workspace));
+    }
+
+    #[test]
+    fn zero_tests_do_not_count_as_a_scenario_run() {
+        assert!(!one_scenario_runner_passed(
+            b"running 0 tests\ntest result: ok. 0 passed; 0 failed; 5 filtered out\n"
+        ));
+        assert!(one_scenario_runner_passed(
+            b"running 1 test\ntest scenarios ... ok\ntest result: ok. 1 passed; 0 failed\n"
+        ));
+    }
+
+    #[test]
+    fn identifies_assertion_failures_from_libtest() {
+        let output = "\
+test unit_test ... FAILED
+test scenarios ... FAILED
+  Scenario: checkpoint compaction
+   ✘ Then the removed entries are gone
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out";
+        assert_eq!(
+            failures(output).unwrap(),
+            [
+                "test unit_test ... FAILED",
+                "test scenarios ... FAILED",
+                "Scenario: checkpoint compaction | ✘ Then the removed entries are gone",
+            ]
+        );
+    }
+
+    #[test]
+    fn requires_a_completed_libtest_failure() {
+        let partial_output = "running 2 tests\ntest incomplete ... FAILED\n";
+        assert!(failures(partial_output).is_none());
+        assert!(failures("test result: ok. 2 passed; 0 failed").is_none());
+    }
+
+    #[test]
+    fn reverses_original_patch_after_test_error() {
+        use std::fs;
+        use std::io::ErrorKind;
+
+        struct Scratch(PathBuf);
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let dir = (0..)
+            .find_map(|suffix| {
+                let path = base.join(format!("xtask-test-{pid}-{suffix}"));
+                match fs::create_dir(&path) {
+                    Ok(()) => Some(Scratch(path)),
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => None,
+                    Err(error) => panic!("{}: {error}", path.display()),
+                }
+            })
+            .unwrap();
+        let file = dir.0.join("example");
+        let patch = dir.0.join("example.patch");
+        let original = b"original\nunchanged\n";
+        fs::write(&file, original).unwrap();
+        fs::write(
+            &patch,
+            b"diff --git a/example b/example\n--- a/example\n+++ b/example\n@@ -1,2 +1,2 @@\n-original\n+mutated  \n unchanged\n",
+        )
+        .unwrap();
+
+        let result: Result<(), String> = with_patch(&dir.0, &patch, || {
+            assert_eq!(fs::read(&file).unwrap(), b"mutated  \nunchanged\n");
+            fs::remove_file(&patch).unwrap();
+            Err("cargo could not run".into())
+        });
+
+        assert_eq!(result.unwrap_err(), "cargo could not run");
+        assert_eq!(fs::read(&file).unwrap(), original);
     }
 }

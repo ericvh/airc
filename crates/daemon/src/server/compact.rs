@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
-use airc_net::iroh::IncomingCompact;
+use airc_net::{PeerId, iroh::IncomingCompact};
 use airc_proto::compact::{CompactJoin, ContactBundle, ExchangeReply, ExchangeRequest};
 use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::join::{self, CompactStage};
 use super::{Core, Request, Shared, api, channel, idem, node_error, now, result, text};
 use crate::state::{self, Journal, Paths};
+
+pub(super) const JOURNAL_FAILED: &str = "journal_failed";
 
 const KEY: &[u8] = b"compact-capabilities/v1";
 const MAX_ISSUED: usize = 128;
@@ -71,9 +74,13 @@ impl State {
         &self,
         journal: &mut Journal,
         records: &[airc_node::Stored],
+        observation: Option<airc_store::Change<'_>>,
     ) -> Result<(), state::Error> {
         let bytes = encode(self).map_err(|error| state::Error::Delegation(error.to_string()))?;
-        journal.append_with_private(records, Some(airc_store::Change::Put(KEY, &bytes)))
+        journal.append_with_private(
+            records,
+            std::iter::once(airc_store::Change::Put(KEY, &bytes)).chain(observation),
+        )
     }
 
     pub(super) fn after_restore(&mut self) {
@@ -89,29 +96,52 @@ impl State {
             .retain(|_, pending| pending.invitation.capability.endpoint != endpoint);
         before != self.pending.len()
     }
+
+    pub(super) fn pending_channels(&self) -> impl Iterator<Item = (&ChannelId, u64)> {
+        self.pending
+            .iter()
+            .map(|(id, pending)| (id, pending.invitation.capability.expires_ms))
+    }
+
+    pub(super) fn pending_resume(&self, channel: &ChannelId) -> Option<bool> {
+        self.pending.get(channel).map(|pending| pending.resume)
+    }
 }
 
 impl Shared {
     pub(super) fn commit_compact(&self, core: &mut Core, state: State) -> Result<(), api::Error> {
+        self.commit_compact_observation(core, state, None)
+    }
+
+    fn commit_compact_observation(
+        &self,
+        core: &mut Core,
+        state: State,
+        observations: Option<join::State>,
+    ) -> Result<(), api::Error> {
         if core.journal_failed {
-            return Err(api::Error::new(
-                "journal_failed",
-                "the journal is unavailable",
-            ));
+            return Err(journal_unavailable());
         }
         let stored = core.node.take_stored();
-        if let Err(error) = state.store(&mut core.journal, &stored) {
+        let encoded = observations
+            .as_ref()
+            .map(|observations| observations.encode(&self.paths))
+            .transpose();
+        let written = encoded.and_then(|bytes| {
+            let change = bytes
+                .as_deref()
+                .map(|bytes| airc_store::Change::Put(join::KEY, bytes));
+            state.store(&mut core.journal, &stored, change)
+        });
+        if let Err(error) = written {
             tracing::error!(%error, "compact exchange journal write failed");
-            core.journal_failed = true;
-            self.transport.close_compact_exchanges();
-            core.node.take_outbox();
-            self.stop.notify_one();
-            return Err(api::Error::new(
-                "journal_failed",
-                "the journal is unavailable",
-            ));
+            self.fail_journal(core);
+            return Err(journal_unavailable());
         }
         core.compact = state;
+        if let Some(observations) = observations {
+            core.join_observations = observations;
+        }
         self.touch();
         Ok(())
     }
@@ -422,6 +452,7 @@ impl Shared {
                     "compact admission is already in progress",
                 ));
             }
+            let expires_ms = invite.capability.expires_ms;
             let pins = pin_policy(&core, &invite.capability.endpoint);
             state.pending.insert(
                 id.clone(),
@@ -431,13 +462,18 @@ impl Shared {
                     pins,
                 },
             );
-            self.commit_compact(&mut core, state)?;
+            let observation = core.join_observations.observe_compact(
+                &id,
+                expires_ms,
+                CompactStage::CONTACTING_ISSUER,
+            );
+            self.commit_compact_observation(&mut core, state, observation)?;
         }
         self.redeem_compact(id).await
     }
 
     async fn redeem_compact(&self, id: ChannelId) -> Result<Value, api::Error> {
-        let (invitation, request) = {
+        let (address, expires_ms, exchange) = {
             let mut core = self.core();
             let pending = core
                 .compact
@@ -469,24 +505,35 @@ impl Shared {
                     "compact admission is already in progress",
                 ));
             }
-            (invitation, request)
+            let address = capability.address();
+            let exchange = self.transport.compact_exchange(
+                &address,
+                capability.peer_auth,
+                capability.expires_ms,
+                ExchangeRequest::Join(request),
+            );
+            (address, capability.expires_ms, exchange)
         };
         let _attempt = Attempt {
             shared: self,
             channel: &id,
         };
-        let capability = invitation.capability;
-        let address = capability.address();
-        let reply = self
-            .transport
-            .compact_exchange(
-                &address,
-                capability.peer_auth,
-                capability.expires_ms,
-                ExchangeRequest::Join(request),
-            )
-            .await
-            .map_err(exchange_error)?;
+        let reply = match exchange.await {
+            Ok(reply) => reply,
+            Err(error) => {
+                let mut core = self.core();
+                if core.compact.pending_resume(&id) == Some(true)
+                    && let Some(observation) = core.join_observations.update_compact(
+                        &id,
+                        expires_ms,
+                        exchange_stage(&error),
+                    )
+                {
+                    self.commit_join_observations(&mut core, observation)?;
+                }
+                return Err(exchange_error(error));
+            }
+        };
         let mut core = self.core();
         if !core.compact.pending.contains_key(&id) {
             return Err(refused());
@@ -494,7 +541,12 @@ impl Shared {
         let mut state = core.compact.clone();
         state.pending.remove(&id);
         if !matches!(reply, ExchangeReply::Joined(_)) {
-            self.commit_compact(&mut core, state)?;
+            let observation = core.join_observations.update_compact(
+                &id,
+                expires_ms,
+                CompactStage::INVITATION_REQUIRED,
+            );
+            self.commit_compact_observation(&mut core, state, observation)?;
             return Err(refused());
         }
         let remember_route = !self.transport.has_address(&address.peer)
@@ -512,7 +564,10 @@ impl Shared {
             self.transport.add_peer(&address).map_err(exchange_error)?;
         }
         core.node.join(&id);
-        self.commit_compact(&mut core, state)?;
+        let observation =
+            core.join_observations
+                .update_compact(&id, expires_ms, CompactStage::AWAITING_GRANT);
+        self.commit_compact_observation(&mut core, state, observation)?;
         core.node.sync(&address.peer, now()).map_err(node_error)?;
         result(self.channel_info(&mut core, &id))
     }
@@ -614,7 +669,7 @@ fn contact_bundle(core: &Core) -> ContactBundle {
     }
 }
 
-fn pin_policy(core: &Core, endpoint: &[u8; 32]) -> PinPolicy {
+fn pin_policy(core: &Core, endpoint: &[u8]) -> PinPolicy {
     let token = text::hex(endpoint);
     let operator = core.compact.pins.get(&token).copied().or_else(|| {
         core.saved
@@ -635,8 +690,34 @@ fn pin_policy(core: &Core, endpoint: &[u8; 32]) -> PinPolicy {
     }
 }
 
+/// Selects a pin to add when the invitation agrees with the configured pins.
+pub(super) fn invitation_pin(
+    core: &Core,
+    peer: &PeerId,
+    key: Option<&PublicKey>,
+) -> Result<Option<String>, api::Error> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    let fingerprint = KeyFingerprint::peer_auth(key);
+    let pins = pin_policy(core, &peer.0);
+    if pins.operator.is_some_and(|pin| pin != fingerprint)
+        || !pins.owners.is_empty() && !pins.owners.contains(&fingerprint)
+    {
+        return Err(api::Error::new(
+            "peer_pin_conflict",
+            "the invitation's peer authentication key conflicts with the inviter's pinned key",
+        ));
+    }
+    Ok((pins.operator.is_none() && pins.owners.is_empty()).then(|| text::peer_auth_key(key)))
+}
+
 fn refused() -> api::Error {
     api::Error::new("compact_refused", "the compact capability was refused")
+}
+
+pub(super) fn journal_unavailable() -> api::Error {
+    api::Error::new(JOURNAL_FAILED, "the journal is unavailable")
 }
 
 fn too_long() -> api::Error {
@@ -659,5 +740,16 @@ fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
             "compact_exchange",
             "the peer did not complete compact key sharing",
         ),
+    }
+}
+
+fn exchange_stage(error: &airc_net::iroh::Error) -> CompactStage {
+    use airc_net::iroh::Error;
+    match error {
+        Error::CompactRoute => CompactStage::ROUTE_APPROVAL_REQUIRED,
+        error if error.is_peer_authentication_failure() => {
+            CompactStage::ISSUER_AUTHENTICATION_FAILED
+        }
+        _ => CompactStage::EXCHANGE_INCOMPLETE,
     }
 }

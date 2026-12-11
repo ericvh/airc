@@ -247,13 +247,14 @@ impl Journal {
         self.append_with_private(records, None)
     }
 
-    /// Commits a private local update and node records together.
-    pub fn append_with_private(
+    /// Commits private local updates and node records together.
+    pub fn append_with_private<'state>(
         &mut self,
         records: &[Stored],
-        private: Option<airc_store::Change<'_>>,
+        private: impl IntoIterator<Item = airc_store::Change<'state>>,
     ) -> Result<(), Error> {
-        if records.is_empty() && private.is_none() {
+        let mut private = private.into_iter().peekable();
+        if records.is_empty() && private.peek().is_none() {
             return Ok(());
         }
         let encoded = records

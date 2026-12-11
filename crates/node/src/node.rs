@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use airc_crypto::{Entropy, KemPublicKey, PublicKey, Registry};
+use airc_crypto::{Entropy, KemPublicKey, KeyFingerprint, PublicKey, Registry};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
@@ -65,7 +65,7 @@ pub use leases::LeaseRequest;
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
-pub use quorum::QuorumLeaseRequest;
+pub use quorum::{Ballot, QuorumLeaseRequest};
 pub use reading::{SearchMatch, SearchPage};
 pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
 pub use signing_hold::{HoldReason, SigningHold};
@@ -189,13 +189,17 @@ pub struct Node {
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     versions: versions::Observations,
     names: names::Names,
+    /// The mailbox process's own key, independent of live connections.
+    mailbox_key: Option<PublicKey>,
+    /// Proofs for current outbound connections, with the source temporarily
+    /// overridden by the inbound connection while handling a datagram.
     mailbox_peer_keys: BTreeMap<PeerId, PublicKey>,
     mailbox_sync_offsets: BTreeMap<PeerId, usize>,
     mailbox_stalled: bool,
     mailbox_reports: hashlink::LruCache<airc_crypto::Digest, mailboxes::MailboxReport>,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
-    outbox: Vec<Datagram>,
+    outbox: Vec<OutboundDatagram>,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
     readable_streams: BTreeSet<ReadableStream>,
@@ -258,6 +262,7 @@ impl Node {
             sync_offsets: BTreeMap::new(),
             versions: versions::Observations::default(),
             names: names::Names::default(),
+            mailbox_key: None,
             mailbox_peer_keys: BTreeMap::new(),
             mailbox_sync_offsets: BTreeMap::new(),
             mailbox_stalled: false,
@@ -385,8 +390,22 @@ impl Node {
         Ok(self.replica(channel)?.removed(identity))
     }
 
-    /// Datagrams produced since the last call.
+    /// Datagrams that can be sent without peer authentication. Use
+    /// [`Self::take_outbound`] to send proof-dependent datagrams.
     pub fn take_outbox(&mut self) -> Vec<Datagram> {
+        self.take_outbound()
+            .into_iter()
+            .filter_map(|outbound| {
+                outbound
+                    .required_proof
+                    .is_none()
+                    .then_some(outbound.datagram)
+            })
+            .collect()
+    }
+
+    /// Takes queued datagrams with any proof required by their authorization.
+    pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
         std::mem::take(&mut self.outbox)
     }
 
@@ -819,4 +838,12 @@ impl Node {
         self.coordinate_quorums(now_ms);
         self.send_pending_notices(now_ms);
     }
+}
+
+/// A queued datagram and any peer authentication proof required to send it.
+pub struct OutboundDatagram {
+    /// Datagram produced by the node.
+    pub datagram: Datagram,
+    /// Fingerprint that the sending connection must have proven.
+    pub required_proof: Option<KeyFingerprint>,
 }

@@ -1,0 +1,615 @@
+//! The channel window: a navigation on the left and the rows of the chosen
+//! pane on the right, in the form of the settings window. Its panes are in
+//! three groups: what applies to this identity only, who takes part, and
+//! the channel's own settings.
+
+use airc_api::api::{Forge, Member, Request, Role};
+use egui::{
+    Align, Context, CornerRadius, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText,
+    ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
+};
+
+use crate::daemon::{Group, Stream};
+use crate::dialog::Content;
+use crate::icons::Icon;
+use crate::icons::settings::Glyph;
+use crate::settings_window::{
+    FOOTER, NAVIGATION, SIZE, WINDOW_MARGIN, destination, navigation_metrics,
+};
+use crate::theme::{self, BORDER, ERROR, MUTED, SIDEBAR, TEXT, caption, literal, selected_fill};
+use crate::widgets;
+
+mod forms;
+#[cfg(test)]
+mod inspector;
+
+use forms::{Following, ForgeForm, GrantForm, HelperForm, InviteForm, PolicyForm, SubchannelForm};
+
+/// The id of the button that closes the window.
+pub(crate) const CLOSE: &str = "channel-window-close";
+
+/// A pane of the channel window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pane {
+    /// Muting the conversation.
+    Notifications,
+    /// The sub-channels this identity follows.
+    Following,
+    /// A request for the channel keys this identity is missing.
+    Keys,
+    /// A new invitation.
+    Invitations,
+    /// Admission of a participant by contact token.
+    Grant,
+    /// The short-lived sub-identities this identity issued.
+    Helpers,
+    /// The channel policy.
+    Policy,
+    /// The sub-channels, and a new one.
+    Subchannels,
+    /// The forge links of the conversation.
+    Forge,
+}
+
+impl Pane {
+    /// The panes in their groups, in the order of the navigation.
+    const GROUPS: [(&'static str, &'static [Self]); 3] = [
+        ("You", &[Self::Notifications, Self::Following, Self::Keys]),
+        ("People", &[Self::Invitations, Self::Grant, Self::Helpers]),
+        ("Channel", &[Self::Policy, Self::Subchannels, Self::Forge]),
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Notifications => "Notifications",
+            Self::Following => "Following",
+            Self::Keys => "Keys",
+            Self::Invitations => "Invitations",
+            Self::Grant => "Grant access",
+            Self::Helpers => "Helpers",
+            Self::Policy => "Policy",
+            Self::Subchannels => "Sub-channels",
+            Self::Forge => "Forge",
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::Notifications => Glyph::Notifications,
+            Self::Following => Glyph::Following,
+            Self::Keys => Glyph::Identity,
+            Self::Invitations => Glyph::Invitations,
+            Self::Grant => Glyph::Grant,
+            Self::Helpers => Glyph::Helpers,
+            Self::Policy => Glyph::Policy,
+            Self::Subchannels => Glyph::SubChannels,
+            Self::Forge => Glyph::Forge,
+        }
+    }
+
+    /// Whether `actor` may use the pane. A pane it may not use is dimmed
+    /// in the navigation.
+    fn open_to(self, actor: &Member) -> bool {
+        match self {
+            Self::Invitations | Self::Grant => actor.role.manages_channel(),
+            Self::Helpers => actor.issuer.is_none(),
+            _ => true,
+        }
+    }
+}
+
+/// What the window shows of the application in a frame.
+pub(crate) struct Shown<'a> {
+    /// The conversation's group view.
+    pub group: Option<&'a Group>,
+    /// The forge links in effect for the conversation.
+    pub forge: Option<&'a Forge>,
+    /// Whether the conversation is muted.
+    pub muted: bool,
+    /// Whether the conversation's own mute list holds it, rather than its
+    /// channel's.
+    pub mute_listed: bool,
+    /// Whether a write is in flight.
+    pub pending: bool,
+}
+
+/// What a write from the window is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Write {
+    /// A change the pane shows once the group view is read again; the text
+    /// is the notice shown when it is written.
+    Saved(&'static str),
+    /// An invitation, shown in its own dialog; true to copy it too.
+    Invite(bool),
+    /// A sub-channel of the channel, which is opened once it exists.
+    Subchannel(String),
+}
+
+/// What the window asks of the application.
+pub(crate) enum ChannelAction {
+    /// Close the window.
+    Close,
+    /// Send a request.
+    Write(Request, Write),
+    /// Mute the conversation, or unmute it.
+    Mute(bool),
+    /// Open a dialog over the window.
+    Dialog(Content),
+}
+
+/// The channel window of one conversation.
+pub(crate) struct ChannelWindow {
+    stream: Stream,
+    /// The conversation's title.
+    title: String,
+    pane: Pane,
+    following: Following,
+    invite: InviteForm,
+    grant: GrantForm,
+    helpers: HelperForm,
+    policy: PolicyForm,
+    subchannel: SubchannelForm,
+    forge: ForgeForm,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+impl ChannelWindow {
+    /// The window of the conversation `stream`, titled `title`, open at
+    /// `pane`.
+    pub(crate) fn new(
+        stream: Stream,
+        title: String,
+        group: &Group,
+        forge: Option<&Forge>,
+        pane: Pane,
+    ) -> Self {
+        let channel = stream.channel.clone();
+        let admin = actor(Some(group)).is_some_and(|actor| actor.role == Role::Admin);
+        Self {
+            following: Following::new(channel.clone(), group),
+            invite: InviteForm::new(channel.clone(), admin),
+            grant: GrantForm::new(channel.clone(), admin),
+            helpers: HelperForm::new(channel, group),
+            policy: PolicyForm::new(group.policy.as_ref()),
+            subchannel: SubchannelForm::default(),
+            forge: ForgeForm::new(forge, stream.sub.is_some()),
+            stream,
+            title,
+            pane,
+            error: None,
+            notice: None,
+        }
+    }
+
+    /// The conversation the window is for.
+    pub(crate) fn stream(&self) -> &Stream {
+        &self.stream
+    }
+
+    /// Turns to `pane`.
+    pub(crate) fn show_pane(&mut self, pane: Pane) {
+        self.pane = pane;
+        self.error = None;
+        self.notice = None;
+    }
+
+    /// Reports a write that succeeded: `notice` says what changed. The form
+    /// of the pane takes what the daemon now reports.
+    pub(crate) fn saved(&mut self, notice: Option<&str>) {
+        self.error = None;
+        self.notice = notice.map(str::to_owned);
+        match self.pane {
+            Pane::Following => self.following.saved(),
+            Pane::Grant => self.grant.saved(),
+            Pane::Helpers => self.helpers.saved(),
+            Pane::Policy => self.policy.saved(),
+            Pane::Subchannels => self.subchannel = SubchannelForm::default(),
+            Pane::Forge => self.forge.saved(),
+            Pane::Notifications | Pane::Keys | Pane::Invitations => {}
+        }
+    }
+
+    /// Reports a write that failed.
+    pub(crate) fn failed(&mut self, error: String) {
+        self.notice = None;
+        self.error = Some(error);
+    }
+
+    /// Draws the window and returns what it asks for.
+    pub(crate) fn show(&mut self, ctx: &Context, shown: &Shown<'_>) -> Vec<ChannelAction> {
+        let mut actions = Vec::new();
+        let actor = actor(shown.group);
+        self.follow(shown);
+        if let Some(actor) = actor
+            && !self.pane.open_to(actor)
+        {
+            self.pane = Pane::Notifications;
+        }
+        let size = (ctx.content_rect().size() - egui::Vec2::splat(2.0 * WINDOW_MARGIN))
+            .min(SIZE)
+            .max(egui::Vec2::splat(1.0));
+        let id = Id::unique("channel-window");
+        let modal = Modal::new(id)
+            .area(Modal::default_area(id).default_size(size))
+            .frame(
+                Frame::popup(&ctx.global_style())
+                    .inner_margin(Margin::same(0))
+                    .corner_radius(14),
+            );
+        let result = modal.show(ctx, |ui| {
+            ui.set_min_size(size);
+            ui.set_max_size(size);
+            let rect = Rect::from_min_size(ui.max_rect().min, size);
+            ui.allocate_rect(rect, Sense::hover());
+            let (side, content) = rect.split_left_right_at_x(rect.left() + NAVIGATION);
+            let painter = ui.painter();
+            painter.rect_filled(
+                side,
+                CornerRadius {
+                    nw: 14,
+                    sw: 14,
+                    ne: 0,
+                    se: 0,
+                },
+                SIDEBAR,
+            );
+            painter.vline(side.right(), rect.y_range(), Stroke::new(1.0, BORDER));
+            ui.scope_builder(UiBuilder::new().max_rect(side.shrink(10.0)), |ui| {
+                ScrollArea::vertical()
+                    .id_salt("channel-navigation")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.navigation(ui, shown.group, actor));
+            });
+            self.content(ui, content, shown, actor, &mut actions)
+        });
+        let close = result.inner;
+        let free = !shown.pending;
+        let escape = free
+            && result.is_top_modal
+            && !result.any_popup_open
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if free && (close || escape || result.backdrop_response.clicked()) {
+            actions.push(ChannelAction::Close);
+        }
+        actions
+    }
+
+    /// Takes into the forms what the group view now reports, where they
+    /// hold no edit of their own.
+    fn follow(&mut self, shown: &Shown<'_>) {
+        if let Some(group) = shown.group {
+            self.following.follow(group);
+            self.helpers.follow(group);
+            self.policy.follow(group.policy.as_ref());
+        }
+        self.forge.follow(shown.forge);
+    }
+
+    fn navigation(&mut self, ui: &mut Ui, group: Option<&Group>, actor: Option<&Member>) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let (head, tall, gap) = navigation_metrics(ui.available_height());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), head), Sense::hover());
+        let badge =
+            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(28.0, 28.0));
+        let icon = if self.stream.sub.is_some() {
+            Icon::Branch
+        } else {
+            Icon::Channel
+        };
+        ui.painter().rect_filled(badge, 7.0, selected_fill());
+        icon.paint(ui.painter(), badge.center(), 17.0, theme::on_selected());
+        let left = badge.right() + 10.0;
+        let width = rect.right() - left;
+        let line = match (actor, group) {
+            (Some(actor), Some(group)) => {
+                let members = group.members.len();
+                let noun = if members == 1 { "member" } else { "members" };
+                format!("{} · {members} {noun}", theme::role(actor.role))
+            }
+            _ => "Not a member".to_owned(),
+        };
+        let name = theme::single_line(ui, &self.title, FontId::proportional(14.0), TEXT, width);
+        let line = theme::single_line(ui, &line, FontId::proportional(11.0), MUTED, width);
+        ui.painter()
+            .galley(pos2(left, rect.center().y - 16.0), name, TEXT);
+        ui.painter()
+            .galley(pos2(left, rect.center().y + 2.0), line, MUTED);
+        for (heading, panes) in Pane::GROUPS {
+            ui.add_space(gap);
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(caption(heading));
+            });
+            for &pane in panes {
+                let enabled = actor.is_some_and(|actor| pane.open_to(actor));
+                if destination(
+                    ui,
+                    pane.glyph(),
+                    pane.label(),
+                    pane == self.pane,
+                    enabled,
+                    tall,
+                )
+                .clicked()
+                {
+                    self.show_pane(pane);
+                }
+            }
+        }
+    }
+
+    /// The chosen pane in `content`: its title and the button that closes
+    /// the window, its rows, and the bar of its buttons. True when the
+    /// window was asked to close.
+    fn content(
+        &mut self,
+        ui: &mut Ui,
+        content: Rect,
+        shown: &Shown<'_>,
+        actor: Option<&Member>,
+        actions: &mut Vec<ChannelAction>,
+    ) -> bool {
+        let pane = self.pane;
+        let footer = actor.is_some_and(|actor| self.has_footer(actor));
+        let (content, bar) = if footer {
+            let (rows, bar) = content.split_top_bottom_at_y(content.bottom() - FOOTER);
+            (rows, Some(bar))
+        } else {
+            (content, None)
+        };
+        let (head, body) = content
+            .shrink2(vec2(20.0, 0.0))
+            .split_top_bottom_at_y(content.top() + 52.0);
+        let mut close = false;
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(head.with_min_y(head.top() + 12.0))
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                close = Icon::Close
+                    .button(ui, Id::unique(CLOSE), "Close", true, false)
+                    .clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    widgets::heading(ui, pane.label());
+                });
+            },
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            ScrollArea::vertical()
+                .id_salt(("channel-body", pane as u8))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    if let Some(error) = &self.error {
+                        ui.label(RichText::new(literal(error, true)).color(ERROR));
+                    } else if let Some(notice) = &self.notice {
+                        ui.label(RichText::new(notice).color(theme::accent()));
+                    }
+                    ui.add_enabled_ui(!shown.pending, |ui| {
+                        ui.push_id(pane as u8, |ui| self.rows(ui, shown, actor, actions));
+                    });
+                    ui.add_space(12.0);
+                });
+        });
+        if let (Some(bar), Some(actor)) = (bar, actor) {
+            ui.painter()
+                .hline(bar.x_range(), bar.top(), Stroke::new(1.0, BORDER));
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(bar.shrink2(vec2(20.0, 0.0)))
+                    .layout(Layout::right_to_left(Align::Center)),
+                |ui| {
+                    if let Some(action) = self.footer(ui, shown.pending, actor) {
+                        self.notice = None;
+                        self.error = None;
+                        actions.push(action);
+                    }
+                    if shown.pending {
+                        ui.spinner();
+                    }
+                },
+            );
+        }
+        close
+    }
+
+    /// Whether the pane shown keeps buttons in a bar under its rows.
+    fn has_footer(&self, actor: &Member) -> bool {
+        match self.pane {
+            Pane::Following | Pane::Invitations | Pane::Grant | Pane::Helpers => true,
+            Pane::Policy | Pane::Forge => actor.role == Role::Admin,
+            Pane::Subchannels => actor.role.manages_channel(),
+            Pane::Notifications | Pane::Keys => false,
+        }
+    }
+
+    /// The buttons under the pane shown, from the right.
+    fn footer(&mut self, ui: &mut Ui, pending: bool, actor: &Member) -> Option<ChannelAction> {
+        let enabled = !pending;
+        let save = |request: Option<Request>, label: &str, notice, ui: &mut Ui| {
+            let ready = enabled && request.is_some();
+            (ui.add_enabled(ready, theme::primary(label)).clicked())
+                .then(|| request.map(|request| ChannelAction::Write(request, Write::Saved(notice))))
+                .flatten()
+        };
+        match self.pane {
+            Pane::Following => save(
+                self.following.request(),
+                "Save following",
+                "Following saved.",
+                ui,
+            ),
+            Pane::Invitations => {
+                let request = self.invite.request();
+                let copy = ui
+                    .add_enabled(enabled, theme::primary("Generate and copy"))
+                    .clicked();
+                let generate = ui
+                    .add_enabled(enabled, egui::Button::new("Generate invitation"))
+                    .clicked();
+                (copy || generate).then_some(ChannelAction::Write(request, Write::Invite(copy)))
+            }
+            Pane::Grant => save(self.grant.request(), "Grant access", "Access granted.", ui),
+            Pane::Helpers => {
+                if self.helpers.renewing().is_some() {
+                    let action = save(
+                        self.helpers.request(),
+                        "Renew helper",
+                        "Helper renewed.",
+                        ui,
+                    );
+                    if ui
+                        .add_enabled(enabled, egui::Button::new("Cancel"))
+                        .clicked()
+                    {
+                        self.helpers.stop_renewing();
+                    }
+                    action
+                } else {
+                    save(
+                        self.helpers.request(),
+                        "Create helper",
+                        "Helper created.",
+                        ui,
+                    )
+                }
+            }
+            Pane::Policy => save(
+                self.policy.request(&self.stream.channel),
+                "Save policy",
+                "Policy saved.",
+                ui,
+            ),
+            Pane::Forge => save(
+                self.forge.request(&self.stream),
+                "Save forge",
+                "Forge saved.",
+                ui,
+            ),
+            Pane::Subchannels => {
+                let request = self.subchannel.request(&self.stream);
+                let ready = enabled && request.is_some() && actor.role.manages_channel();
+                (ui.add_enabled(ready, theme::primary("Create sub-channel"))
+                    .clicked())
+                .then(|| {
+                    request.map(|request| {
+                        ChannelAction::Write(
+                            request,
+                            Write::Subchannel(self.stream.channel.clone()),
+                        )
+                    })
+                })
+                .flatten()
+            }
+            Pane::Notifications | Pane::Keys => None,
+        }
+    }
+
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        shown: &Shown<'_>,
+        actor: Option<&Member>,
+        actions: &mut Vec<ChannelAction>,
+    ) {
+        let (Some(group), Some(actor)) = (shown.group, actor) else {
+            ui.label(caption(
+                "This identity is not a member of the conversation.",
+            ));
+            return;
+        };
+        match self.pane {
+            Pane::Notifications => {
+                notifications(ui, shown, self.stream.sub.is_some(), &self.title, actions)
+            }
+            Pane::Following => self.following.rows(ui, &self.title),
+            Pane::Keys => {
+                if let Some(request) = keys(ui, &self.stream.channel) {
+                    actions.push(ChannelAction::Write(
+                        request,
+                        Write::Saved("Channel key request sent."),
+                    ));
+                }
+            }
+            Pane::Invitations => self.invite.rows(ui),
+            Pane::Grant => self.grant.rows(ui),
+            Pane::Helpers => {
+                if let Some(action) = self.helpers.rows(ui, group) {
+                    actions.push(action);
+                }
+            }
+            Pane::Policy => self
+                .policy
+                .rows(ui, actor.role == Role::Admin, group.policy.is_some()),
+            Pane::Subchannels => {
+                if let Some(action) = self.subchannel.rows(
+                    ui,
+                    &self.stream.channel,
+                    group,
+                    actor.role.manages_channel(),
+                ) {
+                    actions.push(action);
+                }
+            }
+            Pane::Forge => self.forge.rows(ui, actor.role == Role::Admin),
+        }
+    }
+}
+
+/// The member that is this identity in `group`, if it is one.
+fn actor(group: Option<&Group>) -> Option<&Member> {
+    group?.members.iter().find(|member| member.me)
+}
+
+/// The Notifications pane: mute or unmute the conversation.
+fn notifications(
+    ui: &mut Ui,
+    shown: &Shown<'_>,
+    sub: bool,
+    title: &str,
+    actions: &mut Vec<ChannelAction>,
+) {
+    use crate::settings_window::rows::{group, switch_row};
+    group(ui, |ui| {
+        let mut muted = shown.muted;
+        let with_channel = shown.muted && !shown.mute_listed;
+        let help = if with_channel {
+            "Muted with its channel. Unmute the channel to choose here."
+        } else {
+            "Messages still arrive. The conversation is listed in grey."
+        };
+        ui.add_enabled_ui(!with_channel, |ui| {
+            if switch_row(ui, "Mute notifications", help, &mut muted).changed() {
+                actions.push(ChannelAction::Mute(muted));
+            }
+        });
+    });
+    if !sub {
+        ui.label(caption(format!(
+            "Muting {} mutes its sub-channels, which then offer no choice of their own. \
+             Other members choose their own.",
+            literal(title, false)
+        )));
+    }
+}
+
+/// The Keys pane. Returns the request for the keys once asked.
+fn keys(ui: &mut Ui, channel: &str) -> Option<Request> {
+    use crate::settings_window::rows::{group, row};
+    group(ui, |ui| {
+        row(
+            ui,
+            "Channel keys",
+            "Ask the channel's operators and admins to send again the keys you may hold, \
+             for example after restoring from a backup.",
+            |ui| {
+                ui.button((Icon::Key.menu_glyph(), "Request keys"))
+                    .clicked()
+            },
+        )
+    })
+    .then(|| Request::ChannelRequestKeys {
+        channel: channel.to_owned(),
+    })
+}

@@ -1,20 +1,14 @@
-use airc_api::{
-    api::{History, Member, Request, Role},
-    text,
-};
+use airc_api::api::{Member, Request, Role};
 use egui::{Frame, Label, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::theme::{self, caption};
 
-use super::field;
-
-pub(crate) struct GrantForm {
+/// A new role for one member of a channel.
+pub(crate) struct RoleForm {
     channel: String,
-    contact: String,
     role: Role,
-    history: History,
     admin: bool,
-    change: Option<RoleChange>,
+    change: RoleChange,
 }
 
 struct RoleChange {
@@ -24,132 +18,64 @@ struct RoleChange {
     permanent: bool,
 }
 
-impl GrantForm {
-    pub fn new(channel: String, actor: Role) -> Self {
-        Self {
-            channel,
-            contact: String::new(),
-            role: Role::Writer,
-            history: History::New,
-            admin: actor == Role::Admin,
-            change: None,
-        }
-    }
-
+impl RoleForm {
     pub fn for_member(channel: String, actor: Role, member: Member, name: String) -> Self {
         Self {
+            channel,
             role: member.role,
-            change: Some(RoleChange {
+            admin: actor == Role::Admin,
+            change: RoleChange {
                 identity: member.identity,
                 name,
                 previous_role: member.role,
                 permanent: member.permanent,
-            }),
-            ..Self::new(channel, actor)
+            },
         }
-    }
-
-    pub fn title(&self) -> &'static str {
-        if self.is_role_change() {
-            "Change role"
-        } else {
-            "Grant access"
-        }
-    }
-
-    pub fn is_role_change(&self) -> bool {
-        self.change.is_some()
     }
 
     fn roles(&self) -> &'static [Role] {
         const ALL: &[Role] = &[Role::Reader, Role::Writer, Role::Operator, Role::Admin];
         let roles = if self.admin { ALL } else { &ALL[..2] };
-        let Some(change) = self.change.as_ref().filter(|change| change.permanent) else {
+        if !self.change.permanent {
             return roles;
-        };
-        let start = roles.iter().position(|role| *role == change.previous_role);
+        }
+        let start = roles
+            .iter()
+            .position(|role| *role == self.change.previous_role);
         &roles[start.unwrap_or(roles.len())..]
     }
 
     fn lowering(&self) -> bool {
-        self.change.as_ref().is_some_and(|change| {
-            let roles = self.roles();
-            roles.iter().position(|role| *role == self.role)
-                < roles.iter().position(|role| *role == change.previous_role)
-        })
+        let roles = self.roles();
+        roles.iter().position(|role| *role == self.role)
+            < roles
+                .iter()
+                .position(|role| *role == self.change.previous_role)
     }
 
-    pub fn show(&mut self, ui: &mut Ui, focus: bool) -> (&'static str, Option<Request>) {
-        if let Some(change) = &self.change {
-            change.show_member(ui);
-            ui.add_space(8.0);
-            ui.label(RichText::new("New role").small().strong());
-            let options: Vec<_> = self
-                .roles()
-                .iter()
-                .map(|&role| (role, theme::role(role), role_summary(role)))
-                .collect();
-            crate::widgets::segments_sized(ui, 36.0, &mut self.role, &options);
-            ui.label(caption(role_summary(self.role)));
-
-            let lowering = self.lowering();
-            if lowering {
-                ui.label(caption(
-                    "Helpers stay admitted. Helper roles above the new role are lowered.",
-                ));
-            }
-
-            return (
-                "Save role",
-                (self.role != change.previous_role)
-                    .then(|| self.change_role(change, lowering.then_some(change.previous_role))),
-            );
+    pub fn show(&mut self, ui: &mut Ui) -> (&'static str, Option<Request>) {
+        let change = &self.change;
+        change.show_member(ui);
+        ui.add_space(8.0);
+        ui.label(RichText::new("New role").small().strong());
+        let options: Vec<_> = self
+            .roles()
+            .iter()
+            .map(|&role| (role, theme::role(role), role_summary(role)))
+            .collect();
+        crate::widgets::segments_sized(ui, 36.0, &mut self.role, &options);
+        ui.label(caption(role_summary(self.role)));
+        let lowering = self.lowering();
+        if lowering {
+            ui.label(caption(
+                "Helpers stay admitted. Helper roles above the new role are lowered.",
+            ));
         }
-
-        field(ui, "Contact token", &mut self.contact, "contact:…", focus);
-        let token = self.contact.trim();
-        let contact = text::parse_contact(token);
-        let valid_contact = contact.is_some() || text::compact::parse_contact(token).is_some();
-        if !valid_contact && !token.is_empty() {
-            ui.label(caption("Paste a valid contact token."));
-        }
-        if let Some(contact) = &contact {
-            let name = crate::people::token_caption(
-                ui.ctx(),
-                &text::identity(&contact.identity),
-                contact.name.as_ref().map(|name| name.name.as_str()),
-            );
-            ui.label(caption(format!("Contact of {name}")));
-        }
-        ui.label("Role");
-        let roles = self.roles();
-        egui::ComboBox::from_id_salt("grant-role")
-            .selected_text(theme::role(self.role))
-            .show_ui(ui, |ui| {
-                for role in roles {
-                    ui.selectable_value(&mut self.role, *role, theme::role(*role));
-                }
-            });
-        if self.admin {
-            ui.label("History access");
-            crate::widgets::segments(
-                ui,
-                &mut self.history,
-                &[
-                    (History::New, "From admission", ""),
-                    (History::Full, "Full history", ""),
-                ],
-            );
-        }
+        let previous = self.change.previous_role;
         (
-            "Grant access",
-            valid_contact.then(|| Request::ChannelGrant {
-                channel: self.channel.clone(),
-                contact: self.contact.trim().to_owned(),
-                role: self.role,
-                history: self.history,
-                idem: None,
-            }),
+            "Save role",
+            (self.role != previous)
+                .then(|| self.change_role(&self.change, lowering.then_some(previous))),
         )
     }
 

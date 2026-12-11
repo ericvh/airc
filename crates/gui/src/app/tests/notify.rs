@@ -10,9 +10,10 @@ use egui::RawInput;
 use super::Fixture;
 use super::fixture::{FixtureApi, Screen};
 use crate::app::actions::Action;
-use crate::daemon::Stream;
+use crate::attachment::Destination;
+use crate::daemon::{Event, Stream, WriteResult};
 use crate::notify::{Notice, Recording};
-use crate::panels::NavAction;
+use crate::panels::{NavAction, RailAction};
 use crate::settings::Settings;
 use airc_state::settings::SettingsFile;
 
@@ -42,6 +43,27 @@ fn shown_after(screen: &mut Screen, event: &str, focused: bool) -> Vec<Notice> {
         std::thread::sleep(Duration::from_millis(20));
     }
     std::mem::take(&mut Recording::of(&screen.ctx).lock().unwrap().shown)
+}
+
+#[test]
+fn an_activity_read_failure_is_visible_in_the_compact_pane() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let api = fixture.start(&owner);
+    let channel = api.create("Current conversation");
+    let missing_event = api.send(&channel, "A message with no Activity event", &[]);
+    let stream = Stream::main(channel);
+
+    let mut screen = Screen::new(&owner);
+    screen.size.x = 560.0;
+    screen.until("Connected");
+    screen.chat.select(stream.clone());
+    screen.chat.act(Action::Rail(RailAction::Activity));
+    screen.until("No matching activity.");
+    screen.chat.act(Action::MarkActivityRead(missing_event));
+    screen.until("no visible activity with that token");
+    assert!(screen.chat.app.activity.open);
+    assert_eq!(screen.chat.app.stream, Some(stream));
 }
 
 #[test]
@@ -177,6 +199,176 @@ fn countdown_notice(screen: &mut Screen) -> Notice {
             .into_iter()
             .find(|notice| notice.title.starts_with("Countdown ended"))
     })
+}
+
+#[test]
+fn an_addressed_countdown_reuses_its_write_when_the_answer_is_lost() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("countdown-retry-owner");
+    let friend = fixture.state("countdown-retry-friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let channel = owner_api.create("Countdown retries");
+    owner_api.share(&friend_api, &channel);
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #Countdown retries");
+    screen.input("/countdown 10m @channel tea");
+    let destination = Destination {
+        stream: Stream::main(channel.clone()),
+        reply_to: None,
+    };
+    screen
+        .chat
+        .compose(destination.clone(), crate::composer::Action::Send);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let first = loop {
+        let event = screen
+            .chat
+            .worker
+            .as_ref()
+            .unwrap()
+            .events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the daemon did not answer the countdown write");
+        match event {
+            Event::Write(result) => match result.unwrap() {
+                WriteResult::Written(written) => break written.id,
+                _ => panic!("unexpected countdown write result"),
+            },
+            event => screen.chat.handle(event),
+        }
+    };
+    // The daemon accepted the write, but the composer sees a lost response.
+    screen.chat.handle(Event::Write(Err(std::io::Error::from(
+        std::io::ErrorKind::ConnectionReset,
+    )
+    .into())));
+    // A fresh relative countdown would now encode a different second.
+    std::thread::sleep(Duration::from_secs(1));
+    screen
+        .chat
+        .compose(destination, crate::composer::Action::Send);
+    screen.wait_for("the countdown retry", |_| {
+        Settings::load(&owner).unwrap().countdowns.pop()
+    });
+    let page: api::HistoryPage = owner_api
+        .call_as(&Request::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    let countdowns: Vec<_> = page
+        .items
+        .iter()
+        .filter(|message| crate::countdown::read(&message.text).is_some())
+        .map(|message| message.id.as_str())
+        .collect();
+    assert_eq!(countdowns, [first]);
+}
+
+#[test]
+fn a_channel_countdown_without_other_members_stays_local() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("countdown-alone");
+    let daemon = fixture.start(&owner);
+    let channel = daemon.create("One participant");
+    let mut screen = Screen::new(&owner);
+    screen.click("Message #One participant");
+    screen.input("/countdown 10m @channel tea");
+    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+    let countdown = screen.wait_for("kept countdown", |_| {
+        Settings::load(&owner).unwrap().countdowns.pop()
+    });
+    assert_eq!(countdown.text, "@channel tea");
+    assert_eq!(countdown.channel, None);
+    assert_eq!(countdown.message, None);
+    let history: api::HistoryPage = daemon
+        .call_as(&Request::MessageHistory {
+            include_ignored: false,
+            channel,
+            sub: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    assert!(
+        history
+            .items
+            .iter()
+            .all(|item| crate::countdown::read(&item.text).is_none())
+    );
+}
+
+#[test]
+fn an_out_of_view_countdown_ends_according_to_its_revised_message() {
+    use crate::countdown::{Countdown, message};
+
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("countdown-revision");
+    let daemon = fixture.start(&owner);
+    let channel = daemon.create("Revised countdowns");
+    let quiet = daemon.create("Other conversation");
+    let now = airc_api::text::now_ms();
+    let due = (now / 1_000 - 1) * 1_000;
+    let later = (now / 1_000 + 600) * 1_000;
+    let retracted = daemon.send(&channel, &message(due, "retract me"), &[]);
+    let edited = daemon.send(&channel, &message(due, "edit me"), &[]);
+    daemon
+        .call(&Request::MessageRetract {
+            channel: channel.clone(),
+            message: retracted.clone(),
+            visibility: api::Visibility::default(),
+            reason: None,
+            reason_text: None,
+            public: false,
+            idem: None,
+        })
+        .unwrap();
+    daemon
+        .call(&Request::MessageEdit {
+            channel: channel.clone(),
+            message: edited.clone(),
+            text: message(later, "new text and deadline"),
+            mentions: Vec::new(),
+            idem: None,
+        })
+        .unwrap();
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.chat.select(Stream::main(quiet));
+    screen.until("Message #Other conversation");
+    for (id, text) in [(retracted, "retract me"), (edited.clone(), "edit me")] {
+        // The client still holds the original countdowns, whose due
+        // messages are only read when the countdowns end.
+        screen
+            .chat
+            .keep_countdown(Countdown {
+                at_ms: due,
+                text: text.into(),
+                channel: Some(channel.clone()),
+                message: Some(id),
+            })
+            .unwrap();
+    }
+    let kept = screen.wait_for("both end-time reads", |_| {
+        let kept = Settings::load(&owner).unwrap().countdowns;
+        kept.iter().all(|timer| timer.at_ms != due).then_some(kept)
+    });
+    assert_eq!(
+        kept,
+        [Countdown {
+            at_ms: later,
+            text: "new text and deadline".into(),
+            channel: Some(channel),
+            message: Some(edited),
+        }]
+    );
+    let recording = Recording::of(&screen.ctx);
+    assert!(recording.lock().unwrap().shown.is_empty());
 }
 
 #[test]

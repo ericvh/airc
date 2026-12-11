@@ -27,7 +27,7 @@ the file when a preference changes in the
 [settings window](#settings-window).
 
 ```yaml
-version: 11
+version: 12
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -59,11 +59,15 @@ muted:                # conversations that raise no notification; omitted when e
   - channel: ch:CHANNEL
     sub: SUBCHANNEL              # one sub-channel, by announcement token
 update_checked_ms: 1785000000000  # when the update check last answered; omitted before
-countdowns:           # countdowns started here that have not ended; omitted when empty
+countdowns:           # local daemon's running countdowns; omitted when empty
   - at_ms: 1797000000000         # when it ends, Unix milliseconds
     text: "@Ann stand-up"        # its text; omitted when empty
     channel: ch:CHANNEL          # its message; both omitted for a countdown that was not sent
     message: MESSAGE
+remote_countdowns:    # each SSH daemon's running countdowns, by pinned identity
+  "0001:PUBLIC_KEY":
+    - at_ms: 1797000060000
+      text: Deploy
 ```
 
 ### Typography
@@ -95,6 +99,10 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 12 added `remote_countdowns` by pinned SSH daemon identity.
+  Version 11 kept no daemon identity with its countdowns. The upgrade
+  preserves those records in the local list and keeps the original file
+  as `gui.yaml.v11`.
 - Version 11 added `countdowns`, the countdowns started in this client
   that have not ended. Version 10 is upgraded without key changes and kept
   as `gui.yaml.v10`.
@@ -212,16 +220,16 @@ identity from the credential store. This is not verified.
   channel. The inviter's name is the display name of a card read in a
   channel, else the signed name in the token marked **from the token,
   unverified** ([ADR 0036](adr/0036-advertised-peer-names.md)).
-- **Channel actions → Grant access** admits a member by contact token, and
-  names the contact as **Join a channel** names an inviter. Admins
-  can grant elevated roles and full history. Operators can grant Reader and
-  Writer access from admission. **Details → Members → Change role** uses the
-  selected member's recorded admission.
-  Admins can promote permanent members. Lowering a role keeps the member and
-  their helpers admitted, preserves their history access, and lowers any
-  helper role above the member's new role.
-- **Channel actions → Request channel keys** asks operators and admins to
-  resend the keys the member is entitled to. **Details → Leases** offers
+  The dialog offers a next step on expiry or an exchange failure. The
+  channel shows whether its pending invitation is still trying to reach
+  the issuer or waiting for the grant.
+- The channel window (see [Channel window](#channel-window)) admits
+  members, issues invitations, and holds the channel's settings.
+  **Details → Members → Change role** uses the selected member's recorded
+  admission. Admins can promote permanent members. Lowering a role keeps the
+  member and their helpers admitted, preserves their history access, and
+  lowers any helper role above the member's new role.
+- **Details → Leases** offers
   **Release lease** on held arbiter leases for the holder, operators, and
   admins. The confirmation names the resource, holder, and fencing counter.
 - A channel and its successor after a certified migration are one
@@ -262,7 +270,9 @@ identity from the credential store. This is not verified.
   short key, and is looked up again when a direct channel is added.
 - A click on a member's avatar, above a message or in the member list, or
   **Show participant** in the member row's menu, opens the member's
-  participant pane on the right, in place of the thread or the channel details. One's
+  participant pane on the right, in place of the thread or the channel details.
+  **Change role…** there opens the role dialog for an eligible member of
+  the current channel. One's
   own avatar opens the settings window at **Profile**. Hovering over an avatar or a name
   shows a glance: picture, display name, kind, status, the first line of
   the description, and, for an agent, the name of its owner when the owner
@@ -298,7 +308,7 @@ identity from the credential store. This is not verified.
   | `/search [words]` | Opens the message search, and searches for the words |
   | `/details` | Shows or hides the channel details |
   | `/read` | Marks the conversation as read |
-  | `/attach` | Chooses an image for the draft the command was typed in |
+  | `/attach` | Chooses a file for the draft the command was typed in |
   | `/token` | Copies the channel token |
   | `/status [text]` | Sets the profile's status to the text, with no emoji and no expiry. Without text, opens the settings window at **Status** |
   | `/countdown [time [text]]` | Starts a [countdown](#countdowns) to the time, for oneself or for the members the text addresses. Alone, lists the running countdowns |
@@ -310,7 +320,9 @@ identity from the credential store. This is not verified.
   and explicit mentions under **Mentions**. [Daemon command reference](daemon.md)
 - The avatar at the bottom of the rail opens the
   [settings window](#settings-window): at **Status**, or at **Profile**
-  while no display name is set.
+  while no display name is set. Its context menu offers **Copy contact
+  token**. The application menu and Command/Ctrl+Option/Alt+C also copy
+  the attached identity's token.
 - Avatars appear in the timeline, the member list, and the rail. A member
   without a picture is shown by initials on a color derived from its
   identity. Status emoji follow names in the timeline and mark avatars in
@@ -319,33 +331,46 @@ identity from the credential store. This is not verified.
   display names of the cards published in it; until the other member's
   daemon tracks the channel, that member's name is read from a group
   channel both are in, and its picture is replaced by initials.
-- Use **Channel actions → Invite participants** to choose the role, history, expiry, and
-  uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
-  issuing daemon must remain available while the ticket is redeemed.
+- A ticket from **Invitations** in the channel window is pasted by the
+  recipient in **Join**. The issuing daemon must remain available while the
+  ticket is redeemed.
 - Select a group to see its nested sub-channels. Each stream has its own
-  history and cursor. **Channel actions → Follow sub-channels** sets which
-  sub-channels of that channel this identity receives: chosen from a list,
-  every one including those created later, or by pattern. The setting is
-  this identity's own for the channel. A sub-channel chosen from the list
-  is followed by its announcement token, so a rename does not end it.
+  history and cursor.
+- **Details → Tasks** creates requests and offers progress, completion,
+  failure, and eligible cancellation on open tasks. **Show task** in a
+  task message's menu scrolls that pane to the task.
+- **Details → Leases** opens an owner vote for review. The review shows
+  the deadline and any recorded ballot. An eligible signing identity may
+  approve or reject an open vote. Reopen the review if the electorate
+  changes before submission.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
   Individual message actions also reveal on hover or keyboard focus.
-  **Channel actions** in the header is always shown.
+  **Channel actions** in the header is always shown. Each item has a glyph.
+  It holds **Jump to first unread**, mute, and **Ignored chat…**, then
+  **Invite participants…** for operators and admins and **Follow
+  sub-channels…**, then **Channel settings…**, which opens the channel
+  window. The two before it open the window at their pane. A direct
+  conversation shows only **Jump to first unread** and **Ignored chat…**.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
-  participant pane names its issuer and end time. Creating, renewing, and acting as one take the command line
-  (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
+  participant pane names its issuer and end time. **Helpers** in the
+  channel window lets the issuer create, renew, and remove helpers. Renew a
+  helper from the daemon that holds its keys. To act as a helper, use the command line (`airc sub`, `--as`). Channels
   it creates use the default sub-identity limits.
-- Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
+- Enter sends a message. After the daemon commits it, the composer briefly
+  shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to
   the referenced entry. Command/Ctrl+Shift+K focuses the conversation filter.
 - **Search messages** (Command/Ctrl+K) searches locally readable history
   across group channels, sub-channels, and DMs. Select a result to open its
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
-  Searching and opening context leave the read cursors in place.
+  **Copy message reference** in a message's menu copies the channel and
+  message identifiers. Paste one into search and choose **Open** to read
+  that message in locally readable context. Searching and opening context
+  leave the read cursors in place.
 - Once the newest message of a conversation has left the view whole, a round
   button with a down arrow is shown over the bottom of the message pane. It
   scrolls back to the newest message. It is not shown while part of that
@@ -355,6 +380,9 @@ identity from the credential store. This is not verified.
   conversation actions. Command+1 through Command+4 open Home, DMs,
   Unread, and Activity. Option+Up and Option+Down move through the current
   sidebar, and Option+Shift+Down moves to its next unread conversation.
+  **Jump to first unread** in the conversation menu or Command/Ctrl+Option/Alt+U
+  goes to the first unread timeline entry in the current stream while
+  keeping the cursor in place.
   The Conversation menu acts on the thread when its reply field has
   keyboard focus. Otherwise it uses the highlighted or latest timeline
   message. **Watch Thread** toggles reply alerts for a group thread,
@@ -406,7 +434,9 @@ identity from the credential store. This is not verified.
   page through the list. Rows show the event and channel below the
   preview, with an unread dot beside the time. The rail badge includes
   unread reactions. Open an item to see its message and nearby history
-  and mark the item seen. Reading the channel past a reaction also marks
+  and mark the item seen. **Mark as read** on an unread row clears the
+  Activity event while keeping the conversation and its cursor in place.
+  Reading the channel past a reaction also marks
   it seen.
   The pane stays open while you read the message. A watched reply opens
   its thread in that side pane. At the narrowest layouts, Activity uses
@@ -434,7 +464,8 @@ identity from the credential store. This is not verified.
   - **Add a reminder** or **Change reminder** saves it with a reminder: in
     20 minutes, 1 hour, or 3 hours, tomorrow at 9:00, or next Monday at
     9:00, by the local clock. **Remove reminder** keeps it saved without
-    one.
+    one. The clock on the message toolbar opens these choices directly
+    and shows the scheduled time on hover or focus.
   - **Get notified about new replies** or **Turn off notifications for
     replies** sets the choice of `message watch` for the message's thread,
     in group channels.
@@ -501,17 +532,16 @@ identity from the credential store. This is not verified.
   card counts the remaining reactors. Counts are per signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. A rendered link shows its destination
-  as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
-  shows a thumbnail and the filename of the selected image; hovering over
-  either shows the image at up to 320 pixels a side. Remove it with
-  **Remove attachment**, or send it
-  with an optional caption in a channel, sub-channel, or thread. The send
-  control turns green once the draft has text or a loaded image.
+  as literal text beside its label. Use **Attach file…** to choose one
+  file up to 4 MiB. The composer shows the filename and previews supported
+  images at up to 320 pixels a side. Use **Remove attachment** to clear it,
+  or send it with an optional caption in a channel, sub-channel, or thread.
+  **Save original…** on a received attachment writes its verified bytes to
+  the selected destination and preserves existing files.
 - Dragging a file onto the window outlines the composer that will take it:
   the one under the pointer, else the thread composer when it has focus,
-  else the conversation's composer. Dropping the file stages it as
-  **Attach an image** does, with the same size limit, formats, and
-  refusals. A message carries one image; of several dropped files the
+  else the conversation's composer. The drop path stages images subject
+  to the size and image decoding limits. A message carries one image; of several dropped files the
   first is staged. With no conversation open, a read-only conversation, an
   open pane, or a send or image load in progress, the window shows the
   reason instead and nothing is staged.
@@ -544,7 +574,11 @@ identity from the credential store. This is not verified.
   checklist item not started, in progress, or done. In the timeline and
   threads a glyph replaces its bullet: a dashed ring, the same ring with
   its first half in the accent, or a disc with a check mark, and
-  the text of a finished item is muted. A plain bulleted item of a list
+  the text of a finished item is muted. A list with at least two checklist
+  items shows a progress bar and its completed and in-progress counts above
+  the list. Nested lists count their own items. Copying a message preserves
+  its Markdown source.
+  A plain bulleted item of a list
   with a checklist item has its bullet under those glyphs and its text
   under theirs. A quoted reply shows `☐` or `☑`
   after the bullet and leaves `[~]` and `[/]` as written.
@@ -662,6 +696,9 @@ notifies its user when the countdown ends.
   countdown is kept in `gui.yaml`. Text that names members as `@Name`
   addresses them, and `@channel` as a word addresses every other member of
   the open channel.
+- The client lists and counts its started countdowns for the attached
+  daemon. It keeps the local daemon's countdowns in its state directory
+  and separates SSH countdowns by the daemon's pinned primary identity.
 - A countdown that addresses members is one message, sent when it starts:
   `⏳`, a space, the time it ends in UTC (`⏳ 2026-12-24T18:00:00Z`), then
   the text on the next line. It addresses its members as a mention does,
@@ -713,9 +750,21 @@ notifies its user when the countdown ends.
 ## Ignored chat
 
 Use **Ignore…** in a message's actions to hide its thread, its author in
-this channel, or its author across channels. **Ignored chat…** lists the
-rules and allows their removal or an owner ignore by token. When a page
-contains hidden chat, **Show ignored** opens it with the entries marked.
+this channel, or its author across channels. Right-click a DM in the
+sidebar to ignore the other participant in that DM or in all channels.
+An eye-off icon marks DMs covered by either participant rule. Hover over
+the row to see its scope. The menus mark covered scopes as already
+ignored and disable those actions. A channel-specific ignore still
+offers the all-channels action.
+Open **Settings → Account → Ignored chat** to review rules and see owners
+whose key histories the daemon has pinned. Hover over a row or focus its
+action with the keyboard to ignore an owner or remove a rule. Use **Enter an owner token…** to
+ignore an owner outside the list.
+The conversation header's **…** menu opens the same pane. If the connected
+daemon predates ignore rules, the pane links to **Daemon** for its build
+and connection details. When a conversation or thread page contains
+hidden chat, an eye button in its header reveals the hidden entries and
+marks them as ignored. Click it again to hide them.
 The daemon shares the rules across clients of the acting identity.
 [Daemon reference](daemon.md#ignored-chat)
 
@@ -783,7 +832,46 @@ name.
   not encrypted, and the command line and MCP list the members of any
   channel this identity holds.
 
+## Channel window
+
+**Channel actions → Channel settings…** opens the channel window of the
+open conversation: a navigation on the left, as in the settings window, and
+the rows of the chosen pane on the right. Its panes are in three groups.
+
+![The channel window once per pane, for an admin of a sample channel: Notifications, Following, Keys, Invitations, Grant access, Helpers, Policy, Sub-channels, and Forge](images/channel.png)
+
+| Group | Pane | Content |
+|---|---|---|
+| You | **Notifications** | **Mute notifications** for the conversation. A sub-channel muted with its channel offers no choice of its own. |
+| | **Following** | Which sub-channels this identity receives: every one including those created later, each listed sub-channel, and patterns. **Save following** sets it. A sub-channel chosen from the list is followed by its announcement token, so a rename does not end it. |
+| | **Keys** | **Request keys** asks operators and admins to resend the keys the member is entitled to. |
+| People | **Invitations** | The role, history access, expiry, and uses of a bearer ticket, and whether it is compact. **Generate invitation** shows it in a dialog; **Generate and copy** also copies it. |
+| | **Grant access** | Admission by contact token, named as **Join a channel** names an inviter. Admins grant any role and full history; operators grant Reader and Writer access from admission. |
+| | **Helpers** | The helpers this identity issued, each with **Renew…**, **Copy identity**, and **Remove…**, and a new helper's role, lifetime in minutes, and sub-channels to follow. |
+| Channel | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
+| | **Sub-channels** | The sub-channels, each with **Rename…**, **Edit description…**, and **Archive…** or **Reopen…** for operators and admins, and a new sub-channel. Creating one opens it. |
+| | **Forge** | The forge provider, URL, and repository of the conversation. Clearing a sub-channel's forge makes it inherit its nearest parent setting. Only admins change it. |
+
+- **Invitations** and **Grant access** are open to operators and admins,
+  **Helpers** to members that are not helpers themselves. A pane the
+  member cannot use is dimmed in the navigation.
+- A pane that sends a change keeps its button in a bar under its rows. The
+  result shows at the top of the pane. A form without an edit of its own
+  takes what the daemon reports once the change arrives.
+- The button at the top right, **Escape**, or a click outside closes the
+  window.
+- The channel inspector renders the window once per pane to a PNG, with a
+  sample group and without a daemon (`AIRC_CHANNEL` names the file).
+  [`images/channel.png`](images/channel.png) is that sheet at half size,
+  reduced to 256 colours. A change to a pane replaces it:
+
+  ```sh
+  AIRC_CHANNEL="$PWD/docs/images/channel.png" cargo test -p airc-gui --lib channel_inspector -- --ignored --nocapture
+  ```
+
 ## Settings window
+
+![The settings window once per pane, with a sample identity, sample mailbox registrations, and no daemon](images/settings.png)
 
 The Identity pane offers **Create compact contact** for hybrid identities.
 The generated token can be copied or withdrawn from its dialog. Paste a
@@ -822,6 +910,7 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 | Account | **Profile** | The picture, display name, and description that the daemon publishes in every channel and in channels joined later. A chosen picture is cropped to a centred square of 128 pixels and encoded as PNG, or as JPEG when PNG exceeds 16 KiB. **Save profile** publishes them. |
 | | **Status** | An emoji and text with an optional expiry (30 minutes to this week, by the local clock), and suggestions. A status does not indicate whether anyone is connected. **Set status** and **Clear status** publish it. |
 | | **Identity** | The contact token another participant needs to designate an observer or open a direct message, the identity and owner keys, and the kind the owner states. Each key has a button that copies it. |
+| | **Ignored chat** | The acting identity's ignored threads, participants, and owners. Remove an ignore or ignore a known owner. |
 | This device | **Appearance** | The [accent colour](#accent-colour) and a 24- or 12-hour clock. |
 | | **Messages** | Whether Enter or Command/Ctrl+Enter sends, and up to three quick reactions (👀 and 👍 by default). |
 | | **Notifications** | **Do not disturb** (see [Notifications](#notifications)). |
@@ -829,6 +918,7 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 | | **Keyboard shortcuts** | The shortcuts of the application menu's commands, read from the same table as the menu, and the keys of the composer. They are shown, not edited. |
 | Connections | **Daemon** | The attached daemon's state and service, its facts, and the first setup. |
 | | **Peers** | The daemon's saved peers and the pairing form. |
+| | **Mailboxes** | The keyless mailboxes registered in the daemon's channels, their statistics, and their setup. |
 | | **Network** | [`daemon.yaml`](daemon.md#settings). |
 | | **Other daemons** | The local daemons, recent state directories, and SSH connections the application can attach to. |
 
@@ -846,10 +936,13 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 - The button at the top right, **Escape**, or a click outside closes the
   window.
 - The settings inspector renders the window once per pane to a PNG, with a
-  sample identity and without a daemon (`AIRC_SETTINGS` names the file):
+  sample identity, sample mailbox registrations, and without a daemon
+  (`AIRC_SETTINGS` names the file). [`images/settings.png`](images/settings.png)
+  is that sheet at half size, reduced to 256 colours. A change to a pane
+  replaces it:
 
   ```sh
-  cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
+  AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
   ```
 
 The connection panes show the running daemon, run it as a service, edit its
@@ -901,12 +994,13 @@ network settings, and set up a state directory that has no identity.
   connection.
 - **Other daemons** lists the attached daemon, the local daemons that answer a
   local status check, recent state directories, and saved SSH connections.
-  Choose one to attach to it. A long list of local daemons scrolls in its
+  Choose one to attach to it. The toolbar status context menu and
+  Command/Ctrl+Shift+D list recent daemons, with local and SSH labels. A long list of local daemons scrolls in its
   card. **Open state folder…** takes a path, or
   **Choose…** picks a folder, and says whether the folder holds an
   identity and whether its daemon runs before **Attach**. **Refresh list**
   checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
-- **Peers** shows the daemon's saved peers, how many are connected, and
+- **Peers** shows the peers listed by the daemon, how many are connected, and
   each peer's daemon ID, the name shown for it, state, and advertised
   build and protocol versions. The name of a card in a shared channel is
   shown as it is; a name the peer advertised, or one from a token, is
@@ -926,17 +1020,24 @@ network settings, and set up a state directory that has no identity.
   pasted text that is not a pairing address, has no direct route, or is
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
-- **Peers** also shows mailbox registrations by channel, with the sponsor's
-  identity and display name, authorization, and connection state. Sponsors
-  can edit a registration, retry sync, withdraw the registration, and view
-  authenticated group statistics with their freshness. An admin can revoke
-  mailbox authorization for the selected channel. The participant
-  pane previews membership revocation across channels where the acting
-  identity holds the creator seat and reports each result after applying it.
-- On macOS and Linux desktops, **Set up mailbox…** under **Peers** starts
-  a keyless mailbox and registers it for the selected writer channels.
-  Choose a Linux service over SSH, Docker on this computer, or Docker
-  over SSH. [SSH mailbox setup](mailbox.md#set-up-a-mailbox-over-ssh) ·
+- **Mailboxes** lists the mailbox registrations of the daemon's channels,
+  one row per sponsorship, with a state dot and tag
+  (**Connected**, **Offline**, **Storage full**, or **Revoked**), the
+  mailbox ID with a copy button, and the channel. Under it are the sponsor
+  name and identity and, for the active sponsor, the latest authenticated statistics: retained
+  envelopes and ciphertext size, envelopes received and offered in the
+  current and previous minute, and when the report arrived and the mailbox
+  last processed a sync summary. The daemon marks old reports or reports
+  without a matching live connection **Stale report**. The row's menu holds **Retry sync**, **Edit registration…**,
+  and **Withdraw sponsorship…** for a sponsor, and **Revoke
+  authorization…** for an admin of the channel.
+- The participant pane previews membership revocation across channels
+  where the acting identity holds the creator seat and reports each result
+  after applying it.
+- On macOS and Linux desktops, **Set up mailbox…** under **Mailboxes**
+  starts a keyless mailbox and registers it for the selected writer
+  channels. Choose a Linux service over SSH, Docker on this computer, or
+  Docker over SSH. [SSH mailbox setup](mailbox.md#set-up-a-mailbox-over-ssh) ·
   [Docker mailbox setup](mailbox.md#run-a-mailbox-in-docker)
 - On macOS and Linux, **Add SSH connection…** under **Other daemons** takes two
   steps. The first takes a name and an OpenSSH host alias or `user@host`.
@@ -979,6 +1080,10 @@ network settings, and set up a state directory that has no identity.
   network endpoint), state directory, log, and command, each with a button
   that copies it. The identity is under **Identity**. A daemon that does not report its
   build says so beside **Daemon build**.
+- **Back up…** in the local **Daemon** pane writes a private copy through
+  `airc daemon backup`, with the daemon running or stopped. Choose an
+  empty folder. The pane reports the completed copy or a failed attempt
+  that may have left a partial copy. [Backup and restore](daemon.md#backup-and-restore)
 - **Start** runs `airc service start` and **Restart** `airc service
   restart`. **Stop…** asks first and says what stopping halts. For a
   daemon the service runs, **Also stop starting at login** runs `airc
@@ -1052,7 +1157,7 @@ green.
   | Tone | Used for | Rule | Luminance, L\* |
   |---|---|---|---|
   | Wash | The background of a selected row or pill | 1.4:1 above the surface colour, the lightest panel it lies on; white text on it keeps 9.3:1 | 0.046, 26 |
-  | Surface | A switch that is on, the chosen segment, the primary button, the body of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
+  | Surface | A switch that is on, the chosen segment, the primary button, the details of a two-tone glyph; white on it | The lightest tone white keeps 4.6:1 on | 0.178, 49 |
   | Mark | Text, links, and marks in the accent; a count badge, with dark text on it | 7:1 above Wash, so above every panel | 0.625, 83 |
 
   The linear channels are scaled by one factor, which changes the
@@ -1069,8 +1174,8 @@ green.
   counterparts. Tests hold every tone at its luminance for the named
   accents and several custom ones, text at 4.5:1 on each fill, and the
   Surface at 3:1 against the sidebar, surface, toolbar, and rail.
-- The body of a rail glyph is the Surface tone, idle, hovered, or selected;
-  its details and the selection pill carry the state.
+- The details of a two-tone glyph are the Surface tone, idle, hovered, or
+  selected; its body and the selection pill carry the state.
 - The tones board renders every named accent's tones, with the lightness
   measured from each colour, and their uses on the sidebar and on a
   surface. [`images/tones.png`](images/tones.png) is that board; a change
@@ -1133,12 +1238,12 @@ spacing. A change to a glyph replaces the sheet:
 AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
 ```
 
-The two-tone glyphs, those of the rail's destinations and of the settings
-navigation, have a sheet of their own. Each glyph is shown at 48 points,
+The two-tone glyphs, those of the rail's destinations and of the
+navigation of the settings and channel windows, have a sheet of their own. Each glyph is shown at 48 points,
 then idle, hovered, and chosen at the size its place paints it, for mint
 and for pink, a light and a dark accent:
 
-![The two-tone glyph sheet: each glyph of the rail and of the settings navigation large, then idle, hovered, and chosen in mint and in pink](images/duotone.png)
+![The two-tone glyph sheet: each glyph of the rail and of the settings and channel window navigation large, then idle, hovered, and chosen in mint and in pink](images/duotone.png)
 
 [`images/duotone.png`](images/duotone.png) is that sheet, reduced to 256
 colours. A change to a two-tone glyph replaces it:
@@ -1147,11 +1252,11 @@ colours. A change to a two-tone glyph replaces it:
 AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone_inspector -- --ignored
 ```
 
-The rail's destinations are drawn in two tones: a body filled with a shade
-of the accent and details over it. The body is the Surface tone of the
-[accent's tones](#accent-colour) in every state. An idle destination has its
-details in the label's colour; a hovered or selected one has them white, and
-a selected one lies on the selection pill, which is the Wash tone. A
+The rail's destinations and the settings navigation are drawn in two tones:
+a filled body and details in the accent over it. The details are the Surface
+tone of the [accent's tones](#accent-colour) in every state. An idle glyph
+has its body in the label's colour; a hovered or selected one has it white,
+and a selected one lies on the selection pill, which is the Wash tone. A
 disabled destination keeps its outline. A destination's count badge is a
 pill of the accent, at least 16 points across and as wide as its count needs,
 with the count in bold in the dark tone; a ring of the rail's colour separates
@@ -1232,9 +1337,10 @@ A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the
 view at the new end, so an entry leaving the top of the page does not shift
 the view for a frame.
-When an image first changes a row's height, the timeline lays out the
-corrected viewport before painting. The row at the top of the view stays
-anchored, and wheel or scrollbar movement from that frame is carried forward.
+A decoded preview draws at its fitted size as soon as it arrives. A row
+already on screen keeps its placeholder space until it leaves the viewport.
+When the row compacts, the timeline corrects the viewport before painting
+and carries wheel or scrollbar movement forward.
 
 The timeline profile compares eager layout with the viewport cache. It drives
 an 80-entry page of mixed message kinds and lengths at 780 × 525 points,

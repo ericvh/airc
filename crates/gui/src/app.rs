@@ -64,6 +64,7 @@ pub struct Chat {
     lookup_serial: u64,
     activity_poll: Poll,
     later_poll: Poll,
+    ignores_poll: Poll,
     thread_poll: Poll,
     participant_poll: Poll,
     /// The file chooser that is open, and what its choice is for.
@@ -74,8 +75,14 @@ pub struct Chat {
 
 /// What an open file chooser picks.
 enum Picked {
-    /// An image to attach to this draft.
+    /// A file to attach to this draft.
     Attachment(Destination),
+    /// A destination for an original attachment.
+    SaveAttachment {
+        channel: String,
+        message: String,
+        attachment: airc_api::api::AttachmentRef,
+    },
     /// The profile picture.
     Picture,
 }
@@ -101,9 +108,8 @@ struct App {
     stream: Option<Stream>,
     anchor: Anchor,
     include_ignored: bool,
-    ignores: Option<Result<airc_api::api::Ignores, String>>,
-    ignores_open: bool,
-    ignore_owner: String,
+    ignores: Option<Result<airc_api::api::Ignores, crate::settings_window::IgnoreListError>>,
+    ignore_owners: Option<Result<Vec<airc_api::api::OwnerHistory>, String>>,
     newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
@@ -150,6 +156,8 @@ struct App {
     participant: Option<ParticipantView>,
     /// The settings window, while it is open.
     settings: Option<SettingsWindow>,
+    /// The channel window of the open conversation, while it is open.
+    channel_window: Option<crate::channel_window::ChannelWindow>,
     /// Avatar textures by token, and the tokens asked for.
     faces: HashMap<String, egui::TextureHandle>,
     face_requests: HashMap<crate::daemon::AvatarRequest, Option<Instant>>,
@@ -166,10 +174,12 @@ struct App {
 pub(crate) struct Draft {
     pub(crate) text: String,
     pub(crate) error: Option<String>,
+    pub(crate) saved_at: Option<Instant>,
     pub(crate) image: Option<attachment::Staged>,
     pub(crate) loading_image: bool,
     pub(crate) focus: bool,
     retry: Retry,
+    countdown_send: Option<Box<compose::CountdownSend>>,
 }
 
 impl Chat {
@@ -224,6 +234,9 @@ impl Chat {
             settings.update_checked_ms,
             remote.is_none(),
         );
+        let countdowns = crate::countdown::Watch::kept(
+            settings.countdowns_for(remote.as_ref().map(|tunnel| &tunnel.profile)),
+        );
         Self {
             app,
             ctx: ctx.clone(),
@@ -235,7 +248,7 @@ impl Chat {
             focused: true,
             alerts,
             alerts_poll: Poll::default(),
-            countdowns: crate::countdown::Watch::kept(&settings.countdowns),
+            countdowns,
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),
@@ -245,6 +258,7 @@ impl Chat {
             lookup_serial: 0,
             activity_poll: Poll::default(),
             later_poll: Poll::default(),
+            ignores_poll: Poll::default(),
             thread_poll: Poll::default(),
             participant_poll: Poll::default(),
             picking: None,

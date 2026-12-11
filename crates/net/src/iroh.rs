@@ -27,16 +27,16 @@
 //! [`Transport::add_peer`] or by replying on a connection the peer opened.
 //! Local address advertisements and DNS lookups are configurable.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
-use ::iroh::{Endpoint, EndpointId, RelayMap, RelayMode, SecretKey};
+use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
-use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
+use airc_crypto::{KeyFingerprint, OsEntropy, PublicKey, Registry, Suite};
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
@@ -146,6 +146,19 @@ pub enum Error {
     CompactExchange,
 }
 
+impl Error {
+    /// Whether the peer could not establish the required authenticated connection.
+    pub fn is_peer_authentication_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::PeerAuthAbsent
+                | Self::PeerAuthUnpinned
+                | Self::PeerAuthFailed(_)
+                | Self::HybridRequired
+        )
+    }
+}
+
 /// Peer authentication on one connection, as far as it went.
 #[derive(Clone, Debug)]
 enum Verdict {
@@ -157,6 +170,15 @@ enum Verdict {
     Absent,
     /// The peer's proof was refused, or none arrived in time.
     Failed(String),
+}
+
+impl Verdict {
+    fn proven_key(&self) -> Option<&PublicKey> {
+        match self {
+            Self::Verified(key) => Some(key),
+            Self::Pending | Self::Absent | Self::Failed(_) => None,
+        }
+    }
 }
 
 /// The result of peer authentication on a connection.
@@ -228,7 +250,6 @@ struct Shared {
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
     compact: Mutex<compact::State>,
-    compact_dials: tokio::sync::Semaphore,
 }
 
 /// A signing key of suite `0x0003` and its verification key.
@@ -278,6 +299,7 @@ impl Shared {
         let contact = contacts.entry(remote).or_default();
         contact.failing_since_ms.get_or_insert_with(now_ms);
         contact.failure = Some(error.to_string());
+        contact.authentication_failed = error.is_peer_authentication_failure();
     }
 
     /// Stops sending on `connection` if it is still the one held for
@@ -294,17 +316,29 @@ impl Shared {
 
     /// Whether a pin names `key` for `remote`.
     fn pinned(&self, remote: &EndpointId, key: &PublicKey) -> bool {
-        if let Some(matches) = self.compact.lock().expect("lock").matches_pin(remote, key) {
-            return matches;
-        }
-        if let Some(keys) = self.pins.lock().expect("lock").get(remote) {
-            return keys.contains(key);
-        }
-        self.mailbox_pins
-            .lock()
-            .expect("lock")
-            .get(remote)
-            .is_some_and(|keys| keys.contains(key))
+        self.pin_match(remote, key).unwrap_or(false)
+    }
+
+    /// Whether the applicable pin source names this key, if one exists.
+    fn pin_match(&self, remote: &EndpointId, key: &PublicKey) -> Option<bool> {
+        self.explicit_pin_match(remote, key).or_else(|| {
+            self.mailbox_pins
+                .lock()
+                .expect("lock")
+                .get(remote)
+                .map(|keys| keys.contains(key))
+        })
+    }
+
+    fn explicit_pin_match(&self, remote: &EndpointId, key: &PublicKey) -> Option<bool> {
+        let fingerprint = self.compact.lock().expect("lock").matches_pin(remote, key);
+        fingerprint.or_else(|| {
+            self.pins
+                .lock()
+                .expect("lock")
+                .get(remote)
+                .map(|keys| keys.contains(key))
+        })
     }
 
     fn requires_peer_auth(&self, remote: &EndpointId) -> bool {
@@ -502,6 +536,7 @@ impl Shared {
     fn serve(self: &Arc<Self>, admission: Admission, discovery: bool) {
         let connection = admission.entry.connection.clone();
         let remote = connection.remote_id();
+        admission.entry.mark_serving();
         self.opened(remote);
         if discovery {
             self.serve_discovery(connection.clone());
@@ -529,7 +564,11 @@ impl Shared {
                     to: to.clone(),
                     bytes,
                 };
-                if shared.ingress.push(datagram).await.is_err() {
+                let queued = ingress::Queued {
+                    datagram,
+                    verdict: Arc::clone(&admission.entry.verdict),
+                };
+                if shared.ingress.push(queued).await.is_err() {
                     break;
                 }
                 if let Some(wait) = pacer.after(size, Instant::now()) {
@@ -656,7 +695,6 @@ impl Transport {
             live: Mutex::default(),
             contacts: Mutex::default(),
             compact: Mutex::default(),
-            compact_dials: tokio::sync::Semaphore::new(compact::MAX_ACTIVE),
         });
         tokio::spawn({
             let shared = Arc::clone(&shared);
@@ -799,7 +837,24 @@ impl Transport {
 
     /// Key proven on the current connection to this endpoint.
     pub fn proven_peer_key(&self, peer: &PeerId) -> Option<PublicKey> {
-        self.peer_connection(peer)?.peer_auth?.proven_key().cloned()
+        let remote = endpoint_id(peer).ok()?;
+        self.shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)?
+            .proven_key()
+    }
+
+    /// Keys proven on the open connections currently selected for sending.
+    pub fn proven_peer_keys(&self) -> BTreeMap<PeerId, PublicKey> {
+        self.shared
+            .connections
+            .lock()
+            .expect("lock")
+            .values()
+            .filter_map(|held| Some((peer_id(&held.remote), held.proven_key()?)))
+            .collect()
     }
 
     /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
@@ -890,30 +945,36 @@ impl Transport {
 
     /// Installs channel-authorized mailbox routes without publishing them
     /// through peer discovery. Automatically dial only configured relay URLs
-    /// or a loopback address on a loopback-only transport.
+    /// or loopback addresses on a loopback-only transport. At most 32
+    /// distinct eligible endpoints are kept, each with its allowed hints.
     pub fn set_mailbox_routes(&self, mailboxes: Vec<(PeerAddr, PublicKey)>) -> Vec<PeerId> {
-        let mut routes = HashMap::new();
+        const MAX_ENDPOINTS: usize = 32;
+        let mut routes = HashMap::<EndpointId, EndpointAddr>::new();
         let mut pins = HashMap::<EndpointId, BTreeSet<PublicKey>>::new();
-        let local_pins = self.shared.pins.lock().expect("lock");
-        for (mut addr, key) in mailboxes.into_iter().take(32) {
+        for (mut addr, key) in mailboxes {
             let Ok(id) = endpoint_id(&addr.peer) else {
                 continue;
             };
-            if local_pins.get(&id).is_some_and(|keys| !keys.contains(&key)) {
+            if self.shared.explicit_pin_match(&id, &key) == Some(false) {
+                continue;
+            }
+            if pins.len() == MAX_ENDPOINTS && !pins.contains_key(&id) {
                 continue;
             }
             addr.relays
                 .retain(|url| relay_url(url).is_ok_and(|url| self.relay_map.contains(&url)));
             addr.direct
-                .retain(|address| self.loopback && address.ip().is_loopback());
+                .retain(|address| self.loopback && address.ip().is_loopback() && usable(address));
             if (!addr.relays.is_empty() || !addr.direct.is_empty())
                 && let Ok(route) = addr.to_iroh()
             {
-                routes.insert(id, route);
+                routes
+                    .entry(id)
+                    .and_modify(|held| held.addrs.extend(route.addrs.iter().cloned()))
+                    .or_insert(route);
             }
             pins.entry(id).or_default().insert(key);
         }
-        drop(local_pins);
         let peers = pins.keys().map(peer_id).collect();
         self.shared.addresses.lock().expect("lock").sponsored = routes;
         let mut previous = self.shared.mailbox_pins.lock().expect("lock");
@@ -941,6 +1002,59 @@ impl Transport {
         Shared::send_on(&connection, bytes).await
     }
 
+    /// Sends a datagram requiring a peer authentication proof on an already
+    /// open connection that proved the expected key. An absent requirement
+    /// uses [`Self::send`].
+    pub async fn send_with_peer_proof(
+        &self,
+        to: &PeerId,
+        bytes: &[u8],
+        required_proof: Option<KeyFingerprint>,
+    ) -> Result<(), Error> {
+        let Some(required_proof) = required_proof else {
+            return self.send(to, bytes).await;
+        };
+        if bytes.len() > MAX_DATAGRAM_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let remote = endpoint_id(to)?;
+        let eligible = |held: &Admitted| {
+            held.remote == remote
+                && held.proves(required_proof, |key| {
+                    self.shared
+                        .pin_match(&remote, key)
+                        .unwrap_or(!self.shared.require_peer_auth)
+                })
+                && (!self
+                    .shared
+                    .compact
+                    .lock()
+                    .expect("lock")
+                    .has_fingerprint(&remote)
+                    || tls::require_hybrid(&held.connection).is_ok())
+        };
+        let connection = self
+            .shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)
+            .filter(|held| eligible(held))
+            .map(|held| held.connection.clone());
+        let connection = connection
+            .or_else(|| {
+                self.shared
+                    .admitted
+                    .lock()
+                    .expect("lock")
+                    .values()
+                    .find(|held| eligible(held))
+                    .map(|held| held.connection.clone())
+            })
+            .ok_or(Error::PeerAuthUnpinned)?;
+        Shared::send_on(&connection, bytes).await
+    }
+
     /// The next received datagram. `None` after [`Transport::close`].
     ///
     /// Endpoints are served in fair order, by the bytes of their datagrams
@@ -950,7 +1064,20 @@ impl Transport {
     /// node-wide byte allowance and for their endpoint's work allowance of
     /// [`Limits`].
     pub async fn recv(&self) -> Option<Datagram> {
-        self.shared.ingress.recv().await
+        self.shared
+            .ingress
+            .recv()
+            .await
+            .map(|queued| queued.datagram)
+    }
+
+    /// Receives the next datagram together with the key proven on the
+    /// connection that delivered it. The key is absent while a proof is
+    /// pending, when it failed, or when the connection gave no proof.
+    pub async fn recv_with_peer_key(&self) -> Option<(Datagram, Option<PublicKey>)> {
+        let queued = self.shared.ingress.recv().await?;
+        let key = queued.verdict.lock().expect("lock").proven_key().cloned();
+        Some((queued.datagram, key))
     }
 
     /// Counts `work` done for a datagram received from `peer`, such as the

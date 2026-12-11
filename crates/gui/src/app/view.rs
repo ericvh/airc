@@ -4,9 +4,10 @@ use airc_api::api::Role;
 use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::Destination;
+use crate::channel_window::Pane as ChannelPane;
 use crate::composer;
 use crate::daemon::{Anchor, Detail, Stream};
-use crate::dialog::{Content, GrantForm, InviteForm, SubEdit};
+use crate::dialog::Content;
 use crate::icons::Icon;
 use crate::identifiers;
 use crate::message;
@@ -110,7 +111,24 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
-        self.ignores_window(ctx, &mut actions);
+        let forge = self.forge_in_effect();
+        if let Some(window) = &mut self.app.channel_window {
+            let stream = window.stream().clone();
+            let shown = crate::channel_window::Shown {
+                group: self
+                    .app
+                    .group
+                    .as_ref()
+                    .filter(|_| self.app.stream.as_ref() == Some(&stream)),
+                forge: forge.as_ref(),
+                muted: self.app.muted.mutes(&stream),
+                mute_listed: self.app.muted.lists(&stream),
+                pending,
+            };
+            for action in window.show(ctx, &shown) {
+                actions.push(Action::Channel(action));
+            }
+        }
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
@@ -136,6 +154,9 @@ impl Chat {
                 preferences: &self.preferences,
                 pending,
                 online: self.app.online,
+                ignores: self.app.ignores.as_ref(),
+                ignore_owners: self.app.ignore_owners.as_ref(),
+                known_names: &self.app.known,
                 choices,
             };
             for action in window.show(ctx, &shown) {
@@ -144,6 +165,8 @@ impl Chat {
                         Action::CloseSettings
                     }
                     WindowAction::Profile(action) => Action::Profile(action),
+                    WindowAction::ReadIgnores => Action::ReadIgnores,
+                    WindowAction::SetIgnore(scope, active) => Action::SetIgnore(scope, active),
                     WindowAction::IssueContact => Action::Dialog(Content::IssueContact),
                     WindowAction::Daemon(PaneAction::Reconnect) => Action::Reconnect,
                     WindowAction::Daemon(PaneAction::Switch(path)) => Action::SwitchDaemon(path),
@@ -252,13 +275,17 @@ impl Chat {
                 ui.label(caption("Connect to the daemon to view Activity."));
                 return;
             }
-            if let Some(target) = self.app.activity.show(
+            if let Some(selection) = self.app.activity.show(
                 ui,
                 self.app.jumping(JumpSource::Activity),
                 &self.app.known,
                 self.preferences.pictures.then_some(&self.app.faces),
             ) {
-                actions.push(Action::OpenActivity(target));
+                use crate::activity::Selection;
+                actions.push(match selection {
+                    Selection::Open(target) => Action::OpenActivity(target),
+                    Selection::MarkRead(event) => Action::MarkActivityRead(event),
+                });
             }
         });
     }
@@ -321,7 +348,14 @@ impl Chat {
                 }
                 ui.add_space(11.0);
                 let listed = self.app.listed_stream();
-                if let Some(action) = self.app.sidebar.show(ui, listed.as_ref(), self.app.online) {
+                let can_ignore = self.app.online && self.app.pending_write.is_none();
+                if let Some(action) = self.app.sidebar.show(
+                    ui,
+                    listed.as_ref(),
+                    self.app.online,
+                    can_ignore,
+                    crate::ignores::known(&self.app.ignores),
+                ) {
                     actions.push(Action::Navigation(action));
                 }
             });
@@ -338,6 +372,28 @@ impl Chat {
             .and_then(|card| card.avatar.as_ref())
             .filter(|_| self.preferences.pictures)
             .and_then(|avatar| self.app.faces.get(&avatar.token));
+        if self.app.online
+            && let Some(group) = &self.app.group
+            && let Some(actor) = group.members.iter().find(|member| member.me)
+            && let Some(member) = group
+                .members
+                .iter()
+                .find(|member| member.identity == view.identity)
+            && panels::may_change_role(actor, member)
+            && ui.button("Change role…").clicked()
+        {
+            let name = self
+                .app
+                .known
+                .get(&view.identity)
+                .cloned()
+                .unwrap_or_else(|| crate::theme::short(&view.identity).to_owned());
+            actions.push(Action::Info(panels::InfoAction::ChangeRole {
+                member: member.clone(),
+                actor: actor.role,
+                name,
+            }));
+        }
         if let Some(action) = participant::pane(ui, view, face) {
             actions.push(Action::Participant(action));
         }
@@ -348,14 +404,6 @@ impl Chat {
         let people = self.app.people();
         let revise = self.app.revise_permissions();
         if let Some(thread) = &mut self.app.thread {
-            if let Some(page) = &thread.timeline.page
-                && page.omitted != 0
-                && ui
-                    .link(format!("Show {} ignored in this thread", page.omitted))
-                    .clicked()
-            {
-                actions.push(Action::ShowIgnored);
-            }
             thread.revise = revise;
             let draft = thread.root.as_ref().map(|root| {
                 self.app
@@ -366,6 +414,8 @@ impl Chat {
                     })
                     .or_default()
             });
+            let ignores = crate::ignores::known(&self.app.ignores)
+                .filter(|_| self.app.online && self.app.pending_write.is_none());
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
@@ -373,6 +423,7 @@ impl Chat {
                 draft,
                 can_write,
                 self.app.pending_write.is_some(),
+                ignores,
                 &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
@@ -433,10 +484,14 @@ impl Chat {
                     self.remote.is_some(),
                     self.connections.connecting.is_some(),
                 );
-                let (clicked, chip) = panels::status(ui, status, presence, &chip);
-                if clicked {
+                let status = panels::status(ui, status, presence, &chip);
+                if status.clicked() {
                     actions.push(Action::Daemon);
                 }
+                if self.command_enabled(crate::commands::Command::SwitchDaemon) {
+                    self.daemon_switcher(&status, actions);
+                }
+                let chip = status.rect;
                 // The notices button sits before the status button.
                 let status = self
                     .app
@@ -461,7 +516,49 @@ impl Chat {
             });
     }
 
-    fn inspector(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn daemon_switcher(&self, status: &egui::Response, actions: &mut Vec<Action>) {
+        let open = status
+            .secondary_clicked()
+            .then_some(egui::SetOpenCommand::Toggle);
+        egui::Popup::menu(status).open_memory(open).show(|ui| {
+            let active = self.remote.is_none().then_some(&self.paths);
+            for path in self.connections.alternatives(active) {
+                let label = crate::daemon_label::local_name(&path, self.connections.home());
+                if ui
+                    .button(format!("{} · This computer", literal(&label, false)))
+                    .on_hover_text(literal(&path.display().to_string(), false))
+                    .clicked()
+                {
+                    actions.push(Action::SwitchDaemon(path));
+                    ui.close();
+                }
+            }
+            for remote in self.connections.ssh.iter().take(8) {
+                let attached = self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|tunnel| tunnel.profile.name == remote.name);
+                if ui
+                    .add_enabled(
+                        !attached,
+                        egui::Button::new(format!("{} · SSH", literal(&remote.name, false))),
+                    )
+                    .on_hover_text(literal(&remote.host, false))
+                    .clicked()
+                {
+                    actions.push(Action::ConnectSsh(remote.clone()));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Other daemons…").clicked() {
+                actions.push(Action::OtherDaemons);
+                ui.close();
+            }
+        });
+    }
+
+    fn inspector(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let (loading, error) = match self.app.inspector.tab {
             Detail::Members => (self.group_poll.busy, self.app.group_error.as_deref()),
             _ => (
@@ -555,29 +652,6 @@ impl Chat {
             format!("Message {destination}")
         };
         self.header(ui, &stream, &heading, role, actions);
-        let omitted = self
-            .app
-            .timeline
-            .page
-            .as_ref()
-            .map_or(0, |page| page.omitted);
-        if self.app.online {
-            ui.horizontal(|ui| {
-                if ui.link("Ignored chat…").clicked() {
-                    actions.push(Action::OpenIgnores);
-                }
-                let label = if self.app.include_ignored {
-                    "Hide ignored chat".into()
-                } else if omitted > 0 {
-                    format!("Show {omitted} ignored on this page")
-                } else {
-                    "Show ignored chat".into()
-                };
-                if ui.link(label).clicked() {
-                    actions.push(Action::ShowIgnored);
-                }
-            });
-        }
 
         Panel::bottom("compose")
             .show_separator_line(false)
@@ -635,6 +709,12 @@ impl Chat {
                     });
                 });
         }
+        if self.app.online
+            && let Some(channel) = self.app.channel()
+            && let Some(stage) = channel.join_stage
+        {
+            ui.label(caption(stage.message()));
+        }
         self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {
             ui.label(caption(
@@ -685,6 +765,12 @@ impl Chat {
             watch: self.app.can_watch_timeline(),
             unread: self.app.online,
             revising: self.app.revise_permissions(),
+            ignores: crate::ignores::known(&self.app.ignores)
+                .filter(|_| self.app.online && self.app.pending_write.is_none())
+                .map(|list| crate::ignores::InChannel {
+                    list,
+                    channel: &stream.channel,
+                }),
         };
         let previews = previews::View {
             cache: &mut self.app.previews,
@@ -780,80 +866,6 @@ impl Chat {
             });
     }
 
-    fn ignores_window(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
-        use airc_api::api::IgnoreScope;
-        if !self.app.ignores_open {
-            return;
-        }
-        let enabled = self.app.online && self.app.pending_write.is_none();
-        let ignores = self.app.ignores.as_ref();
-        let owner = &mut self.app.ignore_owner;
-        egui::Window::new("Ignored chat")
-            .open(&mut self.app.ignores_open)
-            .default_width(360.0)
-            .show(ctx, |ui| {
-                match ignores {
-                    None => {
-                        ui.label("Loading ignores…");
-                    }
-                    Some(Err(error)) => {
-                        ui.label(error);
-                    }
-                    Some(Ok(ignores)) if ignores.items.is_empty() => {
-                        ui.label("No active ignores");
-                    }
-                    Some(Ok(ignores)) => {
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
-                            .show(ui, |ui| {
-                                for scope in &ignores.items {
-                                    ui.horizontal(|ui| {
-                                        let label = match scope {
-                                            IgnoreScope::Message { message, .. } => {
-                                                format!("Thread {}", airc_api::text::short(message))
-                                            }
-                                            IgnoreScope::Identity { identity, channel } => format!(
-                                                "{} · {}",
-                                                airc_api::text::short(identity),
-                                                channel
-                                                    .as_deref()
-                                                    .map_or("all channels", airc_api::text::short)
-                                            ),
-                                            IgnoreScope::Owner { owner } => {
-                                                format!("Owner {}", airc_api::text::short(owner))
-                                            }
-                                        };
-                                        ui.label(label);
-                                        if ui
-                                            .add_enabled(enabled, egui::Button::new("Remove"))
-                                            .clicked()
-                                        {
-                                            actions.push(Action::SetIgnore(scope.clone(), false));
-                                        }
-                                    });
-                                }
-                            });
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(owner).hint_text("Owner token"));
-                    let valid = airc_api::text::parse_owner(owner.trim()).is_some();
-                    if ui
-                        .add_enabled(enabled && valid, egui::Button::new("Ignore owner"))
-                        .clicked()
-                    {
-                        actions.push(Action::SetIgnore(
-                            IgnoreScope::Owner {
-                                owner: owner.trim().to_owned(),
-                            },
-                            true,
-                        ));
-                    }
-                });
-            });
-    }
-
     fn header(
         &self,
         ui: &mut egui::Ui,
@@ -864,6 +876,14 @@ impl Chat {
     ) {
         let is_group = self.app.is_group();
         let sub = self.app.subchannel();
+        let online = self.app.online;
+        let ignored = online
+            .then(|| {
+                self.app
+                    .timeline
+                    .ignored_chat_control(self.app.include_ignored)
+            })
+            .flatten();
         theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
             let width = ui.available_width();
             ui.allocate_ui_with_layout(
@@ -880,11 +900,11 @@ impl Chat {
                     let (bounds, _) =
                         ui.allocate_exact_size(egui::vec2(24.0, 30.0), egui::Sense::hover());
                     icon.paint(ui.painter(), bounds.center(), 20.0, theme::MUTED);
+                    let controls =
+                        u8::from(is_group) + u8::from(online) + u8::from(ignored.is_some());
+                    let controls_width = f32::from(controls) * (30.0 + ui.spacing().item_spacing.x);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(
-                            (ui.available_width() - if is_group { 76.0 } else { 0.0 }).max(40.0),
-                            30.0,
-                        ),
+                        egui::vec2((ui.available_width() - controls_width).max(40.0), 30.0),
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.add(
@@ -900,144 +920,114 @@ impl Chat {
                             })
                         },
                     );
-                    if is_group {
+                    if controls != 0 {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let label = if self.app.details_open {
                                 "Hide channel details"
                             } else {
                                 "Show channel details"
                             };
-                            if Icon::Details
-                                .button(
-                                    ui,
-                                    Id::unique("conversation-details"),
-                                    label,
-                                    true,
-                                    self.app.details_open,
-                                )
-                                .clicked()
+                            if is_group
+                                && Icon::Details
+                                    .button(
+                                        ui,
+                                        Id::unique("conversation-details"),
+                                        label,
+                                        true,
+                                        self.app.details_open,
+                                    )
+                                    .clicked()
                             {
                                 actions.push(Action::Details);
                             }
-                            if self.app.online && role.is_some() {
+                            if online {
                                 Icon::More.menu(
                                     ui,
                                     Id::unique("conversation-options"),
-                                    "Channel actions",
+                                    if is_group {
+                                        "Channel actions"
+                                    } else {
+                                        "Conversation actions"
+                                    },
                                     // Always shown: a control that waits
                                     // for the pointer takes no press from
                                     // an accessibility client.
                                     true,
                                     |ui| {
-                                        if let Some(role) =
-                                            role.filter(|role| role.manages_channel())
+                                        // What this identity reads, then who
+                                        // takes part, then the sub-channels,
+                                        // then the channel's own settings.
+                                        let channel = is_group && role.is_some();
+                                        if Icon::Unread
+                                            .menu_item(ui, "Jump to first unread")
+                                            .clicked()
                                         {
-                                            if Icon::ShieldCheck
-                                                .menu_item(ui, "Grant access…")
-                                                .clicked()
-                                            {
-                                                actions.push(Action::Dialog(Content::Grant(
-                                                    GrantForm::new(stream.channel.clone(), role),
-                                                )));
-                                                ui.close();
-                                            }
-                                            if Icon::PersonAdd
-                                                .menu_item(ui, "Invite participants…")
-                                                .clicked()
-                                            {
-                                                actions.push(Action::Dialog(Content::Invite(
-                                                    InviteForm::new(
-                                                        stream.channel.clone(),
-                                                        role == Role::Admin,
-                                                    ),
-                                                )));
-                                                ui.close();
-                                            }
-                                            if Icon::Branch
-                                                .menu_item(ui, "Create sub-channel here…")
-                                                .clicked()
-                                            {
-                                                actions.push(Action::Dialog(Content::CreateSub {
-                                                    stream: stream.clone(),
-                                                    name: String::new(),
-                                                    description: String::new(),
-                                                }));
-                                                ui.close();
-                                            }
-                                            if let Some(sub) = sub {
-                                                for (icon, label, edit) in [
-                                                    (
-                                                        Icon::Pencil,
-                                                        "Rename sub-channel…",
-                                                        SubEdit::Name(sub.name.clone()),
-                                                    ),
-                                                    (
-                                                        Icon::Pencil,
-                                                        "Edit description…",
-                                                        SubEdit::Description(
-                                                            sub.description.clone(),
-                                                        ),
-                                                    ),
-                                                    (
-                                                        if sub.archived {
-                                                            Icon::RestoreArchive
-                                                        } else {
-                                                            Icon::Archive
-                                                        },
-                                                        if sub.archived {
-                                                            "Reopen…"
-                                                        } else {
-                                                            "Archive…"
-                                                        },
-                                                        SubEdit::Archive(!sub.archived),
-                                                    ),
-                                                ] {
-                                                    if icon.menu_item(ui, label).clicked() {
-                                                        actions.push(Action::Dialog(
-                                                            Content::edit_sub(
-                                                                stream.channel.clone(),
-                                                                sub,
-                                                                edit,
-                                                            ),
-                                                        ));
-                                                        ui.close();
-                                                    }
-                                                }
-                                            }
-                                            ui.separator();
+                                            actions.push(Action::FirstUnread);
+                                            ui.close();
                                         }
                                         let muted = self.muted(stream);
-                                        if panels::mute_notifications_item(
-                                            ui,
-                                            muted,
-                                            self.app.muted.lists(stream),
-                                        ) {
+                                        if channel
+                                            && panels::mute_notifications_item(
+                                                ui,
+                                                muted,
+                                                self.app.muted.lists(stream),
+                                            )
+                                        {
                                             actions.push(Action::Navigation(NavAction::Mute(
                                                 stream.clone(),
                                                 !muted,
                                             )));
                                             ui.close();
                                         }
-                                        if Icon::Key
-                                            .menu_item(ui, "Request channel keys…")
-                                            .clicked()
+                                        if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
+                                            actions.push(Action::OpenIgnores);
+                                            ui.close();
+                                        }
+                                        if !channel {
+                                            return;
+                                        }
+                                        ui.separator();
+                                        if role.is_some_and(|role| role.manages_channel())
+                                            && Icon::PersonAdd
+                                                .menu_item(ui, "Invite participants…")
+                                                .clicked()
                                         {
-                                            actions.push(Action::Dialog(Content::RequestKeys {
-                                                channel: stream.channel.clone(),
-                                            }));
+                                            actions.push(Action::OpenChannel(
+                                                ChannelPane::Invitations,
+                                            ));
                                             ui.close();
                                         }
                                         if Icon::Feed
                                             .menu_item(ui, "Follow sub-channels…")
                                             .clicked()
-                                            && let Some(form) = self.app.subscriptions()
                                         {
                                             actions
-                                                .push(Action::Dialog(Content::Subscriptions(form)));
+                                                .push(Action::OpenChannel(ChannelPane::Following));
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if Icon::Gear.menu_item(ui, "Channel settings…").clicked()
+                                        {
+                                            actions.push(Action::OpenChannel(
+                                                ChannelPane::Notifications,
+                                            ));
                                             ui.close();
                                         }
                                     },
                                 );
+                            }
+                            if let Some((icon, label)) = &ignored
+                                && icon
+                                    .button(
+                                        ui,
+                                        Id::unique("conversation-ignored"),
+                                        label,
+                                        true,
+                                        self.app.include_ignored,
+                                    )
+                                    .clicked()
+                            {
+                                actions.push(Action::ShowIgnored);
                             }
                         });
                     }

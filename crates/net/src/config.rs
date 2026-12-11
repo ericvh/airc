@@ -150,6 +150,8 @@ pub struct Contact {
     pub failing_since_ms: Option<u64>,
     /// Why the last attempt to connect failed.
     pub failure: Option<String>,
+    /// Whether the last attempt failed at the peer authentication boundary.
+    pub authentication_failed: bool,
 }
 
 impl Contact {
@@ -157,5 +159,6 @@ impl Contact {
     pub(crate) fn clear_failure(&mut self) {
         self.failing_since_ms = None;
         self.failure = None;
+        self.authentication_failed = false;
     }
 }

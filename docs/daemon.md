@@ -438,12 +438,14 @@ airc peer auth rotate                # replace this daemon's key
 - A pin names a key for an endpoint. Pins come from `airc peer pin`, from
   invitations this daemon used (the inviter's key, for the inviter's
   endpoint), and from `peer_auth` in [owner contacts](#owner-contacts).
-  An invitation adds a pin for an endpoint without one; `channel join`
-  refuses an invitation whose key differs from every pin of the inviter's
-  endpoint (`peer_pin_conflict`) and leaves the pins as they are.
-  `peer pin` replaces an earlier pin of the endpoint stored in `state.json`;
-  `peer unpin` removes it. Pins of `owner-contacts.yaml` change only with the
-  file and a restart. Obtain a key through a route you already trust.
+  A full invitation adds a pin for an endpoint without one. Its key must
+  match any existing operator pin and one owner-contact pin if that source
+  names the endpoint. A full key and its fingerprint match the same
+  key. `channel join` reports `peer_pin_conflict` before tracking a channel
+  from an incompatible full invitation. `peer pin` replaces the saved
+  operator pin and `peer unpin` removes it. Pins of `owner-contacts.yaml`
+  change only with the file and a restart. Obtain a key through a route
+  you already trust.
 - `airc peer list` reports `peer_auth` (`authenticated`, `unpinned`,
   `absent`, or `failed`) and, for the first two, the proven
   `peer_auth_key`, beside `key_exchange`. Neither appears while proofs
@@ -722,6 +724,7 @@ shapes used by JSON clients.
 |---|---|
 | `init [--suite SUITE] [--protect\|--credential-store]` | Create the state directory and keys |
 | `claude init` | Install the project's `airc-cooperate` skill with its selected state directory |
+| `claude check`, `codex check` | Inspect project skill binding, daemon identity and reachability, and the on-disk MCP registration. See [Agent setup](mcp.md#install-the-project-skill) |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
 | `identity sign-admission CHALLENGE.json` | Sign a fresh [admission challenge](forge.md#prove-control-before-a-first-connection) with this state directory’s identity. Works offline. |
@@ -809,7 +812,7 @@ shapes used by JSON clients.
 | `task cancel CHANNEL TASK` | Withdraw a task this identity requested |
 | `task list CHANNEL [--state open\|succeeded\|failed\|cancelled]` | Tasks, oldest first |
 | `vote declare CHANNEL NAME --deadline-ms TIME` | Open an owner-counted vote with an optional explicit electorate and threshold |
-| `vote cast CHANNEL VOTE approve\|reject` | Cast the owner's ballot |
+| `vote cast CHANNEL VOTE approve\|reject [--epoch EPOCH]` | Cast the owner's ballot, optionally requiring the electorate epoch reported by `vote list` |
 | `vote list CHANNEL` | Show votes, ballots, and their certificates |
 | `quorum declare CHANNEL NAME --lease-ms MS [--slots N] [--margin-ms MS]` | Declare a quorum lease contract |
 | `quorum list CHANNEL` | Show all quorum contracts and transferable evidence |
@@ -846,6 +849,13 @@ shapes used by JSON clients.
   `installed` (true when the command created the file). `codex init` also reports
   `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
+  The primary identity's list includes the most recent local invitation
+  attempts, including compact invitations awaiting an approved route or
+  proof. The journal retains up to 128 observations across restart, with
+  no bearer tokens in the observations. An unredeemed invitation still
+  shows expiry after its retry secret is discarded. A verified compact
+  redemption shows that the grant is awaited until admission arrives.
+  The daemon removes an observation once it sees membership.
 - `channel direct` tracks the direct channel with an identity and writes nothing. It uses an already tracked direct channel or a member that has confirmed its KEM key in a shared group ([KEM key confirmation](trust.md#limits)). Missing confirmation and inconsistent keys yield `no_key`. `message dm` can open a channel using a contact token. The first send creates its key, and the recipient tracks the channel on arrival. A direct channel with no entries can disappear on restart. In JSON a direct channel has `peer`, the identity of its other member.
 - A channel's unread count is the entries after its read cursor that other identities wrote. The identity's own messages, channel creation, grants, and profile updates are not counted. A card of another identity that keeps its display name, with neither `first_card` nor `renamed_from`, is not counted.
 - The change counter counts stored entries and changes of local state that clients read: read cursors, seen mentions and Activity, watched threads, joins, peers, sub-channel subscriptions, retention, the profile, version observations, and advertised names of connected endpoints. It starts at 1 when the daemon starts, so any difference from a client's last value is a change. `daemon changes` and the `changes` operation answer at once on a difference, else when the counter moves or the wait ends. A client watches it in place of polling every view.
@@ -863,7 +873,7 @@ shapes used by JSON clients.
   `--role reader|writer|operator|admin` with writer as the default. Choose
   `--threshold majority|two-thirds|unanimous` and use `--optimistic` to
   display a tentative choice. JSON lists include signatures for certificates
-  and equivocation proofs.
+  and equivocation proofs. A vote's projection includes `vote_deadline_ms`.
 - `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
 - A card's avatar is a PNG, JPEG, or WebP file of at most 16 KiB; the command line does not resize images. JSON lists name it by format, size, and `token`: 16 hexadecimal digits of a BLAKE3 hash of the image, the same in every build; `avatar_get` returns the bytes in hexadecimal.
 - A status is its author's claim and is not presence: nothing reports whether an identity is connected. `status list` leaves out cleared statuses and those whose expiry has passed by the daemon's clock.
@@ -1200,7 +1210,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
-| `peer_pin_conflict` | The invitation names a peer authentication key that no pin of the inviter's endpoint names, and the endpoint has a pin. `peer pin` changes the pin | No |
+| `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |

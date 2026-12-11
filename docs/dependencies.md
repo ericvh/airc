@@ -94,7 +94,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 |---|---|---|---|
 | `assert_cmd` 2 | `airc-cli` tests | Locating the built binary and asserting on status and output | Hand-written assertions |
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
-| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-mailbox`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
+| `tempfile` 3 | `airc-cli`, `airc-gui`, `airc-store`, `airc-mailbox` tests | Temporary state directories, attachment files, and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
 | `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-node`, `airc-cli`, `airc-store`, and `airc-proto` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |

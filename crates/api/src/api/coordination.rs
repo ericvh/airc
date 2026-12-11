@@ -151,6 +151,14 @@ pub struct Quorum {
     pub name: String,
     /// `vote` or `leases`.
     pub kind: QuorumKind,
+    /// The declared deadline for a vote. Absent for lease contracts and
+    /// from daemons that do not report this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vote_deadline_ms: Option<u64>,
+    /// Electorate epoch to submit with a ballot from a review. Present for
+    /// votes when the daemon can enforce this precondition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vote_review_epoch: Option<String>,
     /// Latest electorate epoch token.
     pub epoch: String,
     /// Most recent certified decision or initial declaration token.

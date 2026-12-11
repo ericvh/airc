@@ -285,7 +285,7 @@ fn status(item: &LaterItem) -> (String, Color32) {
 }
 
 /// A time by the local clock, as a reminder is chosen.
-fn local_time(ms: u64) -> String {
+pub(crate) fn local_time(ms: u64) -> String {
     theme::timestamp(ms).map_or_else(
         || format!("{ms} ms"),
         |at| {

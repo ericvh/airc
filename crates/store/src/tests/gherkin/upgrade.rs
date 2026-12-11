@@ -111,6 +111,36 @@ fn version_with_rows(
     make_private(path);
 }
 
+/// The v31 step creates private state in its migration transaction.
+/// Opening the upgraded log also creates any missing tables, so this
+/// observation uses the migration step directly.
+#[test]
+fn the_v31_migration_creates_private_state_transactionally() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    version_with_rows(&path, 31, b"state", (b"key", b"value"), &[]);
+    let mut connection = Connection::open(&path).unwrap();
+    let transaction = connection.transaction().unwrap();
+    crate::step(&transaction, 31, &mut |_, _| {
+        panic!("the version 31 migration runs no caller upgrade")
+    })
+    .unwrap();
+    let count: i64 = transaction
+        .query_row("SELECT count(*) FROM private_state", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    transaction.rollback().unwrap();
+
+    let table_exists: bool = connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'private_state')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!table_exists, "the private table survived rollback");
+}
+
 /// Writes `version` as the version of the database at `path`.
 fn stamp(path: &Path, version: u32) {
     Connection::open(path)

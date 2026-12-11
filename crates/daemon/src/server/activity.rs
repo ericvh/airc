@@ -1,7 +1,7 @@
 //! Activity listing and per-identity seen state at the local API boundary.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_node::{ActivityEntry, ActivityOrder, ActivityPreview};
 use airc_proto::EndReason;
@@ -134,8 +134,15 @@ impl Shared {
         if self.ignore_rules(core).is_none() {
             return Ok(entries);
         }
+        let mut rules = BTreeMap::new();
         entries.retain_mut(|entry| {
             if entry.kind == airc_node::ActivityKind::Task {
+                return true;
+            }
+            let ignores = rules
+                .entry(entry.channel.clone())
+                .or_insert_with(|| self.channel_ignores(core, &entry.channel));
+            if ignores.is_empty() {
                 return true;
             }
             let mut latest = None;
@@ -147,7 +154,7 @@ impl Shared {
                         .ok()
                         .flatten();
                     if let Some(item) = item {
-                        if self.ignores_item(core, &item) {
+                        if ignores.hides(&mut core.node, &self.me, &item) {
                             return false;
                         }
                         if latest
@@ -184,7 +191,7 @@ impl Shared {
                 .history_entry(&self.me, &entry.channel, &entry.order.event, now())
                 .ok()
                 .flatten();
-            !item.is_some_and(|item| self.ignores_item(core, &item))
+            !item.is_some_and(|item| ignores.hides(&mut core.node, &self.me, &item))
         });
         entries.sort_unstable_by(|a, b| b.order.cmp(&a.order));
         Ok(entries)

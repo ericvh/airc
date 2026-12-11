@@ -57,6 +57,9 @@ The documents that state the rules are linked from each section.
 | Member | A participant in a channel: in a group channel, admitted by ACL operations with a role and a history access; in a direct channel, one of its two identities, without a role | `Member` |
 | Seat | A member's place in a group channel, which `Rotate` moves to a successor key; permanent for the creator and observers | `Rotate` |
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
+| Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive` (proposed) |
+| Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed) |
+| Tombstone | Durable signed deletion evidence retained to keep a deleted group channel from being restored by sync or import. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | — |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Admission request | A submission for review specifying a group channel, a contact token for the identity seeking membership, and a requested role. Proposed in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
@@ -104,6 +107,8 @@ The documents that state the rules are linked from each section.
 | Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's settings window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
+| Join stage | The daemon's local observation while attempting invitation admission | `JoinStage`, `join_stage` |
+| Message reference | A versioned desktop token that identifies a message by its channel and entry identifiers. Opening it uses the attached identity's readable history | `airc:message:v1/` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
 | Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |
@@ -127,7 +132,8 @@ The documents that state the rules are linked from each section.
 | Arbiter | The member whose log orders a contract's grants | `arbiter` |
 | Quorum | A contract or vote decided by acknowledgements of eligible owners | `Quorum`, `QuorumKind` |
 | Vote | A proposal, an electorate, a threshold, and a deadline | `QuorumKind::Vote`, `vote_list` |
-| Electorate | The owners eligible to decide a vote, a quorum, or a migration, frozen when declared | `electorate` |
+| Ballot | A signing identity's approval or rejection on behalf of one owner in a vote's electorate epoch | `Ballot`, `vote_cast`, `vote_cast_in_epoch` |
+| Electorate | The owners eligible to decide in one quorum epoch or on one migration proposal | `electorate` |
 | Quorum certificate | The acknowledgements that prove a quorum decision to any node | signed `QuorumStatement`s |
 | Task | A request for work and its progress, result, or cancellation | `Task` |
 
@@ -153,6 +159,7 @@ The documents that state the rules are linked from each section.
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Peer | Another node, by its endpoint, that this one syncs with | `Peer` |
 | Ingress, flow | Received datagrams waiting for the node, by endpoint, and the order in which the transport hands them over | `Ingress`, `Flow`, `Transport::recv` |
+| Outbound datagram | A datagram the node queues for delivery and any peer authentication proof that must hold when it is sent | `OutboundDatagram` |
 | Work allowance | The handling time an endpoint's datagrams may cost per second, accepted or refused, apart from owner quotas | `work_per_second`, `work_burst`, `Transport::charge` |
 | Node-wide byte budget | The bytes per second the transport takes from all connections together | `node_bytes_per_second`, `node_burst_bytes` |
 | Connection budget | The number of local API connections a daemon serves at once, with a reserve that answers `status` and `stop` | `MAX_LOCAL_CONNECTIONS`, `local_connections`, `connection_limit` |

@@ -1,4 +1,4 @@
-//! Staging and sending one image from a composer draft.
+//! Staging and sending one file from a composer draft.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use airc_api::api::Request;
 use airc_api::attachment::{self, ReadError};
 use airc_api::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
+pub(crate) use airc_state::files::write_new as save;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::daemon::Stream;
@@ -18,14 +19,20 @@ pub(crate) struct Destination {
     pub reply_to: Option<String>,
 }
 
-pub(crate) struct Image {
+#[derive(Clone, Copy)]
+pub(crate) enum Mode {
+    Image,
+    File,
+}
+
+pub(crate) struct File {
     pub name: String,
     bytes: Vec<u8>,
-    media_type: &'static str,
+    media_type: Option<&'static str>,
 }
 
 pub(crate) struct Staged {
-    pub image: Arc<Image>,
+    pub file: Arc<File>,
     pub retry: Retry<String>,
     /// Pixels of the preview, until its texture is made.
     pixels: Option<ColorImage>,
@@ -40,7 +47,7 @@ impl Staged {
     pub fn preview(&mut self, ctx: &Context) -> Option<&TextureHandle> {
         if let Some(pixels) = self.pixels.take() {
             self.texture =
-                Some(ctx.load_texture("staged image attachment", pixels, TextureOptions::LINEAR));
+                Some(ctx.load_texture("staged attachment", pixels, TextureOptions::LINEAR));
         }
         self.texture.as_ref()
     }
@@ -48,7 +55,7 @@ impl Staged {
 
 pub(crate) struct Upload {
     pub destination: Destination,
-    pub image: Arc<Image>,
+    pub file: Arc<File>,
     pub text: String,
     pub idem: String,
 }
@@ -60,50 +67,60 @@ impl Upload {
             sub: self.destination.stream.sub,
             reply_to: self.destination.reply_to,
             text: self.text,
-            media_type: Some(self.image.media_type.into()),
-            name: Some(self.image.name.clone()),
+            media_type: self.file.media_type.map(str::to_owned),
+            name: Some(self.file.name.clone()),
             idem: Some(self.idem),
         }
-        .request(&self.image.bytes)
+        .request(&self.file.bytes)
     }
 }
 
-pub(crate) fn read(path: &Path) -> Result<Staged, String> {
+pub(crate) fn read(path: &Path, mode: Mode) -> Result<Staged, String> {
+    let kind = match mode {
+        Mode::Image => "image",
+        Mode::File => "file",
+    };
     let metadata = path
         .metadata()
-        .map_err(|error| format!("Could not read the image: {error}"))?;
+        .map_err(|error| format!("Could not read the {kind}: {error}"))?;
     if !metadata.is_file() {
-        return Err("Choose an image file.".into());
+        return Err("Choose a regular file.".into());
     }
     let bytes = attachment::read(path).map_err(|error| match error {
         ReadError::TooLarge { .. } => {
-            format!("Choose an image up to {} MiB.", MAX_BLOB_BYTES / 1_048_576)
+            format!(
+                "Attachments can be up to {} MiB.",
+                MAX_BLOB_BYTES / 1_048_576
+            )
         }
-        ReadError::Io(error) => format!("Could not read the image: {error}"),
+        ReadError::Io(error) => format!("Could not read the {kind}: {error}"),
     })?;
-    let format = imaging::readable_format(&bytes)
-        .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
-    let Some(decoded) = imaging::decode_full(&bytes) else {
+    let format = imaging::readable_format(&bytes);
+    if matches!(mode, Mode::Image) && format.is_none() {
+        return Err("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.".into());
+    }
+    let preview =
+        format.and_then(|format| imaging::decode_full(&bytes).map(|image| (format, image)));
+    if matches!(mode, Mode::Image) && preview.is_none() {
         return Err(imaging::refusal(&bytes));
-    };
+    }
+    let media_type = preview.as_ref().map(|(format, _)| format.to_mime_type());
     let name = path.file_name().map_or_else(
-        || "Image".to_owned(),
+        || "Attachment".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     );
     if name.len() > MAX_LABEL_BYTES {
-        return Err("The image filename is too long. Rename the file and try again.".into());
+        return Err("The attachment filename is too long. Rename the file and try again.".into());
     }
     Ok(Staged {
-        image: Arc::new(Image {
+        file: Arc::new(File {
             name,
             bytes,
-            media_type: format.to_mime_type(),
+            media_type,
         }),
         retry: Retry::default(),
-        pixels: Some(imaging::preview_pixels(
-            decoded,
-            (PREVIEW_SIDE, PREVIEW_SIDE),
-        )),
+        pixels: preview
+            .map(|(_, image)| imaging::preview_pixels(image, (PREVIEW_SIDE, PREVIEW_SIDE))),
         texture: None,
     })
 }

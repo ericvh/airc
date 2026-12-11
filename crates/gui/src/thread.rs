@@ -31,6 +31,7 @@ pub(crate) struct Thread {
 
 pub(crate) enum Action {
     Close,
+    ToggleIgnored,
     Page {
         before: Option<u64>,
         after: Option<u64>,
@@ -112,6 +113,7 @@ impl Thread {
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,
+        ignores: Option<&airc_api::api::Ignores>,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
         let watched = self.watch_target().map(|(_, watched)| watched);
@@ -126,6 +128,14 @@ impl Thread {
                         .clicked()
                     {
                         return Some(Action::Close);
+                    }
+                    let showing = self.key.include_ignored;
+                    if let Some((icon, label)) = self.timeline.ignored_chat_control(showing)
+                        && icon
+                            .button(ui, Id::unique("thread-ignored"), &label, true, showing)
+                            .clicked()
+                    {
+                        return Some(Action::ToggleIgnored);
                     }
                     let watched = watched?;
                     let (label, hint) = if watched {
@@ -223,6 +233,10 @@ impl Thread {
                         watch: watched.is_some(),
                         unread: true,
                         revising: self.revise,
+                        ignores: ignores.map(|list| crate::ignores::InChannel {
+                            list,
+                            channel: &self.key.stream.channel,
+                        }),
                     },
                     COMPOSER_INSET,
                     Some(previews::View {

@@ -27,7 +27,7 @@ pub(super) struct Chronology {
 /// Whether a message has a row. A card has one when it is its author's
 /// first in the channel, shown as the author joining, or changes their
 /// display name. A card that keeps the name updates the profile in place.
-fn has_row(item: &Message) -> bool {
+pub(crate) fn has_row(item: &Message) -> bool {
     item.kind != MessageKind::Card || item.first_card || item.renamed_from.is_some()
 }
 
@@ -61,7 +61,10 @@ pub(super) fn first_new(
     let at = order
         .iter()
         .position(|&index| items[index].position > after)?;
-    (at > 0 || !older).then(|| order[at])
+    // Display order follows timestamps, so the first displayed unread
+    // message can precede read messages later in the same page.
+    let all_unread = at == 0 && order.iter().all(|&index| items[index].position > after);
+    (!older || !all_unread).then(|| order[at])
 }
 
 /// Groups consecutive displayed messages by local day and author, with the

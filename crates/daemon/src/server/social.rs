@@ -1,10 +1,9 @@
 //! Desktop timeline, thread pages, and their message activity summaries.
 
-use std::collections::BTreeSet;
-
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
+use super::ignores::ChannelIgnores;
 use super::{Answer, Core, Shared, api, encoded, message, page_limit, result, text};
 
 impl Shared {
@@ -14,40 +13,16 @@ impl Shared {
         channel: &ChannelId,
         sub: Option<&MsgId>,
         items: &[api::Message],
+        ignores: &ChannelIgnores,
     ) -> Result<Vec<api::MessageActivity>, api::Error> {
         let ids = items
             .iter()
             .filter(|item| !item.ignored)
             .map(|item| message(&item.id))
             .collect::<Result<Vec<_>, _>>()?;
-        let channel_token = text::channel(channel);
-        let mut identities = BTreeSet::new();
-        let mut owners = BTreeSet::new();
-        for rule in self.ignore_rules(core).into_iter().flatten() {
-            match rule {
-                api::IgnoreScope::Identity { identity, channel }
-                    if channel.as_ref().is_none_or(|scope| scope == &channel_token) =>
-                {
-                    identities.extend(text::parse_identity(identity));
-                }
-                api::IgnoreScope::Owner { owner } => {
-                    if let Some(owner) = text::parse_owner(owner) {
-                        for (path, _) in core.node.owner_paths(&owner) {
-                            owners.extend(path.signing_keys().cloned());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut include = |actor: airc_node::SocialActor<'_>| {
-            !identities.contains(actor.author)
-                && !actor
-                    .issuer
-                    .is_some_and(|issuer| identities.contains(issuer))
-                && !owners.contains(actor.owner)
-        };
-        let filter = (!(identities.is_empty() && owners.is_empty()))
+        let mut include = |actor: airc_node::SocialActor<'_>| ignores.includes_actor(actor);
+        let filter = ignores
+            .filters_actors()
             .then_some(&mut include as &mut dyn FnMut(airc_node::SocialActor<'_>) -> bool);
         Ok(core
             .node
@@ -105,8 +80,9 @@ impl Shared {
             (more, before.is_some())
         };
         let cursor = node.cursor_in(&self.me, channel, sub);
-        let (items, omitted) = self.visible_messages(&mut core, items, include_ignored);
-        let activity = self.visible_activity(&mut core, channel, sub, &items)?;
+        let ignores = self.channel_ignores(&core, channel);
+        let (items, omitted) = self.visible_messages(&mut core, &ignores, items, include_ignored);
+        let activity = self.visible_activity(&mut core, channel, sub, &items, &ignores)?;
         encoded(&api::TimelinePage {
             page: api::HistoryPage {
                 items,
@@ -144,24 +120,22 @@ impl Shared {
             .thread_watch(&self.me, channel, target)
             .map_err(super::node_error)?
             .is_some_and(|watch| watch.watched);
-        let root_ignored = self.ignores_item(&mut core, &thread.root);
-        let mut root = self.message_out(&mut core.node, &thread.root);
-        root.ignored = root_ignored;
-        if root_ignored {
-            root.addressed = false;
-            if !include_ignored {
-                root.text.clear();
-                root.mentions.clear();
-                root.attachments.clear();
-                root.forwarded = None;
-                root.edited = None;
-                root.retraction = None;
-            }
+        let ignores = self.channel_ignores(&core, channel);
+        let root_ignored = ignores.hides(&mut core.node, &self.me, &thread.root);
+        let mut root = self.chat_message_out(&mut core.node, &thread.root, root_ignored);
+        if root_ignored && !include_ignored {
+            root.text.clear();
+            root.mentions.clear();
+            root.attachments.clear();
+            root.forwarded = None;
+            root.edited = None;
+            root.retraction = None;
         }
         let (mut replies, hidden) =
-            self.visible_messages(&mut core, thread.replies, include_ignored);
+            self.visible_messages(&mut core, &ignores, thread.replies, include_ignored);
         replies.push(root);
-        let activity = self.visible_activity(&mut core, channel, thread.sub.as_ref(), &replies)?;
+        let activity =
+            self.visible_activity(&mut core, channel, thread.sub.as_ref(), &replies, &ignores)?;
         let root = replies.pop().expect("thread root appended");
         result(api::ThreadPage {
             sub: thread.sub.as_ref().map(text::message),

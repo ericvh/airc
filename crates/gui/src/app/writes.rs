@@ -1,12 +1,12 @@
 //! Queued writes and what their results do: drafts cleared, panes told,
 //! conversations selected, and the views that changed read again.
 
-use airc_api::api::Request;
+use airc_api::api::{Operation, Request};
 
 use crate::attachment::Destination;
 use crate::daemon::{Anchor, Query, Stream, WriteResult};
 use crate::dialog::Content;
-use crate::settings_window::SettingsWindow;
+use crate::settings_window::{IGNORES_REQUIRE_UPGRADE, SettingsWindow};
 
 use super::{Chat, error_text};
 
@@ -26,16 +26,18 @@ pub(super) enum PendingWrite {
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
     Dialog,
-    RequestKeys,
-    Subchannel(String),
     Direct(String),
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
+    MailboxRegistration,
+    MailboxRetry,
     Profile,
     /// A pending entry written again in the successor.
     Resend,
     /// An edit or a retraction of a chat message.
     Revise,
+    /// A change from the channel window.
+    Channel(crate::channel_window::Write),
 }
 
 impl Chat {
@@ -99,6 +101,19 @@ impl Chat {
             }
             return;
         }
+        if matches!(target, PendingWrite::MailboxRetry) {
+            let result = result.map(|_| ()).map_err(|error| error_text(&error));
+            if let Some(window) = &mut self.app.settings {
+                window.daemon().mailbox_retried(result);
+            } else if let Err(error) = result {
+                self.app.note = Some((error, true));
+            }
+            return;
+        }
+        if let PendingWrite::Channel(write) = target {
+            self.finish_channel_write(write, result);
+            return;
+        }
         if matches!(target, PendingWrite::Profile) {
             match result {
                 Ok(WriteResult::Profile(state)) => {
@@ -129,6 +144,7 @@ impl Chat {
             match result {
                 Ok(WriteResult::Ignores(ignores)) => {
                     self.app.ignores = Some(Ok(ignores));
+                    self.ignores_poll.invalidate();
                     self.page_poll.invalidate();
                     self.thread_poll.invalidate();
                     self.workspace_poll.invalidate();
@@ -140,12 +156,12 @@ impl Chat {
                         self.list_countdowns();
                     }
                 }
-                Err(error) => self.app.note = Some((error_text(&error), true)),
+                Err(error) if error.unknown_operation(Operation::IgnoreSet.as_str()) => {
+                    self.ignore_failed(IGNORES_REQUIRE_UPGRADE.into());
+                }
+                Err(error) => self.ignore_failed(error_text(&error)),
                 Ok(_) => {
-                    self.app.note = Some((
-                        "The daemon returned an unexpected ignore result".into(),
-                        true,
-                    ))
+                    self.ignore_failed("The daemon returned an unexpected ignore result".into())
                 }
             }
             return;
@@ -179,7 +195,17 @@ impl Chat {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                let error = revision_error(&error).unwrap_or_else(|| error_text(&error));
+                let joining = self
+                    .app
+                    .modal
+                    .as_ref()
+                    .is_some_and(|dialog| matches!(dialog.content, Content::Join { .. }));
+                let error = if joining {
+                    join_error(&error)
+                } else {
+                    revision_error(&error)
+                }
+                .unwrap_or_else(|| error_text(&error));
                 if let Some(dialog) = &mut self.app.modal {
                     dialog.error = Some(error);
                 } else if matches!(target, PendingWrite::Direct(_)) {
@@ -189,6 +215,11 @@ impl Chat {
             }
         };
         self.app.modal = None;
+        if matches!(target, PendingWrite::MailboxRegistration)
+            && let Some(window) = &mut self.app.settings
+        {
+            window.daemon().refresh_mailboxes();
+        }
         if matches!(target, PendingWrite::Revise) {
             self.thread_poll.invalidate();
             self.activity_poll.invalidate();
@@ -196,9 +227,6 @@ impl Chat {
             for (channel, message) in self.countdowns.sent() {
                 self.lookup(Query::Countdown(channel, message));
             }
-        }
-        if matches!(target, PendingWrite::RequestKeys) {
-            self.app.note = Some(("Channel key request sent.".to_owned(), false));
         }
         match result {
             WriteResult::Channel(channel) => {
@@ -219,22 +247,17 @@ impl Chat {
                 }
                 self.select(stream);
             }
-            WriteResult::Invite(invite) => self.app.open(Content::Invitation(invite)),
+            WriteResult::Invite(invite) => {
+                self.app.open(Content::Invitation(invite));
+            }
             WriteResult::CompactContact(contact) => self.app.open(Content::CompactContact(contact)),
-            WriteResult::Written(written) => match target {
-                PendingWrite::Subchannel(channel) => {
-                    self.select(Stream {
-                        channel,
-                        sub: Some(written.id),
-                    });
-                }
-                PendingWrite::Direct(label) => {
+            WriteResult::Written(written) => {
+                if let PendingWrite::Direct(label) = target {
                     let channel = written.channel;
                     self.app.dm_labels.insert(channel.clone(), label);
                     self.select(Stream::main(channel));
                 }
-                _ => {}
-            },
+            }
             WriteResult::MembershipRevocations(result) => {
                 let body = result
                     .results
@@ -261,8 +284,78 @@ impl Chat {
         self.detail_poll.invalidate();
     }
 
+    /// Reports a write of the channel window to it, and reads again what
+    /// the write changed.
+    fn finish_channel_write(
+        &mut self,
+        write: crate::channel_window::Write,
+        result: Result<WriteResult, airc_api::client::Error>,
+    ) {
+        use crate::channel_window::Write;
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let error = error_text(&error);
+                match &mut self.app.channel_window {
+                    Some(window) => window.failed(error),
+                    None => self.app.note = Some((error, true)),
+                }
+                return;
+            }
+        };
+        self.workspace_poll.invalidate();
+        self.page_poll.invalidate();
+        self.group_poll.invalidate();
+        self.detail_poll.invalidate();
+        match (write, result) {
+            (Write::Invite(copy), WriteResult::Invite(invite)) => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(None);
+                }
+                self.app.open(Content::Invitation(invite));
+                if copy && let Some(dialog) = &mut self.app.modal {
+                    dialog.copy_invitation(&self.ctx);
+                }
+            }
+            (Write::Subchannel(channel), WriteResult::Written(written)) => {
+                self.app.channel_window = None;
+                self.select(Stream {
+                    channel,
+                    sub: Some(written.id),
+                });
+            }
+            (Write::Saved(notice), _) => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(Some(notice));
+                }
+            }
+            _ => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(None);
+                }
+            }
+        }
+    }
+
+    fn ignore_failed(&mut self, error: String) {
+        if !self
+            .app
+            .settings
+            .as_mut()
+            .is_some_and(|settings| settings.show_ignore_error(&error))
+        {
+            self.app.note = Some((error, true));
+        }
+    }
+
     fn finish_send(&mut self, destination: Destination) {
-        self.app.drafts.remove(&destination);
+        self.app.drafts.insert(
+            destination.clone(),
+            super::Draft {
+                saved_at: Some(std::time::Instant::now()),
+                ..super::Draft::default()
+            },
+        );
         self.page_poll.invalidate();
         if let Some(root) = destination.reply_to {
             if let Some(thread) = &mut self.app.thread
@@ -289,6 +382,28 @@ impl Chat {
             self.detail_poll.invalidate();
         }
     }
+}
+
+fn join_error(error: &airc_api::client::Error) -> Option<String> {
+    let airc_api::client::Error::Api(error) = error else {
+        return None;
+    };
+    let message = match error.code.as_str() {
+        "invitation_expired" => airc_api::api::JoinStage::Expired.message(),
+        "compact_exchange" => {
+            "The inviter did not complete the exchange. Check that their daemon is running and that you have a route to it."
+        }
+        "compact_route" => {
+            "No route to the inviter is configured. Ask for an invitation with a reachable address."
+        }
+        "compact_pending" => "The daemon is still working on this invitation.",
+        "compact_refused" => "The inviter refused this invitation. Ask them for a new one.",
+        "peer_auth_failed" => {
+            "The inviter could not prove the expected key. Confirm the invitation with the issuer."
+        }
+        _ => return None,
+    };
+    Some(message.to_owned())
 }
 
 /// The words for a refused edit or retraction.

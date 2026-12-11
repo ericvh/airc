@@ -7,7 +7,7 @@ use crate::attachment::Destination;
 use crate::composer;
 use crate::countdown::ListAction;
 use crate::daemon::{Anchor, Query, Stream, Target};
-use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
+use crate::dialog::{Content, DialogAction, ForwardForm, RoleForm};
 use crate::finder::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
@@ -29,6 +29,10 @@ pub(super) enum Action {
     Navigation(NavAction),
     Dialog(Content),
     DialogAction(DialogAction),
+    /// Open the channel window of the open conversation at a pane.
+    OpenChannel(crate::channel_window::Pane),
+    /// What the channel window asks for.
+    Channel(crate::channel_window::ChannelAction),
     Details,
     Info(InfoAction),
     Message(message::Action),
@@ -36,19 +40,23 @@ pub(super) enum Action {
     Participant(ParticipantAction),
     OpenSearch,
     OpenIgnores,
+    ReadIgnores,
     ShowIgnored,
     SetIgnore(airc_api::api::IgnoreScope, bool),
     CloseActivity,
     OpenActivity(Target),
+    MarkActivityRead(String),
     Finder(FinderAction),
     Later(LaterAction),
     Earlier,
+    FirstUnread,
     Newer,
     Latest,
     Composer(Destination, composer::Action),
     Ack(u64),
     Reconnect,
     Daemon,
+    OtherDaemons,
     PeerVersions,
     SwitchDaemon(std::path::PathBuf),
     ConnectSsh(crate::RemoteDaemon),
@@ -84,6 +92,7 @@ impl Chat {
                     self.app.later.open = false;
                     self.app.activity.open = true;
                     self.app.activity.jump_error = None;
+                    self.app.activity.read_error = None;
                     self.activity_poll.invalidate();
                 }
             }
@@ -92,6 +101,10 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Activity);
             }
             Action::OpenActivity(target) => self.jump(target),
+            Action::MarkActivityRead(event) => {
+                self.app.activity.read_error = (!self.lookup(Query::ActivityRead(event)))
+                    .then(|| "Cannot reach the attached daemon.".into());
+            }
             Action::Rail(RailAction::Later) => {
                 self.act(Action::CloseActivity);
                 self.app.later.open = true;
@@ -107,6 +120,9 @@ impl Chat {
                 },
                 PendingWrite::Later,
             ),
+            Action::Rail(RailAction::CopyContact) => {
+                self.invoke_command(crate::commands::Command::CopyContact);
+            }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
                     let pane = if workspace.profile.card.is_none() {
@@ -142,6 +158,9 @@ impl Chat {
                 self.select(stream);
             }
             Action::Navigation(NavAction::Mute(stream, muted)) => self.set_muted(&stream, muted),
+            Action::Navigation(NavAction::Ignore(scope)) => {
+                self.act(Action::SetIgnore(scope, true))
+            }
             Action::Resend(channel, message) => self.begin_write(
                 Request::MessageResend { channel, message },
                 PendingWrite::Resend,
@@ -161,6 +180,8 @@ impl Chat {
                 self.invoke_command(crate::commands::Command::Filter)
             }
             Action::Dialog(content) => self.app.open(content),
+            Action::OpenChannel(pane) => self.open_channel(pane),
+            Action::Channel(action) => self.channel_action(action),
             Action::DialogAction(DialogAction::Close) => {
                 self.app.modal = None;
             }
@@ -203,16 +224,15 @@ impl Chat {
             }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {
-                    Request::SubchannelCreate { channel, .. } => {
-                        PendingWrite::Subchannel(channel.clone())
-                    }
                     Request::MessageDm { contact, .. } => PendingWrite::Direct(
                         airc_api::text::parse_contact(contact)
                             .map_or("Direct message".to_owned(), |c| {
                                 short(&c.identity.to_string()).to_owned()
                             }),
                     ),
-                    Request::ChannelRequestKeys { .. } => PendingWrite::RequestKeys,
+                    Request::MailboxRegister { .. } | Request::MailboxSet { .. } => {
+                        PendingWrite::MailboxRegistration
+                    }
                     Request::MessageEdit { .. } | Request::MessageRetract { .. } => {
                         PendingWrite::Revise
                     }
@@ -233,6 +253,7 @@ impl Chat {
             Action::Info(InfoAction::Close) => self.app.details_open = false,
             Action::Info(InfoAction::Tab(tab)) => {
                 self.app.inspector.tab = tab;
+                self.app.inspector.reveal_task(None);
                 self.app.details = None;
                 self.app.detail_error = None;
                 self.app.refresh_inspector();
@@ -253,13 +274,30 @@ impl Chat {
                 name,
             }) => {
                 if let Some(stream) = &self.app.stream {
-                    self.app.open(Content::Grant(GrantForm::for_member(
+                    self.app.open(Content::ChangeRole(RoleForm::for_member(
                         stream.channel.clone(),
                         actor,
                         member,
                         name,
                     )));
                 }
+            }
+            Action::Info(InfoAction::Task(operation)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Task(crate::dialog::TaskForm::new(
+                        stream.channel.clone(),
+                        operation,
+                        self.app.people(),
+                    )));
+                }
+            }
+            Action::Message(message::Action::ShowTask(task)) => {
+                self.act(Action::CloseActivity);
+                self.app.participant = None;
+                self.app.thread = None;
+                self.app.details_open = true;
+                self.act(Action::Info(InfoAction::Tab(crate::daemon::Detail::Tasks)));
+                self.app.inspector.reveal_task(Some(task));
             }
             Action::Info(InfoAction::ReleaseLease(lease)) => {
                 if let Some(stream) = &self.app.stream {
@@ -288,8 +326,29 @@ impl Chat {
             Action::Participant(ParticipantAction::Channel(channel)) => {
                 self.select(Stream::main(channel))
             }
+            Action::Info(InfoAction::ReviewVote(vote, detail)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Vote(crate::dialog::VoteForm::new(
+                        stream.channel.clone(),
+                        vote,
+                        detail,
+                    )));
+                }
+            }
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
+            }
+            Action::FirstUnread => {
+                if let Some(stream) = self.app.stream.clone() {
+                    self.lookup_serial += 1;
+                    let serial = self.lookup_serial;
+                    if self.lookup(Query::JumpUnread(serial, stream, self.app.include_ignored)) {
+                        self.app.pending_jump = Some(super::PendingJump {
+                            serial,
+                            source: super::JumpSource::Conversation,
+                        });
+                    }
+                }
             }
             Action::Earlier => {
                 if let Some(position) = self
@@ -325,6 +384,25 @@ impl Chat {
             Action::Message(message::Action::Patch(diff)) => {
                 self.app.patch = Some(crate::patch::Pane::new(None, Some(Ok(diff))));
             }
+            Action::Message(message::Action::SaveAttachment {
+                message,
+                attachment,
+            }) => {
+                if self.app.online
+                    && self.picking.is_none()
+                    && let Some(stream) = &self.app.stream
+                    && let Some(pending) = Pending::save(&self.ctx)
+                {
+                    self.picking = Some((
+                        Picked::SaveAttachment {
+                            channel: stream.channel.clone(),
+                            message,
+                            attachment,
+                        },
+                        pending,
+                    ));
+                }
+            }
             Action::Message(message::Action::PatchAttachment {
                 message,
                 attachment,
@@ -351,6 +429,13 @@ impl Chat {
                             source: super::JumpSource::Conversation,
                         });
                     }
+                }
+            }
+            Action::Message(message::Action::CopyReference(message)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.ctx
+                        .copy_text(crate::finder::reference(&stream.channel, &message));
+                    self.app.note = Some(("Message reference copied.".into(), false));
                 }
             }
             Action::Message(message::Action::Inspect(id)) => {
@@ -380,15 +465,26 @@ impl Chat {
                     self.act(Action::SetIgnore(scope, true));
                 }
             }
-            Action::OpenIgnores => {
-                self.app.ignores_open = true;
-                self.app.ignores = None;
-                self.lookup(Query::Ignores);
+            Action::OpenIgnores => self.open_settings(Pane::IgnoredChat),
+            Action::ReadIgnores => {
+                self.app.ignore_owners = None;
+                self.ignores_poll.invalidate();
+                if !self.lookup(Query::IgnoreOwners) {
+                    self.app.ignore_owners = Some(Err("The daemon is unavailable.".into()));
+                }
             }
-            Action::ShowIgnored => {
+            Action::ShowIgnored | Action::Thread(thread::Action::ToggleIgnored) => {
                 self.app.include_ignored = !self.app.include_ignored;
+                if !self.app.include_ignored {
+                    self.app.pending_jump = None;
+                    self.app.timeline.hide_ignored();
+                    self.app.finder.hide_ignored();
+                }
                 if let Some(thread) = &mut self.app.thread {
                     thread.key.include_ignored = self.app.include_ignored;
+                    if !self.app.include_ignored {
+                        thread.timeline.hide_ignored();
+                    }
                 }
                 self.page_poll.invalidate();
                 self.thread_poll.invalidate();
@@ -570,16 +666,17 @@ impl Chat {
                 self.app.finder.open = false;
             }
             Action::Finder(FinderAction::Open(target)) => self.jump(target),
+            Action::Finder(FinderAction::InvalidReference) => {
+                self.app.cancel_jump(super::JumpSource::Search);
+                self.app.finder.jump_error = Some("Invalid message reference.".into());
+            }
             Action::Finder(FinderAction::Search(query)) => {
                 self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;
                 let serial = self.lookup_serial;
-                if self.lookup(Query::Search(
-                    serial,
-                    query.clone(),
-                    self.app.include_ignored,
-                )) {
-                    self.app.finder.begin(serial, query);
+                let include_ignored = self.app.include_ignored;
+                if self.lookup(Query::Search(serial, query.clone(), include_ignored)) {
+                    self.app.finder.begin(serial, query, include_ignored);
                 }
             }
             Action::Finder(FinderAction::RevealIgnored(query)) => {
@@ -596,19 +693,16 @@ impl Chat {
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
             Action::Daemon => self.open_settings(Pane::Daemon),
+            Action::OtherDaemons => self.open_settings(Pane::Daemons),
             Action::PeerVersions => self.open_settings(Pane::Peers),
             Action::SwitchDaemon(directory) => {
-                if let Err(error) = self.switch_daemon(&directory)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.switch_daemon(&directory) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::ConnectSsh(profile) => {
-                if let Err(error) = self.connect_ssh(profile)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.connect_ssh(profile) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::AddDirectPeer(addr, retry) => {
@@ -617,7 +711,7 @@ impl Chat {
             Action::RetryMailbox { channel, addr } => {
                 self.begin_write(
                     Request::MailboxRetry { channel, addr },
-                    PendingWrite::DirectPeer(true),
+                    PendingWrite::MailboxRetry,
                 );
             }
             Action::CloseSettings => {
@@ -641,6 +735,57 @@ impl Chat {
             daemon,
         ));
         self.workspace_poll.invalidate();
+    }
+
+    /// Opens the channel window of the open conversation at `pane`, or
+    /// turns the open one to it.
+    pub(super) fn open_channel(&mut self, pane: crate::channel_window::Pane) {
+        if let Some(window) = &mut self.app.channel_window {
+            window.show_pane(pane);
+            return;
+        }
+        let (Some(stream), Some(group)) = (self.app.stream.clone(), self.app.group.as_ref()) else {
+            return;
+        };
+        let forge = self.forge_in_effect();
+        self.app.channel_window = Some(crate::channel_window::ChannelWindow::new(
+            stream,
+            self.app.channel_title(),
+            group,
+            forge.as_ref(),
+            pane,
+        ));
+        self.group_poll.invalidate();
+    }
+
+    /// The forge links of the open conversation: the sub-channel's own, or
+    /// the channel's.
+    pub(super) fn forge_in_effect(&self) -> Option<airc_api::api::Forge> {
+        match self.app.subchannel() {
+            Some(sub) => sub.forge.clone(),
+            None => self.app.channel().and_then(|channel| channel.forge.clone()),
+        }
+    }
+
+    fn channel_action(&mut self, action: crate::channel_window::ChannelAction) {
+        use crate::channel_window::ChannelAction;
+        match action {
+            ChannelAction::Close => self.app.channel_window = None,
+            ChannelAction::Mute(muted) => {
+                if let Some(stream) = self
+                    .app
+                    .channel_window
+                    .as_ref()
+                    .map(|window| window.stream().clone())
+                {
+                    self.set_muted(&stream, muted);
+                }
+            }
+            ChannelAction::Dialog(content) => self.app.open(content),
+            ChannelAction::Write(request, write) => {
+                self.begin_write(request, PendingWrite::Channel(write));
+            }
+        }
     }
 
     pub(super) fn mark_read(&mut self, position: u64) {

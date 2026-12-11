@@ -44,12 +44,14 @@ impl Shared {
         let newer = after.len() > radius + 1;
         after.truncate(radius + 1);
         let cursor = node.cursor_in(&self.me, channel, stream);
+        let ignores = self.channel_ignores(&core, channel);
         let (items, omitted) = self.visible_messages(
             &mut core,
+            &ignores,
             before.into_iter().rev().chain(after),
             include_ignored,
         );
-        let activity = self.visible_activity(&mut core, channel, stream, &items)?;
+        let activity = self.visible_activity(&mut core, channel, stream, &items, &ignores)?;
         Ok(api::MessageContext {
             sub: stream.map(super::text::message),
             activity,
@@ -84,10 +86,7 @@ impl Shared {
                     if ignored && !include_ignored {
                         return Err(api::Error::new("ignored", "message is ignored"));
                     }
-                    let mut message = self.message_out(&mut core.node, &item);
-                    message.ignored = ignored;
-                    message.addressed &= !ignored;
-                    return result(message);
+                    return result(self.chat_message_out(&mut core.node, &item, ignored));
                 }
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);

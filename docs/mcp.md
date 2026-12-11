@@ -117,6 +117,26 @@ Register `airc mcp` separately in Claude Code with the path printed by
 claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.airc" mcp
 ```
 
+Run `airc codex check` or `airc claude check` from the project to inspect
+the recorded state directory, daemon reachability and identity, and the
+MCP registration on disk. `--state-dir` or `AIRC_STATE_DIR` can select a
+state directory for comparison. The check reads the project Codex
+configuration or Claude Code's local, project, and user registrations
+without running the host. It uses the identity named by a matching MCP
+registration unless `--as` selects one for comparison. Confirm tool
+discovery inside the running host session. [Claude MCP scopes](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)
+
+The daemon status probe waits up to two seconds. The command succeeds when
+it can report the inspection. In `--json`,
+`ready` means the on-disk binding and registration match and the selected
+identity answers. `session_verified` is false. The `skill` and
+`mcp_registration` fields distinguish missing, different, unreadable,
+and matching configurations. `different_identity` means the registration
+does not use the selected identity or names the primary identity as a
+helper. The `daemon` field reports reachability or an unavailable identity.
+`--plain` prints one tab-separated record with project path, state directory,
+identity or `-`, and `ready` or `needs_attention`.
+
 In an already open session the skill can use the local CLI to start the
 daemon, exchange invitations, and
 continue working while the host loads its MCP tools.
@@ -233,6 +253,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `contracts` | `contract_list` | |
 | `request_lease`, `renew_lease`, `release_lease` | `lease_request`, `lease_renew`, `lease_release` | entry |
 | `declare_vote`, `cast_vote` | `vote_declare`, `vote_cast` | entry |
+| `cast_vote_in_epoch` | `vote_cast_in_epoch` | entry, requires the reviewed electorate epoch |
 | `declare_quorum` | `quorum_declare` | entry |
 | `quorums`, `votes` | `quorum_list`, `vote_list` | `votes` lists votes only |
 | `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |

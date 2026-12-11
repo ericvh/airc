@@ -28,7 +28,7 @@
 //! body, made without the checks of the author, and the reader must
 //! refuse it for the same reason.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
@@ -45,7 +45,6 @@ use airc_proto::{
     ReasonCode, Role, Rotation, Sealed, Signable, Signed, Slot, SubChange, SubOp, Threshold,
     TransportKind, Wrap, encode, limits, signing_input,
 };
-use std::sync::OnceLock;
 
 /// The suite of the channels of a scenario.
 const SUITE: SuiteId = Classic::ID;
@@ -171,15 +170,17 @@ fn numbered(suite: SuiteId) -> &'static [PublicKey] {
 }
 
 /// The numbered references of the channel suite, in ascending order.
-fn messages(count: usize) -> Vec<MsgId> {
-    let registry = registry();
-    let suite = registry.get(SUITE).unwrap();
-    let mut pool: Vec<MsgId> = (0..limits::MAX_WRAPS + 2)
-        .map(|number| MsgId(suite.hash(&[b"message", &number.to_le_bytes()])))
-        .collect();
-    pool.sort();
-    pool.truncate(count);
-    pool
+fn messages() -> &'static [MsgId] {
+    static MESSAGES: OnceLock<Vec<MsgId>> = OnceLock::new();
+    MESSAGES.get_or_init(|| {
+        let registry = registry();
+        let suite = registry.get(SUITE).unwrap();
+        let mut pool: Vec<MsgId> = (0..limits::MAX_WRAPS + 2)
+            .map(|number| MsgId(suite.hash(&[b"message", &number.to_le_bytes()])))
+            .collect();
+        pool.sort();
+        pool
+    })
 }
 
 fn identities(value: &str) -> Vec<PublicKey> {
@@ -213,7 +214,7 @@ fn reference(value: &str) -> MsgId {
         .strip_prefix("message ")
         .and_then(|position| position.parse::<usize>().ok());
     match (suite, position) {
-        (SUITE, Some(position)) => messages(position).pop().unwrap(),
+        (SUITE, Some(position)) => messages()[position - 1].clone(),
         (SUITE, None) => MsgId(another_group().digest().clone()),
         (other, _) => MsgId(registry().get(other).unwrap().hash(&[b"elsewhere"])),
     }
@@ -946,24 +947,12 @@ impl Case {
         let (secret, author) = key_pair(SUITE, "author");
         let channel = self.channel();
         if let Draft::Statement(statement) = &self.draft {
-            let written = Signed::seal(
-                statement,
-                &key_pair(statement.signer.suite, "author").0,
-                &registry,
-            )
-            .and_then(|signed| signed.open(&registry))
-            .map(|_| ());
-            if let Err(refusal) = &written {
-                let read = signed_unchecked(statement, "author")
-                    .open(&registry)
-                    .map(|_| ());
-                assert_eq!(
-                    read.as_ref(),
-                    Err(refusal),
-                    "a reader and the signer differ"
-                );
-            }
-            return written;
+            let (secret, _) = key_pair(statement.signer.suite, "author");
+            return check_author_and_reader(
+                Signed::seal(statement, &secret, &registry),
+                |signed| signed.open(&registry).map(|_| ()),
+                || signed_unchecked(statement, "author"),
+            );
         }
         let body = match &self.draft {
             Draft::Body(Body::Acl(AclOp::Revoke {
@@ -1028,28 +1017,23 @@ impl Case {
         if !channel.is_direct() && !matches!(body, Body::Acl(AclOp::Create(..))) {
             envelope.auth = vec![reference("an ACL head")];
         }
-        let written = if signed {
-            envelope
-                .seal(&secret, &registry)
-                .and_then(|signed| Envelope::open(&signed, &registry))
-                .map(|_| ())
-        } else {
-            Sealed::seal(slot, chain, &epoch_id, &keys, &body, &registry).and_then(|sealed| {
+        if signed {
+            return check_author_and_reader(
+                envelope.seal(&secret, &registry),
+                |signed| Envelope::open(signed, &registry).map(|_| ()),
+                || signed_unchecked(&envelope, "author"),
+            );
+        }
+        check_author_and_reader(
+            Sealed::seal(slot, chain, &epoch_id, &keys, &body, &registry),
+            |sealed| {
                 assert_eq!(sealed.open(slot, &keys, &registry)?, body);
                 Ok(())
-            })
-        };
-        if let Err(refusal) = &written {
-            let suite = registry.get(SUITE).unwrap();
-            let read = if signed {
-                let payload = encode(&envelope).unwrap();
-                let header = envelope.signed_payload().unwrap();
-                let input = signing_input(Envelope::DOMAIN, header.as_deref().unwrap_or(&payload));
-                let signature = suite.sign_as(&secret, &author, &input).unwrap().unwrap();
-                Envelope::open(&Signed::from_parts(payload, signature), &registry).map(|_| ())
-            } else {
+            },
+            || {
                 // The entry key and the padding, as `docs/crypto.md` states
                 // them for a sealed body.
+                let suite = registry.get(SUITE).unwrap();
                 let mut material = keys.key(chain).unwrap().to_vec();
                 material.extend(encode(&author).unwrap());
                 let key = suite.derive_key("airc entry key v1", &material, suite.aead_key_len());
@@ -1061,21 +1045,43 @@ impl Case {
                 let mut plaintext = u32::try_from(encoded.len()).unwrap().to_le_bytes().to_vec();
                 plaintext.extend(encoded);
                 plaintext.resize(plaintext.len().next_multiple_of(256), 0);
-                let forged = Sealed {
+                Sealed {
                     chain,
                     epoch: epoch_id,
                     ciphertext: suite.seal(&key, &nonce, &aad, &plaintext).unwrap(),
-                };
-                forged.open(slot, &keys, &registry).map(|_| ())
-            };
-            assert_eq!(
-                read.as_ref(),
-                Err(refusal),
-                "a reader of an entry that holds the body and its author get different outcomes"
-            );
-        }
-        written
+                }
+            },
+        )
     }
+}
+
+/// A successful write must open. A refused write must also be refused by
+/// a reader when the same value is encoded without the writer's checks.
+fn check_author_and_reader<T>(
+    written: Result<T, Error>,
+    read: impl FnOnce(&T) -> Result<(), Error>,
+    unchecked: impl FnOnce() -> T,
+) -> Result<(), Error> {
+    match written {
+        Ok(value) => {
+            read(&value).expect("a reader refused a value the author wrote");
+            Ok(())
+        }
+        Err(refusal) => {
+            assert_eq!(
+                read(&unchecked()).as_ref(),
+                Err(&refusal),
+                "the author and reader refused the value differently"
+            );
+            Err(refusal)
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "a reader refused a value the author wrote")]
+fn a_reader_refusal_cannot_stand_in_for_an_author_refusal() {
+    let _ = check_author_and_reader(Ok(()), |()| Err(Error::Invalid("invalid value")), || ());
 }
 
 /// The position of a statement that only lends its signature.
@@ -1093,11 +1099,13 @@ fn signed_unchecked<T: Signable>(value: &T, name: &str) -> Signed<T> {
     let registry = registry();
     let suite = value.signer().suite;
     let payload = encode(value).unwrap();
-    let input = signing_input(T::DOMAIN, &payload);
+    let header = value.signed_payload().unwrap();
+    let input = signing_input(T::DOMAIN, header.as_deref().unwrap_or(&payload));
+    let (secret, public) = key_pair(suite, name);
     let signature = registry
         .get(suite)
         .unwrap()
-        .sign_as(&key_pair(suite, name).0, &key_pair(suite, name).1, &input)
+        .sign_as(&secret, &public, &input)
         .unwrap()
         .unwrap();
     Signed::from_parts(payload, signature)
@@ -1209,7 +1217,10 @@ fn set_quorum(op: &mut QuorumOp, field: &str, value: &str, channel: &ChannelId) 
                 ("electorate epoch", _) => proposal.position.epoch = reference(value),
                 ("preceding candidate", _) => proposal.position.parent = reference(value),
                 ("witnesses", _) => proposal.witnesses = references(value),
-                ("number of witnesses", _) => proposal.witnesses = messages(number(value, &[])),
+                ("number of witnesses", _) => {
+                    let count: usize = number(value, &[]);
+                    proposal.witnesses = messages()[..count].to_vec();
+                }
                 ("decision", decision) => {
                     *decision = match value {
                         "a grant" => Decision::Grant {

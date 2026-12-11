@@ -2,6 +2,7 @@
 //! of each identity: it writes no entry.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
@@ -128,6 +129,7 @@ impl Shared {
             .saved_messages(core)?
             .map(|(channel, message, entry)| (channel.to_owned(), message.to_owned(), entry))
             .collect();
+        let mut rules = BTreeMap::new();
         let mut items: Vec<api::LaterItem> = saved
             .into_iter()
             .filter_map(|(channel, message, entry)| {
@@ -140,10 +142,13 @@ impl Shared {
                             .ok()
                             .flatten()
                     });
-                if held
-                    .as_ref()
-                    .is_some_and(|item| self.ignores_item(core, item))
-                {
+                if held.as_ref().is_some_and(|item| {
+                    let channel = &item.envelope.channel;
+                    let ignores = rules
+                        .entry(channel.clone())
+                        .or_insert_with(|| self.channel_ignores(core, channel));
+                    ignores.hides(&mut core.node, &self.me, item)
+                }) {
                     return None;
                 }
                 Some(api::LaterItem {

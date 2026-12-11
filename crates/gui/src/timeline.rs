@@ -2,10 +2,11 @@ use std::collections::{HashMap, hash_map::Entry};
 use std::ops::Range;
 
 use airc_api::api::{HistoryPage, Message, MessageActivity, MessageKind};
-use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
+use egui::{Align2, FontId, Rangef, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::tz::TimeZone;
 
 mod chronology;
+pub(crate) use chronology::has_row;
 
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
@@ -118,6 +119,29 @@ impl Default for Timeline {
 }
 
 impl Timeline {
+    /// The reveal control appears only while the page omits chat or ignore rules are bypassed.
+    pub fn ignored_chat_control(&self, showing: bool) -> Option<(crate::icons::Icon, String)> {
+        use crate::icons::Icon;
+        if showing {
+            return Some((Icon::Eye, "Hide ignored chat".into()));
+        }
+        let omitted = self.page.as_ref()?.omitted;
+        (omitted > 0).then(|| (Icon::EyeOff, format!("Show ignored chat ({omitted})")))
+    }
+
+    /// Removes temporarily revealed rows while the daemon loads a filtered page.
+    pub(crate) fn hide_ignored(&mut self) {
+        if let Some(page) = &self.page
+            && page.items.iter().any(|item| item.ignored)
+        {
+            let mut filtered = page.clone();
+            filtered.items.retain(|item| !item.ignored);
+            filtered.omitted += page.items.len() - filtered.items.len();
+            let activity = self.activity.values().cloned().collect();
+            self.accept_with_activity(filtered, activity);
+        }
+    }
+
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
         self.rows.clear();
@@ -330,6 +354,7 @@ impl Timeline {
         index: usize,
         names: &HashMap<String, String>,
         previews: Option<&previews::View<'_>>,
+        visible_frame: Option<u64>,
     ) -> bool {
         let Some(page) = &self.page else {
             return false;
@@ -366,7 +391,7 @@ impl Timeline {
             }
         };
         if let Some(view) = previews {
-            measured |= row.fit_previews(message, view);
+            measured |= row.fit_previews(message, view, visible_frame);
         }
         measured
     }
@@ -382,8 +407,11 @@ impl Timeline {
     ) {
         let mut measured = false;
         let mut filled = 0.0;
+        let viewport = Rangef::new((self.total() - height).max(0.0), self.total());
+        let frame = ui.ctx().cumulative_frame_nr();
         for index in (0..self.order.len()).rev() {
-            measured |= self.measure(ui, index, names, previews);
+            let visible = self.visible_frame(index, viewport, frame);
+            measured |= self.measure(ui, index, names, previews, visible);
             let source_index = self.order[index];
             filled += self.chronology[source_index].divider_height()
                 + self
@@ -407,6 +435,11 @@ impl Timeline {
             .min(count)..(self.index_at(viewport.bottom() + OVERSCAN) + 1).min(count)
     }
 
+    fn visible_frame(&self, index: usize, viewport: Rangef, frame: u64) -> Option<u64> {
+        (self.row_top(index) < viewport.max && self.offsets[index + 1] > viewport.min)
+            .then_some(frame)
+    }
+
     /// Measures all rows in the corrected viewport before any of them paint.
     fn measure_viewport(
         &mut self,
@@ -428,10 +461,13 @@ impl Timeline {
         let inset = viewport.top() - self.offsets[anchor];
         let mut measured = visible.start..visible.start;
         let mut shift = 0.0;
+        let frame = ui.ctx().cumulative_frame_nr();
         loop {
             let mut changed = false;
+            let viewport_y = Rangef::new(viewport.top() + shift, viewport.bottom() + shift);
             for index in (visible.start..measured.start).chain(measured.end..visible.end) {
-                changed |= self.measure(ui, index, names, previews);
+                let visible = self.visible_frame(index, viewport_y, frame);
+                changed |= self.measure(ui, index, names, previews, visible);
             }
             if !changed {
                 break;
@@ -476,7 +512,7 @@ impl Timeline {
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
-        can: Permissions,
+        can: Permissions<'_>,
         composer_inset: i8,
         mut previews: Option<previews::View<'_>>,
     ) -> Option<Action> {

@@ -69,7 +69,7 @@ const CAP_HEIGHT: f32 = 0.72;
 
 /// What the reader can do with the messages of a stream.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Permissions {
+pub(crate) struct Permissions<'a> {
     /// Whether the reader can write in it: reply and react.
     pub write: bool,
     /// Whether its threads can be watched: a group channel has thread
@@ -79,16 +79,19 @@ pub(crate) struct Permissions {
     pub unread: bool,
     /// Which edits and retractions the conversation allows.
     pub revising: Revising,
+    /// The ignore rules when the app is ready to change them.
+    pub ignores: Option<crate::ignores::InChannel<'a>>,
 }
 
 #[cfg(test)]
-impl Permissions {
+impl Permissions<'_> {
     /// A connected writer in a group channel that allows edits.
     pub(crate) const fn writer() -> Self {
         Self {
             write: true,
             watch: true,
             unread: true,
+            ignores: None,
             revising: Revising {
                 edit: true,
                 retract: true,
@@ -187,8 +190,14 @@ pub(crate) enum Action {
         message: String,
         attachment: airc_api::api::AttachmentRef,
     },
+    SaveAttachment {
+        message: String,
+        attachment: airc_api::api::AttachmentRef,
+    },
     Reply(String),
     Inspect(String),
+    CopyReference(String),
+    ShowTask(String),
     /// Hides this thread or the author's chat in the selected scope.
     Ignore {
         id: String,
@@ -396,7 +405,7 @@ impl Row {
         ui: &mut Ui,
         rect: Rect,
         message: &Message,
-        can: Permissions,
+        can: Permissions<'_>,
         highlighted: bool,
         previews: Option<&mut previews::View<'_>>,
     ) -> Option<Action> {
@@ -661,9 +670,15 @@ impl Row {
             self.attachments
                 .show(ui, pos2(start.x, footer), message, previews)
         {
-            patch_action = Some(Action::PatchAttachment {
-                message: message.id.clone(),
-                attachment,
+            patch_action = Some(match attachment {
+                crate::previews::AttachmentAction::Patch(attachment) => Action::PatchAttachment {
+                    message: message.id.clone(),
+                    attachment,
+                },
+                crate::previews::AttachmentAction::Save(attachment) => Action::SaveAttachment {
+                    message: message.id.clone(),
+                    attachment,
+                },
             });
         }
         action = patch_action.or(action);

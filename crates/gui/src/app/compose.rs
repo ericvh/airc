@@ -19,17 +19,28 @@ use super::actions::Action;
 use super::writes::PendingWrite;
 use super::{Chat, Picked};
 
+/// The exact write of a countdown whose answer the composer still needs.
+pub(super) struct CountdownSend {
+    draft: String,
+    request: Request,
+    start: countdown::Start,
+}
+
+impl CountdownSend {
+    fn pending(&self, destination: Destination) -> PendingWrite {
+        PendingWrite::Countdown(destination, self.start.at_ms, self.start.text.clone())
+    }
+}
+
+const COUNTDOWN_ATTACHMENT: &str = "A countdown for other members takes no attachment.";
+
 impl Chat {
     pub(super) fn compose(&mut self, destination: Destination, action: composer::Action) {
         if !self.app.can_write() || self.app.pending_write.is_some() {
             return;
         }
         let people = self.app.people();
-        // Whom `@channel` addresses: the other members of the open channel.
-        let others: Vec<String> = self.app.group.as_ref().map_or_else(Vec::new, |group| {
-            let others = group.members.iter().filter(|member| !member.me);
-            others.map(|member| member.identity.clone()).collect()
-        });
+        let group = self.app.group.as_ref();
         // A message written in a source channel goes to its successor.
         let routed = self
             .app
@@ -42,10 +53,10 @@ impl Chat {
             return;
         }
         match action {
-            composer::Action::PickImage => {
+            composer::Action::PickFile => {
                 draft.focus = true;
                 if self.picking.is_none()
-                    && let Some(pending) = Pending::image(&self.ctx)
+                    && let Some(pending) = Pending::file(&self.ctx)
                 {
                     draft.loading_image = true;
                     self.picking = Some((Picked::Attachment(destination), pending));
@@ -53,9 +64,25 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                draft.saved_at = None;
+                if let Some(send) = &draft.countdown_send
+                    && send.draft == draft.text
+                {
+                    if draft.image.is_some() {
+                        draft.error = Some(COUNTDOWN_ATTACHMENT.to_owned());
+                        return;
+                    }
+                    // A lost answer may follow a successful write. Reuse the
+                    // original end time, recipients, destination, and retry key.
+                    let request = send.request.clone();
+                    let pending = send.pending(destination);
+                    self.begin_write(request, pending);
+                    return;
+                }
+                draft.countdown_send = None;
                 let mut countdown = None;
-                let text = match slash::read(&draft.text) {
-                    slash::Draft::Text(text) => text.to_owned(),
+                let (text, countdown_mentions) = match slash::read(&draft.text) {
+                    slash::Draft::Text(text) => (text.to_owned(), None),
                     slash::Draft::Refused(reason) => {
                         draft.error = Some(reason);
                         return;
@@ -73,13 +100,19 @@ impl Chat {
                                 return;
                             }
                         };
-                        if countdown::addresses_channel(&start.text)
-                            || !crate::mention::mentioned(&start.text, &people).is_empty()
-                        {
+                        let mentions = if countdown::addresses_channel(&start.text) {
+                            group
+                                .into_iter()
+                                .flat_map(|group| &group.members)
+                                .filter(|member| !member.me)
+                                .map(|member| member.identity.clone())
+                                .collect()
+                        } else {
+                            crate::mention::mentioned(&start.text, &people)
+                        };
+                        if !mentions.is_empty() {
                             if draft.image.is_some() {
-                                draft.error = Some(
-                                    "A countdown for other members takes no attachment.".to_owned(),
-                                );
+                                draft.error = Some(COUNTDOWN_ATTACHMENT.to_owned());
                                 return;
                             }
                             // Sent below as a message that addresses them.
@@ -90,7 +123,7 @@ impl Chat {
                             };
                             let text = countdown::message(start.at_ms, &start.text);
                             countdown = Some(start);
-                            text
+                            (text, Some(mentions))
                         } else {
                             // It addresses nobody: this client keeps it.
                             let kept = self.keep_countdown(Countdown {
@@ -135,7 +168,7 @@ impl Chat {
                     staged.retry.key(text.clone()).map(|idem| {
                         Query::Upload(attachment::Upload {
                             destination: target.clone(),
-                            image: staged.image.clone(),
+                            file: staged.file.clone(),
                             text,
                             idem,
                         })
@@ -146,12 +179,8 @@ impl Chat {
                         .prepare(Request::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
-                            mentions: if countdown.is_some() && countdown::addresses_channel(&text)
-                            {
-                                others
-                            } else {
-                                crate::mention::mentioned(&text, &people)
-                            },
+                            mentions: countdown_mentions
+                                .unwrap_or_else(|| crate::mention::mentioned(&text, &people)),
                             text,
                             reply_to: target.reply_to,
                             idem: None,
@@ -162,12 +191,19 @@ impl Chat {
                 };
                 match query {
                     Ok(query) => {
-                        let pending = match countdown {
-                            Some(start) => {
-                                PendingWrite::Countdown(destination, start.at_ms, start.text)
-                            }
-                            None => PendingWrite::Send(destination),
-                        };
+                        let pending =
+                            if let (Some(start), Query::Write(request)) = (countdown, &query) {
+                                let send = CountdownSend {
+                                    draft: draft.text.clone(),
+                                    request: request.clone(),
+                                    start,
+                                };
+                                let pending = send.pending(destination);
+                                draft.countdown_send = Some(Box::new(send));
+                                pending
+                            } else {
+                                PendingWrite::Send(destination)
+                            };
                         self.begin_operation(query, pending);
                     }
                     Err(error) => draft.error = Some(error),
@@ -212,6 +248,13 @@ impl Chat {
             Run::Countdown => return Err(unavailable()),
             Run::Desktop(command) => command,
         };
+        if command == Command::Attach {
+            if !self.attachment_enabled(destination) {
+                return Err(unavailable());
+            }
+            self.compose(destination.clone(), composer::Action::PickFile);
+            return Ok(());
+        }
         if !self.command_enabled(command) {
             return Err(unavailable());
         }
@@ -231,8 +274,6 @@ impl Chat {
                 self.app.finder.set_text(&field);
                 self.act(Action::Finder(FinderAction::Search(field)));
             }
-            // The composer the command was typed in takes the image.
-            Command::Attach => self.compose(destination.clone(), composer::Action::PickImage),
             command => self.invoke_command(command),
         }
         Ok(())
@@ -251,7 +292,22 @@ impl Chat {
             return;
         };
         match (picked, choice) {
-            (Picked::Attachment(destination), Some(path)) => self.stage_image(destination, path),
+            (Picked::Attachment(destination), Some(path)) => {
+                self.stage_attachment(destination, path, attachment::Mode::File);
+            }
+            (
+                Picked::SaveAttachment {
+                    channel,
+                    message,
+                    attachment,
+                },
+                Some(path),
+            ) => {
+                if !self.lookup(Query::SaveAttachment(channel, message, attachment, path)) {
+                    self.app.note = Some(("Could not start saving the attachment.".into(), true));
+                }
+            }
+            (Picked::SaveAttachment { .. }, None) => {}
             (Picked::Attachment(destination), None) => {
                 if let Some(draft) = self.app.drafts.get_mut(&destination) {
                     draft.loading_image = false;
@@ -273,10 +329,19 @@ impl Chat {
     }
 
     pub(super) fn stage_image(&mut self, destination: Destination, path: std::path::PathBuf) {
-        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path));
+        self.stage_attachment(destination, path, attachment::Mode::Image);
+    }
+
+    pub(super) fn stage_attachment(
+        &mut self,
+        destination: Destination,
+        path: std::path::PathBuf,
+        mode: attachment::Mode,
+    ) {
+        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path, mode));
         if let Some(draft) = self.app.drafts.get_mut(&destination) {
             draft.loading_image = queued;
-            draft.error = (!queued).then(|| "Could not load the image.".to_owned());
+            draft.error = (!queued).then(|| "Could not load the attachment.".to_owned());
             draft.focus = true;
         }
     }

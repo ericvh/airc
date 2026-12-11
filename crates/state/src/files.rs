@@ -1,8 +1,7 @@
-//! File checks and directory flushes that the journal store and the state
-//! files share.
+//! File operations shared by the journal store, state files, and clients.
 
 use std::fs::{self, Metadata};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// The directory that holds `path`: `.` for a bare file name.
@@ -10,6 +9,16 @@ pub fn parent(path: &Path) -> &Path {
     path.parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
+}
+
+/// Writes `bytes` beside `path` before publishing the complete file. Any
+/// existing destination, including a symbolic link, is preserved.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(parent(path))?;
+    file.write_all(bytes)?;
+    file.persist_noclobber(path)
+        .map(drop)
+        .map_err(|error| error.error)
 }
 
 /// Flushes the directory that holds `path` to the device, so that a file
@@ -50,11 +59,38 @@ pub fn private_file(path: &Path) -> io::Result<bool> {
     Ok(metadata.is_file() && owner_only(&metadata))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
+    #[test]
+    fn writes_complete_bytes_without_replacing_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new file");
+        write_new(&path, b"contents\0here").unwrap();
+        let error = write_new(&path, b"replacement").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"contents\0here");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_save_through_a_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing target");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let error = write_new(&link, b"contents").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn private_file_needs_a_regular_file_of_mode_0600() {
         let dir = tempfile::tempdir().unwrap();

@@ -141,7 +141,7 @@ pub(crate) enum Tone {
     /// [`SURFACE`]; [`TEXT`] on it keeps more than 9:1.
     Wash,
     /// The fill of a control that is on or chosen (a switch, the chosen
-    /// segment, the primary button) and the body of a two-tone glyph. The
+    /// segment, the primary button) and the details of a two-tone glyph. The
     /// lightest tone white keeps [`SURFACE_CONTRAST`] on; it keeps 3:1
     /// with every panel, as WCAG asks of a control.
     Surface,

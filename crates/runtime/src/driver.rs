@@ -62,13 +62,13 @@ pub fn record(
 /// Datagrams on their way to the transport: at most `limit` sends in
 /// flight, each bounded by [`SEND_TIMEOUT`]. The rest wait in order. Delivery
 /// stays at most once; the sync exchange repairs what is lost.
-pub struct Outbox {
+pub struct Outbox<Packet = Datagram> {
     sends: JoinSet<()>,
-    pending: VecDeque<Datagram>,
+    pending: VecDeque<Packet>,
     limit: usize,
 }
 
-impl Outbox {
+impl<Packet> Outbox<Packet> {
     /// An outbox with at most `limit` sends in flight.
     pub fn new(limit: usize) -> Self {
         Self {
@@ -80,9 +80,9 @@ impl Outbox {
 
     /// Queues `datagrams` and starts as many sends as the limit allows.
     /// `send` makes the future that sends one datagram.
-    pub fn send<F, S>(&mut self, datagrams: impl IntoIterator<Item = Datagram>, send: S)
+    pub fn send<F, S>(&mut self, datagrams: impl IntoIterator<Item = Packet>, send: S)
     where
-        S: FnMut(Datagram) -> F,
+        S: FnMut(Packet) -> F,
         F: Future<Output = ()> + Send + 'static,
     {
         self.pending.extend(datagrams);
@@ -92,7 +92,7 @@ impl Outbox {
     /// Reaps finished sends and starts waiting datagrams up to the limit.
     pub fn pump<F, S>(&mut self, mut send: S)
     where
-        S: FnMut(Datagram) -> F,
+        S: FnMut(Packet) -> F,
         F: Future<Output = ()> + Send + 'static,
     {
         while self.sends.try_join_next().is_some() {}

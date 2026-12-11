@@ -37,6 +37,7 @@ enum Content {
     Text(Text),
     Code(CodePanel),
     Table(table::Table),
+    Progress(Progress),
 }
 
 struct Text {
@@ -46,6 +47,13 @@ struct Text {
     icons: Vec<(Rect, Icon)>,
     /// The space of each checklist mark and the state painted there.
     checks: Vec<(Rect, Option<markdown::CheckState>)>,
+}
+
+struct Progress {
+    label: Arc<Galley>,
+    counts: markdown::ChecklistProgress,
+    indent: f32,
+    height: f32,
 }
 
 struct CodePanel {
@@ -277,6 +285,9 @@ impl BodyLayout {
                         let galley = ui.painter().layout_job(job);
                         Content::Code(CodePanel::new(ui, galley, code, fence_width, typography))
                     }
+                    markdown::Part::Progress(counts, depth) => {
+                        Content::Progress(Progress::new(ui, counts, depth, width, typography))
+                    }
                     markdown::Part::Table(table) => {
                         Content::Table(table::Table::new(ui, table, width, typography.leading()))
                     }
@@ -298,12 +309,16 @@ impl BodyLayout {
 
     fn position_parts(&mut self) {
         let mut height = 0.0;
-        for (index, part) in self.parts.iter_mut().enumerate() {
-            if index != 0 {
-                height += self.gap;
-            }
+        let mut gap_before = 0.0;
+        for part in &mut self.parts {
+            height += gap_before;
             part.top = height;
             height += part.content.height(self.max_fence_height);
+            gap_before = if matches!(part.content, Content::Progress(_)) {
+                0.0
+            } else {
+                self.gap
+            };
         }
         self.height = height;
     }
@@ -320,11 +335,14 @@ impl BodyLayout {
 
     #[cfg(test)]
     pub(super) fn first_galley(&self) -> &Arc<Galley> {
-        match &self.parts[0].content {
-            Content::Text(text) => &text.galley,
-            Content::Code(code) => &code.galley,
-            Content::Table(_) => panic!("the first block is a table"),
-        }
+        self.parts
+            .iter()
+            .find_map(|part| match &part.content {
+                Content::Text(text) => Some(&text.galley),
+                Content::Code(code) => Some(&code.galley),
+                Content::Table(_) | Content::Progress(_) => None,
+            })
+            .expect("the body contains text")
     }
 
     pub(super) fn show(
@@ -356,6 +374,7 @@ impl BodyLayout {
                     }
                 }
                 Content::Table(table) => table.show(ui, id, rect),
+                Content::Progress(progress) => progress.show(ui, rect),
             }
         }
         patch
@@ -368,7 +387,56 @@ impl Content {
             Self::Text(text) => text.galley.size().y,
             Self::Code(code) => code.height(max_fence_height),
             Self::Table(table) => table.height(),
+            Self::Progress(progress) => progress.height,
         }
+    }
+}
+
+impl Progress {
+    fn new(
+        ui: &Ui,
+        counts: markdown::ChecklistProgress,
+        depth: usize,
+        width: f32,
+        typography: &Typography,
+    ) -> Self {
+        let mut label = format!("{} / {}", counts.done, counts.total);
+        if counts.active != 0 {
+            label.push_str(&format!(" · {} in progress", counts.active));
+        }
+        let font = typography.event(MUTED).font_id;
+        let indent = (depth as f32 * font.size / 2.0).min(width * 0.25);
+        Self {
+            label: theme::single_line(ui, &label, font, MUTED, width - indent),
+            counts,
+            indent,
+            height: typography.leading(),
+        }
+    }
+
+    fn show(&self, ui: &Ui, rect: Rect) {
+        let left = rect.left() + self.indent;
+        let label_size = self.label.size();
+        let span = (rect.right() - left - label_size.x - 8.0).clamp(0.0, 90.0);
+        if span > 0.0 {
+            let bar = Rect::from_min_size(pos2(left, rect.center().y - 1.5), vec2(span, 3.0));
+            let position = |items: usize| left + span * (items as f32 / self.counts.total as f32);
+            let done = position(self.counts.done);
+            let active = position(self.counts.done + self.counts.active);
+            ui.painter().rect_filled(bar, 0.0, BORDER);
+            ui.painter().rect_filled(bar.with_max_x(done), 0.0, MUTED);
+            ui.painter().rect_filled(
+                bar.with_min_x(done).with_max_x(active),
+                0.0,
+                theme::accent(),
+            );
+        }
+        let label_left = left + if span > 0.0 { span + 8.0 } else { 0.0 };
+        ui.painter().galley(
+            pos2(label_left, rect.center().y - label_size.y / 2.0),
+            self.label.clone(),
+            MUTED,
+        );
     }
 }
 
@@ -951,9 +1019,17 @@ mod tests {
         let origin = pos2(12.0, 12.0);
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
             let body = checklist(ui, 400.0);
-            let Content::Text(text) = &body.parts[0].content else {
+            let [_, progress, text] = body.parts.as_slice() else {
+                panic!("expected only one progress line and the checklist text");
+            };
+            let Content::Progress(progress) = &progress.content else {
+                panic!("expected one progress line");
+            };
+            assert_eq!(progress.label.text(), "2 / 4 · 1 in progress");
+            let Content::Text(text) = &text.content else {
                 panic!("expected text");
             };
+            assert!(!text.galley.text().contains(" / "));
             let states = text
                 .checks
                 .iter()
@@ -1002,6 +1078,21 @@ mod tests {
             })
             .count();
         assert_eq!(accent_dashes, checklist::DONE_DASHES);
+        let bar_width = |fill| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Rect(rect) if rect.fill == fill && rect.rect.height() == 3.0 => {
+                        Some(rect.rect.width())
+                    }
+                    _ => None,
+                })
+                .expect("progress bar segment")
+        };
+        let total = bar_width(BORDER);
+        assert!((bar_width(MUTED) - total / 2.0).abs() < 0.1);
+        assert!((bar_width(theme::accent()) - total / 4.0).abs() < 0.1);
     }
 
     #[test]

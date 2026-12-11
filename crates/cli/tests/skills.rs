@@ -429,3 +429,202 @@ fn help_describes_skill_installation_without_installing() {
         .stderr("");
     assert_eq!(fs::read_dir(project.path()).unwrap().count(), 0);
 }
+
+fn check_setup(project: &Path, host: &str, args: &[&str]) -> Output {
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
+    command
+        .current_dir(project)
+        .env_remove("AIRC_STATE_DIR")
+        .env("CLAUDE_CONFIG_DIR", project)
+        .args([host, "check"])
+        .args(args);
+    command_output(command, None).unwrap()
+}
+
+fn setup_report(project: &Path, host: &str, args: &[&str]) -> Value {
+    let out = check_setup(project, host, args);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
+}
+
+#[test]
+fn project_check_reports_readiness_without_modifying_the_setup() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    let mut daemon = common::Party::new("agent-setup-check");
+    let state = daemon.dir.to_str().unwrap().to_owned();
+    init(&project, "codex", &["--state-dir", &state])
+        .assert()
+        .success();
+    let config = project.join(".codex/config.toml");
+    let before = fs::read_to_string(&config).unwrap();
+    let report = |host| setup_report(&project, host, &["--json"]);
+
+    let stopped = report("codex");
+    assert_eq!(stopped["state_dir"], state);
+    assert_eq!(stopped["daemon"], "stopped");
+    assert!(stopped["identity"].is_string());
+    assert_eq!(stopped["ready"], false);
+    assert_eq!(stopped["session_verified"], false);
+    daemon.start();
+    let running = report("codex");
+    assert_eq!(running["daemon"], "running");
+    assert_eq!(running["identity"], stopped["identity"]);
+    assert_eq!(running["ready"], true);
+    assert_eq!(fs::read_to_string(&config).unwrap(), before);
+
+    let mut disabled = before.parse::<DocumentMut>().unwrap();
+    disabled["mcp_servers"]["airc"]["disabled_tools"] =
+        toml_edit::value(toml_edit::Array::from_iter(["request"]));
+    fs::write(&config, disabled.to_string()).unwrap();
+    assert_eq!(report("codex")["ready"], false);
+
+    let other = project.join("other");
+    let mismatched = before.replace(&state, &other.to_string_lossy());
+    fs::write(&config, &mismatched).unwrap();
+    let mismatch = report("codex");
+    assert_eq!(mismatch["mcp_registration"], "different_state");
+    assert_eq!(mismatch["ready"], false);
+    assert_eq!(fs::read_to_string(&config).unwrap(), mismatched);
+
+    init(&project, "claude", &["--state-dir", &state])
+        .assert()
+        .success();
+    let local = project.join(".claude.json");
+    let registration = json!({
+        "projects": {
+            project.to_string_lossy().as_ref(): {
+                "mcpServers": { "airc": {"type":"stdio","command":"airc","args":["--state-dir",state,"mcp"],
+                    "env":{"EXAMPLE_SECRET":"must never appear in the report"}
+                }}
+            }
+        }
+    }).to_string();
+    fs::write(&local, &registration).unwrap();
+    let claude = report("claude");
+    assert_eq!(claude["ready"], true);
+    assert_eq!(claude["session_verified"], false);
+    assert!(!claude.to_string().contains("must never appear"));
+    assert_eq!(fs::read_to_string(local).unwrap(), registration);
+    let plain = check_setup(&project, "claude", &["--plain"]);
+    let line = std::str::from_utf8(&plain.stdout).unwrap();
+    assert_eq!(line.trim_end().split('\t').next_back(), Some("ready"));
+}
+
+#[test]
+fn project_check_probes_the_registered_helper_and_detects_a_different_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    let mut daemon = common::Party::new("agent-setup-helper");
+    let state = daemon.dir.to_str().unwrap().to_owned();
+    init(&project, "codex", &["--state-dir", &state])
+        .assert()
+        .success();
+    daemon.start();
+    let owner = common::text(&daemon.json(&["daemon", "status"]), "identity");
+    let channel = common::text(&daemon.json(&["channel", "create", "check"]), "channel");
+    let helper = common::text(&daemon.json(&["sub", "create", &channel]), "identity");
+    let config = project.join(".codex/config.toml");
+    let registered = |identity: &str| {
+        let mut document = fs::read_to_string(&config)
+            .unwrap()
+            .parse::<DocumentMut>()
+            .unwrap();
+        document["mcp_servers"]["airc"]["args"] = toml_edit::value(toml_edit::Array::from_iter([
+            "--state-dir",
+            state.as_str(),
+            "mcp",
+            "--helper",
+            identity,
+        ]));
+        fs::write(&config, document.to_string()).unwrap();
+    };
+    let report = |args: &[&str]| setup_report(&project, "codex", args);
+
+    registered(&helper);
+    let active = report(&["--json"]);
+    assert_eq!(active["identity"], helper);
+    assert_eq!(active["ready"], true);
+
+    let mismatch = report(&["--json", "--as", &owner]);
+    assert_eq!(mismatch["identity"], owner);
+    assert_eq!(mismatch["mcp_registration"], "different_identity");
+    assert_eq!(mismatch["ready"], false);
+
+    registered(&owner);
+    let invalid_helper = report(&["--json"]);
+    assert_eq!(invalid_helper["mcp_registration"], "different_identity");
+    assert_eq!(invalid_helper["ready"], false);
+
+    registered(&helper);
+    daemon.json(&["sub", "remove", &channel, &helper]);
+    let removed = report(&["--json"]);
+    assert_eq!(removed["daemon"], "identity_unavailable");
+    assert_eq!(removed["ready"], false);
+}
+
+#[test]
+fn project_check_times_out_when_daemon_does_not_answer() {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    let root = common::daemon_tempdir("setup-check-", ".airc");
+    let project = root.path().canonicalize().unwrap();
+    let paths = airc_state::Paths::at(project.join(".airc"));
+    fs::create_dir(&paths.dir).unwrap();
+    assert_eq!(
+        setup_report(&project, "codex", &["--json"])["daemon"],
+        "not_initialized"
+    );
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let listener = airc_api::local::Listener::bind(&paths).unwrap();
+            let start = Instant::now();
+            let check =
+                tokio::task::spawn_blocking(move || setup_report(&project, "codex", &["--json"]));
+
+            let (connection, request) = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut connection = BufReader::new(listener.accept().await.unwrap());
+                let mut request = String::new();
+                connection.read_line(&mut request).await.unwrap();
+                (connection, request)
+            })
+            .await
+            .expect("check sent a status request");
+            assert_eq!(
+                serde_json::from_str::<Value>(&request).unwrap(),
+                json!({"op": "status"})
+            );
+            // Keep the connection open and silent until the check returns.
+            let report = tokio::time::timeout(Duration::from_secs(5), check).await;
+            drop(connection);
+            let report = report
+                .expect("check ended while the daemon was silent")
+                .unwrap();
+            assert!(start.elapsed() >= Duration::from_secs(2));
+            assert_eq!(report["daemon"], "unreachable");
+            assert_eq!(report["ready"], false);
+        });
+}
+
+#[cfg(unix)]
+#[test]
+fn project_check_does_not_open_a_pipe_as_host_configuration() {
+    let root = tempfile::tempdir().unwrap();
+    let configs = root.path().join(".codex");
+    fs::create_dir(&configs).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(configs.join("config.toml"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let report = setup_report(root.path(), "codex", &["--json"]);
+    assert_eq!(report["mcp_registration"], "unreadable");
+    assert_eq!(report["ready"], false);
+}

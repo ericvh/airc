@@ -1,7 +1,6 @@
 use airc_api::api::{Invite, Message, Request, Subchannel};
 use egui::{Context, Frame, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
 
-use crate::daemon::Stream;
 use crate::message::Details;
 use crate::theme::{self, ERROR, caption, primary};
 use crate::widgets;
@@ -9,9 +8,13 @@ use crate::widgets;
 mod administration;
 mod forms;
 mod revisions;
-pub(crate) use administration::{GrantForm, LeaseRelease};
-pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
+mod tasks;
+mod vote;
+pub(crate) use administration::{LeaseRelease, RoleForm};
+pub(crate) use forms::ForwardForm;
 pub(crate) use revisions::{EditForm, RetractForm};
+pub(crate) use tasks::{TaskChange, TaskForm, TaskOperation};
+pub(crate) use vote::{Vote, VoteForm};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -19,6 +22,7 @@ pub(crate) struct Dialog {
     retry: Retry,
     focus: bool,
     details: Details,
+    invitation_copied_at: Option<f64>,
 }
 
 pub(crate) enum Content {
@@ -29,14 +33,11 @@ pub(crate) enum Content {
     Join {
         token: String,
     },
-    Invite(InviteForm),
     Invitation(Invite),
     IssueContact,
     CompactContact(airc_api::api::CompactContactIssued),
-    Grant(GrantForm),
-    RequestKeys {
-        channel: String,
-    },
+    /// A new role for a member.
+    ChangeRole(RoleForm),
     ReleaseLease {
         channel: String,
         lease: LeaseRelease,
@@ -45,17 +46,11 @@ pub(crate) enum Content {
         contact: String,
         text: String,
     },
-    CreateSub {
-        stream: Stream,
-        name: String,
-        description: String,
-    },
     EditSub {
         channel: String,
         id: String,
         kind: SubEdit,
     },
-    Subscriptions(SubscriptionForm),
     Leave {
         channel: String,
         title: String,
@@ -76,6 +71,8 @@ pub(crate) enum Content {
         identity: String,
         plan: airc_api::api::MembershipRevocationPlan,
     },
+    Task(TaskForm),
+    Vote(VoteForm),
     Info {
         title: String,
         body: String,
@@ -111,22 +108,18 @@ impl Content {
         match self {
             Self::Create { .. } => "Create a channel",
             Self::Join { .. } => "Join a channel",
-            Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
             Self::IssueContact => "Create compact contact",
             Self::CompactContact(_) => "Compact contact ready",
-            Self::Grant(form) => form.title(),
-            Self::RequestKeys { .. } => "Request channel keys",
+            Self::ChangeRole(_) => "Change role",
             Self::ReleaseLease { .. } => "Release lease",
             Self::NewDirect { .. } => "New direct message",
-            Self::CreateSub { .. } => "Create a sub-channel",
             Self::EditSub { kind, .. } => match kind {
                 SubEdit::Name(_) => "Rename sub-channel",
                 SubEdit::Description(_) => "Edit sub-channel description",
                 SubEdit::Archive(true) => "Archive sub-channel",
                 SubEdit::Archive(false) => "Reopen sub-channel",
             },
-            Self::Subscriptions(_) => "Follow sub-channels",
             Self::Leave { .. } => "Leave channel",
             Self::Revoke { .. } => "Remove a member",
             Self::RevokeMailbox(_) => "Revoke mailbox authorization",
@@ -134,6 +127,8 @@ impl Content {
             Self::WithdrawMailbox(_) => "Withdraw mailbox sponsorship",
             Self::MembershipRevocationPlan { .. } => "Revoke membership across channels",
             Self::Info { title, .. } => title,
+            Self::Task(form) => form.title(),
+            Self::Vote(_) => "Review vote",
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
             Self::Edit(_) => "Edit message",
@@ -159,12 +154,20 @@ impl Dialog {
             retry: Retry::default(),
             focus: true,
             details: Details::default(),
+            invitation_copied_at: None,
+        }
+    }
+
+    pub(crate) fn copy_invitation(&mut self, ctx: &Context) {
+        if let Content::Invitation(invite) = &self.content {
+            ctx.copy_text(invite.invite.clone());
+            self.invitation_copied_at = Some(ctx.input(|input| input.time));
         }
     }
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
-        let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
+        let role_change = matches!(&self.content, Content::ChangeRole(_));
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
                 .inner_margin(18)
@@ -213,6 +216,9 @@ impl Dialog {
                     }
                     if pending {
                         ui.spinner();
+                        if matches!(&self.content, Content::Join { token } if token.trim_start().starts_with("invite:")) {
+                            ui.label(caption("Contacting the inviter…"));
+                        }
                     }
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
                         .clicked()
@@ -229,17 +235,13 @@ impl Dialog {
                         .clicked()
                         .then_some(DialogAction::Close)
                 })
-            } else if let Content::Invitation(invite) = &self.content {
-                let id = egui::Id::unique("invitation-copied");
+            } else if matches!(&self.content, Content::Invitation(_)) {
                 let now = ui.input(|input| input.time);
-                let copied = ui
-                    .data(|data| data.get_temp::<f64>(id))
-                    .is_some_and(|at| now - at < 2.0);
+                let copied = self.invitation_copied_at.is_some_and(|at| now - at < 2.0);
                 widgets::trailing(ui, |ui| {
                     let label = if copied { "Copied" } else { "Copy invitation" };
                     if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
-                        ui.ctx().copy_text(invite.invite.clone());
-                        ui.data_mut(|data| data.insert_temp(id, now));
+                        self.copy_invitation(ui.ctx());
                     }
                     if copied {
                         ui.ctx()
@@ -321,7 +323,6 @@ impl Dialog {
                     }),
                 )
             }
-            Content::Invite(form) => form.show(ui),
             Content::Invitation(invite) => {
                 forms::invitation(ui, invite);
                 return None;
@@ -340,18 +341,7 @@ impl Dialog {
                 )));
                 return None;
             }
-            Content::Grant(form) => form.show(ui, focus),
-            Content::RequestKeys { channel } => {
-                ui.label(
-                    "Ask the channel’s operators and admins to resend the keys you can access.",
-                );
-                (
-                    "Send request",
-                    Some(Request::ChannelRequestKeys {
-                        channel: channel.clone(),
-                    }),
-                )
-            }
+            Content::ChangeRole(form) => form.show(ui),
             Content::ReleaseLease { channel, lease } => {
                 ("Confirm release", Some(lease.show(ui, channel)))
             }
@@ -367,28 +357,6 @@ impl Dialog {
                             text: text.clone(),
                             idem: None,
                         }
-                    }),
-                )
-            }
-            Content::CreateSub {
-                stream,
-                name,
-                description,
-            } => {
-                field(ui, "Name", name, "e.g. build", focus);
-                ui.label(caption(
-                    "Use lowercase letters, digits, hyphens and underscores.",
-                ));
-                ui.label("Description (optional)");
-                multiline(ui, description, "Describe this conversation");
-                (
-                    "Create sub-channel",
-                    (!name.trim().is_empty()).then(|| Request::SubchannelCreate {
-                        channel: stream.channel.clone(),
-                        parent: stream.sub.clone(),
-                        name: name.trim().to_owned(),
-                        description: description.trim().to_owned(),
-                        idem: None,
                     }),
                 )
             }
@@ -435,7 +403,8 @@ impl Dialog {
                     )
                 }
             },
-            Content::Subscriptions(form) => form.show(ui, &mut self.error),
+            Content::Task(form) => form.show(ui),
+            Content::Vote(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
                 (
@@ -489,19 +458,27 @@ impl Dialog {
                 address,
                 key,
             } => {
+                ui.label(theme::channel_label(
+                    mailbox.channel_name.as_deref(),
+                    &mailbox.channel,
+                ));
                 ui.monospace(&mailbox.endpoint);
-                ui.label("Mailbox address");
-                ui.text_edit_singleline(address);
-                ui.label("Peer authentication key");
-                ui.text_edit_singleline(key);
-                let endpoint_matches = airc_api::text::parse_peer_addr(address.trim())
+                field(ui, "Mailbox address", address, "peer:…", focus);
+                let parsed = airc_api::text::parse_peer_addr(address.trim());
+                let endpoint_matches = parsed
+                    .as_ref()
                     .is_some_and(|addr| airc_api::text::peer(&addr.peer) == mailbox.endpoint);
-                if !endpoint_matches {
-                    ui.label(caption("Enter an address for this mailbox endpoint."));
+                if !address.trim().is_empty() && !endpoint_matches {
+                    ui.label(caption(if parsed.is_some() {
+                        "This address belongs to another endpoint."
+                    } else {
+                        "Enter a valid mailbox address."
+                    }));
                 }
+                field(ui, "Peer authentication key", key, "", false);
                 let key_valid = airc_api::text::parse_peer_auth_key(key.trim()).is_some();
-                if !key_valid {
-                    ui.label(caption("Enter a mailbox peer authentication key."));
+                if !key.trim().is_empty() && !key_valid {
+                    ui.label(caption("This is not a peer authentication key."));
                 }
                 (
                     "Save registration",
@@ -578,22 +555,6 @@ impl Dialog {
     }
 }
 
-/// A settings row whose title, as well as its control, shows `hover` when
-/// the pointer rests on it. The row draws its title itself, in a column of
-/// the width given here.
-fn titled(ui: &mut Ui, hover: &str, row: impl FnOnce(&mut Ui, &str)) {
-    const TITLE: f32 = 91.0;
-    let top = ui.cursor().min;
-    row(ui, hover);
-    let title = egui::Rect::from_min_max(top, egui::pos2(top.x + TITLE, ui.cursor().top()));
-    ui.interact(
-        title,
-        ui.scope_id().with(("title", hover)),
-        egui::Sense::hover(),
-    )
-    .on_hover_text(hover);
-}
-
 fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, focus: bool) {
     let label = ui.label(label);
     let answer = ui
@@ -648,6 +609,15 @@ impl Retry {
         | Request::ChannelChangeMemberRole { idem: key, .. }
         | Request::ChannelRevoke { idem: key, .. }
         | Request::MailboxSet { idem: key, .. }
+        | Request::TaskRequest { idem: key, .. }
+        | Request::TaskProgress { idem: key, .. }
+        | Request::TaskResult { idem: key, .. }
+        | Request::TaskCancel { idem: key, .. }
+        | Request::VoteCastInEpoch { idem: key, .. }
+        | Request::ChannelPolicySet { idem: key, .. }
+        | Request::ChannelForge { idem: key, .. }
+        | Request::SubCreate { idem: key, .. }
+        | Request::SubRenew { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }
         | Request::SubchannelCreate { idem: key, .. }
         | Request::SubchannelRename { idem: key, .. }

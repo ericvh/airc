@@ -53,6 +53,8 @@ pub(super) enum NavRow {
         unread: usize,
         depth: usize,
         direct: bool,
+        /// The other participant of a direct channel.
+        direct_peer: Option<String>,
         archived: bool,
         /// Raises no notification, itself or through its channel.
         muted: bool,
@@ -134,6 +136,7 @@ impl Sidebar {
                     unread: channel.unread,
                     depth: 0,
                     direct,
+                    direct_peer: channel.peer.clone().filter(|_| direct),
                     archived: false,
                     muted: false,
                     listed: false,
@@ -256,6 +259,7 @@ impl Sidebar {
                     unread: 0,
                     depth: if query.is_empty() { depth } else { 1 },
                     direct: false,
+                    direct_peer: None,
                     archived: sub.archived,
                     muted: false,
                     listed: false,

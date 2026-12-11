@@ -21,6 +21,7 @@ enum Button<'a> {
     React,
     Reply,
     Forward,
+    Remind,
     More,
 }
 
@@ -31,6 +32,7 @@ impl Button<'_> {
             Self::React => row.with("react"),
             Self::Reply => row.with("reply"),
             Self::Forward => row.with("forward"),
+            Self::Remind => row.with("remind"),
             Self::More => row.with("more"),
         }
     }
@@ -39,7 +41,7 @@ impl Button<'_> {
 struct Commands<'a> {
     quick: &'a [String],
     content: bool,
-    can: Permissions,
+    can: Permissions<'a>,
 }
 
 impl<'a> Commands<'a> {
@@ -54,6 +56,7 @@ impl<'a> Commands<'a> {
             reply.then_some(Button::React),
             reply.then_some(Button::Reply),
             (self.content && self.can.unread).then_some(Button::Forward),
+            (self.content && self.can.unread).then_some(Button::Remind),
             Some(Button::More),
         ];
         quick
@@ -69,6 +72,7 @@ pub(super) struct Toolbar<'a> {
     strip: Rect,
     commands: Commands<'a>,
     reaction_open: bool,
+    reminder_open: bool,
     menu_open: bool,
     revealed: bool,
 }
@@ -78,7 +82,7 @@ impl<'a> Toolbar<'a> {
         ui: &Ui,
         id: Id,
         rect: Rect,
-        can: Permissions,
+        can: Permissions<'a>,
         content: bool,
         quick: &'a [String],
     ) -> Self {
@@ -112,14 +116,16 @@ impl<'a> Toolbar<'a> {
         let popup_open =
             |button: Button<'_>| egui::Popup::is_id_open(ui.ctx(), button.id(id).with("popup"));
         let reaction_open = popup_open(Button::React);
+        let reminder_open = popup_open(Button::Remind);
         let menu_open = popup_open(Button::More);
         Self {
             id,
             strip,
             commands,
             reaction_open,
+            reminder_open,
             menu_open,
-            revealed: hover || keyboard || reaction_open || menu_open,
+            revealed: hover || keyboard || reaction_open || reminder_open || menu_open,
         }
     }
 
@@ -197,9 +203,36 @@ impl<'a> Toolbar<'a> {
                     .control(ui, bounds, style("Forward message", false))
                     .clicked()
                     .then(|| Action::Forward(message.id.clone())),
+                Button::Remind => {
+                    let reminder = crate::later::Saved::of(ui.ctx(), &message.id)
+                        .and_then(|saved| saved.remind_ms);
+                    let label = reminder.map_or_else(
+                        || "Add a reminder".to_owned(),
+                        |at| format!("Change reminder · {}", crate::later::local_time(at)),
+                    );
+                    let clock = Icon::Clock.control(
+                        ui,
+                        bounds,
+                        style(&label, self.reminder_open || reminder.is_some()),
+                    );
+                    let menu = egui::Popup::menu(&clock)
+                        .show(|ui| reminder_menu(ui, &message.id, reminder));
+                    if reminder.is_some()
+                        && clock.has_focus()
+                        && !clock.hovered()
+                        && !egui::Popup::is_any_open(ui.ctx())
+                    {
+                        egui::Tooltip::for_widget(&clock).show(|ui| ui.label(&label));
+                    }
+                    menu.and_then(|popup| popup.inner)
+                }
                 Button::More => {
                     let more =
                         Icon::More.control(ui, bounds, style("More actions", self.menu_open));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(Id::unique(("message-menu-probe", &message.id)), more.id)
+                    });
                     egui::Popup::menu(&more)
                         .show(|ui| {
                             let Commands { content, can, .. } = self.commands;
@@ -219,6 +252,9 @@ impl<'a> Toolbar<'a> {
                                     copy: content,
                                     watched: activity.is_some_and(Activity::watched),
                                     saved: crate::later::Saved::of(ui.ctx(), &message.id),
+                                    ignores: can
+                                        .ignores
+                                        .map(|rules| rules.participant(&message.author)),
                                     revise,
                                 },
                             )
@@ -246,6 +282,8 @@ struct Menu {
     watched: bool,
     /// Whether it is saved for later, and its reminder.
     saved: Option<crate::later::Saved>,
+    /// The author's ignore state when the app is ready to write a rule.
+    ignores: Option<crate::ignores::Participant>,
     /// Which edits and retractions it offers.
     revise: Revise,
 }
@@ -269,7 +307,7 @@ struct Revise {
 }
 
 impl Revise {
-    fn of(message: &Message, can: Permissions, me: Option<&str>, now_ms: u64) -> Self {
+    fn of(message: &Message, can: Permissions<'_>, me: Option<&str>, now_ms: u64) -> Self {
         let chat = message.kind == airc_api::api::MessageKind::Chat;
         let own = me == Some(message.author.as_str());
         // By this computer's clock against the author's: for a daemon over
@@ -316,19 +354,15 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         } else {
             "Add a reminder"
         };
-        ui.menu_button((Icon::Clock.menu_glyph(), label), |ui| {
-            for (label, at) in reminder_choices(Timestamp::now(), &TimeZone::system()) {
-                if ui.button(label).clicked() {
-                    choose(ui, save(Some(at), false));
-                }
-            }
-            if reminder.is_some() {
-                ui.separator();
-                if Icon::Close.menu_item(ui, "Remove reminder").clicked() {
-                    choose(ui, save(None, false));
-                }
-            }
-        });
+        if let Some(action) = ui
+            .menu_button((Icon::Clock.menu_glyph(), label), |ui| {
+                reminder_menu(ui, &message.id, reminder)
+            })
+            .inner
+            .flatten()
+        {
+            choose(ui, action);
+        }
     }
     if offer.watch {
         let (icon, label) = if offer.watched {
@@ -354,17 +388,19 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             ui.ctx().copy_text(message.text.clone());
             ui.close();
         }
+        if Icon::Copy.menu_item(ui, "Copy message reference").clicked() {
+            choose(ui, Action::CopyReference(message.id.clone()));
+        }
         ui.separator();
     }
-    if offer.unread
-        && !message.ignored
+    if let Some(ignored) = &offer.ignores
         && matches!(
             message.kind,
             airc_api::api::MessageKind::Chat | airc_api::api::MessageKind::Forward
         )
     {
         ui.menu_button((Icon::EyeOff.menu_glyph(), "Ignore…"), |ui| {
-            if ui.button("This thread").clicked() {
+            if !message.ignored && ui.button("This thread").clicked() {
                 choose(
                     ui,
                     Action::Ignore {
@@ -374,11 +410,19 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
                     },
                 );
             }
-            for (label, everywhere) in [
-                ("Author in this channel", false),
-                ("Author in all channels", true),
+            for (label, applied, everywhere) in [
+                (
+                    "Author in this channel",
+                    "Author ignored in this channel",
+                    false,
+                ),
+                (
+                    "Author in all channels",
+                    "Author ignored in all channels",
+                    true,
+                ),
             ] {
-                if ui.button(label).clicked() {
+                if ignored.action(ui, label, applied, everywhere) {
                     choose(
                         ui,
                         Action::Ignore {
@@ -419,10 +463,44 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     if revise != Revise::default() {
         ui.separator();
     }
+    let task = match message.kind {
+        airc_api::api::MessageKind::Request => Some(&message.id),
+        airc_api::api::MessageKind::Progress
+        | airc_api::api::MessageKind::Result
+        | airc_api::api::MessageKind::Cancel => message.refers_to.as_ref(),
+        _ => None,
+    };
+    if let Some(task) = task
+        && Icon::Details.menu_item(ui, "Show task").clicked()
+    {
+        choose(ui, Action::ShowTask(task.clone()));
+    }
     if Icon::Info.menu_item(ui, "Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }
     chosen
+}
+
+fn reminder_menu(ui: &mut Ui, id: &str, reminder: Option<u64>) -> Option<Action> {
+    let save = |remind_ms| Action::Save {
+        id: id.to_owned(),
+        remind_ms,
+        remove: false,
+    };
+    for (label, at) in reminder_choices(Timestamp::now(), &TimeZone::system()) {
+        if ui.button(label).clicked() {
+            ui.close();
+            return Some(save(Some(at)));
+        }
+    }
+    if reminder.is_some() {
+        ui.separator();
+        if Icon::Close.menu_item(ui, "Remove reminder").clicked() {
+            ui.close();
+            return Some(save(None));
+        }
+    }
+    None
 }
 
 /// The reminder times the menu offers, by the local clock: soon, later
@@ -489,6 +567,7 @@ mod tests {
                 Button::React,
                 Button::Reply,
                 Button::Forward,
+                Button::Remind,
                 Button::More,
             ]
         );
@@ -500,7 +579,7 @@ mod tests {
                     ..writer
                 }
             ),
-            [Button::Forward, Button::More]
+            [Button::Forward, Button::Remind, Button::More]
         );
         assert_eq!(buttons(Kind::Forward, writer), [Button::More]);
         assert_eq!(buttons(Kind::Unknown, writer), [Button::More]);
@@ -527,6 +606,67 @@ mod tests {
             reminder_choices(monday, &TimeZone::UTC).last(),
             Some(&("Next Monday morning", ms("2026-12-14T09:00:00Z")))
         );
+    }
+
+    #[test]
+    fn focused_reminder_shows_its_time_and_opens_the_menu_from_the_keyboard() {
+        use airc_api::api::{LaterItem, LaterList};
+
+        let ctx = egui::Context::default();
+        let message = crate::message::chat_message("msg:a", "0001:me");
+        let at = 1_785_000_000_000;
+        crate::later::Later::default().receive(
+            &ctx,
+            Ok(LaterList {
+                items: vec![LaterItem {
+                    channel: "ch:a".into(),
+                    message: message.id.clone(),
+                    saved_ms: at - 1,
+                    remind_ms: Some(at),
+                    due: false,
+                    entry: None,
+                }],
+                more: false,
+            }),
+        );
+        let id = Id::unique("message-toolbar");
+        let rect = Rect::from_min_size(pos2(100.0, 130.0), vec2(300.0, 70.0));
+        let frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    Toolbar::new(ui, id, rect, Permissions::writer(), true, &[])
+                        .show(ui, &message, None);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let has_text = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label),
+            )
+        };
+        let label = format!("Change reminder · {}", crate::later::local_time(at));
+        assert!(!has_text(&frame(Vec::new()), &label));
+        ctx.memory_mut(|memory| memory.request_focus(Button::Remind.id(id)));
+        frame(Vec::new());
+        assert!(ctx.memory(|memory| memory.has_focus(Button::Remind.id(id))));
+        assert!(has_text(&frame(Vec::new()), &label));
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let opened = frame(Vec::new());
+        assert!(has_text(&opened, "Remove reminder"));
+        assert!(!has_text(&opened, &label));
     }
 
     #[test]

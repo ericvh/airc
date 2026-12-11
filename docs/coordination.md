@@ -149,6 +149,11 @@ expire. The preceding electorate must certify the new ACL heads before the
 next epoch starts. Pending ballots belong to the epoch in which they were
 cast. A certified vote outcome survives reconfiguration.
 
+The desktop uses `vote_cast_in_epoch` to submit the electorate epoch shown
+in its ballot review. `airc vote cast --epoch EPOCH` uses the same operation.
+The daemon checks the epoch before signing and asks for a new review if
+the electorate changed.
+
 A reconfiguration needs enough voters in the old electorate to acknowledge it.
 If those owners become unreachable, the contract waits.
 Each epoch binds its roster by hash. A replica needs the corresponding signed

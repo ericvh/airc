@@ -39,6 +39,14 @@ fn total(count: &mut Count, expected: i64) {
     assert_eq!(count.0, expected);
 }
 
+#[then("the step fails on its first attempt")]
+fn fails_once(_count: &mut Count) {
+    thread_local! {
+        static ATTEMPTED: Cell<bool> = const { Cell::new(false) };
+    }
+    assert!(ATTEMPTED.replace(true), "the first attempt failed");
+}
+
 /// The features in `tests/features/<directory>`, counting finished scenarios
 /// and printing whether each passed.
 fn features_in(selector: &'static str, directory: &str) -> Features<Count> {
@@ -178,6 +186,14 @@ fn a_failing_step_fails() {
         "3 steps (2 passed, 1 failed)",
         "1 failed or undefined steps, 0 skipped steps, 0 parse errors, 0 hook errors",
         "after: passed=false",
+    ]);
+}
+
+#[test]
+fn a_retry_tag_cannot_hide_a_failing_step() {
+    Child::run("retrying", None).fails_with(&[
+        "the first attempt failed",
+        "1 failed or undefined steps, 0 skipped steps, 0 parse errors, 0 hook errors",
     ]);
 }
 

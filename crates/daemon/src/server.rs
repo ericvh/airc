@@ -8,7 +8,7 @@ use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
 use airc_net::iroh::Transport;
 use airc_net::{Config, Relays};
-use airc_node::{Item, Node, ReadableStream};
+use airc_node::{Item, Node, OutboundDatagram, ReadableStream};
 use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
 use tokio::sync::{Notify, Semaphore, watch};
@@ -32,6 +32,7 @@ mod cursors;
 mod history;
 mod identity;
 mod ignores;
+mod join;
 mod later;
 mod leases;
 mod mailboxes;
@@ -198,6 +199,7 @@ struct Core {
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
     journal: Journal,
+    join_observations: join::State,
     compact: compact::State,
     compact_running: BTreeSet<ChannelId>,
     compact_retry_cursor: Option<ChannelId>,
@@ -282,7 +284,7 @@ struct Inner {
     stream_watches: Mutex<waiting::Watches<ReadableStream>>,
     address_watches: Mutex<waiting::Watches<PublicKey>>,
     /// Datagrams on their way out. The daemon starts every send at once.
-    outbox: Mutex<Outbox>,
+    outbox: Mutex<Outbox<OutboundDatagram>>,
     stop: Notify,
     /// The requests in progress that do not wait for an entry, which a
     /// restart lets finish, and whether a restart stopped taking new ones.
@@ -560,7 +562,7 @@ impl Shared {
             let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
-                core.node.take_outbox();
+                core.node.take_outbound();
                 return false;
             }
             let Core { node, journal, .. } = &mut *core;
@@ -568,9 +570,7 @@ impl Shared {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
-                core.journal_failed = true;
-                core.node.take_outbox();
-                self.stop.notify_one();
+                self.fail_journal(&mut core);
                 return false;
             }
             if !stored.is_empty() {
@@ -592,18 +592,33 @@ impl Shared {
             if !addresses.is_empty() {
                 self.publish_addresses(addresses);
             }
-            core.node.take_outbox()
+            core.node.take_outbound()
         };
         self.outbox
             .lock()
             .expect("outbox")
-            .send(outbox, |datagram| {
+            .send(outbox, |outbound| {
                 let shared = Arc::clone(self);
                 async move {
-                    let _ = shared.transport.send(&datagram.to, &datagram.bytes).await;
+                    let datagram = outbound.datagram;
+                    let _ = shared
+                        .transport
+                        .send_with_peer_proof(
+                            &datagram.to,
+                            &datagram.bytes,
+                            outbound.required_proof,
+                        )
+                        .await;
                 }
             });
         true
+    }
+
+    fn fail_journal(&self, core: &mut Core) {
+        core.journal_failed = true;
+        self.transport.close_compact_exchanges();
+        core.node.take_outbound();
+        self.stop.notify_one();
     }
 
     fn written(id: &airc_proto::MsgId, channel: &ChannelId) -> Result<Value, api::Error> {
@@ -790,10 +805,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     loop {
         let mut sweep_helpers = false;
         tokio::select! {
-            datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => {
+            datagram = shared.transport.recv_with_peer_key() => match datagram {
+                Some((datagram, peer_key)) => {
                     shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
-                    shared.receive(&datagram);
+                    shared.receive(&datagram, peer_key);
                 }
                 None => break,
             },

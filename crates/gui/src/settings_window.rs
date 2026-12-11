@@ -1,9 +1,12 @@
 //! The settings window: a navigation on the left and the rows of the
 //! chosen pane on the right. It gathers the account (profile, status,
-//! identity), the preferences of this device, and the daemon the
+//! identity, ignored chat), the preferences of this device, and the daemon the
 //! application is attached to with its peers, network, and the other
 //! daemons it can attach to.
 
+use std::collections::HashMap;
+
+use airc_api::api::{IgnoreScope, Ignores, OwnerHistory};
 use egui::{
     Align, Align2, Context, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText, ScrollArea,
     Sense, Stroke, TextureHandle, Ui, UiBuilder, pos2, vec2,
@@ -22,22 +25,34 @@ use crate::theme::{
 use crate::widgets;
 
 mod device;
+mod ignored;
 #[cfg(test)]
 mod inspector;
 pub(crate) mod rows;
 
 /// The most the window takes.
-const SIZE: egui::Vec2 = vec2(800.0, 620.0);
+pub(crate) const SIZE: egui::Vec2 = vec2(800.0, 620.0);
 /// What the window leaves free around it.
-const WINDOW_MARGIN: f32 = 18.0;
+pub(crate) const WINDOW_MARGIN: f32 = 18.0;
 /// Width of the navigation.
-const NAVIGATION: f32 = 200.0;
+pub(crate) const NAVIGATION: f32 = 200.0;
 /// Height from which the navigation is drawn at its full size.
-const ROOMY: f32 = 500.0;
+pub(crate) const ROOMY: f32 = 500.0;
 /// Height of the bar of buttons fixed to the bottom of a pane.
-const FOOTER: f32 = 52.0;
+pub(crate) const FOOTER: f32 = 52.0;
 /// The id of the button that closes the window.
 pub(crate) const CLOSE: &str = "settings-close";
+
+/// What the user needs when the connected daemon predates ignore rules.
+pub(crate) const IGNORES_REQUIRE_UPGRADE: &str = "Ignored chat requires a newer AiRC daemon.";
+
+/// Why the ignored chat pane could not load the rules.
+pub(crate) enum IgnoreListError {
+    /// The daemon does not recognize the ignore-list operation.
+    RequiresUpgrade,
+    /// The request failed and can be tried again.
+    Request(String),
+}
 
 /// A destination of the navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,6 +63,8 @@ pub(crate) enum Pane {
     Status,
     /// The contact token and the keys.
     Identity,
+    /// The account's ignores.
+    IgnoredChat,
     /// The accent colour and the form of the time of day.
     Appearance,
     /// The key that sends, and the quick reactions.
@@ -62,6 +79,8 @@ pub(crate) enum Pane {
     Daemon,
     /// The peers the daemon keeps.
     Peers,
+    /// The keyless mailboxes registered in the daemon's channels.
+    Mailboxes,
     /// The daemon's routing and discovery.
     Network,
     /// The other daemons the application can attach to.
@@ -72,7 +91,15 @@ impl Pane {
     /// The account's panes, the preferences of this device, then the
     /// daemon and what it connects to.
     const GROUPS: [(&'static str, &'static [Self]); 3] = [
-        ("Account", &[Self::Profile, Self::Status, Self::Identity]),
+        (
+            "Account",
+            &[
+                Self::Profile,
+                Self::Status,
+                Self::Identity,
+                Self::IgnoredChat,
+            ],
+        ),
         (
             "This device",
             &[
@@ -85,7 +112,13 @@ impl Pane {
         ),
         (
             "Connections",
-            &[Self::Daemon, Self::Peers, Self::Network, Self::Daemons],
+            &[
+                Self::Daemon,
+                Self::Peers,
+                Self::Mailboxes,
+                Self::Network,
+                Self::Daemons,
+            ],
         ),
     ];
 
@@ -94,6 +127,7 @@ impl Pane {
             Self::Profile => "Profile",
             Self::Status => "Status",
             Self::Identity => "Identity",
+            Self::IgnoredChat => "Ignored chat",
             Self::Appearance => "Appearance",
             Self::Messages => "Messages",
             Self::Notifications => "Notifications",
@@ -101,6 +135,7 @@ impl Pane {
             Self::Keyboard => "Keyboard shortcuts",
             Self::Daemon => "Daemon",
             Self::Peers => "Peers",
+            Self::Mailboxes => "Mailboxes",
             Self::Network => "Network",
             Self::Daemons => "Other daemons",
         }
@@ -111,6 +146,7 @@ impl Pane {
             Self::Profile => Glyph::Profile,
             Self::Status => Glyph::Status,
             Self::Identity => Glyph::Identity,
+            Self::IgnoredChat => Glyph::IgnoredChat,
             Self::Appearance => Glyph::Appearance,
             Self::Messages => Glyph::Messages,
             Self::Notifications => Glyph::Notifications,
@@ -118,6 +154,7 @@ impl Pane {
             Self::Keyboard => Glyph::Keyboard,
             Self::Daemon => Glyph::Daemon,
             Self::Peers => Glyph::Peers,
+            Self::Mailboxes => Glyph::Mailboxes,
             Self::Network => Glyph::Network,
             Self::Daemons => Glyph::Daemons,
         }
@@ -126,7 +163,10 @@ impl Pane {
     /// Whether the pane shows or edits the identity, which needs a daemon
     /// that has answered.
     fn account(self) -> bool {
-        matches!(self, Self::Profile | Self::Status | Self::Identity)
+        matches!(
+            self,
+            Self::Profile | Self::Status | Self::Identity | Self::IgnoredChat
+        )
     }
 
     /// The connection pane this is, if it is one.
@@ -134,6 +174,7 @@ impl Pane {
         match self {
             Self::Daemon => Some(Section::Daemon),
             Self::Peers => Some(Section::Peers),
+            Self::Mailboxes => Some(Section::Mailboxes),
             Self::Network => Some(Section::Network),
             Self::Daemons => Some(Section::Daemons),
             _ => None,
@@ -144,6 +185,7 @@ impl Pane {
         match section {
             Section::Daemon => Self::Daemon,
             Section::Peers => Self::Peers,
+            Section::Mailboxes => Self::Mailboxes,
             Section::Network => Self::Network,
             Section::Daemons => Self::Daemons,
         }
@@ -158,6 +200,10 @@ pub(crate) enum WindowAction {
     IssueContact,
     /// An account pane or a preference.
     Profile(ProfileAction),
+    /// Read the attached identity's ignores.
+    ReadIgnores,
+    /// Add or remove an ignore.
+    SetIgnore(IgnoreScope, bool),
     /// A connection pane.
     Daemon(PaneAction),
 }
@@ -173,6 +219,12 @@ pub(crate) struct Shown<'a> {
     pub pending: bool,
     /// The daemon answers.
     pub online: bool,
+    /// The attached identity's ignores, once read.
+    pub ignores: Option<&'a Result<Ignores, IgnoreListError>>,
+    /// Owner key histories available to the acting identity.
+    pub ignore_owners: Option<&'a Result<Vec<OwnerHistory>, String>>,
+    /// Escaped display names read from participant cards.
+    pub known_names: &'a HashMap<String, String>,
     pub choices: Choices<'a>,
 }
 
@@ -183,8 +235,10 @@ pub(crate) struct SettingsWindow {
     /// from.
     account: Option<(String, ProfilePane)>,
     daemon: DaemonPane,
-    /// Why the preferences were not saved.
+    /// Why a change in the chosen pane failed.
     error: Option<String>,
+    ignore_owner: String,
+    ignores_visible: bool,
 }
 
 impl SettingsWindow {
@@ -196,14 +250,20 @@ impl SettingsWindow {
             account: None,
             daemon,
             error: None,
+            ignore_owner: String::new(),
+            ignores_visible: false,
         };
         window.follow(workspace);
+        window.show_pane(pane);
         window
     }
 
     /// Shows `pane`.
     pub(crate) fn show_pane(&mut self, pane: Pane) {
         self.pane = pane;
+        if let Some(section) = pane.section() {
+            self.daemon.show_section(section);
+        }
     }
 
     /// The form of the account panes, once a daemon has answered.
@@ -227,6 +287,15 @@ impl SettingsWindow {
         self.error = Some(error);
     }
 
+    /// Shows a failed ignore write while its pane is open.
+    pub(crate) fn show_ignore_error(&mut self, error: &str) -> bool {
+        if self.pane != Pane::IgnoredChat {
+            return false;
+        }
+        self.error = Some(error.to_owned());
+        true
+    }
+
     /// Fills the account form in from the identity of `workspace` when it
     /// is another than the form's.
     fn follow(&mut self, workspace: Option<&Workspace>) {
@@ -244,12 +313,8 @@ impl SettingsWindow {
         self.follow(shown.workspace);
         let workspace = shown.workspace.filter(|_| self.account.is_some());
         if self.pane.account() && workspace.is_none() {
-            self.pane = Pane::Daemon;
+            self.show_pane(Pane::Daemon);
         }
-        if let Some(section) = self.pane.section() {
-            self.daemon.show_section(section);
-        }
-        let before = self.daemon.section();
         let status = workspace
             .map(|workspace| &workspace.identity)
             .filter(|_| shown.online);
@@ -268,7 +333,6 @@ impl SettingsWindow {
                     .inner_margin(Margin::same(0))
                     .corner_radius(14),
             );
-        let mut close = false;
         let result = modal.show(ctx, |ui| {
             ui.set_min_size(size);
             ui.set_max_size(size);
@@ -293,8 +357,11 @@ impl SettingsWindow {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.navigation(ui, workspace, shown.face));
             });
-            close = self.content(ui, content, workspace, status, shown, &mut actions);
+            let before = self.daemon.section();
+            let close = self.content(ui, content, workspace, status, shown, &mut actions);
+            (close, before)
         });
+        let (close, before) = result.inner;
         if let Some(action) = self.daemon.sheets(ctx, status, &shown.choices) {
             actions.push(daemon_action(action));
         }
@@ -312,8 +379,13 @@ impl SettingsWindow {
         // A sheet, and a pane the connection panes turned to themselves,
         // belong to a connection pane.
         if self.daemon.sheet_open() || self.daemon.section() != before {
-            self.pane = Pane::of(self.daemon.section());
+            self.show_pane(Pane::of(self.daemon.section()));
         }
+        let ignores_visible = self.pane == Pane::IgnoredChat && shown.online;
+        if ignores_visible && !self.ignores_visible {
+            actions.push(WindowAction::ReadIgnores);
+        }
+        self.ignores_visible = ignores_visible;
         if actions
             .iter()
             .any(|action| matches!(action, WindowAction::Profile(ProfileAction::Submit(_))))
@@ -334,11 +406,7 @@ impl SettingsWindow {
         ui.spacing_mut().item_spacing.y = 2.0;
         // A window too short for the navigation at its full size draws it
         // closer, so that every pane stays in view at the smallest window.
-        let (head, tall, gap) = if ui.available_height() < ROOMY {
-            (34.0, 23.0, 3.0)
-        } else {
-            (40.0, 28.0, 8.0)
-        };
+        let (head, tall, gap) = navigation_metrics(ui.available_height());
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), head), Sense::click());
         let avatar =
@@ -387,7 +455,7 @@ impl SettingsWindow {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
-            self.pane = Pane::Profile;
+            self.show_pane(Pane::Profile);
         }
         for (title, panes) in Pane::GROUPS {
             ui.add_space(gap);
@@ -397,58 +465,17 @@ impl SettingsWindow {
             });
             for &pane in panes {
                 let enabled = workspace.is_some() || !pane.account();
-                let sense = if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                };
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), tall), sense);
-                let chosen = pane == self.pane;
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, pane.label())
-                });
-                let painter = ui.painter();
-                // The body of a glyph is the accent surface, idle or
-                // chosen; the details and the pill mark the chosen pane.
-                let (colour, background) = if chosen {
-                    painter.rect_filled(rect, 7.0, selected_fill());
-                    (TEXT, selected_fill())
-                } else if response.hovered() {
-                    painter.rect_filled(rect, 7.0, HOVER);
-                    (TEXT, HOVER)
-                } else if enabled {
-                    (MUTED, SIDEBAR)
-                } else {
-                    (MUTED.gamma_multiply(0.45), SIDEBAR)
-                };
-                let body = if enabled {
-                    theme::accent_surface()
-                } else {
-                    theme::accent_surface().gamma_multiply(0.45)
-                };
-                pane.glyph().paint(
-                    painter,
-                    pos2(rect.left() + 18.0, rect.center().y),
-                    17.0,
-                    Duotone {
-                        primary: colour,
-                        secondary: body,
-                        background,
-                    },
-                );
-                painter.text(
-                    pos2(rect.left() + 36.0, rect.center().y),
-                    Align2::LEFT_CENTER,
+                if destination(
+                    ui,
+                    pane.glyph(),
                     pane.label(),
-                    FontId::proportional(14.0),
-                    colour,
-                );
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
+                    pane == self.pane,
+                    enabled,
+                    tall,
+                )
+                .clicked()
                 {
-                    self.pane = pane;
+                    self.show_pane(pane);
                     self.error = None;
                     if let Some(form) = self.account() {
                         form.clear_message();
@@ -572,8 +599,11 @@ impl SettingsWindow {
                     actions.push(WindowAction::IssueContact);
                 }
             }
-            (Pane::Profile | Pane::Status | Pane::Identity, ..) => {}
-            (Pane::Daemon | Pane::Peers | Pane::Network | Pane::Daemons, ..) => {
+            (Pane::IgnoredChat, _, Some(workspace)) => {
+                self.ignored_chat(ui, workspace, shown, actions)
+            }
+            (Pane::Profile | Pane::Status | Pane::Identity | Pane::IgnoredChat, ..) => {}
+            (Pane::Daemon | Pane::Peers | Pane::Mailboxes | Pane::Network | Pane::Daemons, ..) => {
                 let action = self.daemon.body(ui, status, &shown.choices);
                 actions.extend(action.map(daemon_action));
             }
@@ -605,5 +635,72 @@ fn daemon_action(action: PaneAction) -> WindowAction {
     match action {
         PaneAction::Close => WindowAction::Close,
         action => WindowAction::Daemon(action),
+    }
+}
+
+/// One destination of a window's navigation, `tall` points high: its glyph
+/// and label, filled when `chosen`, dimmed and inert unless `enabled`.
+pub(crate) fn destination(
+    ui: &mut Ui,
+    glyph: Glyph,
+    label: &str,
+    chosen: bool,
+    enabled: bool,
+    tall: f32,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), tall), sense);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, label));
+    let painter = ui.painter();
+    // The body of a glyph is the colour of its label; the details are the
+    // accent surface, idle or chosen.
+    let (colour, background) = if chosen {
+        painter.rect_filled(rect, 7.0, selected_fill());
+        (TEXT, selected_fill())
+    } else if response.hovered() {
+        painter.rect_filled(rect, 7.0, HOVER);
+        (TEXT, HOVER)
+    } else if enabled {
+        (MUTED, SIDEBAR)
+    } else {
+        (MUTED.gamma_multiply(0.45), SIDEBAR)
+    };
+    let details = if enabled {
+        theme::accent_surface()
+    } else {
+        theme::accent_surface().gamma_multiply(0.45)
+    };
+    glyph.paint(
+        painter,
+        pos2(rect.left() + 18.0, rect.center().y),
+        17.0,
+        Duotone {
+            primary: details,
+            secondary: colour,
+            background,
+        },
+    );
+    painter.text(
+        pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        colour,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The sizes of a navigation in a window `height` points tall: the height
+/// of its head, of each destination, and the gap above each group. A short
+/// window draws it closer, so that every destination stays in view.
+pub(crate) fn navigation_metrics(height: f32) -> (f32, f32, f32) {
+    if height < ROOMY {
+        (32.0, 19.0, 2.0)
+    } else {
+        (40.0, 28.0, 8.0)
     }
 }

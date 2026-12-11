@@ -1,4 +1,4 @@
-//! Activity filters, paging, and read-only presentation.
+//! Activity filters, paging, and navigation.
 
 use std::collections::HashMap;
 
@@ -11,6 +11,7 @@ use crate::{
     daemon::{AvatarRequest, Target},
     emoji,
     finder::location,
+    icons::{Control, Icon},
     people,
     theme::{self, ERROR, HOVER, MUTED, TEXT, accent, caption, literal, selected_fill, short},
     widgets,
@@ -69,10 +70,16 @@ impl Filter {
     }
 }
 
+pub(crate) enum Selection {
+    Open(Target),
+    MarkRead(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Feed {
     pub open: bool,
     pub jump_error: Option<String>,
+    pub read_error: Option<String>,
     kind: Option<ActivityKind>,
     unread_only: bool,
     query: String,
@@ -193,7 +200,7 @@ impl Feed {
         jumping: bool,
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
-    ) -> Option<Target> {
+    ) -> Option<Selection> {
         if self.requires_upgrade {
             ui.colored_label(
                 ERROR,
@@ -244,6 +251,9 @@ impl Feed {
         } else if let Some(error) = &self.jump_error {
             ui.colored_label(ERROR, error);
         }
+        if let Some(error) = &self.read_error {
+            ui.colored_label(ERROR, error);
+        }
         let filter = self.filter();
         if previous != filter {
             self.pages.clear();
@@ -288,13 +298,8 @@ impl Feed {
                             token: avatar.token.clone(),
                         });
                     }
-                    if row.show(ui, rect, names, faces, !jumping) {
-                        action = Some(Target {
-                            channel: row.item.target.channel.clone(),
-                            message: row.item.target.message.clone(),
-                            fetch: true,
-                            activity: Some(row.item.cursor.event.clone()),
-                        });
+                    if let Some(selected) = row.show(ui, rect, names, faces, !jumping) {
+                        action = Some(selected);
                     }
                 }
                 action
@@ -380,10 +385,19 @@ impl Row {
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
         enabled: bool,
-    ) -> bool {
+    ) -> Option<Selection> {
+        let event = &self.item.cursor.event;
+        let read = enabled && self.item.unread;
+        let read_rect =
+            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(28.0, 28.0));
+        let open_rect = if read {
+            rect.with_max_x(read_rect.left())
+        } else {
+            rect
+        };
         let response = ui.interact(
-            rect,
-            Id::unique(("activity-results", self.item.cursor.event.as_str())),
+            open_rect,
+            Id::unique(("activity-results", event.as_str())),
             if enabled {
                 Sense::click()
             } else {
@@ -428,7 +442,7 @@ impl Row {
         });
         if response.has_focus() {
             ui.painter().rect_filled(rect, 6.0, selected_fill());
-        } else if response.hovered() {
+        } else if ui.rect_contains_pointer(rect) {
             ui.painter().rect_filled(rect, 6.0, HOVER);
         }
         let face = self
@@ -447,11 +461,35 @@ impl Row {
             author,
             safe_name.as_deref(),
         );
-        self.paint_text(ui, rect, &author_label);
+        self.paint_text(ui, open_rect, &author_label);
+        if read
+            && Icon::Check
+                .control(
+                    ui,
+                    read_rect,
+                    Control {
+                        id: Id::unique(("activity-mark-read", event.as_str())),
+                        label: "Mark as read",
+                        visible: true,
+                        selected: false,
+                    },
+                )
+                .clicked()
+        {
+            return Some(Selection::MarkRead(event.clone()));
+        }
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(&self.preview)
             .clicked()
+            .then(|| {
+                Selection::Open(Target {
+                    channel: self.item.target.channel.clone(),
+                    message: self.item.target.message.clone(),
+                    fetch: true,
+                    activity: Some(event.clone()),
+                })
+            })
     }
 
     fn paint_text(&self, ui: &Ui, rect: Rect, author: &str) {

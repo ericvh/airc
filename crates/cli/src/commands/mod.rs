@@ -123,6 +123,14 @@ impl Session {
 }
 
 pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
+    let check = match &cli.command {
+        Command::Claude(AgentCommand::Check) => Some(skills::Host::Claude),
+        Command::Codex(CodexCommand::Check) => Some(skills::Host::Codex),
+        _ => None,
+    };
+    if let Some(host) = check {
+        return skills::check(host, cli.state_dir, cli.acting).map(CommandOutput::Buffered);
+    }
     let host = match &cli.command {
         Command::Claude(AgentCommand::Init) => Some(skills::Host::Claude),
         Command::Codex(CodexCommand::Init) => Some(skills::Host::Codex),

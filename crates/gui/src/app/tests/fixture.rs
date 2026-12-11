@@ -1,5 +1,6 @@
 //! Isolated daemons and an egui screen for display-free scenarios.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use airc_api::{
@@ -22,14 +23,21 @@ use crate::dialog::{Content, Dialog};
 
 use super::super::Chat;
 
+/// Several loopback daemons per scenario can exceed the test process's
+/// file descriptor limit when many scenarios start together.
+static DAEMONS: Mutex<()> = Mutex::new(());
+
 pub(super) struct Fixture {
     // Shut down the runtime before removing its state directories.
     runtime: Runtime,
     pub(super) root: tempfile::TempDir,
+    // Hold the slot until the runtime has stopped and its files are gone.
+    _daemons: MutexGuard<'static, ()>,
 }
 
 impl Fixture {
     pub(super) fn new(workers: usize) -> Self {
+        let daemons = DAEMONS.lock().unwrap_or_else(PoisonError::into_inner);
         let mut temporary = tempfile::Builder::new();
         temporary.prefix("airc-gui-");
         #[cfg(unix)]
@@ -41,7 +49,11 @@ impl Fixture {
             .enable_all()
             .build()
             .unwrap();
-        Self { runtime, root }
+        Self {
+            runtime,
+            root,
+            _daemons: daemons,
+        }
     }
 
     pub(super) fn state(&self, name: &str) -> Paths {
@@ -331,6 +343,31 @@ impl Screen {
         self.click_at(position);
     }
 
+    /// Clicks the lowest of the labels that read `text`, such as a button in
+    /// the bar under a pane whose navigation names it too.
+    pub(super) fn click_bottom(&mut self, text: &str) {
+        let position = self.wait_for(text, |screen| {
+            screen
+                .labels
+                .iter()
+                .filter(|(label, _)| label == text)
+                .map(|(_, position)| *position)
+                .max_by(|a, b| a.y.total_cmp(&b.y))
+        });
+        self.click_at(position);
+    }
+
+    /// Opens the channel window of the open conversation from its menu.
+    pub(super) fn open_channel_window(&mut self) {
+        self.click_control(Id::unique("conversation-options"));
+        self.click("Channel settings…");
+    }
+
+    /// Closes the channel window.
+    pub(super) fn close_channel_window(&mut self) {
+        self.click_control(Id::unique(crate::channel_window::CLOSE));
+    }
+
     /// Clicks the topmost of the labels that read `text`.
     pub(super) fn click_top(&mut self, text: &str) {
         let position = self.wait_for(text, |screen| {
@@ -410,9 +447,9 @@ impl Screen {
     }
 
     pub(super) fn create_subchannel(&mut self, name: &str, heading: &str) -> String {
-        self.click_control(Id::unique("conversation-options"));
-        self.click("Create sub-channel here…");
-        self.until("Create a sub-channel");
+        self.open_channel_window();
+        self.click_top("Sub-channels");
+        self.click("e.g. build");
         self.input(name);
         self.click("Create sub-channel");
         self.until(heading);
@@ -437,9 +474,12 @@ impl Screen {
         self.click_control(Id::unique("conversation-options"));
         self.click("Invite participants…");
         if observer {
-            self.click("Read only");
+            self.click("Reader");
+            self.copied_text = None;
+            self.click("Generate and copy");
+        } else {
+            self.click("Generate invitation");
         }
-        self.click("Generate invitation");
         self.until("Invitation ready");
         let Some(Dialog {
             content: Content::Invitation(invite),
@@ -449,7 +489,11 @@ impl Screen {
             panic!("the invite dialog should contain the generated token");
         };
         let result = invite.clone();
+        if observer {
+            assert_eq!(self.copied_text.as_deref(), Some(result.invite.as_str()));
+        }
         self.click("Done");
+        self.close_channel_window();
         result
     }
 }

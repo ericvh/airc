@@ -67,7 +67,7 @@ fi
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
     started=$(engine container inspect --format '{{if .State.Running}}{{.State.StartedAt}}{{end}}' "$id")
     if [ -n "$started" ]; then
-        ready=$(engine container logs --tail 30 --since "$started" "$id" 2>/dev/null |
+        ready=$(engine container logs --since "$started" "$id" 2>/dev/null |
             head -c 24576 | grep -m 1 '^{"ok":true,"result":' || :)
         if [ -n "$ready" ]; then
             printf 'airc-mailbox-ready %s\n' "$ready"

@@ -43,7 +43,7 @@ Mailbox peer connections prefer hybrid key exchange. Add
    An explicitly added address can supply a direct route. The registered
    key authenticates the mailbox without a manual pin. A conflicting
    explicit pin takes precedence.
-3. Use `airc mailbox list` or **Settings → Peers** to see registrations,
+3. Use `airc mailbox list` or **Settings → Mailboxes** to see registrations,
    sponsors, and connection state. To update the address or key for the
    same endpoint, run `airc mailbox register` again or select **Edit
    registration**. Use `airc mailbox retry CHANNEL MAILBOX_ADDR` or
@@ -51,12 +51,17 @@ Mailbox peer connections prefer hybrid key exchange. Add
    Use `airc mailbox withdraw CHANNEL MAILBOX_ADDR` or **Withdraw sponsorship**
    to withdraw your sponsorship. A membership revocation ends the removed
    admission's registrations. An admin can use `airc mailbox remove CHANNEL MAILBOX_ADDR`
-   or **Revoke mailbox authorization** in the desktop to disable the
+   or **Revoke authorization** in the desktop to disable the
    endpoint for the channel even if it has other sponsors.
 
 The mailbox can store retained envelopes from before the sponsor's
 admission. Members receive history under their own history access and
 subscriptions. [Writer-sponsored mailboxes](adr/0068-writer-sponsored-mailboxes.md)
+
+Transfers authorized by sponsorship require the registered key on the
+connection that sends each datagram. If that connection closes before
+delivery, a later sync can resume the transfer on a connection with
+matching proof.
 
 An active sponsor's registration shows that group's last sync, counts for
 retained envelopes and ciphertext bytes, counts of envelopes accepted and
@@ -71,7 +76,7 @@ storage ceiling changes use the operator's ordinary service controls.
 
 ### Set up a mailbox over SSH
 
-In the desktop client on macOS or Linux, open **Settings → Peers → Set up
+In the desktop client on macOS or Linux, open **Settings → Mailboxes → Set up
 mailbox…** and choose **Linux service over SSH**. Enter an SSH host alias or
 `user@host`, name the service, and select channels where the attached daemon
 can sponsor a mailbox.
@@ -84,8 +89,11 @@ dedicated directory at `~/.local/state/airc-mailboxes/NAME`. The service
 starts at boot and stays active after SSH disconnects. It uses the sponsoring
 daemon's advertised relay if available, or a reachable direct address.
 The desktop registers the returned endpoint and peer authentication key
-through the attached daemon. The remote host receives the sponsor's public
-peer address. The sponsor's identity and channel keys stay on its daemon.
+through the attached daemon. With a relay, registration uses the sponsor
+relay URLs the mailbox reports at startup. If none are connected, fix
+relay reachability from the mailbox host, restart the service, and retry
+setup. The remote host receives the sponsor's public peer address. The
+sponsor's identity and channel keys stay on its daemon.
 
 Setup reports any channel registrations that failed after the service
 started. Retry with the same host and service name to reuse the service.
@@ -102,7 +110,7 @@ the source checkout on that host, run:
 docker build -f scripts/mailbox/Dockerfile -t airc-mailbox:local .
 ```
 
-In **Settings → Peers → Set up mailbox…**, choose **Docker on this
+In **Settings → Mailboxes → Set up mailbox…**, choose **Docker on this
 computer** or **Docker over SSH**. For SSH, enter the host alias or
 `user@host`. Enter the image and mailbox name, and choose the writer
 channels to sponsor. Setup uses the image already on that host and

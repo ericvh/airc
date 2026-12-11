@@ -135,6 +135,7 @@ source: crates/cli/tests/cli/output.rs
     "task_request": "Written",
     "task_result": "Written",
     "vote_cast": "Written",
+    "vote_cast_in_epoch": "Written",
     "vote_declare": "Written",
     "vote_list": "{quorums: [Quorum]}"
   },
@@ -4126,6 +4127,47 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Submits the owner's ballot in the reviewed electorate epoch. Result: [`Written`].",
+        "properties": {
+          "approve": {
+            "description": "Whether to approve the proposal.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Declaration token.",
+            "type": "string"
+          },
+          "epoch": {
+            "description": "Electorate epoch reviewed by the signer.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "vote_cast_in_epoch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "epoch",
+          "approve"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Declares a quorum lease contract. Result: [`Written`].",
         "properties": {
           "channel": {
@@ -5842,6 +5884,56 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "JoinStage": {
+          "description": "What a daemon can establish about an invitation's local join attempt.",
+          "oneOf": [
+            {
+              "const": "contacting_issuer",
+              "description": "The daemon has started dialing the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_grant",
+              "description": "The connection to the inviter was established or the invite was redeemed.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_unreachable",
+              "description": "Transport reports that it could not reach the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_authentication_failed",
+              "description": "Transport reached the inviter but could not verify the required proof.",
+              "type": "string"
+            },
+            {
+              "const": "route_approval_required",
+              "description": "The compact invitation needs a route approved in local settings.",
+              "type": "string"
+            },
+            {
+              "const": "exchange_incomplete",
+              "description": "The compact exchange did not complete.",
+              "type": "string"
+            },
+            {
+              "const": "invitation_required",
+              "description": "The inviter refused redemption, or the local attempt was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "resume_required",
+              "description": "The compact attempt was paused after a state restore.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The tracked invitation's recorded lifetime ended.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5867,6 +5959,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "The forge an admin set for the channel. Absent when none is set."
+        },
+        "join_stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JoinStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A local join observation. Contains neither the invitation nor its secret."
         },
         "kind": {
           "$ref": "#/$defs/ChannelKind",
@@ -12043,6 +12146,22 @@ source: crates/cli/tests/cli/output.rs
         "threshold": {
           "$ref": "#/$defs/Threshold",
           "description": "Required fraction of owner signatures, applied separately in each epoch."
+        },
+        "vote_deadline_ms": {
+          "description": "The declared deadline for a vote. Absent for lease contracts and\nfrom daemons that do not report this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "vote_review_epoch": {
+          "description": "Electorate epoch to submit with a ballot from a review. Present for\nvotes when the daemon can enforce this precondition.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

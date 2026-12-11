@@ -107,7 +107,8 @@ def go_accepts(cases):
         b"".join(struct.pack("<I", len(part)) + part for part in case) for case in cases
     )
     run = subprocess.run(
-        ["go", "run", "."], cwd=GO_MODULE, input=stream, capture_output=True, check=True
+        ["go", "run", "."], cwd=GO_MODULE, input=stream,
+        stdout=subprocess.PIPE, check=True,
     )
     mldsa_accepted, ecdsa_accepted = map(int, run.stdout.split())
     return mldsa_accepted, ecdsa_accepted

@@ -1,6 +1,6 @@
 //! `gui.yaml`: what the desktop client keeps between runs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use airc_state::Paths;
@@ -36,9 +36,43 @@ pub struct Settings {
     /// When the update check last answered, Unix milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_checked_ms: Option<u64>,
-    /// Countdowns started in this client that have not ended.
+    /// Countdowns started against the local daemon that have not ended.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub countdowns: Vec<Countdown>,
+    /// Started countdowns for each SSH daemon, by its pinned identity.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub remote_countdowns: BTreeMap<String, Vec<Countdown>>,
+}
+
+impl Settings {
+    /// The running countdowns for the local daemon or one pinned SSH identity.
+    pub(crate) fn countdowns_for(&self, remote: Option<&crate::RemoteDaemon>) -> &[Countdown] {
+        match remote {
+            Some(profile) => self
+                .remote_countdowns
+                .get(&profile.identity)
+                .map_or(&[], Vec::as_slice),
+            None => &self.countdowns,
+        }
+    }
+
+    /// Replaces only the selected daemon's countdowns.
+    pub(crate) fn set_countdowns(
+        &mut self,
+        remote: Option<&crate::RemoteDaemon>,
+        countdowns: Vec<Countdown>,
+    ) {
+        match remote {
+            Some(profile) if countdowns.is_empty() => {
+                self.remote_countdowns.remove(&profile.identity);
+            }
+            Some(profile) => {
+                self.remote_countdowns
+                    .insert(profile.identity.clone(), countdowns);
+            }
+            None => self.countdowns = countdowns,
+        }
+    }
 }
 
 /// A countdown started with `/countdown`, of which this client notifies
@@ -191,7 +225,7 @@ const DROP_MEASURE: Upgrade = |settings| {
 
 impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    const VERSION: u32 = 11;
+    const VERSION: u32 = 12;
 
     /// One step per earlier version, from 1 on.
     const UPGRADES: &[Upgrade] = &[
@@ -204,6 +238,7 @@ impl SettingsFile for Settings {
         KEEP,
         KEEP,
         DROP_MEASURE,
+        KEEP,
         KEEP,
     ];
 
@@ -349,6 +384,31 @@ mod tests {
                  channel: ch:a\n  message: msg:b\n"
             ),
             "{text}"
+        );
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
+    }
+
+    #[test]
+    fn version_11_countdowns_keep_their_records_in_the_local_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let original = "version: 11\ncountdowns:\n- at_ms: 1797000000000\n  text: tea\n";
+        std::fs::write(paths.gui_settings(), original).unwrap();
+        let settings = Settings::open(&paths).unwrap();
+        assert_eq!(settings.version, Version(12));
+        assert_eq!(
+            settings.countdowns,
+            [Countdown {
+                at_ms: 1_797_000_000_000,
+                text: "tea".to_owned(),
+                channel: None,
+                message: None,
+            }]
+        );
+        assert!(settings.remote_countdowns.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(paths.dir.join("gui.yaml.v11")).unwrap(),
+            original
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }

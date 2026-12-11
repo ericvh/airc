@@ -3,10 +3,12 @@
 //! and the hold an admitted connection keeps until it ends.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
+use airc_crypto::{KeyFingerprint, PublicKey};
 
 use super::{Shared, Verdict};
 use crate::Limits;
@@ -15,13 +17,48 @@ use crate::Limits;
 pub(super) struct Admitted {
     pub(super) remote: EndpointId,
     pub(super) connection: Connection,
-    verdict: Mutex<Verdict>,
+    pub(super) verdict: Arc<Mutex<Verdict>>,
+    serving: AtomicBool,
+    fingerprint: OnceLock<KeyFingerprint>,
 }
 
 impl Admitted {
     /// Peer authentication on the connection, as far as it went.
     pub(super) fn verdict(&self) -> Verdict {
         self.verdict.lock().expect("lock").clone()
+    }
+
+    /// The key proven on this connection while it is still open.
+    pub(super) fn proven_key(&self) -> Option<PublicKey> {
+        if self.connection.close_reason().is_some() {
+            return None;
+        }
+        self.verdict.lock().expect("lock").proven_key().cloned()
+    }
+
+    pub(super) fn mark_serving(&self) {
+        self.serving.store(true, Ordering::Release);
+    }
+
+    pub(super) fn proves(
+        &self,
+        fingerprint: KeyFingerprint,
+        allowed: impl FnOnce(&PublicKey) -> bool,
+    ) -> bool {
+        self.serving.load(Ordering::Acquire)
+            && self.connection.close_reason().is_none()
+            && self
+                .verdict
+                .lock()
+                .expect("lock")
+                .proven_key()
+                .is_some_and(|key| {
+                    *self
+                        .fingerprint
+                        .get_or_init(|| KeyFingerprint::peer_auth(key))
+                        == fingerprint
+                        && allowed(key)
+                })
     }
 
     /// Records the end of peer authentication on the connection.
@@ -67,7 +104,9 @@ impl Shared {
         let entry = Arc::new(Admitted {
             remote,
             connection: connection.clone(),
-            verdict: Mutex::new(verdict),
+            verdict: Arc::new(Mutex::new(verdict)),
+            serving: AtomicBool::new(false),
+            fingerprint: OnceLock::new(),
         });
         self.admitted
             .lock()
@@ -147,5 +186,95 @@ impl Live {
         if unnamed {
             self.unnamed = self.unnamed.saturating_sub(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use airc_crypto::{OsEntropy, Suite, suites::Hybrid};
+    use tokio::time::{sleep, timeout};
+
+    use super::super::{ALPN, Config, Error, Relays, Transport, peer_auth};
+    use super::*;
+
+    async fn endpoint() -> Transport {
+        Transport::bind(Config {
+            relays: Relays::Disabled,
+            loopback: true,
+            ..Config::default()
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn protected_sends_use_a_matching_serving_connection_and_respect_pins() {
+        timeout(Duration::from_secs(10), async {
+            let (holder, peer) = tokio::join!(endpoint(), endpoint());
+            let endpoint = peer.peer_id();
+            let old_key = peer.peer_auth_key();
+            holder.add_peer(&peer.addr()).unwrap();
+            holder.send(&endpoint, b"first connection").await.unwrap();
+            assert_eq!(peer.recv().await.unwrap().bytes, b"first connection");
+            while holder.proven_peer_key(&endpoint).as_ref() != Some(&old_key) {
+                sleep(Duration::from_millis(5)).await;
+            }
+
+            let (new_secret, new_key) = Hybrid.sig_keygen(&mut OsEntropy).unwrap();
+            let fingerprint = KeyFingerprint::peer_auth(&new_key);
+            let alternate = peer
+                .shared
+                .endpoint
+                .connect(holder.addr().to_iroh().unwrap(), ALPN)
+                .await
+                .unwrap();
+            let streams = alternate.open_bi().await.unwrap();
+            peer_auth::dial(
+                &alternate,
+                streams,
+                peer.shared.endpoint.id(),
+                &new_secret,
+                &peer.shared.registry,
+            )
+            .await
+            .unwrap();
+            while !holder
+                .shared
+                .admitted
+                .lock()
+                .unwrap()
+                .values()
+                .any(|held| held.proves(fingerprint, |_| true))
+            {
+                sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(holder.proven_peer_key(&endpoint), Some(old_key.clone()));
+
+            holder.set_pins([(endpoint.clone(), old_key)]);
+            assert!(matches!(
+                holder
+                    .send_with_peer_proof(&endpoint, b"wrong pin", Some(fingerprint))
+                    .await,
+                Err(Error::PeerAuthUnpinned)
+            ));
+
+            holder.set_pins([(endpoint.clone(), new_key)]);
+            holder
+                .send_with_peer_proof(&endpoint, b"alternate connection", Some(fingerprint))
+                .await
+                .unwrap();
+            let bytes = alternate
+                .accept_uni()
+                .await
+                .unwrap()
+                .read_to_end(256)
+                .await
+                .unwrap();
+            assert_eq!(bytes, b"alternate connection");
+        })
+        .await
+        .unwrap();
     }
 }

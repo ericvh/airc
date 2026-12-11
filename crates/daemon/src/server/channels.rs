@@ -252,22 +252,8 @@ impl Shared {
         core.node
             .check_join_authority(me, &invite.channel, at)
             .map_err(super::node_error)?;
-        // An invitation adds a pin and never replaces one: a pin of another
-        // key for the inviter's endpoint is changed by `peer pin` only.
-        if let Some(key) = &invite.peer_auth {
-            let pinned = core.pins();
-            let mut keys = pinned
-                .iter()
-                .filter(|(peer, _)| *peer == invite.addr.peer)
-                .map(|(_, pinned)| pinned)
-                .peekable();
-            if keys.peek().is_some() && !keys.any(|pinned| pinned == key) {
-                return Err(api::Error::new(
-                    "peer_pin_conflict",
-                    "the invitation names another peer authentication key than the pin of the inviter's endpoint",
-                ));
-            }
-        }
+        let pin =
+            super::compact::invitation_pin(&core, &invite.addr.peer, invite.peer_auth.as_ref())?;
         self.transport
             .add_peer(&invite.addr)
             .map_err(|_| api::Error::argument("invitation"))?;
@@ -275,10 +261,8 @@ impl Shared {
             saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
             // The inviter's endpoint must prove possession of the key the
             // invitation names.
-            if let Some(key) = &invite.peer_auth {
-                saved
-                    .peer_pins
-                    .insert(text::peer(&invite.addr.peer), text::peer_auth_key(key));
+            if let Some(pin) = pin {
+                saved.peer_pins.insert(text::peer(&invite.addr.peer), pin);
             }
             let channel = text::channel(&invite.channel);
             if !saved.channels.contains(&channel) {
@@ -288,6 +272,12 @@ impl Shared {
                 saved.joins.push(token);
             }
         })?;
+        self.observe_full_join(
+            &mut core,
+            &invite.channel,
+            &invite.addr.peer,
+            invite.expires_ms,
+        )?;
         self.install_pins(&core);
         core.node
             .request_join(me, &invite.addr.peer, &invite.channel, invite.secret, at)
@@ -323,7 +313,12 @@ impl Shared {
 
     fn channel_list(&self) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let ids = self.scoped_channels(&core)?;
+        let mut ids = self.scoped_channels(&core)?;
+        if self.me == self.main {
+            ids.extend(core.join_observations.channels().cloned());
+            ids.sort_unstable();
+            ids.dedup();
+        }
         let channels: Vec<api::Channel> = ids
             .iter()
             .map(|id| self.channel_info(&mut core, id))
@@ -487,16 +482,23 @@ impl Shared {
             .ok()
             .and_then(|settings| settings.forge)
             .map(Into::into);
+        let member = if id.is_direct() {
+            peer.is_some()
+        } else {
+            node.members(id)
+                .is_ok_and(|members| members.contains_key(&self.me))
+        };
+        let join_stage = if member {
+            None
+        } else {
+            self.join_stage(core, id)
+        };
         api::Channel {
             channel: text::channel(id),
             kind: api::ChannelKind::of(id),
             name,
-            member: match id.is_direct() {
-                true => peer.is_some(),
-                false => node
-                    .members(id)
-                    .is_ok_and(|members| members.contains_key(&self.me)),
-            },
+            member,
+            join_stage,
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,

@@ -10,7 +10,7 @@ use airc_crypto::{OsEntropy, PublicKey, Registry};
 use airc_net::Datagram;
 use airc_net::iroh::Transport;
 use airc_net::{Config, PeerAddr, PeerId, Relays};
-use airc_node::Node;
+use airc_node::{Node, OutboundDatagram};
 use airc_proto::{Body, ChannelId, Envelope, Signed, TransportKind, Wire};
 use airc_runtime::Journal;
 use airc_runtime::driver::{self, Outbox, now_ms as now};
@@ -249,7 +249,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         node.restore(record)?;
     }
     node.restored();
-    node.set_mailbox_peer_key(transport.peer_id(), Some(peer_auth_key.clone()));
+    node.set_mailbox_key(peer_auth_key.clone());
     if options.channels.is_empty() {
         node.set_mailbox_seeds(options.peers.iter().map(|addr| addr.peer.clone()).collect());
     } else {
@@ -271,10 +271,13 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
     let shutdown = airc_runtime::shutdown_signal()?;
     tokio::pin!(shutdown);
     let mut outbox = Outbox::new(MAX_SENDS);
-    let send = |datagram: airc_net::Datagram| {
+    let send = |outbound: OutboundDatagram| {
         let transport = Arc::clone(&transport);
         async move {
-            let _ = transport.send(&datagram.to, &datagram.bytes).await;
+            let datagram = outbound.datagram;
+            let _ = transport
+                .send_with_peer_proof(&datagram.to, &datagram.bytes, outbound.required_proof)
+                .await;
         }
     };
     loop {
@@ -284,11 +287,11 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                 tick = tick.wrapping_add(1);
                 ceiling.check(&paths, now)?;
                 node.expire_version_observations(now);
+                node.set_mailbox_peer_keys(transport.proven_peer_keys());
                 if !ceiling.stalled() || tick.is_multiple_of(STALLED_SYNC_EVERY) {
                     let mut peers = dial.clone();
                     peers.extend(transport.connected());
                     for peer in peers {
-                        node.set_mailbox_peer_key(peer.clone(), transport.proven_peer_key(&peer));
                         node.sync(&peer, now)?;
                     }
                 }
@@ -298,8 +301,8 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     node.announce_release(&peer);
                 }
             }
-            datagram = transport.recv() => {
-                let Some(datagram) = datagram else { break; };
+            datagram = transport.recv_with_peer_key() => {
+                let Some((datagram, peer_key)) = datagram else { break; };
                 let started = Instant::now();
                 let from = datagram.from.clone();
                 node.set_mailbox_stalled(ceiling.stalled());
@@ -309,8 +312,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
                     Some(datagram)
                 };
                 if let Some(datagram) = admitted {
-                    node.set_mailbox_peer_key(from.clone(), transport.proven_peer_key(&from));
-                    node.handle_with_address_check(&datagram, now(), || {
+                    node.handle_with_peer_key(&datagram, peer_key, now(), || {
                         transport.has_address(&datagram.from)
                     });
                 }
@@ -324,7 +326,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         if !stored.is_empty() {
             ceiling.check(&paths, now())?;
         }
-        outbox.send(node.take_outbox(), send);
+        outbox.send(node.take_outbound(), send);
     }
     outbox.clear();
     let stored = node.take_stored();

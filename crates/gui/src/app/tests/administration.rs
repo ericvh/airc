@@ -48,12 +48,14 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     let mut screen = Screen::new(&owner);
     screen.until("Message #Channel administration");
 
-    screen.click_control(Id::unique("conversation-options"));
-    screen.click("Grant access…");
-    screen.until("Contact token");
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
     screen.input(&contact);
-    screen.click("Grant access");
+    screen.click_bottom("Grant access");
     wait_for_role(&mut screen, &identity, Some(Role::Writer));
+    screen.until("Access granted.");
+    screen.close_channel_window();
 
     screen.click_control(Id::unique("conversation-details"));
     let menu = Id::unique(("member-options", Some(identity.as_str())));
@@ -73,6 +75,7 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     wait_for_role(&mut screen, &identity, Some(Role::Operator));
 
     screen.click_control(menu);
+    screen.click("Show participant");
     screen.click("Change role…");
     screen.until("Current role · Operator");
     screen.click("Reader");
@@ -131,11 +134,12 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
         .unwrap();
     wait_for_role(&mut screen, &operator_status.identity, Some(Role::Operator));
 
-    screen.click_control(Id::unique("conversation-options"));
-    screen.click("Request channel keys…");
-    screen.click("Send request");
+    screen.open_channel_window();
+    screen.click_top("Keys");
+    screen.click("Request keys");
     screen.until("Channel key request sent.");
     screen.until("asked for the channel keys again");
+    screen.close_channel_window();
 
     let contract: Written = owner_api
         .call_as(&Request::ContractDeclare {
@@ -183,4 +187,169 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
             })
             .then_some(())
     });
+}
+
+#[test]
+fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("settings-owner");
+    let api = fixture.start(&owner);
+    let channel = api.create("Manage channel");
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Manage channel");
+    screen.open_channel_window();
+
+    screen.click_top("Policy");
+    screen.click("Authors can edit their messages");
+    screen.click("Save policy");
+    screen.wait_for("the policy changed", |screen| {
+        (!screen.chat.app.group.as_ref()?.policy.as_ref()?.edits).then_some(())
+    });
+    screen.until("Policy saved.");
+
+    screen.click_top("Forge");
+    screen.click("GitLab");
+    screen.click("owner/project");
+    screen.input("team/tools/project");
+    screen.click("Save forge");
+    screen.wait_for("the GitLab forge was saved", |_| {
+        let list = api.call(&Request::ChannelList).unwrap();
+        (list["channels"][0]["forge"]["repository"] == "team/tools/project").then_some(())
+    });
+
+    screen.click_top("Helpers");
+    screen.click("Channel limit");
+    screen.input("1");
+    screen.click("Create helper");
+    let helper = screen.wait_for("the helper was admitted", |screen| {
+        screen
+            .chat
+            .app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| member.issuer.is_some())
+            .cloned()
+    });
+    let menu = Id::unique(("helper-options", &helper.identity));
+    screen.click_control(menu);
+    screen.click("Renew…");
+    screen.click("Renew helper");
+    screen.wait_for("the helper's expiry advanced", |screen| {
+        screen
+            .chat
+            .app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| {
+                member.identity == helper.identity && member.expires_ms > helper.expires_ms
+            })
+            .map(|_| ())
+    });
+    screen.click_control(menu);
+    screen.click("Remove…");
+    screen.click("Remove member");
+    screen.wait_for("the helper was removed", |_| {
+        let members = api
+            .call(&Request::ChannelMembers {
+                channel: channel.clone(),
+            })
+            .unwrap();
+        members["members"]
+            .as_array()?
+            .iter()
+            .all(|member| member["identity"] != helper.identity)
+            .then_some(())
+    });
+}
+
+#[test]
+fn showing_a_task_reveals_it_beyond_the_visible_inspector_rows() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Task history");
+    let request = |text: String| {
+        daemon
+            .call_as::<Written>(&Request::TaskRequest {
+                channel: channel.clone(),
+                text,
+                mentions: Vec::new(),
+                deadline_ms: None,
+                idem: None,
+            })
+            .unwrap()
+    };
+    let target = request("Earlier task to reveal".into());
+    for index in 0..18 {
+        request(format!("Later task {index}"));
+    }
+
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Task history");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Tasks");
+    screen.wait_for_label("latest task in the inspector", |label, position| {
+        label == "Later task 17" && position.x > 905.0
+    });
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, position)| { label == "Earlier task to reveal" && position.x > 905.0 })
+    );
+    screen.chat.act(crate::app::actions::Action::Message(
+        crate::message::Action::ShowTask(target.id),
+    ));
+    screen.wait_for_label("earlier task in the inspector", |label, position| {
+        label == "Earlier task to reveal" && position.x > 905.0
+    });
+}
+
+#[test]
+fn a_ballot_review_cannot_write_into_a_new_electorate() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("vote-owner");
+    let guest = fixture.state("new-voter");
+    let daemon = fixture.start(&owner);
+    let joining = fixture.start(&guest);
+    let channel = daemon.create("Electorate change");
+    let vote: Written = daemon
+        .call_as(&Request::VoteDeclare {
+            channel: channel.clone(),
+            name: "Review before membership changes".into(),
+            deadline_ms: airc_api::text::now_ms() + 90_000,
+            options: api::QuorumOptions::default(),
+            idem: None,
+        })
+        .unwrap();
+    let list = Request::VoteList {
+        channel: channel.clone(),
+    };
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Electorate change");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Leases");
+    screen.click("Review before membership changes");
+    screen.click("Approve");
+
+    daemon.share(&joining, &channel);
+    joining.send(&channel, "The new voter joined", &[]);
+    screen.wait_for("the electorate advances", |_| {
+        let votes = daemon.call(&list).unwrap();
+        (votes["quorums"][0]["epoch"] != vote.id).then_some(())
+    });
+    screen.click("Cast ballot");
+    screen.until("the electorate changed. Reopen and review the vote.");
+    let after = daemon.call(&list).unwrap();
+    assert!(
+        after["quorums"][0]["ballots"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
 }

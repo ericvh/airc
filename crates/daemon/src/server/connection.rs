@@ -9,6 +9,7 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio::task::JoinSet;
 use tokio_util::codec::FramedRead;
 
+use super::requests::waits_for_change;
 use super::{Answer, Request, Shared, api, local, now, result};
 use api::{Call, Response};
 
@@ -251,9 +252,7 @@ impl Shared {
     /// ends such a wait as `stop` does. [`Self::answering`] counts it once
     /// its dispatch returns.
     fn dispatching(&self, request: &Request, admitted: InProgress) -> Option<InProgress> {
-        let waits =
-            request.waits() || matches!(request, Request::Changes { wait_ms, .. } if *wait_ms > 0);
-        (!waits).then_some(admitted)
+        (!waits_for_change(request)).then_some(admitted)
     }
 
     /// Counts a request whose dispatch returned as in progress until its
@@ -293,25 +292,6 @@ impl Shared {
         })
     }
 
-    async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Answer, api::Error> {
-        let local = super::requests::classify(&mut request).changes_local_state;
-        let reminder_changed = matches!(request, Request::MessageSave { .. });
-        // Until it returns, a request that does not wait for an entry goes
-        // before the next datagram; writing its answer does not.
-        let waits =
-            request.waits() || matches!(request, Request::Changes { wait_ms, .. } if wait_ms > 0);
-        let dispatching = (!waits).then(|| self.precedence.dispatching());
-        let outcome = self.handle(request).await;
-        drop(dispatching);
-        if local && outcome.is_ok() {
-            self.touch();
-            if reminder_changed {
-                self.publish_addresses([self.me.clone()]);
-            }
-        }
-        outcome
-    }
-
     async fn reply(
         self: &Arc<Self>,
         connection: &mut Connection,
@@ -331,7 +311,11 @@ impl Shared {
         self: &Arc<Self>,
         outcome: Result<Answer, api::Error>,
     ) -> Result<Answer, api::Error> {
-        if self.flush() {
+        if self.flush()
+            || outcome
+                .as_ref()
+                .is_err_and(|error| error.code == super::compact::JOURNAL_FAILED)
+        {
             outcome
         } else {
             Err(super::journal_failed())

@@ -43,6 +43,7 @@ Feature: Copies before an upgrade
         | 28      |
         | 29      |
         | 30      |
+        | 31      |
 
     Scenario: The upgrade of a database of version 32 has no step and makes no copy
       Given the caller opens a new log
@@ -60,6 +61,7 @@ Feature: Copies before an upgrade
       Then the database at "state-\xff/journal.db.v17" has version 17
       And the directory at "state-\xef\xbf\xbd" is empty
 
+  @unix
   Rule: The copy is readable by the user only
 
     Scenario: The copy of a database of version 17
@@ -67,7 +69,6 @@ Feature: Copies before an upgrade
       When the caller upgrades the log at "journal.db"
       Then the database at "journal.db.v17" is readable by the user only
 
-    @unix
     Scenario: The copy of a database that others can read
       Given a database of version 17 at "journal.db" with the checkpoint "entries and state" and the records "one", "two"
       And others can read the database at "journal.db"

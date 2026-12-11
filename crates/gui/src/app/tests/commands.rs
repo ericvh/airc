@@ -6,12 +6,86 @@ use airc_daemon::state::Keys;
 use egui::{Event, Id, Key, Modifiers};
 
 use crate::{
+    attachment::Destination,
     commands::Command,
     daemon::{Anchor, Stream},
     panels,
+    settings_window::Pane,
 };
 
 use super::fixture::{Fixture, Screen};
+
+#[test]
+fn invitation_copy_feedback_belongs_to_the_invitation_copied() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("invitation-copy");
+    let daemon = fixture.start(&paths);
+    daemon.create("Invitations");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Invitations");
+    screen.chat.invoke_command(Command::Invite);
+    screen.click("Generate and copy");
+    screen.until("Copied");
+    assert!(screen.copied_text.take().is_some());
+    screen.click("Done");
+
+    screen.chat.invoke_command(Command::Invite);
+    screen.click("Generate invitation");
+    screen.until("Invitation ready");
+    assert!(screen.copied_text.is_none());
+    assert!(
+        screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "Copy invitation")
+    );
+    assert!(!screen.labels.iter().any(|(label, _)| label == "Copied"));
+}
+
+#[test]
+fn attachment_availability_uses_the_composer_that_submitted_the_command() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("attachment-command");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Attachment destinations");
+    let root = daemon.send(&channel, "A thread root", &[]);
+    let mut screen = Screen::new(&paths);
+    screen.until("A thread root");
+    screen.chat.open_thread(root.clone(), false, None);
+    screen.until("Reply in thread");
+    let main = Destination {
+        stream: Stream::main(channel),
+        reply_to: None,
+    };
+    let thread = Destination {
+        stream: main.stream.clone(),
+        reply_to: Some(root),
+    };
+    screen.chat.app.drafts.get_mut(&main).unwrap().loading_image = true;
+    assert!(!screen.chat.command_enabled(Command::Attach));
+    assert!(screen.chat.attachment_enabled(&thread));
+}
+
+#[test]
+fn settings_navigation_shows_the_selected_connection_pane_on_the_click_frame() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("settings-navigation");
+    let mut screen = Screen::new(&paths);
+    screen.chat.open_settings(Pane::Daemon);
+    let pos = screen.wait_for_label("Network pane navigation", |label, _| label == "Network");
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    screen.paint(vec![Event::PointerMoved(pos), button(true)]);
+    screen.paint(vec![button(false)]);
+    assert!(
+        screen.labels.iter().any(|(label, _)| label == "Routing"),
+        "the Network body must appear in the same frame as its heading"
+    );
+}
 
 #[test]
 fn channel_header_reveals_actions_and_collapses_the_group_list() {

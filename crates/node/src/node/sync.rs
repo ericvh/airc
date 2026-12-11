@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::{PublicKey, Registry};
+use airc_crypto::{KeyFingerprint, PublicKey, Registry};
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::NameAdvertisement;
 use airc_proto::migration::MigrationExchange;
@@ -11,7 +11,7 @@ use airc_proto::{
     Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
 };
 
-use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
+use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, OutboundDatagram, Stored};
 use crate::channel::MailboxAccess;
 
 /// Bound on the bytes a signed envelope adds to its payload: the payload's
@@ -83,24 +83,32 @@ pub(super) fn peer_signers<'a>(
         .flat_map(move |bindings| live_signers(bindings, now_ms))
 }
 
-fn envelope_batches(envelopes: Vec<Signed<Envelope>>) -> Vec<Wire> {
+type WithProof<T> = (T, Option<KeyFingerprint>);
+
+fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProof<Wire>> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
     // Postcard length prefixes, version, suite tag, and enum discriminator.
     const FRAME_OVERHEAD: usize = 16;
     const ITEM_OVERHEAD: usize = 16;
     let mut bytes = FRAME_OVERHEAD;
-    for envelope in envelopes {
+    let mut required_proof = None;
+    for (envelope, proof) in envelopes {
         let size = envelope.payload().len() + envelope.signature().bytes.len() + ITEM_OVERHEAD;
-        if batch.len() == limits::MAX_BATCH || bytes + size > MAX_DATAGRAM_BYTES {
-            frames.push(Wire::Envelopes(std::mem::take(&mut batch)));
+        if !batch.is_empty()
+            && (required_proof != proof
+                || batch.len() == limits::MAX_BATCH
+                || bytes + size > MAX_DATAGRAM_BYTES)
+        {
+            frames.push((Wire::Envelopes(std::mem::take(&mut batch)), required_proof));
             bytes = FRAME_OVERHEAD;
         }
+        required_proof = proof;
         bytes += size;
         batch.push(envelope);
     }
     if !batch.is_empty() {
-        frames.push(Wire::Envelopes(batch));
+        frames.push((Wire::Envelopes(batch), required_proof));
     }
     frames
 }
@@ -114,6 +122,7 @@ pub(super) struct PeerInterest {
 struct ChannelPages {
     windows: Vec<Summary>,
     subscriptions: Vec<MsgId>,
+    required_proof: Option<KeyFingerprint>,
 }
 
 impl ChannelPages {
@@ -139,7 +148,7 @@ impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         let frames = self.sync_messages(peer, false, now_ms)?;
-        frames.iter().try_for_each(|wire| self.emit(peer, wire))?;
+        self.emit_frames(peer, &frames)?;
         self.sync_owner_contact(peer, now_ms)
     }
 
@@ -161,6 +170,36 @@ impl Node {
     /// Processes an authenticated datagram. Version warnings can also
     /// use the driver's knowledge of which endpoints it added by address.
     pub fn handle_with_address_check(
+        &mut self,
+        datagram: &Datagram,
+        now_ms: u64,
+        known_address: impl FnOnce() -> bool,
+    ) {
+        self.handle_with_peer_key(datagram, None, now_ms, known_address);
+    }
+
+    /// Processes a datagram using the proof on its receiving connection for
+    /// that endpoint. Fanout to other peers uses the outbound proof snapshot.
+    pub fn handle_with_peer_key(
+        &mut self,
+        datagram: &Datagram,
+        peer_key: Option<PublicKey>,
+        now_ms: u64,
+        known_address: impl FnOnce() -> bool,
+    ) {
+        let from = &datagram.from;
+        let original = match peer_key {
+            Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
+            None => self.mailbox_peer_keys.remove(from),
+        };
+        self.dispatch_datagram(datagram, now_ms, known_address);
+        match original {
+            Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
+            None => self.mailbox_peer_keys.remove(from),
+        };
+    }
+
+    fn dispatch_datagram(
         &mut self,
         datagram: &Datagram,
         now_ms: u64,
@@ -277,7 +316,7 @@ impl Node {
         let mut mailbox_reports = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
-        let mut offers: Vec<ChannelId> = Vec::new();
+        let mut offers = Vec::new();
         for (id, replica) in &mut self.channels {
             if !reply
                 && replica.is_direct()
@@ -300,7 +339,7 @@ impl Node {
                 && !replica.allows_authenticated_mailbox(
                     self.transport,
                     &self.peer.0,
-                    self.mailbox_peer_keys.get(&self.peer),
+                    self.mailbox_key.as_ref(),
                 )
             {
                 continue;
@@ -312,10 +351,10 @@ impl Node {
             );
             // A peer's own summary of a channel it shares, or a mailbox's,
             // is evidence for a signing hold.
-            let evidence = index < received
-                && self.hold.is_some()
-                && (mailbox == MailboxAccess::Active || replica.shared_with(&identities));
-            if mailbox == MailboxAccess::Active {
+            let member = replica.shared_with(&identities);
+            let evidence =
+                index < received && self.hold.is_some() && (mailbox.is_active() || member);
+            if mailbox.is_active() {
                 self.peers.entry(from.clone()).or_default();
             }
             let missing =
@@ -326,7 +365,7 @@ impl Node {
                     mailbox_reports.extend(replica.mailbox_reports(
                         self.transport,
                         &self.peer.0,
-                        self.mailbox_peer_keys.get(&self.peer),
+                        self.mailbox_key.as_ref(),
                         &identities,
                         self.mailbox_stalled,
                         now_ms,
@@ -334,9 +373,7 @@ impl Node {
                 }
             }
             out.extend(envelope_batches(missing));
-            if (mailbox == MailboxAccess::Active
-                || replica.shared_with(&identities)
-                || seat.is_some())
+            if (mailbox.is_active() || member || seat.is_some())
                 && summary.main
                 && summary.window.after.is_none()
             {
@@ -348,33 +385,41 @@ impl Node {
                         retain_from_ms: summary.retain_from_ms,
                     },
                 );
+                let proof = if member || seat.is_some() {
+                    None
+                } else {
+                    mailbox.required_proof()
+                };
                 for (author, fork) in replica.forks() {
                     if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
-                        out.push(Wire::Fork {
-                            first: fork.first.clone(),
-                            second: fork.second.clone(),
-                        });
+                        out.push((
+                            Wire::Fork {
+                                first: fork.first.clone(),
+                                second: fork.second.clone(),
+                            },
+                            proof,
+                        ));
                     }
                 }
                 if !self.mailbox {
-                    offers.push(summary.channel.clone());
+                    offers.push((summary.channel.clone(), proof));
                 }
             }
             if evidence {
-                self.note_hold_evidence(from, summary, mailbox == MailboxAccess::Active);
+                self.note_hold_evidence(from, summary, mailbox.is_active());
             }
         }
         for report in mailbox_reports {
             self.send_bytes(from, report.to_bytes()?);
         }
         self.send_mailbox_registrations(from, &identities);
-        for source in offers {
-            self.offer_cutovers(from, &source);
+        for (source, proof) in offers {
+            self.offer_cutovers(from, &source, proof);
         }
         if !reply {
             out.extend(self.sync_messages(from, true, now_ms)?);
         }
-        out.iter().try_for_each(|wire| self.emit(from, wire))
+        self.emit_frames(from, &out)
     }
 
     pub(super) fn on_fork(
@@ -442,7 +487,7 @@ impl Node {
             && !replica.allows_authenticated_mailbox(
                 self.transport,
                 &self.peer.0,
-                self.mailbox_peer_keys.get(&self.peer),
+                self.mailbox_key.as_ref(),
             )
         {
             return;
@@ -464,7 +509,7 @@ impl Node {
             let floor = replica
                 .retention_floor(interest.and_then(|policy| policy.retain_since_ms))
                 .max(interest.and_then(|policy| policy.retain_from_ms));
-            let mut readable: Vec<Signed<Envelope>> = Vec::new();
+            let mut readable = Vec::new();
             for id in ids {
                 let Some(entry) = replica.entry(id) else {
                     continue;
@@ -484,13 +529,20 @@ impl Node {
                 );
                 // Send the ACL change that withdrew sponsorship before the
                 // driver drops the mailbox's derived route and pin.
-                if mailbox == MailboxAccess::Active
+                let ordinary = mailbox == MailboxAccess::Active
                     || (mailbox == MailboxAccess::Revoked
                         && matches!(&entry.envelope.body, Body::Acl(_)))
                     || removes_mailbox
-                    || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)))
+                    || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)));
+                if (ordinary || mailbox.is_active())
+                    && let Some(signed) = replica.entry(id).and_then(|entry| entry.signed.as_ref())
                 {
-                    readable.extend(replica.entry(id).and_then(|entry| entry.signed.clone()));
+                    let proof = if ordinary {
+                        None
+                    } else {
+                        mailbox.required_proof()
+                    };
+                    readable.push((signed.clone(), proof));
                 }
             }
             out.extend(
@@ -499,8 +551,8 @@ impl Node {
                     .map(|wire| (peer.clone(), wire)),
             );
         }
-        for (peer, wire) in out {
-            let _ = self.emit(&peer, &wire);
+        for (peer, (wire, proof)) in out {
+            let _ = self.emit_with_proof(&peer, &wire, proof);
         }
     }
 
@@ -526,27 +578,31 @@ impl Node {
             && !replica.allows_authenticated_mailbox(
                 self.transport,
                 &self.peer.0,
-                self.mailbox_peer_keys.get(&self.peer),
+                self.mailbox_key.as_ref(),
             )
         {
             return;
         }
-        let targets: Vec<PeerId> = self
+        let targets: Vec<_> = self
             .peers
             .iter()
-            .filter(|(peer, identities)| {
-                Some(*peer) != source
-                    && (replica.shared_with(identities.keys())
-                        || replica.allows_authenticated_mailbox(
-                            self.transport,
-                            &peer.0,
-                            self.mailbox_peer_keys.get(peer),
-                        ))
+            .filter(|(peer, _)| Some(*peer) != source)
+            .filter_map(|(peer, identities)| {
+                if replica.shared_with(identities.keys()) {
+                    return Some((peer.clone(), None));
+                }
+                let mailbox = replica.authenticated_mailbox_access(
+                    self.transport,
+                    &peer.0,
+                    self.mailbox_peer_keys.get(peer),
+                );
+                mailbox
+                    .is_active()
+                    .then(|| (peer.clone(), mailbox.required_proof()))
             })
-            .map(|(peer, _)| peer.clone())
             .collect();
-        for peer in targets {
-            let _ = self.emit(&peer, &wire);
+        for (peer, proof) in targets {
+            let _ = self.emit_with_proof(&peer, &wire, proof);
         }
     }
 
@@ -558,7 +614,7 @@ impl Node {
         peer: &PeerId,
         reply: bool,
         now_ms: u64,
-    ) -> crate::Result<Vec<Wire>> {
+    ) -> crate::Result<Vec<WithProof<Wire>>> {
         let mut bindings = Vec::new();
         for (identity, local) in &mut self.locals {
             let fresh = local
@@ -584,36 +640,45 @@ impl Node {
             .iter_mut()
             .filter(|(channel, _)| mailbox_scope.is_none_or(|scope| scope.contains(*channel)))
             .filter_map(|(channel, replica)| {
-                ((replica.awaiting_genesis() && (!self.mailbox || !reply))
+                let required_proof = if (replica.awaiting_genesis() && (!self.mailbox || !reply))
                     || replica.shared_with(peer_signers(peers, peer, now_ms))
-                    || replica.authenticated_mailbox_access(
+                {
+                    None
+                } else {
+                    let mailbox = replica.authenticated_mailbox_access(
                         self.transport,
                         &peer.0,
                         self.mailbox_peer_keys.get(peer),
-                    ) != MailboxAccess::None)
-                    .then(|| {
-                        let subscriptions =
-                            self.subscriptions.get(channel).map_or_default(|settings| {
-                                Self::interest(settings, replica, &self.registry)
-                                    .into_iter()
-                                    .collect()
-                            });
-                        ChannelPages {
-                            windows: replica.summary_windows(PAGE_RANGES),
-                            subscriptions,
-                        }
-                    })
+                    );
+                    if mailbox == MailboxAccess::None {
+                        return None;
+                    }
+                    mailbox.required_proof()
+                };
+                let subscriptions = self.subscriptions.get(channel).map_or_default(|settings| {
+                    Self::interest(settings, replica, &self.registry)
+                        .into_iter()
+                        .collect()
+                });
+                Some(ChannelPages {
+                    windows: replica.summary_windows(PAGE_RANGES),
+                    subscriptions,
+                    required_proof,
+                })
             })
             .collect();
         let total = pages.iter().map(ChannelPages::len).sum::<usize>();
         let mut frames = Vec::new();
         let first_bindings = &bindings[..bindings.len().min(BINDINGS_PER_FRAME)];
         if total == 0 {
-            frames.push(Wire::Sync {
-                bindings: first_bindings.to_vec(),
-                summaries: Vec::new(),
-                reply,
-            });
+            frames.push((
+                Wire::Sync {
+                    bindings: first_bindings.to_vec(),
+                    summaries: Vec::new(),
+                    reply,
+                },
+                None,
+            ));
         } else {
             let offset =
                 &mut self.sync_offsets.entry(peer.clone()).or_default()[usize::from(reply)];
@@ -622,11 +687,14 @@ impl Node {
                 let mut index = (*offset + step) % total;
                 for channel in &pages {
                     if index < channel.len() {
-                        frames.push(Wire::Sync {
-                            bindings: first_bindings.to_vec(),
-                            summaries: vec![channel.page(index)],
-                            reply: reply || step != 0,
-                        });
+                        frames.push((
+                            Wire::Sync {
+                                bindings: first_bindings.to_vec(),
+                                summaries: vec![channel.page(index)],
+                                reply: reply || step != 0,
+                            },
+                            channel.required_proof,
+                        ));
                         break;
                     }
                     index -= channel.len();
@@ -637,38 +705,70 @@ impl Node {
         // A joined direct channel without a replica asks every peer, as a
         // group channel awaiting its genesis does.
         if !self.mailbox && !reply {
-            frames.extend(self.awaited_direct.iter().map(|channel| Wire::Sync {
-                bindings: first_bindings.to_vec(),
-                summaries: vec![Summary::empty(channel.clone())],
-                reply: true,
+            frames.extend(self.awaited_direct.iter().map(|channel| {
+                (
+                    Wire::Sync {
+                        bindings: first_bindings.to_vec(),
+                        summaries: vec![Summary::empty(channel.clone())],
+                        reply: true,
+                    },
+                    None,
+                )
             }));
         }
-        frames.extend(
-            bindings
-                .chunks(BINDINGS_PER_FRAME)
-                .skip(1)
-                .map(|bindings| Wire::Sync {
+        frames.extend(bindings.chunks(BINDINGS_PER_FRAME).skip(1).map(|bindings| {
+            (
+                Wire::Sync {
                     bindings: bindings.to_vec(),
                     summaries: Vec::new(),
                     reply: true,
-                }),
-        );
+                },
+                None,
+            )
+        }));
         Ok(frames)
     }
 
     /// Queues `wire` to `to` in the sync version `to` uses.
     pub(super) fn emit(&mut self, to: &PeerId, wire: &Wire) -> crate::Result<()> {
+        self.emit_with_proof(to, wire, None)
+    }
+
+    fn emit_frames(&mut self, to: &PeerId, frames: &[WithProof<Wire>]) -> crate::Result<()> {
+        frames
+            .iter()
+            .try_for_each(|(wire, proof)| self.emit_with_proof(to, wire, *proof))
+    }
+
+    fn emit_with_proof(
+        &mut self,
+        to: &PeerId,
+        wire: &Wire,
+        required_proof: Option<KeyFingerprint>,
+    ) -> crate::Result<()> {
         let version = self.sync_version_for(to);
-        self.send_bytes(to, wire.to_bytes_as(version)?);
+        self.send_bytes_with_proof(to, wire.to_bytes_as(version)?, required_proof);
         Ok(())
     }
 
     /// Queues a datagram from this endpoint to `to`.
     pub(super) fn send_bytes(&mut self, to: &PeerId, bytes: Vec<u8>) {
-        self.outbox.push(Datagram {
-            from: self.peer.clone(),
-            to: to.clone(),
-            bytes,
+        self.send_bytes_with_proof(to, bytes, None);
+    }
+
+    pub(super) fn send_bytes_with_proof(
+        &mut self,
+        to: &PeerId,
+        bytes: Vec<u8>,
+        required_proof: Option<KeyFingerprint>,
+    ) {
+        self.outbox.push(OutboundDatagram {
+            datagram: Datagram {
+                from: self.peer.clone(),
+                to: to.clone(),
+                bytes,
+            },
+            required_proof,
         });
     }
 }

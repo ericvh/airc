@@ -12,7 +12,7 @@ use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, SURFACE, TEXT, caption, lit
 pub(crate) const PANE_INSET: i8 = 19;
 
 pub(crate) enum Action {
-    PickImage,
+    PickFile,
     Send,
 }
 
@@ -178,6 +178,17 @@ pub(crate) fn show(
 ) -> Option<Action> {
     if let Some(error) = &draft.error {
         ui.label(egui::RichText::new(literal(error, true)).color(ERROR));
+    } else if let Some(saved) = draft.saved_at {
+        let duration = std::time::Duration::from_secs(3);
+        if let Some(remaining) = duration
+            .checked_sub(saved.elapsed())
+            .filter(|at| !at.is_zero())
+        {
+            ui.label(caption("Saved on this daemon"));
+            ui.ctx().request_repaint_after(remaining);
+        } else {
+            draft.saved_at = None;
+        }
     }
     if !can_write && draft.text.is_empty() && draft.image.is_none() && !draft.loading_image {
         ui.label(caption(reason));
@@ -298,6 +309,7 @@ pub(crate) fn show(
             }
             if response.changed() {
                 draft.error = None;
+                draft.saved_at = None;
             }
             // The list is drawn for the text as it is after this frame's
             // typing.
@@ -377,7 +389,7 @@ pub(crate) fn show(
             }
             ui.data_mut(|data| data.insert_temp(memory, suggesting));
             if let Some(staged) = &mut draft.image {
-                let name = literal(&staged.image.name, false);
+                let name = literal(&staged.file.name, false);
                 let preview = staged
                     .preview(ui.ctx())
                     .map(|texture| (texture.id(), texture.resolution_vec2()));
@@ -443,7 +455,7 @@ pub(crate) fn show(
                 }
             }
             if draft.loading_image {
-                ui.label(caption("Loading image…"));
+                ui.label(caption("Loading attachment…"));
             }
             let valid =
                 !draft.loading_image && (draft.image.is_some() || !draft.text.trim().is_empty());
@@ -454,13 +466,7 @@ pub(crate) fn show(
                     .add_enabled_ui(
                         enabled && !draft.loading_image && cfg!(feature = "native"),
                         |ui| {
-                            Icon::Picture.button(
-                                ui,
-                                id.with("attach"),
-                                "Attach an image",
-                                true,
-                                false,
-                            )
+                            Icon::Folder.button(ui, id.with("attach"), "Attach file…", true, false)
                         },
                     )
                     .inner
@@ -482,7 +488,7 @@ pub(crate) fn show(
                     })
                     .inner;
                 if pick {
-                    Some(Action::PickImage)
+                    Some(Action::PickFile)
                 } else {
                     send.then_some(Action::Send)
                 }

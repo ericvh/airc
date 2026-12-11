@@ -34,6 +34,7 @@ const HEADER: f32 = 25.0;
 const GAP: f32 = 7.0;
 const DISCLOSURE_WIDTH: f32 = 16.0;
 const PATCH_BUTTON_WIDTH: f32 = 62.0;
+const SAVE_BUTTON_WIDTH: f32 = 25.0;
 const COMPACT_PATCH_BUTTON_WIDTH: f32 = 25.0;
 const CACHE_ENTRIES: usize = 48;
 const CACHE_BYTES: usize = 96 * 1024 * 1024;
@@ -418,7 +419,8 @@ pub(crate) struct Layout {
     entries: Vec<Item>,
     width: f32,
     pub height: f32,
-    revision: Option<u64>,
+    revision: Option<(u64, bool)>,
+    visible_frame: Option<u64>,
 }
 
 struct Item {
@@ -464,6 +466,11 @@ pub(crate) fn estimated_height(attachments: &[AttachmentRef], width: f32) -> f32
         .sum()
 }
 
+pub(crate) enum AttachmentAction {
+    Patch(AttachmentRef),
+    Save(AttachmentRef),
+}
+
 impl Layout {
     pub(crate) fn new(ui: &Ui, attachments: &[AttachmentRef], width: f32) -> Self {
         let width = preview_width(width);
@@ -481,7 +488,7 @@ impl Layout {
                 let patch_width =
                     if image_height > 0.0 || attachment.size > crate::patch::MAX_BYTES as u64 {
                         0.0
-                    } else if width < 112.0 {
+                    } else if width < 112.0 + SAVE_BUTTON_WIDTH {
                         COMPACT_PATCH_BUTTON_WIDTH
                     } else {
                         PATCH_BUTTON_WIDTH
@@ -491,7 +498,8 @@ impl Layout {
                 } else {
                     0.0
                 };
-                label.wrap.max_width = (width - 14.0 - patch_width - disclosure).max(1.0);
+                label.wrap.max_width =
+                    (width - 14.0 - patch_width - disclosure - SAVE_BUTTON_WIDTH).max(1.0);
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
                 height += HEADER + image_height + GAP;
@@ -511,14 +519,31 @@ impl Layout {
             width,
             height,
             revision: None,
+            visible_frame: None,
         }
     }
 
-    pub(crate) fn fit(&mut self, message: &Message, view: &View<'_>) -> f32 {
-        if self.entries.is_empty() || self.revision == Some(view.cache.revision) {
+    pub(crate) fn fit(
+        &mut self,
+        message: &Message,
+        view: &View<'_>,
+        visible_frame: Option<u64>,
+    ) -> f32 {
+        if self.entries.is_empty() {
             return 0.0;
         }
-        self.revision = Some(view.cache.revision);
+        // Keep the footprint of a row already on screen. Painting can
+        // use the decoded texture immediately, and the first measurement
+        // outside the viewport can reclaim any extra placeholder space.
+        let keep_height = visible_frame
+            .zip(self.visible_frame)
+            .is_some_and(|(frame, previous)| frame.saturating_sub(previous) <= 1);
+        self.visible_frame = visible_frame;
+        let revision = (view.cache.revision, keep_height);
+        if self.revision == Some(revision) {
+            return 0.0;
+        }
+        self.revision = Some(revision);
         let mut change = 0.0;
         for (index, (slot, attachment)) in self
             .entries
@@ -530,11 +555,12 @@ impl Layout {
                 continue;
             };
             let before = image.height();
+            let was_collapsed = image.collapsed;
             image.collapsed =
                 view.cache
                     .collapsed
                     .contains(&disclosure_id(view.channel, message, index));
-            if !image.collapsed {
+            if !image.collapsed && (!keep_height || was_collapsed) {
                 let key = key(view.channel, message, attachment);
                 image.expanded_height = match view.cache.measured.get(&key.image) {
                     Some(Extent::Image(pixels)) => {
@@ -558,14 +584,15 @@ impl Layout {
         mut origin: Pos2,
         message: &Message,
         mut view: Option<&mut View<'_>>,
-    ) -> Option<AttachmentRef> {
+    ) -> Option<AttachmentAction> {
         let mut selected = None;
         for (index, (slot, attachment)) in self.entries.iter().zip(&message.attachments).enumerate()
         {
             let widget = ui.make_persistent_id((&message.id, index, "attachment"));
             let header = Rect::from_min_size(origin, vec2(self.width, HEADER));
             if header.intersects(ui.clip_rect()) {
-                let split = header.right() - slot.patch_width;
+                let save_left = header.right() - SAVE_BUTTON_WIDTH;
+                let split = save_left - slot.patch_width;
                 let title = Rect::from_min_max(header.min, pos2(split, header.bottom()));
                 if slot.show_title(ui, title, attachment, widget, view.is_some())
                     && let Some(view) = view.as_deref_mut()
@@ -581,7 +608,10 @@ impl Layout {
                     });
                 }
                 if slot.patch_width > 0.0 {
-                    let button = Rect::from_min_max(pos2(split, header.top()), header.max);
+                    let button = Rect::from_min_max(
+                        pos2(split, header.top()),
+                        pos2(save_left, header.bottom()),
+                    );
                     let response = ui.interact(button, widget.with("patch"), Sense::click());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
@@ -607,7 +637,25 @@ impl Layout {
                         .on_hover_text("Preview as a unified diff")
                         .clicked()
                     {
-                        selected = Some(attachment.clone());
+                        selected = Some(AttachmentAction::Patch(attachment.clone()));
+                    }
+                }
+                if view.is_some() && cfg!(feature = "native") {
+                    let button = Rect::from_min_max(pos2(save_left, header.top()), header.max);
+                    if Icon::ArrowDown
+                        .control(
+                            ui,
+                            button,
+                            crate::icons::Control {
+                                id: widget.with("save"),
+                                label: "Save original…",
+                                visible: true,
+                                selected: false,
+                            },
+                        )
+                        .clicked()
+                    {
+                        selected = Some(AttachmentAction::Save(attachment.clone()));
                     }
                 }
             }

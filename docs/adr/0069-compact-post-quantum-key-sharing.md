@@ -249,10 +249,13 @@ the self-hosted Debian relay, a 253-character invitation produced a
 signed grant and a compact contact resolved with both daemons running
 relay-only. The executable CLI feature covers redemption across restart,
 restore after redemption, conflicting pins, holder pins in required
-mode, and contact withdrawal.
+mode, compatibility with full invitations, and contact withdrawal.
+The transport loopback tests cover pin removal before a queued exchange
+connects, a change to an unrelated endpoint's pin, and reply expiry.
 The store feature checks commit and rollback of a private update with
 the appended record.
 [CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
+[Transport tests](../../crates/net/src/iroh/compact/tests.rs) ·
 [Private state transactions](../../crates/store/tests/features/journal/private-state.feature)
 
 The acceptance checks cover the transport, node, and CLI boundaries.

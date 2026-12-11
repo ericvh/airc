@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +77,8 @@ pub(crate) struct Workspace {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Group {
     pub members: Vec<api::Member>,
+    /// Active helpers this daemon holds for the acting member in this group.
+    pub renewable_helpers: Result<BTreeSet<String>, String>,
     pub cards: Vec<api::Card>,
     pub statuses: Vec<api::MemberStatus>,
     pub subchannels: Vec<api::Subchannel>,
@@ -122,6 +124,7 @@ pub(crate) enum Watch {
     Alerts,
     /// The messages saved for later.
     Later,
+    Ignores,
     /// The profile of a participant.
     Participant(String),
 }
@@ -137,6 +140,7 @@ pub(crate) enum Slot {
     Activity,
     Alerts,
     Later,
+    Ignores,
     Participant,
 }
 
@@ -162,14 +166,16 @@ pub(crate) enum Query {
     /// watches are not read.
     Visible(bool),
     Write(Request),
-    LoadAttachment(attachment::Destination, PathBuf),
+    LoadAttachment(attachment::Destination, PathBuf, attachment::Mode),
+    SaveAttachment(String, String, api::AttachmentRef, PathBuf),
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String, bool),
-    Ignores,
+    IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
+    JumpUnread(u64, Stream, bool),
     Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
     /// Reads the message a forward names from local history.
@@ -207,11 +213,18 @@ pub(crate) enum Event {
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
     AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
+    AttachmentSaved(Result<PathBuf, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Ignores(Result<api::Ignores, Error>),
+    IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
-    Date(u64, Stream, Result<Option<String>, Error>),
+    TimelineAnchor(
+        u64,
+        Stream,
+        Result<Option<String>, Error>,
+        Option<&'static str>,
+    ),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
@@ -221,8 +234,8 @@ pub(crate) enum Event {
     MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
-    /// The message of a countdown that ended, by channel and message.
-    Countdown(String, String, Result<Box<api::Message>, Error>),
+    /// The current local view of a countdown's message, if readable.
+    Countdown(String, String, Option<Box<api::Message>>),
     Revisions(Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
@@ -363,6 +376,7 @@ enum Answer {
     Activity(api::ActivityPage),
     Alerts(api::ActivityPage),
     Later(api::LaterList),
+    Ignores(api::Ignores),
     Participant(Box<participant::Participant>),
 }
 
@@ -395,6 +409,7 @@ impl Watch {
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
+                Self::Ignores => Answer::Ignores(client.call_as(&Request::IgnoreList)?),
                 Self::Participant(identity) => {
                     Answer::Participant(Box::new(participant::read(client, identity)?))
                 }
@@ -421,6 +436,7 @@ impl Watch {
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
             Self::Alerts => Event::Alerts(take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
+            Self::Ignores => Event::Ignores(take!(Ignores)),
             Self::Participant(identity) => Event::Participant(identity.clone(), take!(Participant)),
         }
     }
@@ -605,8 +621,36 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
-        Query::LoadAttachment(destination, path) => {
-            Event::AttachmentLoaded(destination, attachment::read(&path))
+        Query::LoadAttachment(destination, path, mode) => {
+            Event::AttachmentLoaded(destination, attachment::read(&path, mode))
+        }
+        Query::SaveAttachment(channel, message, reference, path) => {
+            let bytes = connection
+                .call(|client| {
+                    Ok(previews::attachment_bytes(
+                        Ok(client),
+                        &channel,
+                        &message,
+                        &reference.blob,
+                        reference.size,
+                    ))
+                })
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    bytes.map_err(|kind| match kind {
+                        previews::ErrorKind::Temporary => {
+                            "The attachment is unavailable. Try again after it syncs.".into()
+                        }
+                        previews::ErrorKind::Unsupported => {
+                            "Could not read a verified copy of the attachment.".into()
+                        }
+                    })
+                });
+            Event::AttachmentSaved(bytes.and_then(|bytes| {
+                attachment::save(&path, &bytes)
+                    .map(|()| path)
+                    .map_err(|error| format!("Could not save the attachment: {error}"))
+            }))
         }
         Query::Upload(upload) => Event::Write(connection.call(|c| write(c, &upload.request()))),
         Query::Ack(stream, position) => {
@@ -630,9 +674,7 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })
             }),
         ),
-        Query::Ignores => {
-            Event::Ignores(connection.call(|client| client.call_as(&Request::IgnoreList)))
-        }
+        Query::IgnoreOwners => Event::IgnoreOwners(connection.call(lists::owners)),
         Query::Original(key) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::MessageFetch {
@@ -645,15 +687,19 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Original(key, result.map(Box::new))
         }
         Query::Countdown(channel, message) => {
-            let result = connection.call(|c| {
-                c.call_as(&Request::MessageFetch {
-                    include_ignored: true,
-                    channel: channel.clone(),
-                    message: message.clone(),
-                    wait_ms: Some(0),
+            // A stream read projects effective edits and retracted placeholders.
+            let read = connection
+                .call(|client| context(client, &channel, &message, Some(0), true))
+                .ok()
+                .and_then(|context| {
+                    context
+                        .page
+                        .items
+                        .into_iter()
+                        .find(|item| item.id == message)
                 })
-            });
-            Event::Countdown(channel, message, result.map(Box::new))
+                .map(Box::new);
+            Event::Countdown(channel, message, read)
         }
         Query::MembershipRevocationPlan(identity) => {
             let result = connection.call(|c| {
@@ -723,7 +769,16 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })?;
                 Ok(found.anchor.map(|anchor| anchor.message))
             });
-            Event::Date(serial, stream, result)
+            Event::TimelineAnchor(
+                serial,
+                stream,
+                result,
+                Some("No readable messages in this stream."),
+            )
+        }
+        Query::JumpUnread(serial, stream, include_ignored) => {
+            let result = connection.call(|client| first_unread(client, &stream, include_ignored));
+            Event::TimelineAnchor(serial, stream, result, None)
         }
         Query::Jump(serial, target, include_ignored) => {
             let result = connection.call(|c| jump(c, &target, include_ignored));
@@ -732,17 +787,62 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
     }
 }
 
+fn first_unread(
+    client: &mut Client,
+    stream: &Stream,
+    include_ignored: bool,
+) -> Result<Option<String>, Error> {
+    let mut timeline = |after, limit| {
+        client.call_as::<api::TimelinePage>(&Request::MessageTimeline {
+            include_ignored: true,
+            channel: stream.channel.clone(),
+            sub: stream.sub.clone(),
+            before: None,
+            after,
+            limit: Some(limit),
+        })
+    };
+    let start = timeline(None, 1)?;
+    let mut after = start.page.cursor;
+    loop {
+        let page = timeline(Some(after), PAGE_SIZE)?;
+        if page.page.cursor > after {
+            after = page.page.cursor;
+            continue;
+        }
+        if let Some(first) = page
+            .page
+            .items
+            .iter()
+            .find(|item| (include_ignored || !item.ignored) && crate::timeline::has_row(item))
+        {
+            return Ok(Some(first.id.clone()));
+        }
+        if !page.newer {
+            return Ok(None);
+        }
+        after = page
+            .page
+            .items
+            .last()
+            .map(|item| item.position)
+            .filter(|&position| position > after)
+            .ok_or(Error::Protocol)?;
+    }
+}
+
 fn context(
     client: &mut Client,
     channel: &str,
     message: &str,
+    radius: Option<usize>,
     include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
     client.call_as(&Request::MessageContext {
         include_ignored,
         channel: channel.to_owned(),
         message: message.to_owned(),
-        radius: None,
+        radius,
     })
 }
 
@@ -751,7 +851,13 @@ fn jump(
     target: &Target,
     include_ignored: bool,
 ) -> Result<api::MessageContext, Error> {
-    let local = context(client, &target.channel, &target.message, include_ignored);
+    let local = context(
+        client,
+        &target.channel,
+        &target.message,
+        None,
+        include_ignored,
+    );
     if !target.fetch || !matches!(&local, Err(Error::Api(error)) if error.code == "not_found") {
         return local;
     }
@@ -762,7 +868,13 @@ fn jump(
         wait_ms: Some(2500),
     })?;
     // Sync may have filled the stream during the explicit fetch.
-    if let Ok(context) = context(client, &target.channel, &target.message, include_ignored) {
+    if let Ok(context) = context(
+        client,
+        &target.channel,
+        &target.message,
+        None,
+        include_ignored,
+    ) {
         return Ok(context);
     }
     let sub = if message.kind == api::MessageKind::SubMention {
@@ -786,7 +898,7 @@ fn jump(
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     let Stream { channel, sub } = &key.stream;
     if let Anchor::Around(message) | Anchor::Detached(message) = &key.anchor {
-        let mut context = context(client, channel, message, key.include_ignored)?;
+        let mut context = context(client, channel, message, None, key.include_ignored)?;
         if &context.sub != sub {
             return Err(Error::Protocol);
         }
@@ -934,6 +1046,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         // sub-channels.
         return Ok(Group {
             members: Vec::new(),
+            renewable_helpers: Ok(BTreeSet::new()),
             cards,
             statuses: Vec::new(),
             subchannels: Vec::new(),
@@ -949,6 +1062,23 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         cards,
         statuses,
     } = lists::roster(client, channel)?;
+    let renewable_helpers = match members.iter().find(|member| member.me) {
+        Some(me)
+            if members
+                .iter()
+                .any(|member| member.issuer.as_deref() == Some(&me.identity)) =>
+        {
+            lists::subs(client)
+                .map(|subs| {
+                    subs.into_iter()
+                        .filter(|sub| sub.channel == channel && sub.member)
+                        .map(|sub| sub.identity)
+                        .collect()
+                })
+                .map_err(|error| error.to_string())
+        }
+        _ => Ok(BTreeSet::new()),
+    };
     let subchannels = lists::subchannels(client, channel)?;
     let subscriptions = client.call_as(&Request::SubchannelSubscriptions {
         channel: channel.to_owned(),
@@ -961,6 +1091,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         .ok();
     Ok(Group {
         members,
+        renewable_helpers,
         cards,
         statuses,
         subchannels,

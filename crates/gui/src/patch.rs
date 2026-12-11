@@ -116,10 +116,25 @@ pub(crate) fn display(text: &str) -> String {
 /// The path of a file of a diff: one path where both sides name the same
 /// file, without the `a/` and `b/` that `git` puts before the two sides.
 pub(crate) fn path(file: &parse::File) -> String {
-    if let (Some(old), Some(new)) = (file.old.strip_prefix("a/"), file.new.strip_prefix("b/"))
+    // Git quotes both operands for filenames that need escaping. Keep
+    // that spelling while removing the synthetic prefixes.
+    fn unquote(path: &str) -> (&str, bool) {
+        path.strip_prefix('"')
+            .and_then(|path| path.strip_suffix('"'))
+            .map_or((path, false), |path| (path, true))
+    }
+    let (old, old_quoted) = unquote(&file.old);
+    let (new, new_quoted) = unquote(&file.new);
+    if old_quoted == new_quoted
+        && let (Some(old), Some(new)) = (old.strip_prefix("a/"), new.strip_prefix("b/"))
         && old == new
     {
-        return display(new);
+        let name = display(new);
+        return if new_quoted {
+            format!("\"{name}\"")
+        } else {
+            name
+        };
     }
     if file.old.is_empty() || file.old == file.new {
         display(&file.new)
@@ -133,6 +148,16 @@ pub(crate) fn path(file: &parse::File) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_git_paths_are_shown_once_even_when_quoted() {
+        let diff = parse(concat!(
+            "diff --git \"a/a\\tb\" \"b/a\\tb\"\n",
+            "--- \"a/a\\tb\"\n+++ \"b/a\\tb\"\n@@ -1 +1 @@\n-old\n+new\n",
+        ))
+        .unwrap();
+        assert_eq!(path(&diff.files[0]), "\"a\\tb\"");
+    }
 
     #[test]
     fn a_summary_counts_the_changed_lines_of_every_file() {

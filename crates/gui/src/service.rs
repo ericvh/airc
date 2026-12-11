@@ -19,8 +19,10 @@ use egui::{Context, RichText, Ui};
 use crate::theme::accent;
 use crate::widgets;
 
+mod backup;
 mod command;
 mod connections;
+mod inventory;
 mod job;
 mod mailbox;
 mod network;
@@ -31,6 +33,7 @@ pub(crate) use connections::Choices;
 
 use command::tool;
 pub(crate) use command::{answer, install_at_launch, update_command};
+use inventory::Inventory;
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 
@@ -85,6 +88,8 @@ pub(crate) enum Section {
     Daemon,
     /// The peers it keeps.
     Peers,
+    /// The mailboxes registered in its channels.
+    Mailboxes,
     /// Its routing and discovery.
     Network,
     /// The other daemons the application can attach to.
@@ -123,7 +128,8 @@ pub(crate) struct DaemonPane {
     section: Section,
     peer_address: String,
     adding_peer: bool,
-    peers: peers::Inventory,
+    peers: Inventory<Vec<api::Peer>>,
+    mailboxes: Inventory<Vec<api::MailboxRegistration>>,
     remote: Option<crate::RemoteDaemon>,
     sheet: Option<Sheet>,
     discovery: connections::Discovery,
@@ -139,6 +145,7 @@ pub(crate) struct DaemonPane {
     suite: Suite,
     keys: Keys,
     busy: Option<&'static str>,
+    backup: Option<backup::Backup>,
     error: Option<Failure>,
     notice: Option<String>,
     send: Sender<Outcome>,
@@ -175,7 +182,8 @@ impl DaemonPane {
             section: Section::Daemon,
             peer_address: String::new(),
             adding_peer: false,
-            peers: peers::Inventory::default(),
+            peers: Inventory::default(),
+            mailboxes: Inventory::default(),
             remote: remote.cloned(),
             sheet: None,
             discovery: connections::Discovery::new(ctx),
@@ -187,6 +195,7 @@ impl DaemonPane {
             suite: Suite::Classic,
             keys: Keys::File,
             busy: None,
+            backup: None,
             error,
             notice: None,
             send,
@@ -267,8 +276,8 @@ impl DaemonPane {
         self.leave(Leave::Close)
     }
 
-    /// Takes what finished since the last frame and keeps the peer list
-    /// current while a pane that shows it is open. Returns
+    /// Takes what finished since the last frame and refreshes the visible
+    /// inventory. Returns
     /// [`PaneAction::Reconnect`] when a finished action may have changed
     /// whether the daemon answers. `status` is that of a daemon that
     /// answers.
@@ -280,15 +289,25 @@ impl DaemonPane {
         shown: bool,
     ) -> Option<PaneAction> {
         let action = self.collect().then_some(PaneAction::Reconnect);
+        self.poll_backup(ctx);
         if let Some(error) = self.discovery.collect() {
             self.connection_error(&format!(
                 "Could not read the local daemon registry: {error}"
             ));
         }
         if status.is_none() {
-            self.peers = peers::Inventory::default();
-        } else if shown && matches!(self.section, Section::Daemon | Section::Peers) {
-            self.peers.refresh(ctx, &choices.target);
+            self.peers = Inventory::default();
+            self.mailboxes = Inventory::default();
+        } else if shown {
+            match self.section {
+                Section::Daemon | Section::Peers => {
+                    self.peers.refresh(ctx, &choices.target, peers::list);
+                }
+                Section::Mailboxes => {
+                    self.mailboxes.refresh(ctx, &choices.target, mailbox::list);
+                }
+                Section::Network | Section::Daemons => {}
+            }
         }
         action
     }
@@ -308,6 +327,7 @@ impl DaemonPane {
         match self.section {
             Section::Daemon => self.status(ui, status, choices),
             Section::Peers => self.peer_connections(ui, status, choices),
+            Section::Mailboxes => self.mailboxes(ui, status, choices),
             Section::Network => {
                 self.network(ui, status);
                 None
@@ -323,7 +343,7 @@ impl DaemonPane {
         match self.section {
             Section::Network => self.remote.is_none(),
             Section::Peers => self.adding_peer,
-            Section::Daemon | Section::Daemons => false,
+            Section::Daemon | Section::Mailboxes | Section::Daemons => false,
         }
     }
 

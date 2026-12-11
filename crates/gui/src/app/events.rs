@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use airc_api::api::ChannelKind;
+use airc_api::api::{ChannelKind, Operation};
 
 use crate::daemon::{Anchor, Detail, Event, PageKey, Query, Slot, Stream, Watch};
 use crate::panels::{self, Scope};
-use crate::settings_window::SettingsWindow;
+use crate::settings_window::{IgnoreListError, SettingsWindow};
 use crate::theme::{literal, short};
 
 use super::{App, Chat, error_text};
@@ -85,6 +85,12 @@ impl Chat {
             Some(Watch::Workspace),
             WORKSPACE_REFRESH,
         );
+        self.ignores_poll.watch(
+            &worker.commands,
+            Slot::Ignores,
+            online.then_some(Watch::Ignores),
+            WORKSPACE_REFRESH,
+        );
         self.activity_poll.watch(
             &worker.lookups,
             Slot::Activity,
@@ -106,13 +112,7 @@ impl Chat {
         self.page_poll.watch(
             &worker.commands,
             Slot::Page,
-            stream.map(|stream| {
-                Watch::Page(PageKey {
-                    stream,
-                    anchor: self.app.anchor.clone(),
-                    include_ignored: self.app.include_ignored,
-                })
-            }),
+            self.app.page_key().map(Watch::Page),
             PAGE_REFRESH,
         );
         self.thread_poll.watch(
@@ -210,6 +210,7 @@ impl Chat {
                             self.stash_drafts();
                             self.clear_connection_caches();
                             self.app = App::default();
+                            self.ignores_poll.invalidate();
                         }
                         if self.app.workspace.is_none() {
                             self.restore_drafts(&workspace.identity.identity);
@@ -251,10 +252,10 @@ impl Chat {
                 }
             }
             Event::Page(key, result) => {
-                self.page_poll.busy = false;
-                if self.app.stream.as_ref() != Some(&key.stream) || self.app.anchor != key.anchor {
+                if self.app.page_key().as_ref() != Some(&key) {
                     return;
                 }
+                self.page_poll.busy = false;
                 match result {
                     Ok(page) => {
                         self.app.page_error = None;
@@ -478,6 +479,18 @@ impl Chat {
                     form.picture_ready(&self.ctx, result);
                 }
             }
+            Event::AttachmentSaved(result) => {
+                self.app.note = Some(match result {
+                    Ok(path) => (
+                        format!(
+                            "Saved original to {}",
+                            crate::theme::literal(&path.display().to_string(), false)
+                        ),
+                        false,
+                    ),
+                    Err(reason) => (crate::theme::literal(&reason, false), true),
+                });
+            }
             Event::AttachmentLoaded(destination, result) => {
                 if let Some(draft) = self.app.drafts.get_mut(&destination) {
                     draft.loading_image = false;
@@ -519,7 +532,17 @@ impl Chat {
                 );
             }
             Event::Ignores(result) => {
-                self.app.ignores = Some(result.map_err(|error| error_text(&error)));
+                self.ignores_poll.busy = false;
+                self.app.ignores = Some(result.map_err(|error| {
+                    if error.unknown_operation(Operation::IgnoreList.as_str()) {
+                        IgnoreListError::RequiresUpgrade
+                    } else {
+                        IgnoreListError::Request(error_text(&error))
+                    }
+                }));
+            }
+            Event::IgnoreOwners(result) => {
+                self.app.ignore_owners = Some(result.map_err(|error| error_text(&error)));
             }
             Event::Alerts(result) => {
                 self.alerts_poll.busy = false;
@@ -554,18 +577,18 @@ impl Chat {
                         .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
             }
-            Event::Countdown(channel, message, result) => {
+            Event::Countdown(channel, message, read) => {
                 let ended = self.countdowns.ended(
                     &channel,
                     &message,
-                    result.as_deref().ok(),
+                    read.as_deref(),
                     airc_api::text::now_ms(),
                 );
                 self.notify_ended(ended.as_slice());
                 // An answer for a countdown that runs still follows an
                 // edit or a retraction made here.
-                if let Ok(read) = &result {
-                    self.countdowns.follow(std::slice::from_ref(&**read));
+                if let Some(read) = read.as_deref() {
+                    self.countdowns.follow(std::slice::from_ref(read));
                 }
                 self.save_countdowns();
             }
@@ -618,6 +641,9 @@ impl Chat {
             Event::ActivityRead(event, result) => {
                 match result {
                     Ok(read) => self.app.activity.mark_seen(&event, read.marked),
+                    Err(error) if self.app.activity.open => {
+                        self.app.activity.read_error = Some(error_text(&error));
+                    }
                     Err(error) => self.app.note = Some((error_text(&error), true)),
                 }
                 self.activity_poll.invalidate();
@@ -629,7 +655,7 @@ impl Chat {
                     pane.result = Some(result);
                 }
             }
-            Event::Date(serial, stream, result) => {
+            Event::TimelineAnchor(serial, stream, result, empty) => {
                 if self
                     .app
                     .pending_jump
@@ -641,15 +667,14 @@ impl Chat {
                 if self.app.stream.as_ref() != Some(&stream) {
                     return;
                 }
-                match result {
-                    Ok(Some(message)) => {
+                match (result, empty) {
+                    (Ok(Some(message)), _) => {
                         self.history(Anchor::Around(message.clone()));
                         self.app.timeline.jump_to(message);
                     }
-                    Ok(None) => {
-                        self.app.note = Some(("No readable messages in this stream.".into(), false))
-                    }
-                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                    (Ok(None), Some(note)) => self.app.note = Some((note.into(), false)),
+                    (Ok(None), None) => {}
+                    (Err(error), _) => self.app.note = Some((error_text(&error), true)),
                 }
             }
             Event::Jump(serial, target, result) => {
@@ -662,6 +687,21 @@ impl Chat {
                 }
                 self.app.pending_jump = None;
                 let from_activity = target.activity.is_some();
+                let result = result.and_then(|context| {
+                    if context
+                        .page
+                        .items
+                        .iter()
+                        .any(|item| item.id == target.message && crate::timeline::has_row(item))
+                    {
+                        Ok(context)
+                    } else {
+                        Err(airc_api::client::Error::Api(airc_api::api::Error::new(
+                            "not_found",
+                            "Message is unavailable in this view.",
+                        )))
+                    }
+                });
                 match result {
                     Ok(context) => {
                         if !from_activity {
@@ -731,5 +771,15 @@ impl Chat {
         for key in crate::forward::unknown(&self.ctx, messages) {
             self.lookup(Query::Original(key));
         }
+    }
+}
+
+impl App {
+    fn page_key(&self) -> Option<PageKey> {
+        Some(PageKey {
+            stream: self.stream.as_ref().filter(|_| self.online)?.clone(),
+            anchor: self.anchor.clone(),
+            include_ignored: self.include_ignored,
+        })
     }
 }

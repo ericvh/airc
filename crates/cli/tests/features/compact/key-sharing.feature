@@ -40,6 +40,7 @@ Feature: Compact hybrid key sharing through the command line
       And Bob pins Carol's fingerprint for Alice's endpoint
       And Bob presents the same compact invitation
       Then Bob's daemon refuses the peer proof
+      And Bob's channel list reports issuer_authentication_failed without the invitation
       When Carol redeems the compact invitation
       Then Carol becomes a member
 
@@ -52,6 +53,52 @@ Feature: Compact hybrid key sharing through the command line
       When Alice pins Bob's fingerprint
       And Bob redeems the compact invitation
       Then Bob becomes a member
+
+  Rule: A full invitation must agree with an existing fingerprint pin.
+
+    Scenario: A full invitation conflicts with a pin until the holder changes it
+      Given Alice creates a hybrid group
+      When Alice issues a full invitation
+      And Bob pins Carol's fingerprint for Alice's endpoint
+      And Bob presents the full invitation
+      Then Bob's daemon reports a peer pin conflict and leaves the channel untracked
+      When Bob pins Alice's fingerprint
+      And Bob redeems the full invitation
+      Then Bob becomes a member
+
+  Rule: A join observation outlives a request and contains no invitation.
+
+    Scenario: A queued full invitation shows expiry across a restart
+      Given Alice creates a hybrid group
+      When Alice issues a full invitation
+      And Alice stops her hybrid daemon
+      And the invitation expires in five seconds
+      And Bob redeems the full invitation
+      Then Bob's channel list reports contacting_issuer or issuer_unreachable without the invitation
+      And Bob discards the expired full invitation
+      And Bob's channel list reports expired without the invitation
+      When Bob restarts his hybrid daemon
+      Then Bob's channel list reports expired without the invitation
+
+    Scenario: A compact invitation shows that its route needs approval
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And the invitation names an address outside Bob's transport policy
+      And Bob presents the same compact invitation
+      Then Bob's channel list reports route_approval_required without the invitation
+      When Bob restarts his hybrid daemon
+      Then Bob's channel list reports route_approval_required without the invitation
+
+    Scenario: A compact invitation shows expiry across a restart
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And the invitation names an address outside Bob's transport policy
+      And the invitation expires in five seconds
+      And Bob presents the same compact invitation
+      Then Bob's channel list reports route_approval_required without the invitation
+      And Bob's channel list reports expired without the invitation
+      When Bob restarts his hybrid daemon
+      Then Bob's channel list reports expired without the invitation
 
   Rule: A contact lookup resolves the issuer's exact keys until withdrawn.
     The verified public keys can still be used after withdrawal.

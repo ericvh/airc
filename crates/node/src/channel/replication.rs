@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::PublicKey;
+use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_proto::{
     AuthorLog, BARE_WIRE_VERSION, BareLog, Chain, Envelope, HistoryAccess, LogWindow, MsgId,
     Signed, Summary, TransportKind,
@@ -15,7 +15,21 @@ use super::{Channel, is_acl};
 pub(crate) enum MailboxAccess {
     None,
     Active,
+    Sponsored(KeyFingerprint),
     Revoked,
+}
+
+impl MailboxAccess {
+    pub(crate) fn is_active(self) -> bool {
+        matches!(self, Self::Active | Self::Sponsored(_))
+    }
+
+    pub(crate) fn required_proof(self) -> Option<KeyFingerprint> {
+        match self {
+            Self::Sponsored(proof) => Some(proof),
+            Self::None | Self::Active | Self::Revoked => None,
+        }
+    }
 }
 
 impl Channel {
@@ -472,7 +486,7 @@ impl Channel {
         readers: &BTreeSet<PublicKey>,
         seat: Option<&BTreeSet<MsgId>>,
         mailbox: MailboxAccess,
-    ) -> Vec<Signed<Envelope>> {
+    ) -> Vec<(Signed<Envelope>, Option<KeyFingerprint>)> {
         let floor = self
             .retention_floor(theirs.retain_since_ms)
             .max(theirs.retain_from_ms);
@@ -494,14 +508,6 @@ impl Channel {
                 // Held past a cutover's boundary, and not passed on.
                 && !this.outside_boundary(&envelope.author, envelope.seq)
                 && this.retains_at(envelope, floor)
-                && match mailbox {
-                    MailboxAccess::Active => true,
-                    MailboxAccess::Revoked => is_acl(envelope),
-                    MailboxAccess::None => envelope
-                        .sub
-                        .as_ref()
-                        .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)),
-                }
                 && !this
                     .forks
                     .get(&envelope.author)
@@ -513,11 +519,23 @@ impl Channel {
             if !wanted(this, id) {
                 return false;
             }
-            let allowed = mailbox != MailboxAccess::None
-                || readers.iter().any(|reader| this.sent_to(reader, id))
-                || seat.is_some_and(|content| this.sent_to_seat(content, id));
-            if allowed && let Some(signed) = &this.entries[id].signed {
-                missing.push(signed.clone());
+            let ordinary = |this: &mut Self| {
+                this.entries[id]
+                    .envelope
+                    .sub
+                    .as_ref()
+                    .map_or(theirs.main, |sub| theirs.subscribed.contains(sub))
+                    && (readers.iter().any(|reader| this.sent_to(reader, id))
+                        || seat.is_some_and(|content| this.sent_to_seat(content, id)))
+            };
+            let proof = match mailbox {
+                MailboxAccess::Active => Some(None),
+                MailboxAccess::Revoked => is_acl(&this.entries[id].envelope).then_some(None),
+                MailboxAccess::Sponsored(proof) => Some((!ordinary(this)).then_some(proof)),
+                MailboxAccess::None => ordinary(this).then_some(None),
+            };
+            if let (Some(proof), Some(signed)) = (proof, &this.entries[id].signed) {
+                missing.push((signed.clone(), proof));
             }
             missing.len() >= BATCH
         };

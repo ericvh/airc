@@ -1,11 +1,17 @@
 //! A separate authenticated connection for compact capability exchanges.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeSet, HashMap};
+use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use ::iroh::EndpointId;
-use ::iroh::endpoint::Connection;
+use ::iroh::endpoint::{Connection, SendStream};
 use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_proto::compact::{ExchangeReply, ExchangeRequest};
 use airc_proto::limits::MAX_COMPACT_EXCHANGE_BYTES;
@@ -16,7 +22,7 @@ use super::{Error, PeerAddr, PeerId, Shared, Transport, endpoint_id, peer_auth, 
 
 pub(super) const ALPN: &[u8] = b"airc/compact/1";
 const TIMEOUT: Duration = Duration::from_secs(12);
-pub(super) const MAX_ACTIVE: usize = 24;
+const MAX_ACTIVE: usize = 24;
 const MAX_UNKNOWN: usize = 16;
 const MAX_PER_ENDPOINT: usize = 2;
 const PROOFS_PER_SECOND: [u8; 2] = [32, 16];
@@ -28,7 +34,8 @@ type PinSet = HashMap<EndpointId, BTreeSet<KeyFingerprint>>;
 #[derive(Default)]
 pub(super) struct State {
     incoming: Option<mpsc::Sender<IncomingCompact>>,
-    active: HashMap<usize, (Connection, bool)>,
+    active: HashMap<u64, Gate>,
+    next_session: u64,
     operator: PinSet,
     owners: PinSet,
     fingerprint_peers: BTreeSet<EndpointId>,
@@ -44,16 +51,16 @@ impl State {
 
     pub(super) fn matches_pin(&self, peer: &EndpointId, key: &PublicKey) -> Option<bool> {
         self.has_fingerprint(peer)
-            .then(|| self.allows(*peer, key, true))
+            .then(|| self.allows(*peer, KeyFingerprint::peer_auth(key), true))
     }
+
     pub(super) fn close_all(&mut self) {
-        for (connection, _) in self.active.values() {
-            connection.close(1u32.into(), b"compact pin policy changed");
+        for gate in self.active.values_mut() {
+            gate.invalidate();
         }
     }
 
-    fn allows(&self, peer: EndpointId, key: &PublicKey, needs_pin: bool) -> bool {
-        let actual = KeyFingerprint::peer_auth(key);
+    fn allows(&self, peer: EndpointId, actual: KeyFingerprint, needs_pin: bool) -> bool {
         let pins = [self.operator.get(&peer), self.owners.get(&peer)];
         (!needs_pin || pins.iter().any(Option::is_some))
             && pins
@@ -85,59 +92,135 @@ impl State {
     }
 }
 
+/// Holds a policy revision from the start of a dial through its response.
+/// Invalidated work counts against the limits until its session drops.
+struct Gate {
+    peer: EndpointId,
+    known: bool,
+    valid: bool,
+    connection: Option<Connection>,
+}
+
+impl Gate {
+    fn invalidate(&mut self) {
+        self.valid = false;
+        if let Some(connection) = &self.connection {
+            connection.close(1u32.into(), b"compact pin policy changed");
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.valid
+            && self
+                .connection
+                .as_ref()
+                .is_none_or(|connection| connection.close_reason().is_none())
+    }
+}
+
 struct Session {
     shared: Arc<Shared>,
-    connection: Connection,
+    id: u64,
 }
 
 impl Session {
-    fn new(shared: &Arc<Shared>, connection: Connection, outbound: bool) -> Result<Self, Error> {
-        let peer = connection.remote_id();
+    fn begin(
+        shared: &Arc<Shared>,
+        peer: EndpointId,
+        connection: Option<Connection>,
+    ) -> Result<Self, Error> {
         let mut state = shared.compact.lock().expect("lock");
-        let known =
-            outbound || state.operator.contains_key(&peer) || state.owners.contains_key(&peer);
+        let known = connection.is_none()
+            || state.operator.contains_key(&peer)
+            || state.owners.contains_key(&peer);
         let active = state.active.values();
         if active.len() >= MAX_ACTIVE
-            || active
-                .clone()
-                .filter(|(c, _)| c.remote_id() == peer)
-                .count()
-                >= MAX_PER_ENDPOINT
-            || !known && active.filter(|(_, known)| !known).count() >= MAX_UNKNOWN
+            || active.clone().filter(|gate| gate.peer == peer).count() >= MAX_PER_ENDPOINT
+            || !known && active.filter(|gate| !gate.known).count() >= MAX_UNKNOWN
             || !state.admit_proof(peer, known, Instant::now())
         {
-            connection.close(1u32.into(), b"compact connection limit");
             return Err(Error::CompactExchange);
         }
-        state
-            .active
-            .insert(connection.stable_id(), (connection.clone(), known));
+        let id = state.next_session;
+        state.next_session = id.wrapping_add(1);
+        state.active.insert(
+            id,
+            Gate {
+                peer,
+                known,
+                valid: true,
+                connection,
+            },
+        );
         Ok(Self {
             shared: Arc::clone(shared),
-            connection,
+            id,
         })
     }
 
-    fn allows(&self, key: &PublicKey, needs_pin: bool) -> bool {
-        self.connection.close_reason().is_none()
-            && self.shared.compact.lock().expect("lock").allows(
-                self.connection.remote_id(),
-                key,
-                needs_pin,
-            )
+    fn is_open(&self) -> bool {
+        self.shared.compact.lock().expect("lock").active[&self.id].is_open()
+    }
+
+    fn attach(&self, connection: &Connection) -> Result<(), Error> {
+        let mut state = self.shared.compact.lock().expect("lock");
+        let gate = state.active.get_mut(&self.id).expect("active session");
+        gate.connection = Some(connection.clone());
+        if !gate.is_open() {
+            return Err(Error::PeerAuthUnpinned);
+        }
+        Ok(())
+    }
+
+    fn allowed(&self, state: &State, key: KeyFingerprint, needs_pin: bool) -> bool {
+        let gate = &state.active[&self.id];
+        gate.is_open() && state.allows(gate.peer, key, needs_pin)
+    }
+
+    fn allows(&self, key: KeyFingerprint, needs_pin: bool) -> bool {
+        self.allowed(&self.shared.compact.lock().expect("lock"), key, needs_pin)
+    }
+
+    async fn write(
+        &self,
+        send: &mut SendStream,
+        bytes: &[u8],
+        key: KeyFingerprint,
+        needs_pin: bool,
+        expires_ms: Option<u64>,
+    ) -> Result<(), Error> {
+        let mut write = pin!(send.write_all(bytes));
+        // A pending write can resume only under the same policy that began it.
+        poll_fn(|context| {
+            let state = self.shared.compact.lock().expect("lock");
+            if !self.allowed(&state, key, needs_pin) {
+                return Poll::Ready(Err(Error::PeerAuthUnpinned));
+            }
+            if expires_ms.is_some_and(expired) {
+                return Poll::Ready(Err(Error::CompactExchange));
+            }
+            write
+                .as_mut()
+                .poll(context)
+                .map_err(|_| Error::CompactExchange)
+        })
+        .await
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.connection
-            .close(0u32.into(), b"compact exchange ended");
-        self.shared
+        let gate = self
+            .shared
             .compact
             .lock()
             .expect("lock")
             .active
-            .remove(&self.connection.stable_id());
+            .remove(&self.id)
+            .expect("active session");
+        if let Some(connection) = gate.connection {
+            connection.close(0u32.into(), b"compact exchange ended");
+        }
     }
 }
 
@@ -165,7 +248,7 @@ impl Shared {
     pub(super) async fn serve_compact(self: &Arc<Self>, connection: Connection) {
         let result = tokio::time::timeout(TIMEOUT, async {
             tls::require_hybrid(&connection)?;
-            let session = Session::new(self, connection.clone(), false)?;
+            let session = Session::begin(self, connection.remote_id(), Some(connection.clone()))?;
             let (key, incoming) = {
                 let state = self.compact.lock().expect("lock");
                 let incoming = state.incoming.clone().ok_or(Error::CompactExchange)?;
@@ -175,7 +258,9 @@ impl Shared {
                 )
             };
             let allowed = |key: Option<&PublicKey>| {
-                key.is_some_and(|key| session.allows(key, self.require_peer_auth))
+                key.is_some_and(|key| {
+                    session.allows(KeyFingerprint::peer_auth(key), self.require_peer_auth)
+                })
             };
             let proven = peer_auth::accept(
                 &connection,
@@ -186,7 +271,8 @@ impl Shared {
             )
             .await
             .map_err(Error::PeerAuthFailed)?;
-            if !allowed(Some(&proven)) {
+            let fingerprint = KeyFingerprint::peer_auth(&proven);
+            if !session.allows(fingerprint, self.require_peer_auth) {
                 return Err(Error::PeerAuthUnpinned);
             }
             let (mut send, mut recv) = connection
@@ -208,7 +294,7 @@ impl Shared {
                 .await
                 .map_err(|_| Error::CompactExchange)?;
             let request = decode_strict(&bytes).map_err(|_| Error::CompactExchange)?;
-            if !allowed(Some(&proven)) {
+            if !session.allows(fingerprint, self.require_peer_auth) {
                 return Err(Error::PeerAuthUnpinned);
             }
             let (reply, response) = oneshot::channel();
@@ -220,16 +306,13 @@ impl Shared {
                 })
                 .map_err(|_| Error::CompactExchange)?;
             let response = response.await.map_err(|_| Error::CompactExchange)?;
-            if !allowed(Some(&proven)) {
-                return Err(Error::PeerAuthUnpinned);
-            }
             let bytes = encode(&response).map_err(|_| Error::CompactExchange)?;
             if bytes.len() > MAX_COMPACT_EXCHANGE_BYTES {
                 return Err(Error::TooLarge);
             }
-            send.write_all(&bytes)
-                .await
-                .map_err(|_| Error::CompactExchange)?;
+            session
+                .write(&mut send, &bytes, fingerprint, self.require_peer_auth, None)
+                .await?;
             send.finish().map_err(|_| Error::CompactExchange)?;
             let _ = send.stopped().await;
             Ok(())
@@ -276,22 +359,29 @@ impl Transport {
         let fingerprint_peers: BTreeSet<_> = fingerprints.keys().copied().collect();
         operator.extend(fingerprints);
         let mut state = self.shared.compact.lock().expect("lock");
-        if operator != state.operator
-            || owners != state.owners
-            || fingerprint_peers != state.fingerprint_peers
+        let State {
+            active,
+            operator: previous_operator,
+            owners: previous_owners,
+            fingerprint_peers: previous_fingerprints,
+            ..
+        } = &mut *state;
+        if operator != *previous_operator
+            || owners != *previous_owners
+            || fingerprint_peers != *previous_fingerprints
         {
-            for (connection, _) in state.active.values() {
-                let peer = connection.remote_id();
-                if operator.get(&peer) != state.operator.get(&peer)
-                    || owners.get(&peer) != state.owners.get(&peer)
-                    || fingerprint_peers.contains(&peer) != state.fingerprint_peers.contains(&peer)
+            for gate in active.values_mut() {
+                let peer = &gate.peer;
+                if operator.get(peer) != previous_operator.get(peer)
+                    || owners.get(peer) != previous_owners.get(peer)
+                    || fingerprint_peers.contains(peer) != previous_fingerprints.contains(peer)
                 {
-                    connection.close(1u32.into(), b"compact pin policy changed");
+                    gate.invalidate();
                 }
             }
-            state.operator = operator;
-            state.owners = owners;
-            state.fingerprint_peers = fingerprint_peers;
+            *previous_operator = operator;
+            *previous_owners = owners;
+            *previous_fingerprints = fingerprint_peers;
             drop(state);
             self.enforce_current_pins();
         }
@@ -299,32 +389,44 @@ impl Transport {
 
     /// Runs one compact exchange on a newly authenticated hybrid connection.
     /// The address is tentative and is never added to the peer address book here.
-    pub async fn compact_exchange(
-        &self,
+    /// Binds authorization when called, before the returned future is polled.
+    pub fn compact_exchange<'transport>(
+        &'transport self,
         addr: &PeerAddr,
         expected: KeyFingerprint,
         expires_ms: u64,
         request: ExchangeRequest,
-    ) -> Result<ExchangeReply, Error> {
-        let _dial = self
-            .shared
-            .compact_dials
-            .try_acquire()
-            .map_err(|_| Error::CompactExchange)?;
-        let route = self.compact_route(addr)?;
-        tokio::time::timeout(TIMEOUT, async {
-            let connection = self
-                .shared
-                .endpoint
-                .connect(route, ALPN)
-                .await
-                .map_err(|_| Error::CompactExchange)?;
-            let session = Session::new(&self.shared, connection, true)?;
-            self.exchange_on(&session, expected, expires_ms, request)
-                .await
-        })
-        .await
-        .map_err(|_| Error::CompactExchange)?
+    ) -> impl Future<Output = Result<ExchangeReply, Error>> + use<'transport> {
+        let pending = (|| {
+            if expired(expires_ms) {
+                return Err(Error::CompactExchange);
+            }
+            let route = self.compact_route(addr)?;
+            let session = Session::begin(&self.shared, route.id, None)?;
+            Ok((route, session))
+        })();
+        async move {
+            let (route, session) = pending?;
+            if !session.is_open() {
+                return Err(Error::PeerAuthUnpinned);
+            }
+            if expired(expires_ms) {
+                return Err(Error::CompactExchange);
+            }
+            tokio::time::timeout(TIMEOUT, async {
+                let connection = self
+                    .shared
+                    .endpoint
+                    .connect(route, ALPN)
+                    .await
+                    .map_err(|_| Error::CompactExchange)?;
+                session.attach(&connection)?;
+                self.exchange_on(&session, &connection, expected, expires_ms, request)
+                    .await
+            })
+            .await
+            .map_err(|_| Error::CompactExchange)?
+        }
     }
 
     fn compact_route(&self, addr: &PeerAddr) -> Result<::iroh::EndpointAddr, Error> {
@@ -357,11 +459,11 @@ impl Transport {
     async fn exchange_on(
         &self,
         session: &Session,
+        connection: &Connection,
         expected: KeyFingerprint,
         expires_ms: u64,
         request: ExchangeRequest,
     ) -> Result<ExchangeReply, Error> {
-        let connection = &session.connection;
         tls::require_hybrid(connection)?;
         let key = Arc::clone(&self.shared.peer_auth_key.lock().expect("lock"));
         let streams = connection
@@ -377,9 +479,7 @@ impl Transport {
         )
         .await
         .map_err(Error::PeerAuthFailed)?;
-        let allowed =
-            || KeyFingerprint::peer_auth(&proven) == expected && session.allows(&proven, false);
-        if !allowed() {
+        if KeyFingerprint::peer_auth(&proven) != expected || !session.allows(expected, false) {
             return Err(Error::PeerAuthUnpinned);
         }
         let (mut send, mut recv) = connection
@@ -397,20 +497,27 @@ impl Transport {
         if bytes.len() > MAX_COMPACT_EXCHANGE_BYTES {
             return Err(Error::TooLarge);
         }
-        if ready != [READY] || super::now_ms() >= expires_ms || !allowed() {
+        if ready != [READY] {
             return Err(Error::CompactExchange);
         }
-        send.write_all(&bytes)
-            .await
-            .map_err(|_| Error::CompactExchange)?;
+        session
+            .write(&mut send, &bytes, expected, false, Some(expires_ms))
+            .await?;
         send.finish().map_err(|_| Error::CompactExchange)?;
         let bytes = recv
             .read_to_end(MAX_COMPACT_EXCHANGE_BYTES)
             .await
             .map_err(|_| Error::CompactExchange)?;
-        if !allowed() {
+        if !session.allows(expected, false) {
             return Err(Error::PeerAuthUnpinned);
+        }
+        if expired(expires_ms) {
+            return Err(Error::CompactExchange);
         }
         decode_strict(&bytes).map_err(|_| Error::CompactExchange)
     }
+}
+
+fn expired(expires_ms: u64) -> bool {
+    super::now_ms() >= expires_ms
 }

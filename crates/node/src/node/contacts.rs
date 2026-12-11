@@ -427,7 +427,7 @@ impl Node {
         // The queued output was selected under the previous bindings. A
         // subsequent sync can send it under the peer's current authority.
         self.outbox
-            .retain(|datagram| !invalidated.contains(&datagram.to));
+            .retain(|outbound| !invalidated.contains(&outbound.datagram.to));
     }
 }
 

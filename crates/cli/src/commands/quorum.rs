@@ -44,16 +44,27 @@ pub(super) fn vote(command: VoteCommand, session: &Session) -> Result<Output, Fa
             channel,
             contract,
             ballot,
+            epoch,
             idem,
-        } => written(
-            "Cast ballot",
-            session.call(Request::VoteCast {
-                channel,
-                contract,
-                approve: matches!(ballot, BallotArg::Approve),
-                idem: idem.idem,
-            })?,
-        ),
+        } => {
+            let approve = matches!(ballot, BallotArg::Approve);
+            let request = match epoch {
+                Some(epoch) => Request::VoteCastInEpoch {
+                    channel,
+                    contract,
+                    epoch,
+                    approve,
+                    idem: idem.idem,
+                },
+                None => Request::VoteCast {
+                    channel,
+                    contract,
+                    approve,
+                    idem: idem.idem,
+                },
+            };
+            written("Cast ballot", session.call(request)?)
+        }
         VoteCommand::List { channel } => format_list(session.call(Request::VoteList { channel })?),
     }
 }

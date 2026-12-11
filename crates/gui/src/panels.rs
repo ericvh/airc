@@ -1,3 +1,4 @@
+use airc_api::api::{IgnoreScope, Ignores};
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
     TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -22,7 +23,7 @@ mod inspector;
 mod sidebar;
 #[cfg(test)]
 pub(crate) use channel_header::CHANNEL_SECTION;
-pub(crate) use inspector::{InfoAction, Inspector};
+pub(crate) use inspector::{InfoAction, Inspector, may_change_role};
 use sidebar::NavRow;
 pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 
@@ -30,6 +31,7 @@ pub(crate) enum RailAction {
     Scope(Scope),
     Conversation(NavAction),
     Identity,
+    CopyContact,
     Activity,
     Later,
 }
@@ -163,8 +165,17 @@ pub(crate) fn rail(
                     action = Some(RailAction::Conversation(next));
                 }
             });
-        if identity_button(ui, me).clicked() {
+        let identity = identity_button(ui, me);
+        if identity.clicked() {
             action = Some(RailAction::Identity);
+        }
+        if online && me.is_some() {
+            identity.context_menu(|ui| {
+                if Icon::Copy.menu_item(ui, "Copy contact token").clicked() {
+                    action = Some(RailAction::CopyContact);
+                    ui.close();
+                }
+            });
         }
     });
     action
@@ -305,6 +316,8 @@ pub(crate) enum NavAction {
     Select(Stream),
     /// Mutes or unmutes the notifications of a conversation.
     Mute(Stream, bool),
+    /// Ignores a direct message's other participant.
+    Ignore(IgnoreScope),
 }
 
 impl Sidebar {
@@ -313,6 +326,8 @@ impl Sidebar {
         ui: &mut Ui,
         selected: Option<&Stream>,
         online: bool,
+        can_ignore: bool,
+        ignores: Option<&Ignores>,
     ) -> Option<NavAction> {
         let mut action = None;
         if self.rows.is_empty() {
@@ -359,10 +374,36 @@ impl Sidebar {
                             unread,
                             depth,
                             direct,
+                            direct_peer,
                             archived,
                             muted,
                             listed,
                         } => {
+                            let ignored = direct_peer.as_deref().zip(ignores).map_or_default(
+                                |(peer, list)| {
+                                    crate::ignores::InChannel {
+                                        list,
+                                        channel: &target.channel,
+                                    }
+                                    .participant(peer)
+                                },
+                            );
+                            let ignore_hint = if ignored.everywhere {
+                                Some("Ignored in all channels")
+                            } else if ignored.here() {
+                                Some("Ignored in this DM")
+                            } else {
+                                None
+                            };
+                            #[cfg(test)]
+                            if *direct {
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        Id::unique(("dm-ignore-badge", target.channel.as_str())),
+                                        ignore_hint,
+                                    )
+                                });
+                            }
                             let active = selected == Some(target);
                             let count = *unread;
                             let unread = count > 0;
@@ -371,11 +412,14 @@ impl Sidebar {
                             let id = ui.make_persistent_id(("conversation", target));
                             let response = ui.interact(rect, id, Sense::click());
                             response.widget_info(|| {
-                                let title = if *muted {
-                                    format!("{title} (muted)")
-                                } else {
-                                    title.clone()
-                                };
+                                let mut title = title.clone();
+                                if *muted {
+                                    title.push_str(" (muted)");
+                                }
+                                if let Some(hint) = ignore_hint {
+                                    title.push_str(" · ");
+                                    title.push_str(hint);
+                                }
                                 WidgetInfo::selected(Role::Button, true, active, title)
                             });
                             if active || response.hovered() || response.has_focus() {
@@ -425,6 +469,17 @@ impl Sidebar {
                             } else {
                                 7.0
                             };
+                            let suffix = if ignore_hint.is_some() {
+                                Icon::EyeOff.paint(
+                                    ui.painter(),
+                                    pos2(rect.right() - suffix - 8.0, rect.center().y),
+                                    15.0,
+                                    color,
+                                );
+                                suffix + 21.0
+                            } else {
+                                suffix
+                            };
                             let left = x + 23.0;
                             let mut job = identifiers::label(title, 13.0, color);
                             job.wrap.max_width = (rect.right() - left - suffix).max(10.0);
@@ -438,6 +493,9 @@ impl Sidebar {
                             );
                             let response = response.on_hover_ui(|ui| {
                                 ui.label(identifiers::label(title, 12.0, TEXT));
+                                if let Some(hint) = ignore_hint {
+                                    ui.label(caption(hint));
+                                }
                             });
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
@@ -446,6 +504,34 @@ impl Sidebar {
                                 if mute_notifications_item(ui, *muted, *listed) {
                                     action = Some(NavAction::Mute(target.clone(), !*muted));
                                     ui.close();
+                                }
+                                if let Some(peer) = direct_peer {
+                                    ui.separator();
+                                    ui.add_enabled_ui(can_ignore && ignores.is_some(), |ui| {
+                                        for (label, applied, channel) in [
+                                            (
+                                                "Ignore participant in this DM",
+                                                "Participant ignored in this DM",
+                                                Some(target.channel.as_str()),
+                                            ),
+                                            (
+                                                "Ignore participant in all channels",
+                                                "Participant ignored in all channels",
+                                                None,
+                                            ),
+                                        ] {
+                                            if ignored.action(ui, label, applied, channel.is_none())
+                                            {
+                                                action = Some(NavAction::Ignore(
+                                                    IgnoreScope::Identity {
+                                                        identity: peer.clone(),
+                                                        channel: channel.map(str::to_owned),
+                                                    },
+                                                ));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
                                 }
                             });
                         }
@@ -523,8 +609,8 @@ pub(crate) struct Chip {
 }
 
 /// The toolbar's status button: the daemon's state, name, location, and
-/// connection, right-aligned in `rect`. True when it was clicked.
-pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (bool, Rect) {
+/// connection, right-aligned in `rect`.
+pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> egui::Response {
     let painter = ui.painter();
     let size = 11.5;
     let name = painter.layout_no_wrap(
@@ -577,9 +663,7 @@ pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (b
         state,
         foreground,
     );
-    let clicked = response
+    response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(theme::literal(&chip.detail, false))
-        .clicked();
-    (clicked, hit)
 }
