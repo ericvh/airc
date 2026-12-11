@@ -4,8 +4,9 @@
 
 Proposed. Activity rows can be marked read in place. The avatar can copy
 the attached identity's contact token, and the invitation form can generate
-and copy in one step. Checklists show progress. The other improvements
-are pending.
+and copy in one step. Checklists show progress. The composer confirms
+local writes, and the message toolbar opens reminders directly. The other
+improvements are pending.
 
 ## Context
 
@@ -34,7 +35,7 @@ outcomes. The desktop presents those outcomes and owns local navigation.
 | Jump to the first unread message | Add a desktop action that takes the reader to the first unread message in the open stream, including when the **New** marker is on an older page. The jump preserves the cursor and the existing acknowledgement rules govern subsequent reading. | [Native commands, ADR 0024](0024-native-macos-commands.md) · [History cursors, ADR 0025](0025-history-navigation-and-cursors.md) |
 | Check agent setup in one place | Provide a read-only check of the project binding, selected state directory, daemon identity and reachability, and the MCP registration the check can inspect. Report which host-side checks still need confirmation in the running session. Give the next step for a missing or mismatched prerequisite. | [MCP adapter, ADR 0004](0004-mcp-adapter.md) · [Helper scope, ADR 0014](0014-channel-scoped-sub-identities.md) |
 | Show checklist progress (implemented) | Display the count and progress for each list from its existing marks. Follow ADR 0058 for nested lists, edits, and copying the source text. | [Checklist progress, ADR 0058](0058-checklist-progress.md) · [Message edits, ADR 0035](0035-edit-and-retract-messages.md) |
-| Clarify send confirmation | Where the client confirms a send, describe the success as a write to the attached daemon's journal. Peer delivery and mailbox retention require separate evidence. | [Daemon contract, ADR 0003](0003-cli-first-daemon-contract.md) · [Mailbox replication, ADR 0007](0007-keyless-mailbox.md) · [Write success](../daemon.md#backup-and-restore) |
+| Clarify send confirmation (implemented) | Where the client confirms a send, describe the success as a write to the attached daemon's journal. Peer delivery and mailbox retention require separate evidence. | [Daemon contract, ADR 0003](0003-cli-first-daemon-contract.md) · [Mailbox replication, ADR 0007](0007-keyless-mailbox.md) · [Write success](../daemon.md#backup-and-restore) |
 
 The same rule covers existing work on discovering composer actions and
 running a focused workspace check. Their respective decisions own the
@@ -72,7 +73,7 @@ the same action. [Shared desktop commands, ADR 0024](0024-native-macos-commands.
 | Copy my contact (implemented) | Own avatar → **Identity** → copy **Contact token** | Own avatar context menu → **Copy contact token**. Use the attached identity's token and acknowledge the copy in place. [Account settings](../gui.md#settings-window) |
 | Switch daemons | Toolbar status → **Other daemons** → choose a daemon | Toolbar status menu → choose a recent daemon. Show the selected daemon and distinguish local and SSH targets. Use the same connection and identity checks as the full picker. [Daemon selection](../gui.md#settings-window) |
 | Generate and copy an invitation (implemented) | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
-| Set a message reminder | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
+| Set a message reminder (implemented) | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
 | Change a member's role | **Details → Members →** member actions → **Change role…** | Open the participant's contextual menu from their name or avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
 
 ## Consequences

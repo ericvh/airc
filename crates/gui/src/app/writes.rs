@@ -279,7 +279,13 @@ impl Chat {
     }
 
     fn finish_send(&mut self, destination: Destination) {
-        self.app.drafts.remove(&destination);
+        self.app.drafts.insert(
+            destination.clone(),
+            super::Draft {
+                saved_at: Some(std::time::Instant::now()),
+                ..super::Draft::default()
+            },
+        );
         self.page_poll.invalidate();
         if let Some(root) = destination.reply_to {
             if let Some(thread) = &mut self.app.thread

@@ -398,6 +398,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.key(Key::Enter, Modifiers::SHIFT);
     screen.input("Second line");
     screen.click_control(Id::unique("send-message"));
+    screen.until("Saved on this daemon");
     screen.until("Second line");
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api

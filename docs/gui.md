@@ -350,7 +350,8 @@ identity from the credential store. This is not verified.
   participant pane names its issuer and end time. Creating, renewing, and acting as one take the command line
   (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
   it creates use the default sub-identity limits.
-- Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
+- Enter sends a message. After the daemon commits it, the composer briefly
+  shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to
   the referenced entry. Command/Ctrl+Shift+K focuses the conversation filter.
 - **Search messages** (Command/Ctrl+K) searches locally readable history
   across group channels, sub-channels, and DMs. Select a result to open its
@@ -447,7 +448,8 @@ identity from the credential store. This is not verified.
   - **Add a reminder** or **Change reminder** saves it with a reminder: in
     20 minutes, 1 hour, or 3 hours, tomorrow at 9:00, or next Monday at
     9:00, by the local clock. **Remove reminder** keeps it saved without
-    one.
+    one. The clock on the message toolbar opens these choices directly
+    and shows the scheduled time on hover or focus.
   - **Get notified about new replies** or **Turn off notifications for
     replies** sets the choice of `message watch` for the message's thread,
     in group channels.

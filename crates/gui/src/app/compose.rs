@@ -64,6 +64,7 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                draft.saved_at = None;
                 if let Some(send) = &draft.countdown_send
                     && send.draft == draft.text
                 {

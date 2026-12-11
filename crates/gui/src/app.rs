@@ -165,6 +165,7 @@ struct App {
 pub(crate) struct Draft {
     pub(crate) text: String,
     pub(crate) error: Option<String>,
+    pub(crate) saved_at: Option<Instant>,
     pub(crate) image: Option<attachment::Staged>,
     pub(crate) loading_image: bool,
     pub(crate) focus: bool,

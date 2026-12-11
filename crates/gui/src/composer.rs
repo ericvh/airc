@@ -178,6 +178,17 @@ pub(crate) fn show(
 ) -> Option<Action> {
     if let Some(error) = &draft.error {
         ui.label(egui::RichText::new(literal(error, true)).color(ERROR));
+    } else if let Some(saved) = draft.saved_at {
+        let duration = std::time::Duration::from_secs(3);
+        if let Some(remaining) = duration
+            .checked_sub(saved.elapsed())
+            .filter(|at| !at.is_zero())
+        {
+            ui.label(caption("Saved on this daemon"));
+            ui.ctx().request_repaint_after(remaining);
+        } else {
+            draft.saved_at = None;
+        }
     }
     if !can_write && draft.text.is_empty() && draft.image.is_none() && !draft.loading_image {
         ui.label(caption(reason));
@@ -298,6 +309,7 @@ pub(crate) fn show(
             }
             if response.changed() {
                 draft.error = None;
+                draft.saved_at = None;
             }
             // The list is drawn for the text as it is after this frame's
             // typing.
