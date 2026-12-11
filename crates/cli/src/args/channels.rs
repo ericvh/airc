@@ -375,8 +375,14 @@ pub(crate) enum ContactCommand {
         #[arg(long, default_value_t = 86400, value_name = "SECONDS")]
         ttl: u64,
     },
-    /// Read a compact token from stdin and return its verified full contact.
-    Resolve,
+    /// Read a compact token from stdin and return a reference for MCP without dialing.
+    Stage,
+    /// Return a verified full contact from stdin or from a staged reference.
+    Resolve {
+        /// Consume this daemon's staged contact reference instead of reading stdin.
+        #[arg(long, value_name = "REFERENCE")]
+        reference: Option<String>,
+    },
     /// Withdraw a compact contact. The reference is in the JSON issue result.
     Withdraw {
         /// The issuance reference.

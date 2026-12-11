@@ -89,6 +89,8 @@ operation_results! {
     ChannelInviteCompact = "channel_invite_compact" => Invite,
     ContactIssue = "contact_issue" => CompactContactIssued,
     ContactResolve = "contact_resolve" => CompactContactResolved,
+    ContactStage = "contact_stage" => ContactReference,
+    ContactResolveReference = "contact_resolve_reference" => CompactContactResolved,
     ContactWithdraw = "contact_withdraw" => "{}",
     ChannelJoinResume = "channel_join_resume" => Channel,
     ChannelJoinCancel = "channel_join_cancel" => "{cancelled: boolean}",

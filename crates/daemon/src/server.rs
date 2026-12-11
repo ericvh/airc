@@ -201,6 +201,7 @@ struct Core {
     journal: Journal,
     join_observations: join::State,
     compact: compact::State,
+    contact_references: compact::ContactReferences,
     compact_running: BTreeMap<ChannelId, Option<airc_net::iroh::CompactCancellation>>,
     compact_retry_cursor: Option<ChannelId>,
     /// Set when a journal write failed. Nothing is sent afterwards.

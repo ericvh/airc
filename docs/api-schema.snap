@@ -38,6 +38,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_rotate": "Written",
     "contact_issue": "CompactContactIssued",
     "contact_resolve": "CompactContactResolved",
+    "contact_resolve_reference": "CompactContactResolved",
+    "contact_stage": "ContactReference",
     "contact_withdraw": "{}",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
@@ -1430,6 +1432,42 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Stages an operator-supplied compact contact in memory for resolution using a\ndaemon-local reference. Does not connect to the issuer. Result: [`ContactReference`].",
+        "properties": {
+          "op": {
+            "const": "contact_stage",
+            "type": "string"
+          },
+          "token": {
+            "description": "The compact contact token, supplied by the operator.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Consumes a staged reference and checks the signing and KEM keys of its contact.\nResult: [`CompactContactResolved`].",
+        "properties": {
+          "op": {
+            "const": "contact_resolve_reference",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Single-use reference returned by `contact_stage`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "reference"
         ],
         "type": "object"
       },
@@ -6130,6 +6168,28 @@ source: crates/cli/tests/cli/output.rs
         "identity"
       ],
       "title": "CompactContactResolved",
+      "type": "object"
+    },
+    "ContactReference": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An expiring daemon-local reference to a staged compact contact.",
+      "properties": {
+        "expires_ms": {
+          "description": "When the daemon stops accepting this reference, in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reference": {
+          "description": "Single-use reference to pass to contact resolution.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference",
+        "expires_ms"
+      ],
+      "title": "ContactReference",
       "type": "object"
     },
     "Contract": {

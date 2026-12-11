@@ -37,6 +37,23 @@ pub struct CompactContactIssued {
     pub expires_ms: u64,
 }
 
+/// An expiring daemon-local reference to a staged compact contact.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ContactReference {
+    /// Single-use reference to pass to contact resolution.
+    pub reference: String,
+    /// When the daemon stops accepting this reference, in Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for ContactReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContactReference")
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Public keys verified against a compact contact token.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CompactContactResolved {

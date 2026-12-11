@@ -143,6 +143,7 @@ pub(super) fn prepare_core(
             journal,
             join_observations,
             compact,
+            contact_references: Default::default(),
             compact_running: Default::default(),
             compact_retry_cursor: None,
             journal_failed: false,

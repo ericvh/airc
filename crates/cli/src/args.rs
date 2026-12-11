@@ -184,7 +184,7 @@ pub(crate) enum Command {
     /// Create channels and control their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
-    /// Issue, resolve, and withdraw compact contact tokens.
+    /// Issue, stage, resolve, and withdraw compact contact tokens.
     #[command(subcommand)]
     Contact(ContactCommand),
     /// Run or allow mailboxes: keyless store-and-forward peers.

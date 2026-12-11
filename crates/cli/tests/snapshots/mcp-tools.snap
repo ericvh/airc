@@ -1914,6 +1914,29 @@ source: crates/cli/tests/mcp.rs
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Resolves a compact contact staged by the daemon operator and returns its verified full contact for grant or dm. Supply only the single-use reference from airc contact stage.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "description": "Single-use reference returned by `contact_stage`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      },
+      "name": "resolve_contact"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true,

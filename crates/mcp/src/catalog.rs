@@ -182,6 +182,8 @@ tools! {
         "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
     "join_cancel" => ChannelJoinCancel [Local]
         "Discards a pending compact invitation and stops its local retries. Supply only its channel token. Admission already requested from the inviter can still complete.";
+    "resolve_contact" => ContactResolveReference [Writes]
+        "Resolves a compact contact staged by the daemon operator and returns its verified full contact for grant or dm. Supply only the single-use reference from airc contact stage.";
     "grant" => ChannelGrant [Membership]
         "Admits an identity to a channel or raises its role. Operators can grant reader or writer \
         access from admission. Admins can grant elevated roles and full history.";
@@ -292,6 +294,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         ChannelInviteCompact,
         ContactIssue,
         ContactResolve,
+        ContactStage,
         ContactWithdraw,
         ChannelDirect,
         ChannelRotate,

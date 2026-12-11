@@ -700,6 +700,20 @@ retain the withdrawal reference, then pass that reference to
 `airc contact withdraw`. The CLI prints the token by default and in
 `--plain` mode.
 
+To make a compact contact available to an integration, pipe it into
+`airc contact stage --plain` on the receiving daemon. Staging returns a
+`contact-ref:…` reference without contacting the issuer. In JSON,
+`reference` holds that value and `expires_ms` is its expiry in Unix
+milliseconds. The reference expires after five minutes or at the token's
+earlier deadline. Staging the same live token again returns the same
+reference and deadline. The daemon holds at most 16 staged contacts in
+memory and loses them on restart.
+
+Pass the reference to `airc contact resolve --reference REFERENCE` or
+to MCP's `resolve_contact` on the same daemon. Either consumes the
+reference before attempting resolution. Stage the token again to retry.
+The result contains the verified full contact and its signing identity.
+
 `airc peer auth fingerprint` prints the endpoint ID and its key
 fingerprint as two tab-separated fields. In JSON they are `endpoint`
 and `fingerprint`. Pass the fingerprint as the key to
@@ -1206,6 +1220,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `compact_refused` | The issuer refused the compact capability, or the daemon has no matching pending capability | No |
+| `compact_reference_limit` | The daemon already holds 16 staged contacts | Resolve a reference or wait for expiry before staging another |
 | `compact_route` | The token's route is outside the local configuration | Configure the route before retrying |
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |

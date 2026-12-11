@@ -246,6 +246,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `join` | `channel_join` | tracks a group channel by token |
 | `join_resume` | `channel_join_resume` | retries an imported compact invitation using only its channel token |
 | `join_cancel` | `channel_join_cancel` | discards a pending compact invitation using only its channel token |
+| `resolve_contact` | `contact_resolve_reference` | consumes an operator-staged reference and returns the verified full contact for `grant` or `dm` |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `change_member_role` | `channel_change_member_role` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |
@@ -265,6 +266,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
 - Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI, under the control of whoever runs the daemon. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- To resolve a compact contact, the operator pipes it into `airc contact stage --plain` and passes the resulting reference to `resolve_contact`. The tool runs under the primary identity and can only use a contact staged on its own daemon. The reference is single-use and lasts up to five minutes. [Compact key sharing](daemon.md#compact-key-sharing)
 - The group creator sets the number and lifetime of helpers per issuer.
   [Sub-identity limits](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)

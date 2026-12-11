@@ -143,24 +143,32 @@ pub fn unsupported_version(text: &str) -> bool {
     })
 }
 
-/// Removes compact bearer tokens from unstructured diagnostics.
+/// Removes compact bearer tokens and staged contact references from unstructured diagnostics.
 pub fn redact_bearers(text: &str) -> Cow<'_, str> {
     let mut redacted = String::new();
     let mut copied = 0;
-    for (colon, _) in text.match_indices(":v") {
-        let Some(prefix) = ["invite", "contact"]
+    for (colon, _) in text.match_indices(':') {
+        let Some(prefix) = ["invite", "contact", "contact-ref"]
             .into_iter()
             .find(|prefix| text[..colon].ends_with(prefix))
         else {
             continue;
         };
-        let tail = &text[colon + 2..];
-        let version_end = tail.trim_start_matches(|c: char| c.is_ascii_digit());
-        let Some(payload) = version_end
-            .strip_prefix('.')
-            .filter(|_| version_end.len() < tail.len())
-        else {
-            continue;
+        let tail = &text[colon + 1..];
+        let (payload, replacement) = if prefix == "contact-ref" {
+            (tail, "[redacted contact reference]")
+        } else {
+            let Some(versioned) = tail.strip_prefix('v') else {
+                continue;
+            };
+            let version_end = versioned.trim_start_matches(|c: char| c.is_ascii_digit());
+            let Some(payload) = version_end
+                .strip_prefix('.')
+                .filter(|_| version_end.len() < versioned.len())
+            else {
+                continue;
+            };
+            (payload, "[redacted compact token]")
         };
         let suffix = payload.trim_start_matches(|c: char| {
             c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=')
@@ -169,7 +177,7 @@ pub fn redact_bearers(text: &str) -> Cow<'_, str> {
             continue;
         }
         redacted.push_str(&text[copied..(colon - prefix.len()).max(copied)]);
-        redacted.push_str("[redacted compact token]");
+        redacted.push_str(replacement);
         copied = text.len() - suffix.len();
     }
     if copied == 0 {
@@ -242,7 +250,7 @@ mod tests {
 
     #[test]
     fn api_debug_keeps_operations_but_omits_bearers() {
-        use crate::api::{Call, Error, Invite, Request, Response};
+        use crate::api::{Call, ContactReference, Error, Invite, Request, Response};
 
         let join = Request::ChannelJoin {
             channel: INVITATION.to_owned(),
@@ -275,6 +283,19 @@ mod tests {
         assert!(!format!("{response:?}").contains(INVITATION));
         let failure = Error::invalid(format!("unknown argument {CONTACT_TOKEN}"));
         assert_eq!(failure.message, "unknown argument [redacted compact token]");
+        let reference = ContactReference {
+            reference: "contact-ref:synthetic_reference".to_owned(),
+            expires_ms: 500,
+        };
+        assert_eq!(
+            format!("{reference:?}"),
+            "ContactReference { expires_ms: 500, .. }"
+        );
+        let failure = Error::invalid(format!("unknown argument '{}'", reference.reference));
+        assert_eq!(
+            failure.message,
+            "unknown argument '[redacted contact reference]'"
+        );
     }
 
     #[test]

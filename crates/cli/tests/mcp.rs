@@ -215,6 +215,164 @@ fn mcp_cancels_a_pending_join_by_channel_token() {
 }
 
 #[test]
+fn an_operator_can_stage_a_compact_contact_for_mcp() {
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("contact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("contact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let contact = issuer.json(&["contact", "issue"]);
+    let bearer = text(&contact, "contact");
+    let stage = |holder: &Party| {
+        let (out, err, status) = holder.plain(&["--json", "contact", "stage"], Some(&bearer));
+        assert_eq!(status, 0);
+        assert!(err.is_empty());
+        assert!(!out.contains(&bearer));
+        let answer: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(answer["ok"], true);
+        let staged = &answer["result"];
+        let reference = text(staged, "reference");
+        assert!(reference.starts_with("contact-ref:"));
+        assert!(staged["expires_ms"].as_u64().unwrap() <= contact["expires_ms"].as_u64().unwrap());
+        reference
+    };
+
+    let reference = stage(&holder);
+    let (plain, err, status) = holder.plain(&["--plain", "contact", "stage"], Some(&bearer));
+    assert_eq!(
+        (plain, err, status),
+        (format!("{reference}\n"), String::new(), 0)
+    );
+    let mut mcp = Mcp::start(&holder);
+    assert_eq!(
+        mcp.fails(
+            "resolve_contact",
+            json!({"reference": "contact-ref:unknown"})
+        ),
+        "compact_refused"
+    );
+    let raw = mcp.raw("resolve_contact", json!({"token": bearer}));
+    assert_eq!(raw["structuredContent"]["code"], "invalid_argument");
+    assert!(!raw.to_string().contains(&bearer));
+    let mut other = Mcp::start(&issuer);
+    assert_eq!(
+        other.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+    let issuer_identity = other.call("status", json!({}))["identity"].clone();
+    assert_eq!(other.close(), 0);
+
+    let malformed = mcp.raw("resolve_contact", json!({(reference.as_str()): true}));
+    assert_eq!(malformed["structuredContent"]["code"], "invalid_argument");
+    assert!(!malformed.to_string().contains(&reference));
+    let group = holder.json(&["channel", "create", "Contact reference authorization"]);
+    let helper = mcp.call("create_sub", json!({"channel": group["channel"]}));
+    let helper = text(&helper, "identity");
+    let mut scoped = Mcp::start_helper(&holder, &helper);
+    assert_eq!(
+        scoped.fails("resolve_contact", json!({"reference": reference})),
+        "sub_identity"
+    );
+    assert_eq!(scoped.close(), 0);
+    let mut acting = Mcp::start_as(&holder, Some(&helper));
+    assert_eq!(
+        acting.fails("resolve_contact", json!({"reference": reference})),
+        "sub_identity"
+    );
+    assert_eq!(acting.close(), 0);
+
+    let verified = mcp.call("resolve_contact", json!({"reference": reference}));
+    assert_eq!(verified["identity"], issuer_identity);
+    assert!(!verified.to_string().contains(&bearer));
+    assert_eq!(
+        mcp.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+    let reference = stage(&holder);
+    let (out, err, status) = holder.plain(
+        &["--json", "contact", "resolve", "--reference", &reference],
+        None,
+    );
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"ok": true, "result": verified})
+    );
+
+    let reference = stage(&holder);
+    let competing = mcp.send(
+        "tools/call",
+        json!({"name": "resolve_contact", "arguments": {"reference": reference}}),
+    );
+    let (out, err, status) = holder.plain(
+        &["--json", "contact", "resolve", "--reference", &reference],
+        None,
+    );
+    assert!(err.is_empty());
+    let cli: Value = serde_json::from_str(&out).unwrap();
+    let mcp_result = &mcp.answer(competing)["result"];
+    if status == 0 {
+        assert_eq!(cli, json!({"ok": true, "result": verified}));
+        assert_eq!(mcp_result["isError"], true);
+        assert_eq!(mcp_result["structuredContent"]["code"], "compact_refused");
+    } else {
+        assert_eq!(status, 1);
+        assert_eq!(cli["error"]["code"], "compact_refused");
+        assert_eq!(mcp_result["isError"], false);
+        assert_eq!(mcp_result["structuredContent"], verified);
+    }
+
+    let reference = stage(&holder);
+    assert_eq!(mcp.close(), 0);
+    holder.stop();
+    holder.start();
+    let mut mcp = Mcp::start(&holder);
+    assert_eq!(
+        mcp.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn cli_and_mcp_refuse_a_withdrawn_compact_contact_without_disclosing_it() {
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("withdrawn-contact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("withdrawn-contact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let contact = issuer.json(&["contact", "issue"]);
+    let bearer = text(&contact, "contact");
+    let (out, err, status) = holder.plain(&["--plain", "contact", "stage"], Some(&bearer));
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    let reference = out.trim();
+    let (out, err, status) = holder.plain(&["--json", "contact", "resolve"], Some(&bearer));
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    assert!(serde_json::from_str::<Value>(&out).unwrap()["result"]["contact"].is_string());
+
+    issuer.json(&["contact", "withdraw", &text(&contact, "reference")]);
+    let mut mcp = Mcp::start(&holder);
+    let refused = mcp.raw("resolve_contact", json!({"reference": reference}));
+    let (out, err, status) = holder.plain(&["--json", "contact", "resolve"], Some(&bearer));
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(!out.contains(&bearer));
+    let result: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"], result["error"]);
+    assert_eq!(result["error"]["code"], "compact_refused");
+    assert!(refused["structuredContent"].get("contact").is_none());
+    assert!(!refused.to_string().contains(&bearer));
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
 fn the_server_follows_the_protocol() {
     let party = Party::new("mcp-proto");
     let mut mcp = Mcp::start(&party);
@@ -294,6 +452,7 @@ fn the_server_follows_the_protocol() {
             "join",
             "join_resume",
             "join_cancel",
+            "resolve_contact",
             "grant",
             "revoke",
             "change_member_role",

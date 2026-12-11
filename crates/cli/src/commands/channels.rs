@@ -397,8 +397,19 @@ pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Outp
         ContactCommand::Issue { ttl } => session.call(Request::ContactIssue {
             ttl_ms: ttl.saturating_mul(1000),
         })?,
-        ContactCommand::Resolve => session.call(Request::ContactResolve {
-            token: crate::output::token_from_stdin()?,
+        ContactCommand::Stage => {
+            let value = session.call(Request::ContactStage {
+                token: crate::output::token_from_stdin()?,
+            })?;
+            let reference: String = typed(&value["reference"])?;
+            let text = format!("Staged contact {reference}");
+            return Ok(Output::single(value, reference, text));
+        }
+        ContactCommand::Resolve { reference } => session.call(match reference {
+            Some(reference) => Request::ContactResolveReference { reference },
+            None => Request::ContactResolve {
+                token: crate::output::token_from_stdin()?,
+            },
         })?,
         ContactCommand::Withdraw { reference } => {
             let value = session.call(Request::ContactWithdraw { reference })?;

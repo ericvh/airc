@@ -210,9 +210,13 @@ use counts.
 Return a bearer token through an explicit issue or export operation.
 The CLI accepts it through standard input and the desktop through
 paste. Use expiring, daemon-local references for integrations that
-record requests, including MCP. Redact bearer values from process
-arguments, routine API and MCP responses, traces, diagnostics,
-discovery URLs, and error messages.
+record requests, including MCP. The operator stages a compact contact
+through stdin. The receiving daemon holds up to 16 references in
+memory, each for five minutes or until the token expires, whichever
+comes first. The primary identity consumes a reference before dialing.
+A daemon restart discards the references. Redact compact tokens and
+staged references from diagnostics. Keep the token out of process
+arguments, routine API and MCP responses, and discovery URLs.
 
 Pending outgoing operations need the raw secret for retry. Keep it in
 private local state, remove it on completion, cancellation, or expiry,
@@ -417,18 +421,27 @@ Ordinary resolution does not consult that table for
 routes. The CLI tests restart the holder and check that only the path
 used to authenticate admission was saved.
 
-The remaining acceptance checks cover route measurement and client parity.
+The CLI, MCP, and desktop tests resolve a live contact and check refusal
+after withdrawal. The CLI and MCP report the same error without a
+contact bundle or the compact token. The desktop displays the issuer's
+refusal and leaves group membership unchanged. The desktop also
+reports the daemon's upgrade guidance for an unknown contact version.
+The CLI verifies grants and direct messages with a verified contact
+after its issuer stops.
 
-- Measure token length and connection traffic for default, direct-only,
-  and custom relay routes. Verify that an unapproved route produces no
-  dial and that failed exchanges leave the address book and discovery
-  state intact.
-- Verify that a fully authenticated lookup without a matching live
-  issuance returns no contact bundle. The CLI already verifies grants
-  and direct messages using a resolved contact after its issuer stops.
-- Test the same compact failures through the CLI, MCP, and desktop.
-  The MCP catalog still needs a path to resolve contacts through
-  expiring daemon-local references.
+The staged reference tests check that another daemon and both kinds
+of helper session cannot consume a reference. Concurrent CLI and MCP
+calls have one winner. Restart discards a staged reference. A unit
+fixture checks repeat staging, the capacity limit, and expiry on both
+clocks. A public relay-only rehearsal resolved one 283-character
+compact contact.
+[CLI and MCP contact tests](../../crates/cli/tests/mcp.rs) ·
+[Desktop Grant tests](../../crates/gui/src/app/tests/administration.rs)
+
+Measure token length and connection traffic across matched default,
+direct-only, and custom relay runs. Verify that an unapproved route
+produces no dial and that failed exchanges leave the address book
+and discovery state intact.
 
 [Executable behaviour guide](../bdd-best-practices.md) ·
 [Network rehearsal](../network-test.md)

@@ -104,6 +104,8 @@ requests! {
     ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
     ContactIssue => [Daemon, local] handle_compact.await;
     ContactResolve => [Daemon, local] handle_compact.await;
+    ContactStage => [Daemon, local] handle_compact.await;
+    ContactResolveReference => [Daemon, local] handle_compact.await;
     ContactWithdraw => [Daemon, local] handle_compact.await;
     ChannelJoinResume => [Daemon, local] handle_compact.await;
     ChannelJoinCancel => [Daemon, local] handle_compact.await;

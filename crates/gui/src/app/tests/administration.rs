@@ -20,6 +20,64 @@ fn wait_for_role(screen: &mut Screen, identity: &str, role: Option<Role>) {
 }
 
 #[test]
+fn desktop_grant_reports_that_a_newer_compact_contact_requires_an_update() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("owner");
+    let daemon = fixture.start(&paths);
+    daemon.create("Compact contact");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Compact contact");
+
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
+    screen.input("contact:v999.future_contact");
+    screen.click_bottom("Grant access");
+    screen.until("this daemon does not support the compact token version; check for an update");
+}
+
+#[test]
+fn desktop_grant_reports_a_withdrawn_compact_contact() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let paths = airc_state::Paths::at(fixture.root.path().join("participant"));
+    Keys::create_with_suite(&paths, airc_crypto::suites::Hybrid::ID, None).unwrap();
+    let daemon = fixture.start(&owner);
+    let issuer = fixture.start(&paths);
+    let channel = daemon.create("Compact contact");
+    let contact: airc_api::api::CompactContactIssued = issuer
+        .call_as(&Request::ContactIssue { ttl_ms: 120_000 })
+        .unwrap();
+    let verified: api::CompactContactResolved = daemon
+        .call_as(&Request::ContactResolve {
+            token: contact.contact.clone(),
+        })
+        .unwrap();
+    issuer
+        .call(&Request::ContactWithdraw {
+            reference: contact.reference,
+        })
+        .unwrap();
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Compact contact");
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
+    screen.input(&contact.contact);
+    screen.click_bottom("Grant access");
+    screen.until("the compact capability was refused");
+    let roster = daemon.call(&Request::ChannelMembers { channel }).unwrap();
+    assert!(
+        roster["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|member| member["identity"] != verified.identity)
+    );
+}
+
+#[test]
 fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     let fixture = Fixture::new(1);
     let owner = fixture.state("owner");

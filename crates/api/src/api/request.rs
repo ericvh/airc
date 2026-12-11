@@ -402,6 +402,18 @@ pub enum Request {
         /// The compact contact token, supplied by the operator.
         token: String,
     },
+    /// Stages an operator-supplied compact contact in memory for resolution using a
+    /// daemon-local reference. Does not connect to the issuer. Result: [`ContactReference`].
+    ContactStage {
+        /// The compact contact token, supplied by the operator.
+        token: String,
+    },
+    /// Consumes a staged reference and checks the signing and KEM keys of its contact.
+    /// Result: [`CompactContactResolved`].
+    ContactResolveReference {
+        /// Single-use reference returned by `contact_stage`.
+        reference: String,
+    },
     /// Withdraws an issued compact contact by its private issuer's reference.
     ContactWithdraw {
         /// The reference returned when the contact was issued.

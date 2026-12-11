@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
@@ -23,6 +24,8 @@ pub(super) const JOURNAL_FAILED: &str = "journal_failed";
 const KEY: &[u8] = b"compact-capabilities/v1";
 const MAX_ISSUED: usize = 128;
 const MAX_PENDING: usize = 16;
+const MAX_CONTACT_REFERENCES: usize = 16;
+const CONTACT_REFERENCE_TTL_MS: u64 = 5 * 60 * 1000;
 const MAX_USES: u32 = 32;
 const MAX_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -31,6 +34,79 @@ pub(super) struct State {
     issued: BTreeMap<KeyFingerprint, Issued>,
     pending: BTreeMap<ChannelId, Pending>,
     pub(super) pins: BTreeMap<String, KeyFingerprint>,
+}
+
+#[derive(Default)]
+pub(super) struct ContactReferences(BTreeMap<String, StagedContact>);
+
+struct StagedContact {
+    token: Contact,
+    expires_ms: u64,
+    deadline: Instant,
+}
+
+impl ContactReferences {
+    fn stage(
+        &mut self,
+        token: Contact,
+        at: u64,
+        clock: Instant,
+    ) -> Result<api::ContactReference, api::Error> {
+        self.expire(at, clock);
+        let expires_ms = token
+            .capability
+            .expires_ms
+            .min(at.saturating_add(CONTACT_REFERENCE_TTL_MS));
+        if expires_ms <= at {
+            return Err(expired_contact());
+        }
+        if let Some((reference, staged)) = self.0.iter().find(|(_, staged)| staged.token == token) {
+            return Ok(api::ContactReference {
+                reference: reference.clone(),
+                expires_ms: staged.expires_ms,
+            });
+        }
+        if self.0.len() >= MAX_CONTACT_REFERENCES {
+            return Err(api::Error::new(
+                "compact_reference_limit",
+                "too many staged contact references; resolve one or wait for it to expire",
+            ));
+        }
+        let reference = format!("contact-ref:{}", text::hex(&idem(None)?.0));
+        let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(reference.clone())
+        else {
+            return Err(api::Error::internal(
+                "could not allocate a contact reference",
+            ));
+        };
+        slot.insert(StagedContact {
+            token,
+            expires_ms,
+            deadline: clock + Duration::from_millis(expires_ms - at),
+        });
+        Ok(api::ContactReference {
+            reference,
+            expires_ms,
+        })
+    }
+
+    fn take(&mut self, reference: &str, at: u64, clock: Instant) -> Result<Contact, api::Error> {
+        self.expire(at, clock);
+        self.0
+            .remove(reference)
+            .map(|staged| staged.token)
+            .ok_or_else(|| {
+                api::Error::new(
+                    "compact_refused",
+                    "this daemon has no live staged contact for that reference; stage it again",
+                )
+            })
+    }
+
+    fn expire(&mut self, at: u64, clock: Instant) {
+        self.0
+            .retain(|_, staged| staged.expires_ms > at && staged.deadline > clock);
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -248,7 +324,25 @@ impl Shared {
                     json!({"contact": encoded, "reference": compact::fingerprint(reference), "expires_ms": contact.capability.expires_ms}),
                 )
             }
-            Request::ContactResolve { token } => self.resolve_compact_contact(&token).await,
+            Request::ContactResolve { token } => {
+                self.resolve_compact_contact(parse_contact_token(&token)?)
+                    .await
+            }
+            Request::ContactStage { token } => {
+                let token = parse_contact_token(&token)?;
+                result(
+                    self.core()
+                        .contact_references
+                        .stage(token, now(), Instant::now())?,
+                )
+            }
+            Request::ContactResolveReference { reference } => {
+                let token =
+                    self.core()
+                        .contact_references
+                        .take(&reference, now(), Instant::now())?;
+                self.resolve_compact_contact(token).await
+            }
             Request::ContactWithdraw { reference } => {
                 let reference = compact::parse_fingerprint(&reference)
                     .ok_or_else(|| api::Error::argument("contact reference"))?;
@@ -604,6 +698,7 @@ impl Shared {
             return;
         }
         let at = now();
+        core.contact_references.expire(at, Instant::now());
         let expired = core
             .compact
             .pending_channels()
@@ -654,10 +749,11 @@ impl Shared {
         }
     }
 
-    async fn resolve_compact_contact(&self, token: &str) -> Result<Value, api::Error> {
-        let token =
-            compact::parse_contact(token).ok_or_else(|| token_error(token, "compact contact"))?;
+    async fn resolve_compact_contact(&self, token: Contact) -> Result<Value, api::Error> {
         let capability = token.capability;
+        if capability.expires_ms <= now() {
+            return Err(expired_contact());
+        }
         let reply = self
             .transport
             .compact_exchange(
@@ -776,6 +872,17 @@ fn too_long() -> api::Error {
     api::Error::invalid("the routes do not fit a compact token")
 }
 
+fn parse_contact_token(token: &str) -> Result<Contact, api::Error> {
+    compact::parse_contact(token).ok_or_else(|| token_error(token, "compact contact"))
+}
+
+fn expired_contact() -> api::Error {
+    api::Error::new(
+        "compact_refused",
+        "the compact contact has expired; ask for a new one",
+    )
+}
+
 fn token_error(token: &str, kind: &str) -> api::Error {
     if compact::unsupported_version(token) {
         return api::Error::new(
@@ -821,6 +928,55 @@ mod tests {
     use airc_crypto::{SeededEntropy, Suite};
 
     use super::*;
+
+    #[test]
+    fn staged_contacts_share_a_bounded_table_and_keep_the_earlier_deadline() {
+        let at = 1_000;
+        let clock = Instant::now();
+        let mut references = ContactReferences::default();
+        let mut token = Contact {
+            capability: Capability {
+                endpoint: [0; 32],
+                peer_auth: KeyFingerprint::of("test peer key", &[]),
+                expires_ms: at + 50,
+                secret: CompactSecret::generate().unwrap(),
+                relays: Vec::new(),
+                direct: Vec::new(),
+            },
+            bundle: KeyFingerprint::of("test contact bundle", &[]),
+        };
+        let short = references.stage(token.clone(), at, clock).unwrap();
+        assert_eq!(short.expires_ms, at + 50);
+        assert_eq!(
+            references.stage(token.clone(), at + 1, clock).unwrap(),
+            short
+        );
+        assert!(references.take(&short.reference, at + 50, clock).is_err());
+        assert!(references.stage(token.clone(), at + 50, clock).is_err());
+
+        token.capability.expires_ms = at + 2 * CONTACT_REFERENCE_TTL_MS;
+        for _ in 0..MAX_CONTACT_REFERENCES {
+            token.capability.secret = CompactSecret::generate().unwrap();
+            let staged = references.stage(token.clone(), at, clock).unwrap();
+            assert_eq!(staged.expires_ms, at + CONTACT_REFERENCE_TTL_MS);
+        }
+        let existing = references.stage(token.clone(), at, clock).unwrap();
+        token.capability.secret = CompactSecret::generate().unwrap();
+        assert_eq!(
+            references.stage(token.clone(), at, clock).unwrap_err().code,
+            "compact_reference_limit"
+        );
+        references.take(&existing.reference, at, clock).unwrap();
+        assert!(references.take(&existing.reference, at, clock).is_err());
+        references.stage(token, at, clock).unwrap();
+
+        references.expire(
+            at - 1,
+            clock + Duration::from_millis(CONTACT_REFERENCE_TTL_MS),
+        );
+        // A wall-clock adjustment cannot prolong the local reference.
+        assert!(references.0.is_empty());
+    }
 
     #[test]
     fn an_issued_capability_requires_the_current_key_before_its_deadline() {
