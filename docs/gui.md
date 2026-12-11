@@ -1238,12 +1238,12 @@ spacing. A change to a glyph replaces the sheet:
 AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
 ```
 
-The two-tone glyphs, those of the rail's destinations and of the settings
-navigation, have a sheet of their own. Each glyph is shown at 48 points,
+The two-tone glyphs, those of the rail's destinations and of the
+navigation of the settings and channel windows, have a sheet of their own. Each glyph is shown at 48 points,
 then idle, hovered, and chosen at the size its place paints it, for mint
 and for pink, a light and a dark accent:
 
-![The two-tone glyph sheet: each glyph of the rail and of the settings navigation large, then idle, hovered, and chosen in mint and in pink](images/duotone.png)
+![The two-tone glyph sheet: each glyph of the rail and of the settings and channel window navigation large, then idle, hovered, and chosen in mint and in pink](images/duotone.png)
 
 [`images/duotone.png`](images/duotone.png) is that sheet, reduced to 256
 colours. A change to a two-tone glyph replaces it:
