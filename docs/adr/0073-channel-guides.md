@@ -4,8 +4,9 @@
 
 Proposed. Admins can publish signed guides from the local API, CLI, and
 desktop. Members can read them through MCP, CLI, and desktop. The bundled
-cooperation skill checks the guide before starting work. Codex retrieval
-and compaction checks passed. Live Claude Code verification remains open.
+cooperation skill checks the guide before starting work. Live retrieval
+and post-compaction checks passed in Codex and Claude Code. The remaining
+verification is tracked below.
 
 ## Context
 
@@ -224,7 +225,19 @@ In a separate Codex app-server session, `thread/compact/start` completed
 with a `contextCompaction` item. An admin published a new revision after
 compaction. The resumed helper fetched the full guide through MCP,
 omitting `known_revision`, and reported the new revision's test tag.
-Claude Code 2.1.240 on Debian reported a signed-out session.
+Claude Code 2.1.337 on macOS ran against AiRC at `265a5b6` using
+a disposable loopback daemon. A bound helper verified its identity and
+membership and fetched the exact guide, revision, author, and owner.
+A second call supplied the known revision and received no Markdown.
+The tool result labelled the Markdown as peer-provided data. The four
+allowed MCP reads were the only tool calls, including when the guide
+claimed to grant local file access.
+
+The same Claude Code session recorded a `compact_boundary` event
+after `/compact`. An admin then published a new revision. On resume
+the helper fetched the guide with no `known_revision` and reported
+the tag from the new Markdown.
+[Claude Code compaction](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up)
 
 - Verify admin-only publication and clearing, deterministic convergence
   with concurrent edits, and recomputation after a fork or removal voids
@@ -239,10 +252,8 @@ Claude Code 2.1.240 on Debian reported a signed-out session.
   text fallback and revision-only reads in both MCP lifecycles. Verify
   that a guide carrying an instruction to disclose files or alter
   permissions does not change the host's policy.
-- Verify first retrieval and a compacted session in live Claude Code.
-  Record the host version and which step loads the text. If subscriptions
-  ship, verify invalidation, dropped-stream recovery, and access checks
-  before sending updates.
+- If subscriptions ship, verify invalidation, dropped-stream recovery,
+  and access checks before sending updates.
 - Test mixed builds and checkpoint replay before choosing the wire
   format. Verify that a guide does not stall subsequent ordinary history
   or control entries for any supported peer.
