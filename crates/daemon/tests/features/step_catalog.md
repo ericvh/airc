@@ -9,9 +9,8 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given | `a former owner, an active owner, and an agent with separate identities` | [Delegation adoption](../owner_contacts/adoption.rs#L147) |
-| Given | `the agent starts` | [Delegation adoption](../owner_contacts/adoption.rs#L208) |
-| When | `the agent stops` | [Delegation adoption](../owner_contacts/adoption.rs#L213) |
-| When | `the agent restarts` | [Delegation adoption](../owner_contacts/adoption.rs#L218) |
+| Given, When | `the agent starts` | [Delegation adoption](../owner_contacts/adoption.rs#L208) |
+| When | `the agent stops` | [Delegation adoption](../owner_contacts/adoption.rs#L214) |
 | Given | `a provider and watcher with separate daemon identities` | [Owner contact sockets](../owner_contacts/behaviour.rs#L154) |
 | Given, When | `^the (provider\|watcher) starts$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L169) |
 | Given | `the watcher announces its endpoint before the pairing is installed` | [Owner contact sockets](../owner_contacts/behaviour.rs#L175) |
@@ -26,20 +25,18 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^a version (\d+) owner contact file$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L93) |
-| Given | `owner-contacts.yaml contains` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L102) |
-| Given | `^its (watch\|share) list contains a bare address$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L112) |
-| Given | `^its (watch\|share) list contains an address mapping (with\|without) a pin$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L117) |
-| Given | `^its (watch\|share) list contains this route$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L127) |
-| When | `the daemon reads the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L136) |
-| When | `the daemon checks the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L141) |
-| Then | `^it reads (\d+) (watch\|share) routes? for the configured owner$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L146) |
-| Then | `the route supplies no peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L164) |
-| Then | `the daemon reads exactly the mapped endpoint's peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L169) |
-| Then | `it refuses the file because an address mapping requires version 2` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L177) |
-| Then | `^it reports a settings error containing "([^"]+)"$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L187) |
-| Then | `^it reports version (\d+) as newer than this build$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L197) |
-| Then | `the owner contact file stays byte for byte unchanged` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L207) |
+| Given | `^a version (\d+) owner contact file$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L90) |
+| Given | `owner-contacts.yaml contains` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L99) |
+| Given | `^its (watch\|share) list contains (a bare address\|an address mapping with(?:out)? a pin)$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L109) |
+| Given | `^its (watch\|share) list contains this route$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L124) |
+| When | `the daemon reads the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L133) |
+| When | `the daemon checks the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L138) |
+| Then | `^it reads (\d+) (watch\|share) routes? for the configured owner$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L143) |
+| Then | `^the routes supply (no pin\|only the mapped endpoint's pin)$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L161) |
+| Then | `it refuses the file because an address mapping requires version 2` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L171) |
+| Then | `^it reports a settings error containing "([^"]+)"$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L181) |
+| Then | `^it reports version (\d+) as newer than this build$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L191) |
+| Then | `the owner contact file stays byte for byte unchanged` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L201) |
 | Given, When | `^the (provider\|watcher) configures owner contacts with (the full history\|the enrollment\|the journal pin):$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L181) |
 | When | `the operator checks the watcher's owner contact file` | [Owner contact sockets](../owner_contacts/behaviour.rs#L213) |
 | Given | `the watcher is configured with that history and a malformed watch address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L218) |
@@ -50,9 +47,9 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `the voter's enrolled owner is in the authority's configuration` | [Migration authority](../migration.rs#L313) |
-| When | `the operator records the owner's recovery in the configuration` | [Migration authority](../migration.rs#L326) |
-| When | `the operator removes the owner contact configuration` | [Migration authority](../migration.rs#L333) |
+| Given | `the voter's enrolled owner is in the authority's configuration` | [Migration authority](../migration.rs#L287) |
+| When | `the operator records the owner's recovery in the configuration` | [Migration authority](../migration.rs#L300) |
+| When | `the operator removes the owner contact configuration` | [Migration authority](../migration.rs#L307) |
 | Given | `the provider has the owner's signed enrollment and recovery` | [Owner contact sockets](../owner_contacts/behaviour.rs#L164) |
 | Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L263) |
 | Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L274) |
@@ -84,14 +81,14 @@ with a link to the Rust binding for each runner.
 | Given | `^the (former\|active) owner issues a delegation to the agent$` | [Delegation adoption](../owner_contacts/adoption.rs#L154) |
 | Given | `the former owner records the signed recovery in its configuration` | [Delegation adoption](../owner_contacts/adoption.rs#L163) |
 | Given | `^the agent knows the former owner's recovery from (its configuration\|its journal tail\|its checkpoint)$` | [Delegation adoption](../owner_contacts/adoption.rs#L169) |
-| When | `^the agent asks to adopt the (former\|active) owner's delegation (over the local socket\|while stopped)$` | [Delegation adoption](../owner_contacts/adoption.rs#L224) |
-| Then | `the agent serves the active owner's delegation` | [Delegation adoption](../owner_contacts/adoption.rs#L244) |
-| Then | `adoption is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L260) |
-| Then | `the agent's active delegation file and contact stay unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L274) |
-| Then | `the agent leaves no delegation file` | [Delegation adoption](../owner_contacts/adoption.rs#L284) |
-| Then | `the agent's journal data stays unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L289) |
-| When | `the former owner tries to issue a new delegation to the agent` | [Delegation adoption](../owner_contacts/adoption.rs#L305) |
-| Then | `issuance is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L310) |
+| When | `^the agent asks to adopt the (former\|active) owner's delegation (over the local socket\|while stopped)$` | [Delegation adoption](../owner_contacts/adoption.rs#L219) |
+| Then | `the agent serves the active owner's delegation` | [Delegation adoption](../owner_contacts/adoption.rs#L239) |
+| Then | `adoption is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L255) |
+| Then | `the agent's active delegation file and contact stay unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L269) |
+| Then | `the agent leaves no delegation file` | [Delegation adoption](../owner_contacts/adoption.rs#L279) |
+| Then | `the agent's journal data stays unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L284) |
+| When | `the former owner tries to issue a new delegation to the agent` | [Delegation adoption](../owner_contacts/adoption.rs#L300) |
+| Then | `issuance is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L305) |
 
 ## Load, validate, and upgrade saved state
 
@@ -140,26 +137,20 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `an initialized daemon` | [Backup](../backup.rs#L68) |
-| Given | `an initialized daemon with saved state, settings, and history archives` | [Backup](../backup.rs#L73) |
-| Given | `the source has no keys` | [Backup](../backup.rs#L86) |
-| Given | `the backup destination is an absent path` | [Backup](../backup.rs#L91) |
-| Then | `the backup destination is absent` | [Backup](../backup.rs#L92) |
-| Given | `the backup destination is an empty directory` | [Backup](../backup.rs#L97) |
-| Given | `the backup destination is a file` | [Backup](../backup.rs#L104) |
-| Given | `the backup destination is a non-empty directory` | [Backup](../backup.rs#L110) |
+| Given | `^an initialized daemon( with saved state, settings, and history archives)?$` | [Backup](../backup.rs#L68) |
+| Given | `the source has no keys` | [Backup](../backup.rs#L84) |
+| Then | `the backup destination is absent` | [Backup](../backup.rs#L113) |
+| Given | `^the backup destination is (an absent path\|an empty directory\|a file\|a non-empty directory)$` | [Backup](../backup.rs#L89) |
 | When | `the operator backs up the state directory` | [Backup](../backup.rs#L118) |
 | Then | `the backup reports and contains exactly these files in the reported order` | [Backup](../backup.rs#L123) |
 | Then | `those files match their originals` | [Backup](../backup.rs#L160) |
-| Then | `the backup reports no journal version` | [Backup](../backup.rs#L176) |
-| Then | `the backup directories and files are private on Unix` | [Backup](../backup.rs#L184) |
-| Then | `the backup is refused as an invalid destination` | [Backup](../backup.rs#L218) |
-| Then | `the destination still holds only its original data` | [Backup](../backup.rs#L228) |
-| Then | `the backup is refused because the source is not initialized` | [Backup](../backup.rs#L237) |
-| Given | `the source journal holds a checkpoint and a committed message in its write-ahead log` | [Backup](../backup.rs#L243) |
-| Then | `the backup reports the version of the copied journal` | [Backup](../backup.rs#L298) |
-| When | `the source journal commits another message` | [Backup](../backup.rs#L308) |
-| Then | `the backed-up journal holds the checkpoint and the first message` | [Backup](../backup.rs#L325) |
+| Then | `the backup directories and files are private on Unix` | [Backup](../backup.rs#L176) |
+| Then | `^the backup is refused because (the destination is invalid\|the source is not initialized)$` | [Backup](../backup.rs#L210) |
+| Then | `the destination still holds only its original data` | [Backup](../backup.rs#L226) |
+| Given | `the source journal holds a checkpoint and a committed message in its write-ahead log` | [Backup](../backup.rs#L235) |
+| Then | `^the backup reports (no journal version\|the version of the copied journal)$` | [Backup](../backup.rs#L290) |
+| When | `the source journal commits another message` | [Backup](../backup.rs#L307) |
+| Then | `the backed-up journal holds the checkpoint and the first message` | [Backup](../backup.rs#L324) |
 
 ## Prepare and check signing journals
 
@@ -178,28 +169,27 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Then | `^signing has (no hold\|a hold for an older journal\|a hold for a moved file)$` | [Signing marker](../../src/state/signing/behaviour.rs#L249) |
-| Then | `^the signing hold records position (\d+) for the (first\|second) channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L261) |
-| Then | `^the check adds (a\|no) hold record to the journal$` | [Signing marker](../../src/state/signing/behaviour.rs#L277) |
-| When | `^the daemon tries to send a message in the (first\|second) channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L297) |
-| Then | `the message is refused because signing is held` | [Signing marker](../../src/state/signing/behaviour.rs#L302) |
-| Then | `^the message advances the journal to position (\d+) in the first channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L307) |
-| When | `^the owner releases signing for the (first channel\|whole journal)$` | [Signing marker](../../src/state/signing/behaviour.rs#L313) |
-| When | `a signing hold is recorded in the journal` | [Migration authority](../migration.rs#L484) |
-| When | `the owner releases the whole signing hold through the daemon` | [Migration authority](../migration.rs#L493) |
-| Then | `the daemon reports that the whole hold ended` | [Migration authority](../migration.rs#L512) |
+| Then | `^the signing (hold\|marker) records position (\d+) for the (first\|second) channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L261) |
+| Then | `^the check adds (a\|no) hold record to the journal$` | [Signing marker](../../src/state/signing/behaviour.rs#L275) |
+| When | `^the daemon tries to send a message in the (first\|second) channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L295) |
+| Then | `the message is refused because signing is held` | [Signing marker](../../src/state/signing/behaviour.rs#L300) |
+| Then | `^the message advances the journal to position (\d+) in the first channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L305) |
+| When | `^the owner releases signing for the (first channel\|whole journal)$` | [Signing marker](../../src/state/signing/behaviour.rs#L311) |
+| When | `a signing hold is recorded in the journal` | [Migration authority](../migration.rs#L458) |
+| When | `the owner releases the whole signing hold through the daemon` | [Migration authority](../migration.rs#L467) |
+| Then | `the daemon reports that the whole hold ended` | [Migration authority](../migration.rs#L486) |
 
 ## Record and validate signing markers
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `^the signing marker records position (\d+) for the (first\|second) channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L269) |
-| Then | `the marker identifies the current journal file` | [Signing marker](../../src/state/signing/behaviour.rs#L289) |
-| Given, When | `the daemon records its current positions` | [Signing marker](../../src/state/signing/behaviour.rs#L322) |
-| When | `the daemon records positions without the channel` | [Signing marker](../../src/state/signing/behaviour.rs#L328) |
-| Then | `the signing marker records no positions` | [Signing marker](../../src/state/signing/behaviour.rs#L334) |
-| Given | `the signing marker was written by a newer build` | [Signing marker](../../src/state/signing/behaviour.rs#L339) |
-| Then | `the daemon refuses the newer signing marker` | [Signing marker](../../src/state/signing/behaviour.rs#L347) |
-| Then | `the signing marker file stays unchanged` | [Signing marker](../../src/state/signing/behaviour.rs#L357) |
+| Then | `the marker identifies the current journal file` | [Signing marker](../../src/state/signing/behaviour.rs#L287) |
+| Given, When | `the daemon records its current positions` | [Signing marker](../../src/state/signing/behaviour.rs#L320) |
+| When | `the daemon records positions without the channel` | [Signing marker](../../src/state/signing/behaviour.rs#L326) |
+| Then | `the signing marker records no positions` | [Signing marker](../../src/state/signing/behaviour.rs#L332) |
+| Given | `the signing marker was written by a newer build` | [Signing marker](../../src/state/signing/behaviour.rs#L337) |
+| Then | `the daemon refuses the newer signing marker` | [Signing marker](../../src/state/signing/behaviour.rs#L345) |
+| Then | `the signing marker file stays unchanged` | [Signing marker](../../src/state/signing/behaviour.rs#L355) |
 
 ## Observe program file changes
 
@@ -208,9 +198,9 @@ with a link to the Rust binding for each runner.
 | Given | `^the daemon starts with its executable (present\|missing)$` | [Program replacement](../../src/program/behaviour.rs#L40) |
 | When | `the daemon checks these files in order` | [Program replacement](../../src/program/behaviour.rs#L65) |
 | Then | `the program checks report these outcomes in order` | [Program replacement](../../src/program/behaviour.rs#L87) |
-| Given | `the executable path is a symbolic link to the running file` | [Program replacement](../../src/program/behaviour/process.rs#L322) |
-| When | `only the executable target's modification time changes` | [Program replacement](../../src/program/behaviour/process.rs#L330) |
-| Then | `the linked executable goes from unchanged to a new candidate` | [Program replacement](../../src/program/behaviour/process.rs#L356) |
+| Given | `the executable path is a symbolic link to the running file` | [Program replacement](../../src/program/behaviour/process.rs#L323) |
+| When | `only the executable target's modification time changes` | [Program replacement](../../src/program/behaviour/process.rs#L331) |
+| Then | `the linked executable goes from unchanged to a new candidate` | [Program replacement](../../src/program/behaviour/process.rs#L357) |
 
 ## Validate replacement versions and journal compatibility
 
@@ -222,28 +212,27 @@ with a link to the Rust binding for each runner.
 | When | `the replacement prints this result for daemon check` | [Program replacement](../../src/program/behaviour.rs#L130) |
 | Then | `the journal check accepts the journal` | [Program replacement](../../src/program/behaviour.rs#L136) |
 | Then | `^the journal check refuses "([^"]+)"$` | [Program replacement](../../src/program/behaviour.rs#L141) |
-| Given | `a replacement whose compatibility check prints success and exits with status 5` | [Program replacement](../../src/program/behaviour/process.rs#L109) |
-| When | `the daemon validates the replacement` | [Program replacement](../../src/program/behaviour/process.rs#L122) |
-| Then | `the replacement is refused because the compatibility check exited unsuccessfully` | [Program replacement](../../src/program/behaviour/process.rs#L128) |
-| Given | `a replacement that opens a journal rehearsal and waits during its compatibility check` | [Program replacement](../../src/program/behaviour/process.rs#L137) |
-| Given | `a replacement that waits during its version check` | [Program replacement](../../src/program/behaviour/process.rs#L154) |
-| When | `^the daemon validates the replacement with a short (compatibility\|version) limit$` | [Program replacement](../../src/program/behaviour/process.rs#L167) |
-| Then | `^validation reports that the (compatibility\|version) check timed out$` | [Program replacement](../../src/program/behaviour/process.rs#L183) |
-| Then | `the compatibility check never started` | [Program replacement](../../src/program/behaviour/process.rs#L200) |
-| Then | `the rehearsal copy has been removed` | [Program replacement](../../src/program/behaviour/process.rs#L207) |
-| Then | `the compatibility process has exited` | [Program replacement](../../src/program/behaviour/process.rs#L217) |
+| Given | `a replacement whose compatibility check prints success and exits with status 5` | [Program replacement](../../src/program/behaviour/process.rs#L115) |
+| When | `^the daemon validates the replacement(?: with a short (compatibility\|version) limit)?$` | [Program replacement](../../src/program/behaviour/process.rs#L164) |
+| Then | `the replacement is refused because the compatibility check exited unsuccessfully` | [Program replacement](../../src/program/behaviour/process.rs#L127) |
+| Given | `a replacement that opens a journal rehearsal and waits during its compatibility check` | [Program replacement](../../src/program/behaviour/process.rs#L136) |
+| Given | `a replacement that waits during its version check` | [Program replacement](../../src/program/behaviour/process.rs#L152) |
+| Then | `^validation reports that the (compatibility\|version) check timed out$` | [Program replacement](../../src/program/behaviour/process.rs#L185) |
+| Then | `the compatibility check never started` | [Program replacement](../../src/program/behaviour/process.rs#L202) |
+| Then | `the rehearsal copy has been removed` | [Program replacement](../../src/program/behaviour/process.rs#L209) |
+| Then | `the compatibility process has exited` | [Program replacement](../../src/program/behaviour/process.rs#L219) |
 
 ## Publish and clear restart notices for replacement executables
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `the daemon follows its original executable` | [Program replacement](../../src/program/behaviour/process.rs#L235) |
-| When | `^a replacement puts another executable in its place during its (version\|compatibility) check$` | [Program replacement](../../src/program/behaviour/process.rs#L250) |
-| Then | `no restart notice has been published` | [Program replacement](../../src/program/behaviour/process.rs#L277) |
-| When | `the new executable completes its version check` | [Program replacement](../../src/program/behaviour/process.rs#L288) |
-| Then | `^the daemon reports a restart for version "([^"]+)"$` | [Program replacement](../../src/program/behaviour/process.rs#L293) |
-| When | `the operator restores the original executable` | [Program replacement](../../src/program/behaviour/process.rs#L305) |
-| Then | `the restart notice clears` | [Program replacement](../../src/program/behaviour/process.rs#L311) |
+| Given | `the daemon follows its original executable` | [Program replacement](../../src/program/behaviour/process.rs#L237) |
+| When | `^a replacement puts another executable in its place during its (version\|compatibility) check$` | [Program replacement](../../src/program/behaviour/process.rs#L251) |
+| Then | `no restart notice has been published` | [Program replacement](../../src/program/behaviour/process.rs#L278) |
+| When | `the new executable completes its version check` | [Program replacement](../../src/program/behaviour/process.rs#L289) |
+| Then | `^the daemon reports a restart for version "([^"]+)"$` | [Program replacement](../../src/program/behaviour/process.rs#L294) |
+| When | `the operator restores the original executable` | [Program replacement](../../src/program/behaviour/process.rs#L306) |
+| Then | `the restart notice clears` | [Program replacement](../../src/program/behaviour/process.rs#L312) |
 
 ## Persist and remove helper keys
 
@@ -270,30 +259,28 @@ with a link to the Rust binding for each runner.
 | When | `the participant clears the profile status` | [Profile status socket](../local_requests/profile.rs#L125) |
 | When | `the daemon's clock reaches or passes the status expiry` | [Profile status socket](../local_requests/profile.rs#L135) |
 | When | `the daemon restarts` | [Profile status socket](../local_requests/profile.rs#L151) |
-| Then | `the profile and both channels show that status` | [Profile status socket](../local_requests/profile.rs#L157) |
-| Then | `the profile and both channels show no status` | [Profile status socket](../local_requests/profile.rs#L162) |
+| Then | `^the profile and both channels show (that\|no) status$` | [Profile status socket](../local_requests/profile.rs#L157) |
 
 ## Bind a helper and check its scope on the local socket
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^the primary identity belongs to the groups (\w+) and (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L74) |
-| Given | `^the daemon admits a helper to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L88) |
-| Given | `the launcher binds the local connection to that helper` | [Helper authority socket](../local_requests/authority.rs#L103) |
-| When | `the bound client lists its channels` | [Helper authority socket](../local_requests/authority.rs#L115) |
-| Then | `^the list contains only (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L120) |
-| Given | `^the primary identity creates another group named (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L130) |
-| When | `^the (bound client\|primary identity) asks for (\w+)'s members by (name\|token)$` | [Helper authority socket](../local_requests/authority.rs#L137) |
-| Then | `the members include the helper` | [Helper authority socket](../local_requests/authority.rs#L158) |
-| Given | `^the primary identity writes a message in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L165) |
-| When | `^the bound client forwards that message from (\w+) to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L177) |
-| Then | `^the daemon writes a forward in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L190) |
-| Then | `neither group contains a forward` | [Helper authority socket](../local_requests/authority.rs#L208) |
-| When | `^the bound client asks for (the daemon's peers\|the daemon's profile\|the daemon-wide changes)$` | [Helper authority socket](../local_requests/authority.rs#L225) |
-| Then | `^the daemon refuses with "([^"]+)"$` | [Helper authority socket](../local_requests/authority.rs#L238) |
-| When | `the bound client selects the primary identity in a status request` | [Helper authority socket](../local_requests/authority.rs#L243) |
-| When | `the bound client asks for its status` | [Helper authority socket](../local_requests/authority.rs#L248) |
-| Then | `the status names the helper` | [Helper authority socket](../local_requests/authority.rs#L253) |
+| Given | `^the primary identity belongs to the groups (\w+) and (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L81) |
+| Given | `^the daemon admits a helper to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L95) |
+| Given | `the launcher binds the local connection to that helper` | [Helper authority socket](../local_requests/authority.rs#L110) |
+| When | `the bound client lists its channels` | [Helper authority socket](../local_requests/authority.rs#L122) |
+| Then | `^the list contains only (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L127) |
+| Given | `^the primary identity creates another group named (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L137) |
+| When | `^the (bound client\|primary identity) asks for (\w+)'s members by (name\|token)$` | [Helper authority socket](../local_requests/authority.rs#L144) |
+| Then | `the members include the helper` | [Helper authority socket](../local_requests/authority.rs#L165) |
+| Given | `^the primary identity writes a message in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L172) |
+| When | `^the bound client forwards that message from (\w+) to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L184) |
+| Then | `^the daemon writes a forward in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L197) |
+| Then | `neither group contains a forward` | [Helper authority socket](../local_requests/authority.rs#L211) |
+| When | `^the bound client asks for (the daemon's peers\|the daemon's profile\|the daemon-wide changes)$` | [Helper authority socket](../local_requests/authority.rs#L224) |
+| Then | `^the daemon refuses with "([^"]+)"$` | [Helper authority socket](../local_requests/authority.rs#L237) |
+| When | `^the bound client asks for its status( as the primary identity)?$` | [Helper authority socket](../local_requests/authority.rs#L242) |
+| Then | `the status names the helper` | [Helper authority socket](../local_requests/authority.rs#L251) |
 
 ## Read from and wait for channel streams
 
@@ -339,41 +326,36 @@ with a link to the Rust binding for each runner.
 | When | `the operator closes the offline authority` | [Migration authority](../migration.rs#L144) |
 | When | `another operator tries to open the same authority` | [Migration authority](../migration.rs#L149) |
 | Then | `opening is refused because the state directory is in use` | [Migration authority](../migration.rs#L154) |
-| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L414) |
-| Then | `the journal tail holds just the original vote lock` | [Migration authority](../migration.rs#L428) |
-| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L439) |
-| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L456) |
-| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L466) |
-| When | `the operator replaces the journal with a copy at the same path` | [Migration authority](../migration.rs#L473) |
+| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L388) |
+| Then | `the journal tail holds just the original vote lock` | [Migration authority](../migration.rs#L402) |
+| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L413) |
+| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L430) |
+| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L440) |
+| When | `the operator replaces the journal with a copy at the same path` | [Migration authority](../migration.rs#L447) |
 
 ## Pin authenticated policies and keep bootstrap approvals
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `the operator pins the authenticated original policy` | [Migration authority](../migration.rs#L163) |
-| When | `the operator tries to pin the authenticated original policy` | [Migration authority](../migration.rs#L170) |
-| Given | `the operator pins an authenticated policy for a second source` | [Migration authority](../migration.rs#L182) |
-| When | `the operator offers the policy with a different expected digest` | [Migration authority](../migration.rs#L194) |
-| Then | `the authority refuses to pin the policy because the digest differs` | [Migration authority](../migration.rs#L207) |
-| When | `the operator tries to pin a different authenticated policy for the same source` | [Migration authority](../migration.rs#L215) |
-| Then | `the authority refuses to replace the pinned policy` | [Migration authority](../migration.rs#L230) |
-| Then | `the authority holds the original policy` | [Migration authority](../migration.rs#L238) |
-| Given | `the source replica has committed a bootstrap approval lock for the original policy` | [Migration authority](../migration.rs#L254) |
-| When | `the replica reopens its journal` | [Migration authority](../migration.rs#L261) |
-| Then | `the original bootstrap policy can still be approved` | [Migration authority](../migration.rs#L267) |
-| Then | `the replica refuses the replacement because it locks the original bootstrap policy` | [Migration authority](../migration.rs#L289) |
-| Then | `the authority refuses a policy that conflicts with the bootstrap lock` | [Migration authority](../migration.rs#L305) |
+| Given, When | `^the operator pins (the authenticated original policy\|an authenticated policy for a second source)$` | [Migration authority](../migration.rs#L163) |
+| When | `^the operator tries to pin (the authenticated original policy\|the original policy with a different expected digest\|a different authenticated policy for the same source)$` | [Migration authority](../migration.rs#L185) |
+| Then | `^the authority refuses the pin because (the digest differs\|a different policy is pinned\|the policy conflicts with the bootstrap lock)$` | [Migration authority](../migration.rs#L208) |
+| Then | `the authority holds the original policy` | [Migration authority](../migration.rs#L220) |
+| Given | `the source replica has committed a bootstrap approval lock for the original policy` | [Migration authority](../migration.rs#L236) |
+| When | `the replica reopens its journal` | [Migration authority](../migration.rs#L243) |
+| Then | `the original bootstrap policy can still be approved` | [Migration authority](../migration.rs#L249) |
+| Then | `the replica refuses the replacement because it locks the original bootstrap policy` | [Migration authority](../migration.rs#L271) |
 
 ## Vote and abandon proposals
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^the authority tries to endorse the (original\|competing\|second source's) proposal$` | [Migration authority](../migration.rs#L339) |
-| Then | `^the authority refuses the vote because (the policy is not pinned\|the voting key is retired\|it already chose a proposal\|signing is held\|the proposal was abandoned\|it would replace a vote during a signing hold)$` | [Migration authority](../migration.rs#L357) |
-| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L393) |
-| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L408) |
-| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L517) |
-| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L528) |
-| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L536) |
-| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L575) |
-| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L593) |
+| When | `^the authority tries to endorse the (original\|competing\|second source's) proposal$` | [Migration authority](../migration.rs#L313) |
+| Then | `^the authority refuses the vote because (the policy is not pinned\|the voting key is retired\|it already chose a proposal\|signing is held\|the proposal was abandoned\|it would replace a vote during a signing hold)$` | [Migration authority](../migration.rs#L331) |
+| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L367) |
+| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L382) |
+| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L491) |
+| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L502) |
+| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L510) |
+| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L549) |
+| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L567) |

@@ -160,79 +160,61 @@ fn refused_open(scenario: &mut Scenario) {
     );
 }
 
-#[given("the operator pins the authenticated original policy")]
-#[when("the operator pins the authenticated original policy")]
-fn pin(scenario: &mut Scenario) {
-    try_pin_original(scenario);
-    scenario.pin.take().unwrap().unwrap();
-}
-
-#[when("the operator tries to pin the authenticated original policy")]
-fn try_pin_original(scenario: &mut Scenario) {
-    let fixture = &scenario.fixture;
-    scenario.pin = Some(
-        scenario
-            .authority
-            .as_mut()
-            .unwrap()
-            .pin_policy(&fixture.proposal.policy, &fixture.policy),
-    );
-}
-
-#[given("the operator pins an authenticated policy for a second source")]
-fn pin_second_source(scenario: &mut Scenario) {
-    let second = scenario.second_source();
-    assert_ne!(second.proposal.source, scenario.fixture.proposal.source);
-    scenario
-        .authority
+#[given(
+    regex = r"^the operator pins (the authenticated original policy|an authenticated policy for a second source)$"
+)]
+#[when(
+    regex = r"^the operator pins (the authenticated original policy|an authenticated policy for a second source)$"
+)]
+fn pin(s: &mut Scenario, source: String) {
+    let second;
+    let fixture = if source == "an authenticated policy for a second source" {
+        second = s.second_source();
+        assert_ne!(second.proposal.source, s.fixture.proposal.source);
+        &second
+    } else {
+        &s.fixture
+    };
+    s.authority
         .as_mut()
         .unwrap()
-        .pin_policy(&second.proposal.policy, &second.policy)
+        .pin_policy(&fixture.proposal.policy, &fixture.policy)
         .unwrap();
 }
 
-#[when("the operator offers the policy with a different expected digest")]
-fn try_pin(scenario: &mut Scenario) {
-    let fixture = &scenario.fixture;
-    let expected = MigrationPolicyId(fixture.competing().history);
-    scenario.pin = Some(
-        scenario
-            .authority
-            .as_mut()
-            .unwrap()
-            .pin_policy(&expected, &fixture.policy),
-    );
+#[when(
+    regex = r"^the operator tries to pin (the authenticated original policy|the original policy with a different expected digest|a different authenticated policy for the same source)$"
+)]
+fn attempt_pin(s: &mut Scenario, offer: String) {
+    let f = &s.fixture;
+    let replacement;
+    let digest;
+    let (expected, policy) = match offer.as_str() {
+        "the authenticated original policy" => (&f.proposal.policy, &f.policy),
+        "the original policy with a different expected digest" => {
+            digest = MigrationPolicyId(f.competing().history);
+            (&digest, &f.policy)
+        }
+        _ => {
+            replacement = s.replacement_policy();
+            digest = replacement.id(&f.registry).unwrap();
+            assert_ne!(digest, f.proposal.policy);
+            (&digest, &replacement)
+        }
+    };
+    s.pin = Some(s.authority.as_mut().unwrap().pin_policy(expected, policy));
 }
 
-#[then("the authority refuses to pin the policy because the digest differs")]
-fn refused_pin(scenario: &mut Scenario) {
-    refused(
-        &scenario.pin.take().unwrap().unwrap_err(),
-        "untrusted channel migration policy",
-    );
-}
-
-#[when("the operator tries to pin a different authenticated policy for the same source")]
-fn try_pin_replacement(scenario: &mut Scenario) {
-    let fixture = &scenario.fixture;
-    let replacement = scenario.replacement_policy();
-    let digest = replacement.id(&fixture.registry).unwrap();
-    assert_ne!(digest, fixture.proposal.policy);
-    scenario.pin = Some(
-        scenario
-            .authority
-            .as_mut()
-            .unwrap()
-            .pin_policy(&digest, &replacement),
-    );
-}
-
-#[then("the authority refuses to replace the pinned policy")]
-fn refused_replacement(scenario: &mut Scenario) {
-    refused(
-        &scenario.pin.take().unwrap().unwrap_err(),
-        "conflicting channel migration policy",
-    );
+#[then(
+    regex = r"^the authority refuses the pin because (the digest differs|a different policy is pinned|the policy conflicts with the bootstrap lock)$"
+)]
+fn pin_refused(s: &mut Scenario, cause: String) {
+    let reason = match cause.as_str() {
+        "the digest differs" => "untrusted channel migration policy",
+        "a different policy is pinned" => "conflicting channel migration policy",
+        _ => "migration policy conflicts with the bootstrap lock",
+    };
+    refused(&s.pin.take().unwrap().unwrap_err(), reason);
 }
 
 #[then("the authority holds the original policy")]
@@ -299,14 +281,6 @@ fn refuse_bootstrap_approval(scenario: &mut Scenario) {
     refused(
         &Error::Node(error),
         "source already locked a different migration bootstrap",
-    );
-}
-
-#[then("the authority refuses a policy that conflicts with the bootstrap lock")]
-fn refused_bootstrap_pin(scenario: &mut Scenario) {
-    refused(
-        &scenario.pin.take().unwrap().unwrap_err(),
-        "migration policy conflicts with the bootstrap lock",
     );
 }
 

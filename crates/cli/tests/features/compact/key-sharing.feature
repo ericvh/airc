@@ -207,7 +207,7 @@ Feature: Compact hybrid key sharing through the command line
       Then Carol cannot resolve the compact contact
       When Bob goes offline
       And Alice grants Bob membership using the resolved contact
-      Then Alice sees Bob as a member
+      Then Alice's roster lists Bob
       When Alice sends a direct message using the resolved contact
       Then Alice can read the direct message
 

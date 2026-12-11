@@ -9,13 +9,12 @@
 mod journal;
 mod upgrade;
 
-use crate::{Contents, Error, Log, StateAndTail, inspect};
+use crate::{Contents, Error, Log, StateAndTail};
 use cucumber::World;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// What the last operation on a file gave.
 #[derive(Debug)]
@@ -24,26 +23,10 @@ enum Outcome {
     Appended(Result<(), Error>),
     /// [`Log::open`] or [`Log::open_upgrading`].
     Opened(Result<Contents, Error>),
-    /// [`inspect`].
+    /// [`crate::inspect`].
     Version(Result<Option<u32>, Error>),
     /// [`crate::read_state_and_tail`].
     StateAndTail(Result<StateAndTail, Error>),
-}
-
-/// What the caller's upgrade does with the contents it is given.
-#[derive(Debug, Default)]
-enum Rewrite {
-    /// Gives them back as they are.
-    #[default]
-    Keep,
-    /// Replaces the checkpoint, the rows, and the records.
-    Replace {
-        checkpoint: Vec<u8>,
-        row: (Vec<u8>, Vec<u8>),
-        records: Vec<Vec<u8>>,
-    },
-    /// Fails with this reason.
-    Fail(String),
 }
 
 /// The state of one scenario: a temporary directory and what the caller,
@@ -57,19 +40,15 @@ pub(super) struct Journal {
     /// The open log, if the caller has one.
     log: Option<Log>,
     outcome: Option<Outcome>,
-    /// The bytes of each file as the fixture wrote it; `None` for no file.
+    /// Original bytes by path, including absent files.
     staged: BTreeMap<PathBuf, Option<Vec<u8>>>,
-    rewrite: Rewrite,
+    rewrite: Option<Result<Contents, String>>,
     /// The version and contents of each call to the caller's upgrade
     /// during the last upgrade.
     upgraded: Vec<(u32, Contents)>,
     /// A connection that holds a read transaction.
     reader: Option<Connection>,
-    /// The result of the last compaction the caller tried, and its time.
-    compaction: Option<(Result<(), Error>, Duration)>,
-    /// Whether the caller changed or closed the log since the last
-    /// opening, so that the contents that opening gave are out of date.
-    stale: bool,
+    compaction: Option<Result<(), Error>>,
     /// The size of the database before a row of several pages was put.
     without_row: Option<u64>,
     /// The checkpoint value the caller last wrote.
@@ -81,11 +60,8 @@ pub(super) struct Journal {
 impl fmt::Debug for Journal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Journal")
-            .field("dir", &self.dir.path())
             .field("path", &self.path)
             .field("outcome", &self.outcome)
-            .field("staged", &self.staged.keys().collect::<Vec<_>>())
-            .field("rewrite", &self.rewrite)
             .field("upgraded", &self.upgraded)
             .finish_non_exhaustive()
     }
@@ -101,11 +77,10 @@ impl Journal {
             log: None,
             outcome: None,
             staged: BTreeMap::new(),
-            rewrite: Rewrite::default(),
+            rewrite: None,
             upgraded: Vec::new(),
             reader: None,
             compaction: None,
-            stale: false,
             without_row: None,
             written: None,
             body: None,
@@ -116,104 +91,55 @@ impl Journal {
     /// `name` stands for the byte NN, which on Unix need not be UTF-8.
     fn at(&self, name: &str) -> PathBuf {
         // A step that names no path acts on the database of the scenario.
-        let name = if name.is_empty() { "journal.db" } else { name };
-        let mut bytes = Vec::new();
-        let mut rest = name.as_bytes();
-        while let Some((&first, tail)) = rest.split_first() {
-            if let Some(hex) = rest.strip_prefix(b"\\x") {
-                let digits = std::str::from_utf8(&hex[..2]).unwrap();
-                bytes.push(u8::from_str_radix(digits, 16).unwrap());
-                rest = &hex[2..];
-            } else {
-                bytes.push(first);
-                rest = tail;
-            }
+        if name.is_empty() {
+            return self.path.clone();
         }
         #[cfg(unix)]
-        let relative =
-            PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&bytes));
-        #[cfg(not(unix))]
-        let relative = PathBuf::from(String::from_utf8(bytes).unwrap());
-        self.dir.path().join(relative)
+        if name.contains(r"\x") {
+            use std::os::unix::ffi::OsStrExt;
+            let mut parts = name.split(r"\x");
+            let mut bytes = parts.next().unwrap().as_bytes().to_vec();
+            for part in parts {
+                let (hex, rest) = part.split_at(2);
+                bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                bytes.extend_from_slice(rest.as_bytes());
+            }
+            return self.dir.path().join(std::ffi::OsStr::from_bytes(&bytes));
+        }
+        self.dir.path().join(name)
     }
 
     /// Keeps the bytes of the file at `path`, to compare them later.
     fn stage(&mut self, path: &Path) {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => panic!("{}: {error}", path.display()),
+        self.staged.insert(path.to_owned(), file_bytes(path));
+    }
+
+    fn open(&mut self, path: PathBuf, upgrading: bool) {
+        self.log = None;
+        self.path = path;
+        let opened = if upgrading {
+            self.upgraded.clear();
+            Log::open_upgrading(&self.path, &mut |from, held| {
+                self.upgraded.push((from, held.clone()));
+                self.rewrite.clone().unwrap_or(Ok(held))
+            })
+        } else {
+            Log::open(&self.path)
         };
-        self.staged.insert(path.to_owned(), bytes);
-    }
-
-    /// Closes the open log and opens the database at `path` with
-    /// [`Log::open`].
-    fn open(&mut self, path: PathBuf) {
-        self.log = None;
-        let opened = Log::open(&path).map(|(log, contents)| {
+        self.outcome = Some(Outcome::Opened(opened.map(|(log, contents)| {
             self.log = Some(log);
             contents
-        });
-        self.path = path;
-        self.outcome = Some(Outcome::Opened(opened));
-        self.stale = false;
-    }
-
-    /// Closes the open log and opens the database at `path` with
-    /// [`Log::open_upgrading`] and the caller's upgrade.
-    fn upgrade(&mut self, path: PathBuf) {
-        self.log = None;
-        self.upgraded.clear();
-        let (rewrite, upgraded) = (&self.rewrite, &mut self.upgraded);
-        let opened = Log::open_upgrading(&path, &mut |from, held| {
-            upgraded.push((from, copy_of(&held)));
-            match rewrite {
-                Rewrite::Keep => Ok(held),
-                Rewrite::Replace {
-                    checkpoint,
-                    row,
-                    records,
-                } => Ok(Contents {
-                    checkpoint: Some(checkpoint.clone()),
-                    rows: vec![row.clone()],
-                    records: records.clone(),
-                }),
-                Rewrite::Fail(reason) => Err(reason.clone()),
-            }
-        })
-        .map(|(log, contents)| {
-            self.log = Some(log);
-            contents
-        });
-        self.path = path;
-        self.outcome = Some(Outcome::Opened(opened));
-        self.stale = false;
-    }
-
-    /// Reads the version of the file at `path` with [`inspect`].
-    fn read_version(&mut self, path: &Path) {
-        self.outcome = Some(Outcome::Version(inspect(path)));
+        })));
     }
 
     /// The open log. Its contents are out of date from here until the next
     /// opening.
     fn log(&mut self) -> &mut Log {
-        self.stale = true;
+        self.outcome = None;
         self.log.as_mut().expect("open the log first")
     }
 
-    /// The contents the last opening gave.
-    ///
-    /// # Panics
-    ///
-    /// When the caller changed or closed the log after that opening: the
-    /// caller reads the log only when it opens it.
     fn contents(&self) -> &Contents {
-        assert!(
-            !self.stale,
-            "the log changed after it was opened: open the log again before reading it"
-        );
         match &self.outcome {
             Some(Outcome::Opened(Ok(contents))) => contents,
             other => panic!("expected an opened log, got {other:?}"),
@@ -231,12 +157,11 @@ impl Journal {
     }
 }
 
-/// A copy of `contents`, which has no `Clone`.
-fn copy_of(contents: &Contents) -> Contents {
-    Contents {
-        checkpoint: contents.checkpoint.clone(),
-        rows: contents.rows.clone(),
-        records: contents.records.clone(),
+fn file_bytes(path: &Path) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{}: {error}", path.display()),
     }
 }
 
@@ -246,22 +171,13 @@ fn records(list: &str) -> Vec<Vec<u8>> {
     if list == "no records" {
         return Vec::new();
     }
-    let (texts, single) = if let Some(text) = list.strip_prefix("the record ") {
-        (cucumber::arguments::quoted(text), true)
-    } else if let Some(texts) = list.strip_prefix("the records ") {
-        (cucumber::arguments::quoted(texts), false)
-    } else {
-        panic!("expected \"no records\", \"the record ...\", or \"the records ...\", got {list:?}");
-    };
-    assert_eq!(
-        single,
-        texts.len() == 1,
-        "the grammatical number of {list:?}"
+    let (noun, values) = list.strip_prefix("the ").unwrap().split_once(' ').unwrap();
+    let texts = cucumber::arguments::quoted(values);
+    assert!(
+        matches!((noun, texts.len()), ("record", 1) | ("records", 2..)),
+        "{list}"
     );
-    texts
-        .into_iter()
-        .map(|text| text.as_bytes().to_vec())
-        .collect()
+    texts.into_iter().map(Vec::from).collect()
 }
 
 #[test]

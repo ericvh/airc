@@ -32,8 +32,7 @@ fn unread_change(s: &mut Scenario, increase: String, readers: String) {
 fn publish_card(s: &mut Scenario, author: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&author];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
+    let (node, retry, now) = c.world.fresh_request(peer);
     let card = airc_proto::Card {
         display_name: name,
         kind: airc_proto::ParticipantKind::Human,
@@ -43,9 +42,7 @@ fn publish_card(s: &mut Scenario, author: String, name: String) {
         about: String::new(),
         avatar: None,
     };
-    c.world
-        .node(peer)
-        .author(key, &c.id, Body::Card(card), Some(retry), now)
+    node.author(key, &c.id, Body::Card(card), Some(retry), now)
         .unwrap();
 }
 
@@ -244,11 +241,8 @@ fn assign_task(s: &mut Scenario, requester: String, task: String, worker: String
         attachments: Vec::new(),
     };
     let (peer, key) = &c.participants[&requester];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node
         .author(
             key,
             &c.id,

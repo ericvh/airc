@@ -18,7 +18,8 @@ Feature: Privacy and erasure of the database
 
     @unix
     Scenario: The store keeps the mode of a database that others can read
-      Given a database that others can read
+      Given the caller opens a new log
+      And others can read the database
       When the caller opens the log
       Then others can read the database
 
@@ -33,19 +34,21 @@ Feature: Privacy and erasure of the database
 
     Scenario: A checkpoint discards a record that holds a body
       Given a record of the log holds a body
-      When the caller writes a checkpoint
+      When the caller writes the checkpoint "state"
       And the caller tries to compact the log
       Then the compaction succeeds
       And no part of the body is in the database or in its write-ahead log
 
     Scenario Outline: A checkpoint <change> a row that holds a body
       Given a row of the log holds a body
-      When the caller writes a checkpoint that <change> the row
+      When the caller writes the checkpoint "state" with these row changes:
+        | Change      | Key   | Value   |
+        | <operation> | entry | <value> |
       And the caller tries to compact the log
       Then the compaction succeeds
       And no part of the body is in the database or in its write-ahead log
 
       Examples:
-        | change                |
-        | deletes               |
-        | replaces the value of |
+        | change                | operation | value   |
+        | deletes               | delete    |         |
+        | replaces the value of | put       | header: |

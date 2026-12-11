@@ -107,15 +107,6 @@ fn included(s: &mut Scenario, actor: String, read: String, body: String) {
     assert_eq!(item["ignored"], true, "{item}");
 }
 
-#[then(regex = r#"^(\w+)'s history includes "([^"]+)"$"#)]
-fn history_includes(s: &mut Scenario, actor: String, body: String) {
-    let channel = s.channel();
-    let result = channel.chat_read("history", &actor, &body, false);
-    let item = read_message(&result, "history", &channel.messages[&body])
-        .unwrap_or_else(|| panic!("missing {body}: {result}"));
-    assert_eq!(item["text"], body, "{item}");
-}
-
 #[given(regex = r"^(\w+) and (\w+) share a second channel$")]
 fn second_channel(s: &mut Scenario, owner: String, writer: String) {
     let channel = s.channel();
@@ -128,14 +119,14 @@ fn second_channel(s: &mut Scenario, owner: String, writer: String) {
     assert!(channel.second_channel.replace(second).is_none());
 }
 
-#[then(regex = r#"^(\w+)'s history in their second channel (includes|omits) "([^"]+)"$"#)]
-fn second_history(s: &mut Scenario, actor: String, expectation: String, body: String) {
+#[then(regex = r#"^(\w+)'s history( in their second channel)? (includes|omits) "([^"]+)"$"#)]
+fn history(s: &mut Scenario, actor: String, second: String, expectation: String, body: String) {
     let channel = s.channel();
-    let second = channel.second_channel.as_deref().unwrap();
-    let result = channel.parties[&actor].json(&["message", "history", second]);
+    let id = channel.id(super::destination(&second));
+    let result = channel.parties[&actor].json(&["message", "history", id]);
     let item = read_message(&result, "history", &channel.messages[&body]);
     match expectation.as_str() {
-        "includes" => assert_eq!(item.expect("message in the second channel")["text"], body),
+        "includes" => assert_eq!(item.expect("message in history")["text"], body),
         "omits" => {
             assert!(item.is_none(), "{result}");
             assert_eq!(result["omitted"], 1, "{result}");
@@ -144,28 +135,24 @@ fn second_history(s: &mut Scenario, actor: String, expectation: String, body: St
     }
 }
 
-#[given(regex = r"^(\w+) ignores (\w+) (in their first channel|in every channel)$")]
-#[when(regex = r"^(\w+) ignores (\w+) (in their first channel|in every channel)$")]
-fn identity_ignore(s: &mut Scenario, actor: String, author: String, scope: String) {
-    set_identity_ignore(s, &actor, &author, &scope, "add");
-}
-
-#[when(regex = r"^(\w+) removes the ignore of (\w+) (in their first channel|in every channel)$")]
-fn remove_identity_ignore(s: &mut Scenario, actor: String, author: String, scope: String) {
-    set_identity_ignore(s, &actor, &author, &scope, "remove");
-}
-
-fn set_identity_ignore(s: &mut Scenario, actor: &str, author: &str, scope: &str, action: &str) {
+#[given(
+    regex = r"^(\w+) (ignores|removes the ignore of) (\w+) (in their first channel|in every channel)$"
+)]
+#[when(
+    regex = r"^(\w+) (ignores|removes the ignore of) (\w+) (in their first channel|in every channel)$"
+)]
+fn identity_ignore(s: &mut Scenario, actor: String, action: String, author: String, scope: String) {
+    let action = if action == "ignores" { "add" } else { "remove" };
     let channel = s.channel();
     let key = text(
-        &channel.parties[author].json(&["daemon", "status"]),
+        &channel.parties[&author].json(&["daemon", "status"]),
         "identity",
     );
     let mut args = vec!["ignore", action, key.as_str()];
     if scope == "in their first channel" {
         args.extend(["--channel", &channel.channel]);
     }
-    channel.parties[actor].json(&args);
+    channel.parties[&actor].json(&args);
 }
 
 #[when(regex = r#"^(\w+) mentions (\w+) in (the message|a task request) "([^"]+)"$"#)]

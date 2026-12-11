@@ -466,7 +466,7 @@ fn send_messages(
 }
 
 #[then(
-    regex = r#"^(.+) reads? (no messages|these messages(?: in order)?)(?: in (channel|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$"#
+    regex = r#"^(.+) reads? (no messages|these messages(?: in order)?)(?: in ((?:sub-)?channel|the direct channel)(?: "([^"]+)")?)?(?::(?: (.+))?)?$"#
 )]
 fn chat_history(
     s: &mut Scenario,
@@ -486,7 +486,16 @@ fn chat_history(
     } else {
         expected_messages(step, &inline)
     };
-    let (channel, sub) = s.stream(&scope, &stream);
+    let (channel, sub) = if scope == "the direct channel" {
+        assert!(stream.is_empty(), "the direct channel has no name");
+        (
+            Some(s.direct.clone().expect("open the direct channel first")),
+            None,
+        )
+    } else {
+        assert_eq!(scope.is_empty(), stream.is_empty(), "name the channel");
+        s.stream(&scope, &stream)
+    };
     for reader in names(&readers) {
         s.channel().check_history(
             reader,
@@ -535,6 +544,17 @@ fn try_send(s: &mut Scenario, actor: String, message: String, parent: String) {
         Request::Send
     };
     s.last_request = Some((request, result));
+}
+
+#[then(
+    regex = r"^the node rejects the send request because (there is no usable key|signing is on hold)$"
+)]
+fn send_rejected(s: &mut Scenario, reason: String) {
+    let error = match reason.as_str() {
+        "there is no usable key" => Error::NoKey,
+        _ => Error::SigningHeld,
+    };
+    assert_eq!(s.last_request.take(), Some((Request::Send, Err(error))));
 }
 
 #[then("the node rejects the reply because the chain reached its limit")]

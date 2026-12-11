@@ -39,16 +39,6 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
     s.direct = Some(channel);
 }
 
-#[then(regex = r"^(.+) reads? these direct messages:$")]
-fn read_direct(s: &mut Scenario, readers: String, #[step] step: &cucumber::gherkin::Step) {
-    let channel = s.direct.clone().expect("send a direct message first");
-    let expected = expected_messages(step, "");
-    for reader in names(&readers) {
-        s.channel()
-            .check_history(reader, Some(&channel), None, 0, &expected, true);
-    }
-}
-
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]
 fn no_direct_copy(s: &mut Scenario, actor: String) {
     let channel = s.direct.clone().unwrap();
@@ -110,13 +100,8 @@ fn restart(s: &mut Scenario, actor: String, source: String) {
 fn private_channel(s: &mut Scenario, actor: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
-        .create_channel(key, &name, &[], retry, now)
-        .unwrap();
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node.create_channel(key, &name, &[], retry, now).unwrap();
     assert!(s.channels.insert(name, id).is_none());
 }
 
@@ -127,11 +112,8 @@ fn forward(s: &mut Scenario, actor: String, text: String, source: String, commen
     let source = (!source.is_empty()).then(|| s.channels[&source].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node
         .forward(
             key,
             &c.id,

@@ -51,6 +51,12 @@ impl Programs {
         }
     }
 
+    fn with_state_directory() -> Self {
+        let programs = Self::new();
+        std::fs::create_dir(&programs.state().dir).unwrap();
+        programs
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.directory.path().join(name)
     }
@@ -108,8 +114,7 @@ fn candidate(path: &Path, version: &str, version_action: &str, compatibility_act
 
 #[given("a replacement whose compatibility check prints success and exits with status 5")]
 fn failed_compatibility_exit(w: &mut Replacement) {
-    let p = Programs::new();
-    std::fs::create_dir(&p.state().dir).unwrap();
+    let p = Programs::with_state_directory();
     candidate(
         &p.file("airc"),
         "99.0.0",
@@ -117,12 +122,6 @@ fn failed_compatibility_exit(w: &mut Replacement) {
         &format!("printf '%s\\n' '{READABLE_JOURNAL}'\nexit 5"),
     );
     w.programs = Some(p);
-}
-
-#[when("the daemon validates the replacement")]
-async fn validate_replacement(w: &mut Replacement) {
-    let p = w.programs.as_mut().unwrap();
-    p.validate(ProgramCheck::new(p.file("airc"), false)).await;
 }
 
 #[then("the replacement is refused because the compatibility check exited unsuccessfully")]
@@ -136,8 +135,7 @@ fn refused_compatibility_exit(w: &mut Replacement) {
 
 #[given("a replacement that opens a journal rehearsal and waits during its compatibility check")]
 fn rehearsal(w: &mut Replacement) {
-    let programs = Programs::new();
-    std::fs::create_dir(&programs.state().dir).unwrap();
+    let programs = Programs::with_state_directory();
     drop(crate::state::Journal::open(&programs.state()).unwrap());
     candidate(
         &programs.file("airc"),
@@ -153,8 +151,7 @@ fn rehearsal(w: &mut Replacement) {
 
 #[given("a replacement that waits during its version check")]
 fn stalled_version(w: &mut Replacement) {
-    let p = Programs::new();
-    std::fs::create_dir(&p.state().dir).unwrap();
+    let p = Programs::with_state_directory();
     candidate(
         &p.file("airc"),
         "99.0.0",
@@ -165,17 +162,22 @@ fn stalled_version(w: &mut Replacement) {
 }
 
 #[when(
-    regex = r"^the daemon validates the replacement with a short (compatibility|version) limit$"
+    regex = r"^the daemon validates the replacement(?: with a short (compatibility|version) limit)?$"
 )]
-async fn validate_with_limit(w: &mut Replacement, phase: String) {
+async fn validate_replacement(w: &mut Replacement, phase: String) {
     let p = w.programs.as_mut().unwrap();
     let mut check = ProgramCheck::new(p.file("airc"), false);
-    if phase == "version" {
-        check.limit = SHORT_LIMIT;
-        assert_eq!(check.check_limit, CHECK_LIMIT);
-    } else {
-        check.check_limit = SHORT_LIMIT;
-        assert_eq!(check.limit, LIMIT);
+    match phase.as_str() {
+        "" => {}
+        "version" => {
+            check.limit = SHORT_LIMIT;
+            assert_eq!(check.check_limit, CHECK_LIMIT);
+        }
+        "compatibility" => {
+            check.check_limit = SHORT_LIMIT;
+            assert_eq!(check.limit, LIMIT);
+        }
+        _ => unreachable!("phase restricted by the step pattern"),
     }
     p.validate(check).await;
 }
@@ -234,8 +236,7 @@ fn compatibility_exited(w: &mut Replacement) {
 
 #[given("the daemon follows its original executable")]
 fn follow_program(w: &mut Replacement) {
-    let mut p = Programs::new();
-    std::fs::create_dir(&p.state().dir).unwrap();
+    let mut p = Programs::with_state_directory();
     let program = p.file("airc");
     candidate(&program, "0.0.1", "", "");
     let mut check = ProgramCheck::new(program.clone(), false);
