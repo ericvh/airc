@@ -1,8 +1,9 @@
 # Crate-local behaviour test migration
 
 The proposals below extend the crate-level approach in
-[ADR 0039](adr/0039-node-behaviour-tests.md). Their Gherkin migrations are
-not yet built. Each applies the [decision rule](#decision-rule) to every
+[ADR 0039](adr/0039-node-behaviour-tests.md). The
+[migration records](#migration-records) track what has landed.
+Each applies the [decision rule](#decision-rule) to every
 test in its crate. The
 [workspace assessment](workspace-behaviour-assessment.md#dispositions-by-crate-and-integration-family)
 retained these suites in Rust because exact bytes, on-disk contents,
@@ -364,6 +365,46 @@ Each crate adds a subsection here with the records from step 6.
 | Unrelated backup and hard link refused, files unchanged | `backups.feature`: outline *The upgrade stops when … is at the copy path* |
 | Stamped empty database, versions 16, 31, 99, a non-database file | `refused-versions.feature`: refusal outline, with 31 in place of 99 |
 | An absent file has no version | `refused-versions.feature`: outline *A reader finds no version for …*, which adds an empty file |
+
+### Daemon
+
+[ADR 0043](adr/0043-daemon-behaviour-tests.md) starts with the public
+offline authority and the journal. One original test was split and two
+were moved in full. The feature also runs the same endorsement steps
+with the competing proposal as the first choice. Both proposals are
+valid under the policy. A durable first vote makes the other fail.
+[Feature](../crates/daemon/tests/features/migration/offline-vote.feature) ·
+[Bindings](../crates/daemon/tests/migration.rs)
+
+| Native observation | Current observation |
+|---|---|
+| Another writer cannot open the directory | The second open returns `AddrInUse` while the first authority holds its lock. |
+| Wrong expected digest and missing pin prevent a vote | The pin is refused as untrusted, then the vote is refused for a missing durable pin. |
+| Repeated pin and endorsement leave two journal records | The tail contains exactly the configured policy and first proposal's lock, with the expected source and voter. |
+| Reopen and compaction preserve the first decision | Both reloads reject the competing vote and return the original vote byte for byte. The first signature verifies against the authenticated policy. |
+| The full node refuses a blank checkpoint after replay | The retained Rust test loads the blank checkpoint into a fresh node, then checks the exact refusal on the node holding the replayed pin and lock. |
+| Replacing the journal with a copy holds votes on both opens | The Unix scenario replaces the closed journal's file and reopens the same state directory twice. Both attempts fail with `SigningHeld`. A first vote succeeds after the same reopen with the original journal. |
+| Abandonment needs a pin and survives compaction | The scenario checks the refusal before pinning, both vote refusals after abandonment, the committed record for both proposals, and the refusal after compaction. Retrying returns the same declaration and signature with an empty journal tail. |
+
+The bindings read the write-ahead log size before and after compaction
+while the journal connection remains open. The logical checkpoint
+and empty tail are checked separately. The scenarios observe recorded
+state and replay after a response. The authority implementation sets
+the ordering between the commit and the response.
+
+The vote negative check requested a retry of the original proposal
+while expecting a conflict. The refusal step failed at
+`offline-vote.feature:34` and reported a successful vote. The physical
+compaction negative check skipped the compact call after writing the
+checkpoint. Both write-ahead log truncation steps failed.
+
+On macOS the native baseline passed 61 tests with four ignored.
+The migrated suite passed 60 tests with four ignored, including the
+runner that passed seven scenarios and 76 steps in 0.37 seconds.
+The reported test-target times totalled 5.40 seconds before the change
+and 6.88 after it. The feature has 107 lines. The migration target has
+368 lines and shares the existing 81-line electorate and state fixture
+with the native migration tests.
 
 ### Protocol
 

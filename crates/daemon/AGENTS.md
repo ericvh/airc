@@ -10,3 +10,7 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
 - Files in the state directory are replaced atomically through `airc_state::replace` and have mode 0600.
 - The key file is [airc-keys](../keys/AGENTS.md); the journal and the event driver are [airc-runtime](../runtime/AGENTS.md).
 - Diagnostics go through `tracing`.
+- Daemon behaviour features live in `tests/features/`. The offline migration
+  target uses the public authority and journal. Its `cucumber` dependency
+  names `airc-testing`. Select one scenario tag with `AIRC_DAEMON_SCENARIO`
+  on the `migration` target.

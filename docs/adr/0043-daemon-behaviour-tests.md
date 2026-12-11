@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. Daemon feature migration is pending.
+Proposed. Offline vote retries, moved-journal holds, and abandonment
+replay have executable scenarios. The remaining daemon families are pending.
 
 ## Context
 
@@ -115,9 +116,9 @@ invariants, each for a reason named above. The crate gains `airc-testing` as a d
 
 ## Verification
 
-`cargo test --locked -p airc-daemon` runs the native baseline: 55
-passed and 4 ignored. Map each assertion to a scenario observation or a
-retained test. Select the vote scenario by tag. An expectation for the
-competing proposal's endorsement must fail at that exact attempt. Rerun
-the complete daemon target set. Review each binding against its step
-text.
+`cargo test --locked -p airc-daemon` runs the daemon targets. The
+pre-migration run at `609ea18` passed 61 tests and ignored four.
+`AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration`
+selects the first feature. Its migration record maps the replaced
+assertions and records both negative checks.
+[Daemon migration record](../crate-behaviour-migration.md#daemon)

@@ -304,6 +304,7 @@ dependencies = [
  "airc-runtime",
  "airc-state",
  "airc-store",
+ "airc-testing",
  "hex",
  "secrecy",
  "serde",
