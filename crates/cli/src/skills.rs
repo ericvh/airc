@@ -243,21 +243,37 @@ fn publish(
 }
 
 fn read_skill(path: &Path, destination: &Path) -> Result<Option<String>, Failure> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_failure(destination, error)),
-    };
-    if !metadata.is_file() {
-        return Err(skill_conflict(destination));
-    }
-    match fs::read_to_string(path) {
-        Ok(contents) => Ok(Some(contents)),
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-            Err(skill_conflict(destination))
+    read_local_text(path, 64 * 1024).map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidData {
+            skill_conflict(destination)
+        } else {
+            io_failure(destination, error)
         }
-        Err(error) => Err(io_failure(destination, error)),
+    })
+}
+
+/// Reads a bounded UTF-8 document from a regular local file.
+fn read_local_text(path: &Path, limit: usize) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "expected a regular file",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     }
+    let bytes = airc_api::attachment::read_bounded(path, limit).map_err(|error| match error {
+        airc_api::attachment::ReadError::Io(error) => error,
+        error @ airc_api::attachment::ReadError::TooLarge { .. } => {
+            io::Error::new(io::ErrorKind::InvalidData, error)
+        }
+    })?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 fn installed_state(original: Option<&str>, destination: &Path) -> Result<Option<PathBuf>, Failure> {

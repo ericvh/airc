@@ -122,15 +122,18 @@ the recorded state directory, daemon reachability and identity, and the
 MCP registration on disk. `--state-dir` or `AIRC_STATE_DIR` can select a
 state directory for comparison. The check reads the project Codex
 configuration or Claude Code's local, project, and user registrations
-without running the host. Confirm tool discovery inside the running
-host session. [Claude MCP scopes](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)
+without running the host. It uses the identity named by a matching MCP
+registration unless `--as` selects one for comparison. Confirm tool
+discovery inside the running host session. [Claude MCP scopes](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)
 
 The command succeeds when it can report the inspection. In `--json`,
-`ready` means the on-disk binding and registration match and the daemon
-answers. `session_verified` is false. The `skill` and `mcp_registration`
-fields distinguish missing, different, unreadable, and matching
-configurations. The `daemon` field reports reachability. `--plain`
-prints one tab-separated record with project path, state directory,
+`ready` means the on-disk binding and registration match and the selected
+identity answers. `session_verified` is false. The `skill` and
+`mcp_registration` fields distinguish missing, different, unreadable,
+and matching configurations. `different_identity` means the registration
+does not use the selected identity or names the primary identity as a
+helper. The `daemon` field reports reachability or an unavailable identity.
+`--plain` prints one tab-separated record with project path, state directory,
 identity or `-`, and `ready` or `needs_attention`.
 
 In an already open session the skill can use the local CLI to start the

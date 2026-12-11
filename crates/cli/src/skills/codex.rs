@@ -74,11 +74,43 @@ impl Config {
     }
 }
 
-pub(super) fn mcp_arguments<'a>(
-    args: impl IntoIterator<Item = &'a str>,
-) -> Option<Option<PathBuf>> {
+/// The identity selected by an AiRC MCP command.
+pub(super) enum McpIdentity {
+    Primary,
+    Acting(String),
+    Helper(String),
+}
+
+impl McpIdentity {
+    pub(super) fn token(&self) -> Option<&str> {
+        match self {
+            Self::Primary => None,
+            Self::Acting(token) | Self::Helper(token) => Some(token),
+        }
+    }
+}
+
+/// The state directory and identity selected by an AiRC MCP command.
+pub(super) struct McpArguments {
+    pub(super) state_dir: Option<PathBuf>,
+    pub(super) identity: McpIdentity,
+}
+
+pub(super) fn mcp_arguments<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<McpArguments> {
     let cli = Cli::try_parse_from(std::iter::once("airc").chain(args)).ok()?;
-    matches!(cli.command, Command::Mcp { .. }).then_some(cli.state_dir)
+    let Command::Mcp { helper } = cli.command else {
+        return None;
+    };
+    let identity = match (cli.acting, helper) {
+        (None, None) => McpIdentity::Primary,
+        (Some(token), None) => McpIdentity::Acting(token),
+        (None, Some(token)) => McpIdentity::Helper(token),
+        (Some(_), Some(_)) => return None,
+    };
+    Some(McpArguments {
+        state_dir: cli.state_dir,
+        identity,
+    })
 }
 
 fn configure_server(
@@ -117,7 +149,7 @@ fn configure_server(
         mcp_arguments(args)
     });
     let argument_state = match existing {
-        Some(Some(state)) => state,
+        Some(Some(arguments)) => arguments.state_dir,
         Some(None) => {
             return Err(conflict(
                 destination,
@@ -164,17 +196,7 @@ fn configure_server(
         server.insert("args", value(args));
     }
 
-    let has_request = |values: &Array| values.iter().any(|item| item.as_str() == Some("request"));
-    if server.get("enabled").and_then(Item::as_bool) == Some(false)
-        || server
-            .get("enabled_tools")
-            .and_then(Item::as_array)
-            .is_some_and(|items| !has_request(items))
-        || server
-            .get("disabled_tools")
-            .and_then(Item::as_array)
-            .is_some_and(has_request)
-    {
+    if request_disabled(server) {
         return Err(conflict(destination, "the airc request tool is disabled"));
     }
     match server
@@ -210,6 +232,20 @@ fn configure_server(
         request.insert("approval_mode", Item::Value(approved));
     }
     Ok(state_dir)
+}
+
+/// Whether Codex's server or tool settings prevent discovery of `request`.
+pub(super) fn request_disabled(server: &dyn TableLike) -> bool {
+    let has_request = |values: &Array| values.iter().any(|item| item.as_str() == Some("request"));
+    server.get("enabled").and_then(Item::as_bool) == Some(false)
+        || server
+            .get("enabled_tools")
+            .and_then(Item::as_array)
+            .is_some_and(|items| !has_request(items))
+        || server
+            .get("disabled_tools")
+            .and_then(Item::as_array)
+            .is_some_and(has_request)
 }
 
 fn set_state_arg(args: &mut Array, path: &str) {
