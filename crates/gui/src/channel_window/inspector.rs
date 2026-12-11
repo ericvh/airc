@@ -94,7 +94,12 @@ fn channel_inspector() {
     let scale = crate::icons::inspector::PIXELS_PER_POINT;
     let (width, height) = ((FRAME.x * scale) as u32, (FRAME.y * scale) as u32);
     let lines = (panes.len() as u32).div_ceil(COLUMNS);
-    let mut sheet = image::RgbaImage::new(width * COLUMNS, height * lines);
+    // A cell no pane fills shows the backdrop, as the panes do.
+    let mut sheet = image::RgbaImage::from_pixel(
+        width * COLUMNS,
+        height * lines,
+        image::Rgba(BACKGROUND.to_array()),
+    );
     for (index, pane) in panes.into_iter().enumerate() {
         let window = std::cell::RefCell::new(ChannelWindow::new(
             Stream::main("ch:0123456789abcd".into()),

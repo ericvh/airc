@@ -116,9 +116,9 @@ then choose **Invite participants…**. It opens **Invitations** in the channel
 window. The entry appears for channel operators and admins; the creator is
 an admin.
 
-![The channel actions menu with Invite participants, Create sub-channel here, and Follow sub-channels](images/setup-channel-actions.jpg)
+![The channel actions menu with Jump to first unread, Mute notifications, Ignored chat, Invite participants, Follow sub-channels, and Channel settings](images/setup-channel-actions.jpg)
 
-![The Invite participants dialog with role, history access, expiry, and number of uses](images/setup-invite.jpg)
+![The Invitations pane of the channel window with role, history access, expiry, and number of uses](images/setup-invite.jpg)
 
 | Setting | Choices | Default |
 |---|---|---|

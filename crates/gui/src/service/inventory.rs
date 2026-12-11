@@ -66,6 +66,17 @@ impl<T: Send + 'static> Inventory<T> {
         self.result.as_ref()
     }
 
+    /// An inventory that holds `value` and asks the daemon for nothing for
+    /// an hour: for a sheet rendered without a daemon.
+    #[cfg(test)]
+    pub(super) fn ready(value: T) -> Self {
+        Self {
+            waiting: None,
+            result: Some(Ok(value)),
+            next: Some(Instant::now() + Duration::from_secs(3600)),
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.next = None;
     }

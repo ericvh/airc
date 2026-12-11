@@ -511,6 +511,16 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
     retry
 }
 
+impl DaemonPane {
+    /// Shows `mailboxes`, and no peers, as a daemon that answered would,
+    /// without asking a daemon again: for the settings inspector.
+    #[cfg(test)]
+    pub(crate) fn show_sample(&mut self, mailboxes: Vec<api::MailboxRegistration>) {
+        self.peers = super::inventory::Inventory::ready(Vec::new());
+        self.mailboxes = super::inventory::Inventory::ready(mailboxes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

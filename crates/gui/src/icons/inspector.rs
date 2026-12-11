@@ -34,7 +34,7 @@ const CELL: Vec2 = vec2(132.0, 150.0);
 const COLUMNS: usize = 6;
 const LARGE: f32 = 72.0;
 /// Height of the context part of the sheet.
-const CONTEXT: f32 = 420.0;
+const CONTEXT: f32 = 440.0;
 /// The message action that the simulated pointer rests on.
 const HOVERED_ACTION: usize = 1;
 
@@ -354,7 +354,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
             egui::containers::menu::menu_style(ui.style_mut());
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(200.0);
-                let groups: [&[(Icon, &str)]; 2] = [
+                let groups: [&[(Icon, &str)]; 3] = [
                     &[
                         (Icon::Unread, "Jump to first unread"),
                         (Icon::BellOff, "Mute notifications"),
@@ -362,9 +362,9 @@ fn in_context(ui: &mut Ui, context: Rect) {
                     ],
                     &[
                         (Icon::PersonAdd, "Invite participants…"),
-                        (Icon::ShieldCheck, "Grant access…"),
-                        (Icon::Key, "Request channel keys…"),
+                        (Icon::Feed, "Follow sub-channels…"),
                     ],
+                    &[(Icon::Gear, "Channel settings…")],
                 ];
                 for (index, group) in groups.into_iter().enumerate() {
                     if index > 0 {

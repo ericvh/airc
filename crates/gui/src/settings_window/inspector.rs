@@ -76,7 +76,9 @@ fn settings_inspector() {
             pending: 0,
         },
     };
-    let paths = airc_state::Paths::at(std::env::temp_dir().join("airc-settings-inspector"));
+    // A path that names no machine, for a sheet the documentation shows.
+    let paths = airc_state::Paths::at(std::path::PathBuf::from("/home/sample/.local/state/airc"));
+    let mailboxes = sample_mailboxes();
     logicraft_ui::set_accent(crate::accent::controls(crate::theme::palette()));
     let panes: Vec<Pane> = Pane::GROUPS
         .iter()
@@ -85,7 +87,12 @@ fn settings_inspector() {
     let scale = crate::icons::inspector::PIXELS_PER_POINT;
     let (width, height) = ((FRAME.x * scale) as u32, (FRAME.y * scale) as u32);
     let lines = (panes.len() as u32).div_ceil(COLUMNS);
-    let mut sheet = image::RgbaImage::new(width * COLUMNS, height * lines);
+    // A cell no pane fills shows the backdrop, as the panes do.
+    let mut sheet = image::RgbaImage::from_pixel(
+        width * COLUMNS,
+        height * lines,
+        image::Rgba(BACKGROUND.to_array()),
+    );
     for (index, pane) in panes.into_iter().enumerate() {
         let window = std::cell::RefCell::new(None);
         let frame = crate::icons::inspector::render(FRAME, None, |ui| {
@@ -96,7 +103,8 @@ fn settings_inspector() {
                 .rect_filled(Rect::from_min_size(Pos2::ZERO, FRAME), 0.0, BACKGROUND);
             let mut window = window.borrow_mut();
             let window = window.get_or_insert_with(|| {
-                let daemon = crate::service::DaemonPane::new(&ctx, &paths, &paths.dir, None);
+                let mut daemon = crate::service::DaemonPane::new(&ctx, &paths, &paths.dir, None);
+                daemon.show_sample(mailboxes.clone());
                 SettingsWindow::new(pane, Some(&workspace), daemon)
             });
             let shown = Shown {
@@ -133,6 +141,55 @@ fn settings_inspector() {
     );
     sheet.save(&path).expect("write the settings sheet");
     println!("settings sheet: {}", path.display());
+}
+
+/// Mailbox registrations of three channels: connected with a fresh report,
+/// offline with a stale one, and revoked.
+fn sample_mailboxes() -> Vec<airc_api::api::MailboxRegistration> {
+    use airc_api::api::{MailboxRegistration, MailboxStatistics};
+    let now = airc_api::text::now_ms();
+    let registration =
+        |name: &str, channel: &str, active, connected, statistics| MailboxRegistration {
+            channel: channel.into(),
+            channel_name: Some(name.into()),
+            sponsor: "a1b2c3d4e5f60718".repeat(4),
+            sponsor_name: Some("Sample".into()),
+            endpoint: "9f3e2d1c0b0a9988".repeat(4),
+            addr: "peer:sample".into(),
+            active,
+            connected,
+            can_revoke: true,
+            can_manage: true,
+            key: None,
+            statistics,
+        };
+    let report = |age_ms: u64, stale, envelopes: u64| MailboxStatistics {
+        reported_ms: now - age_ms,
+        stale,
+        last_sync_ms: now - age_ms - 30_000,
+        retained_envelopes: envelopes,
+        ciphertext_bytes: envelopes * 1873,
+        received_envelopes: envelopes / 40,
+        offered_envelopes: envelopes / 9,
+        stalled: false,
+    };
+    vec![
+        registration(
+            "release-team",
+            "ch:0123456789abcd",
+            true,
+            true,
+            Some(report(10_000, false, 18_420)),
+        ),
+        registration(
+            "design",
+            "ch:1a2b3c4d5e6f70",
+            true,
+            false,
+            Some(report(47 * 60_000, true, 3_310)),
+        ),
+        registration("archive", "ch:0f0e0d0c0b0a09", false, false, None),
+    ]
 }
 
 /// Renders the tones of every named accent to a PNG: each tone as a swatch

@@ -838,6 +838,8 @@ name.
 open conversation: a navigation on the left, as in the settings window, and
 the rows of the chosen pane on the right. Its panes are in three groups.
 
+![The channel window once per pane, for an admin of a sample channel: Notifications, Following, Keys, Invitations, Grant access, Helpers, Policy, Sub-channels, and Forge](images/channel.png)
+
 | Group | Pane | Content |
 |---|---|---|
 | You | **Notifications** | **Mute notifications** for the conversation. A sub-channel muted with its channel offers no choice of its own. |
@@ -859,13 +861,17 @@ the rows of the chosen pane on the right. Its panes are in three groups.
 - The button at the top right, **Escape**, or a click outside closes the
   window.
 - The channel inspector renders the window once per pane to a PNG, with a
-  sample group and without a daemon (`AIRC_CHANNEL` names the file):
+  sample group and without a daemon (`AIRC_CHANNEL` names the file).
+  [`images/channel.png`](images/channel.png) is that sheet at half size,
+  reduced to 256 colours. A change to a pane replaces it:
 
   ```sh
-  cargo test -p airc-gui --lib channel_inspector -- --ignored --nocapture
+  AIRC_CHANNEL="$PWD/docs/images/channel.png" cargo test -p airc-gui --lib channel_inspector -- --ignored --nocapture
   ```
 
 ## Settings window
+
+![The settings window once per pane, with a sample identity, sample mailbox registrations, and no daemon](images/settings.png)
 
 The Identity pane offers **Create compact contact** for hybrid identities.
 The generated token can be copied or withdrawn from its dialog. Paste a
@@ -930,10 +936,13 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 - The button at the top right, **Escape**, or a click outside closes the
   window.
 - The settings inspector renders the window once per pane to a PNG, with a
-  sample identity and without a daemon (`AIRC_SETTINGS` names the file):
+  sample identity, sample mailbox registrations, and without a daemon
+  (`AIRC_SETTINGS` names the file). [`images/settings.png`](images/settings.png)
+  is that sheet at half size, reduced to 256 colours. A change to a pane
+  replaces it:
 
   ```sh
-  cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
+  AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
   ```
 
 The connection panes show the running daemon, run it as a service, edit its
