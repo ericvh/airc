@@ -9,11 +9,17 @@ use airc_crypto::{Digest, PublicKey, Registry};
 use super::LifecycleEvidence;
 use crate::encoding::check_max;
 use crate::lifecycle::{
-    LifecycleAction, LifecycleApprover, LifecycleAuthorityHead, LifecycleSeatTransfer,
-    LifecycleStatement,
+    LifecycleAction, LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead,
+    LifecycleSeatTransfer, LifecycleStatement,
 };
 use crate::owner::{OwnerRecord, VerifiedOwnerHistory};
 use crate::{Error, Result, Signable, limits};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Verified {
+    pub(super) approvals: Vec<LifecycleApproval>,
+    pub(super) owner_history: Option<VerifiedOwnerHistory>,
+}
 
 pub(super) fn verify(
     statement: &LifecycleStatement,
@@ -21,7 +27,7 @@ pub(super) fn verify(
     owner: &PublicKey,
     canonical: bool,
     registry: &Registry,
-) -> Result<()> {
+) -> Result<Verified> {
     let observers = if statement.action() == &LifecycleAction::Delete {
         evidence.genesis.observers.as_slice()
     } else {
@@ -83,7 +89,8 @@ pub(super) fn verify(
     if creator == owner {
         creating_owner = paths.follow(creator, registry)?;
     }
-    if let Some(history) = owner_path(owner, &evidence.owner_history, registry)? {
+    let owner_history = owner_path(owner, &evidence.owner_history, registry)?;
+    if let Some(history) = &owner_history {
         let active = &history.keys().signing;
         let seat_key = &creating_owner.0;
         if seat_key == owner || history.signing_keys().any(|key| key == seat_key) {
@@ -121,17 +128,21 @@ pub(super) fn verify(
                 "lifecycle approval does not match its authority path",
             ));
         }
-        approvals.push((approval.approver().clone(), signed));
+        approvals.push((approval, signed));
     }
     if canonical {
-        if !approvals.is_sorted_by(|left, right| left.0 < right.0) {
+        if !approvals.is_sorted_by(|left, right| left.0.approver() < right.0.approver()) {
             return Err(Error::NonCanonical);
         }
     } else {
-        approvals.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        approvals.sort_unstable_by(|left, right| left.0.approver().cmp(right.0.approver()));
     }
-    evidence.approvals = approvals.into_iter().map(|(_, signed)| signed).collect();
-    Ok(())
+    let (approvals, signatures) = approvals.into_iter().unzip();
+    evidence.approvals = signatures;
+    Ok(Verified {
+        approvals,
+        owner_history,
+    })
 }
 
 fn transfer_position(left: &LifecycleSeatTransfer, right: &LifecycleSeatTransfer) -> Ordering {

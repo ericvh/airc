@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle.rs
++++ b/crates/node/src/node/lifecycle.rs
+@@ -270,5 +270,5 @@
+     registry: &Registry,
+ ) -> crate::Result<()> {
+-    if group.has_disputed_seat_rotation(seat, registry) {
++    if false && group.has_disputed_seat_rotation(seat, registry) {
+         return Err(Error::UnavailableSigner);
+     }

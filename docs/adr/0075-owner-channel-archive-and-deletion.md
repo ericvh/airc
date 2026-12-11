@@ -3,10 +3,10 @@
 ## Status
 
 Proposed. Protocol verifies detached statements and the authority evidence
-in portable lifecycle proofs. A node with the group genesis verifies approvals against its
-trusted owner history and accepted permanent-seat rotations, and can
-preview and check an archive boundary. Durable transitions, portable
-proof delivery, and purge remain open.
+in portable lifecycle proofs. A node checks received proofs for tracked
+groups against known owner histories and permanent-seat evidence. It can
+also preview and check archive boundaries. Durable transitions, proof
+delivery, and purge remain open.
 
 ## Context
 
@@ -369,16 +369,36 @@ Detached seat paths require fresh successors across all permanent seats.
 The proof carries the archive's exact committed history heads when the
 statement archives the group.
 
-This check establishes the carried authority paths. Receipt-time
-comparison with trusted local evidence, proof delivery, and journal
-transitions remain open.
-
 All 24 portable proof scenarios and their 125 steps passed, including
 Hybrid signatures. The Protocol and Node suites and strict Clippy passed.
 Seven mutation patches triggered their corresponding scenario checks.
 [Portable proof scenarios](../../crates/proto/tests/features/lifecycle/proof.feature) ·
 [Encoding](../protocol.md#portable-channel-lifecycle-proofs) ·
 [Proof mutation patches](../../crates/proto/tests/mutations)
+
+### Authority at receipt of a portable proof
+
+The node checks proofs for tracked groups, including groups whose genesis
+has yet to arrive. An enrolled creating owner's supplied path must agree
+with the recipient's pin and be selected by the owner-history resolver.
+A newer verified recovery can supersede conflicting ordinary rotations.
+Held retirements of signing keys apply to every required approval.
+
+Detached seat transfers can establish authority before the rotation
+envelope arrives. Each transfer must agree with held permanent rotations.
+A fork that voids a held fresh rotation or carries a competing fresh
+rotation disputes the terminal seat. A fork confined to ordinary content
+leaves seat authority in place.
+
+Verification leaves carried paths unpersisted. The durable receipt must
+keep the accepted authority and relevant conflict evidence, including
+detached transfers learned without the original log. Authenticated proof
+delivery, archive application, and deletion purge remain open.
+
+All 18 receipt scenarios, the Node and Protocol suites, and strict Clippy
+passed. Six new mutation patches and two updated patches triggered the
+corresponding scenario checks.
+[Receipt authority scenarios](../../crates/node/tests/features/sim/lifecycle/receipt.feature)
 
 ## Consequences
 

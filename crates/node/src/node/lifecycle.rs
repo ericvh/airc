@@ -1,5 +1,7 @@
 //! Verify approvals against the replica's genesis, ACL, and trusted histories.
 
+mod receipt;
+
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use airc_crypto::{Digest, PublicKey, Registry};
@@ -8,13 +10,14 @@ use airc_proto::lifecycle::{
     LifecycleSeatTransfer, LifecycleStatement,
 };
 use airc_proto::migration::MigrationHistory;
+use airc_proto::owner::{OwnerRecordId, VerifiedOwnerHistory};
 use airc_proto::{ChannelId, Error as ProtocolError, MsgId, Signable, Signed};
 
 use super::contacts::Contacts;
 use super::{Error, Node};
 use crate::ArchivePreview;
 use crate::acl::Op;
-use crate::channel::MigrationStage;
+use crate::channel::{Channel, MigrationStage};
 
 type Rotations = BTreeMap<PublicKey, (PublicKey, MsgId)>;
 type TransferPosition = (PublicKey, Option<Digest>, PublicKey);
@@ -188,11 +191,25 @@ impl Node {
         }
         let rotations = group.permanent_rotations();
         let mut transfers = Transfers::new(statement, proofs, &self.registry)?;
-        let mut creator_authority =
-            Some(self.lifecycle_creator_authority(&creator, &owner, &rotations, &mut transfers)?);
+        let mut creator_tip = &owner;
+        if creator == owner {
+            while let Some((successor, _)) = rotations.get(creator_tip) {
+                creator_tip = successor;
+            }
+            check_terminal_seat(group, creator_tip, &self.registry)?;
+        }
+        let mut creator_authority = Some(Self::lifecycle_creator_authority(
+            &self.contacts,
+            &creator,
+            &owner,
+            creator_tip,
+            &rotations,
+            &mut transfers,
+        )?);
         let mut seats = BTreeMap::new();
         for observer in observers {
             let (key, head) = transfers.seat(&observer, &rotations)?;
+            check_terminal_seat(group, &key, &self.registry)?;
             seats.insert(observer, (key, head));
         }
 
@@ -220,42 +237,23 @@ impl Node {
     }
 
     fn lifecycle_creator_authority(
-        &self,
+        contacts: &Contacts,
         creator: &PublicKey,
         owner: &PublicKey,
+        creator_tip: &PublicKey,
         rotations: &Rotations,
         transfers: &mut Transfers<'_>,
     ) -> crate::Result<(PublicKey, LifecycleAuthorityHead)> {
-        let history = self
-            .contacts
-            .history_for_anchor(owner, "lifecycle anchor has conflicting owner pins")?;
-        if let Some(history) = history {
-            let active = &history.keys().signing;
-            let mut seat = creator;
-            if creator == owner {
-                while let Some((successor, _)) = rotations.get(seat) {
-                    seat = successor;
-                }
+        let history =
+            contacts.history_for_anchor(owner, "lifecycle anchor has conflicting owner pins")?;
+        if let Some((active, tip)) = owner_history_authority(owner, creator_tip, history)? {
+            if creator == owner && transfers.0.keys().any(|(seat, _, _)| seat == creator) {
+                transfers.seat(creator, rotations)?;
             }
-            if seat == creator || history.signing_keys().any(|key| key == seat) {
-                if creator == owner && transfers.0.keys().any(|(seat, _, _)| seat == creator) {
-                    transfers.seat(creator, rotations)?;
-                }
-                let tip = history
-                    .records()
-                    .last()
-                    .expect("verified history has an enrollment");
-                return Ok((
-                    active.clone(),
-                    LifecycleAuthorityHead::OwnerHistory(tip.clone()),
-                ));
-            }
-            // A live original key can transfer this channel's seat while
-            // remaining the owner's global key. A known change of the root
-            // to a third key leaves competing claims to lifecycle authority.
-            if active != owner {
-                return Err(Error::UnavailableSigner);
-            }
+            return Ok((
+                active.clone(),
+                LifecycleAuthorityHead::OwnerHistory(tip.clone()),
+            ));
         }
         if creator == owner {
             transfers.seat(creator, rotations)
@@ -264,6 +262,42 @@ impl Node {
             Ok((owner.clone(), LifecycleAuthorityHead::Genesis))
         }
     }
+}
+
+fn check_terminal_seat(
+    group: &Channel,
+    seat: &PublicKey,
+    registry: &Registry,
+) -> crate::Result<()> {
+    if group.has_disputed_seat_rotation(seat, registry) {
+        return Err(Error::UnavailableSigner);
+    }
+    Ok(())
+}
+
+fn owner_history_authority<'a>(
+    owner: &PublicKey,
+    creator_tip: &PublicKey,
+    history: Option<&'a VerifiedOwnerHistory>,
+) -> crate::Result<Option<(&'a PublicKey, &'a OwnerRecordId)>> {
+    let Some(history) = history else {
+        return Ok(None);
+    };
+    let active = &history.keys().signing;
+    if history.signing_keys().any(|key| key == creator_tip) {
+        let tip = history
+            .records()
+            .last()
+            .expect("verified history has enrollment");
+        return Ok(Some((active, tip)));
+    }
+    // A live original key can transfer this channel's seat while
+    // remaining the owner's global key. A different global successor
+    // and a scoped successor establish competing claims.
+    if active != owner {
+        return Err(Error::UnavailableSigner);
+    }
+    Ok(None)
 }
 
 fn check_approval_authority(

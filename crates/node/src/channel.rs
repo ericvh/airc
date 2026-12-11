@@ -646,6 +646,22 @@ impl Channel {
         self.acl.current().permanent_rotations.clone()
     }
 
+    /// Fork evidence for a terminal permanent seat can hide a conflicting
+    /// fresh rotation. A fork that contains only content leaves its seat.
+    pub(crate) fn has_disputed_seat_rotation(&self, seat: &PublicKey, registry: &Registry) -> bool {
+        let Some(fork) = self.fork(seat) else {
+            return false;
+        };
+        let fresh_rotation = |body: &Body| matches!(body, Body::Acl(airc_proto::AclOp::Rotate { keys, .. }) if keys.fresh);
+        [&fork.first, &fork.second].iter().any(|signed| {
+            Envelope::open(signed, registry)
+                .is_ok_and(|verified| fresh_rotation(&verified.envelope.body))
+        }) || self
+            .slots
+            .range((seat.clone(), fork.seq)..=(seat.clone(), u64::MAX))
+            .any(|(_, id)| fresh_rotation(&self.entries[id].envelope.body))
+    }
+
     /// Whether the replica has no genesis yet.
     pub fn awaiting_genesis(&self) -> bool {
         self.direct.is_none() && !self.acl.has_genesis()

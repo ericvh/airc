@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/contacts.rs
++++ b/crates/node/src/node/contacts.rs
+@@ -156,5 +156,5 @@
+             .paths
+             .iter()
+-            .any(|(known, paths)| known != pin && has_signing_key(paths, anchor))
++            .any(|(known, paths)| false && known != pin && has_signing_key(paths, anchor))
+         {
+             return Err(airc_proto::Error::Invalid(CONFLICT).into());

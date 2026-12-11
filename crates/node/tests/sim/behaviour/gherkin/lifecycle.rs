@@ -1,6 +1,6 @@
 use airc_proto::lifecycle::{
-    LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleSeatTransfer,
-    LifecycleStatement, SeatTransferStatement,
+    LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence,
+    LifecycleProof, LifecycleSeatTransfer, LifecycleStatement, SeatTransferStatement,
 };
 use airc_proto::migration::MigrationHistory;
 use airc_proto::owner::{OwnerChange, OwnerRecord, RecoveryPolicy, VerifiedOwnerHistory};
@@ -13,6 +13,7 @@ pub(super) struct Example {
     approvals: Vec<Signed<LifecycleApproval>>,
     transfers: Vec<LifecycleSeatTransfer>,
     owner_path: Vec<OwnerRecord>,
+    portable: Option<Vec<u8>>,
     outcome: Option<Result<(), Error>>,
 }
 
@@ -24,20 +25,7 @@ fn lifecycle_statement(s: &mut Scenario, action: String) {
         LifecycleStatement::delete(c.id.clone(), &registry)
     } else {
         let node = c.world.node(&c.admin.0);
-        let genesis = node
-            .valid_ids(&c.id)
-            .unwrap()
-            .into_iter()
-            .find(|id| {
-                matches!(
-                    Envelope::open(&node.export(&c.id, id).unwrap(), &registry)
-                        .unwrap()
-                        .envelope
-                        .body,
-                    Body::Acl(AclOp::Create(..))
-                )
-            })
-            .expect("the replica holds the genesis");
+        let (genesis, _) = group_genesis(node, &c.id, &registry);
         let head = common::head_of(node, &c.id, &genesis, &registry);
         LifecycleStatement::archive(
             &MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap(),
@@ -47,8 +35,28 @@ fn lifecycle_statement(s: &mut Scenario, action: String) {
     s.lifecycle.statement = Some(statement.unwrap());
 }
 
-#[given(regex = r"^the replica pins (\w+)'s owner enrollment with (\w+) as recovery signer$")]
-fn lifecycle_enroll(s: &mut Scenario, owner: String, recovery: String) {
+fn group_genesis(
+    node: &mut Node,
+    channel: &ChannelId,
+    registry: &Registry,
+) -> (MsgId, airc_proto::Genesis) {
+    node.valid_ids(channel)
+        .unwrap()
+        .into_iter()
+        .find_map(|id| {
+            let signed = node.export(channel, &id)?;
+            match Envelope::open(&signed, registry).unwrap().envelope.body {
+                Body::Acl(AclOp::Create(genesis, _)) => Some((id, genesis)),
+                _ => None,
+            }
+        })
+        .expect("the replica holds the genesis")
+}
+
+#[given(
+    regex = r"^the replica(?: for (\w+))? pins (\w+)'s owner enrollment with (\w+) as recovery signer$"
+)]
+fn lifecycle_enroll(s: &mut Scenario, replica: String, owner: String, recovery: String) {
     let c = s.channel();
     let registry = c.world.registry.clone();
     let owner = Identity::named(&registry, c.world.suite, &owner);
@@ -59,18 +67,33 @@ fn lifecycle_enroll(s: &mut Scenario, owner: String, recovery: String) {
     };
     let record = common::sign(&change, [&owner, &recovery], &registry);
     let pin = change.enrollment_id(&registry).unwrap();
+    let peer = if replica.is_empty() {
+        &c.admin.0
+    } else {
+        &c.participants[&replica].0
+    };
     c.world
-        .node(&c.admin.0)
+        .node(peer)
         .pin_owner(pin, std::slice::from_ref(&record))
         .unwrap();
     s.lifecycle.owner_path = vec![record];
 }
 
 #[given(
-    regex = r"^the replica learns that (\w+) (rotated|recovered) owner signing authority to (\w+)$"
+    regex = r"^the replica(?: for (\w+))? learns that (\w+) (rotated|recovered) owner signing authority to (\w+)( from enrollment)?$"
 )]
-fn lifecycle_owner_change(s: &mut Scenario, signer: String, action: String, next: String) {
+fn lifecycle_owner_change(
+    s: &mut Scenario,
+    replica: String,
+    signer: String,
+    action: String,
+    next: String,
+    branch: String,
+) {
     let path = &mut s.lifecycle.owner_path;
+    if !branch.is_empty() {
+        path.truncate(1);
+    }
     let c = s.channel.as_mut().unwrap();
     let registry = c.world.registry.clone();
     let signer = Identity::named(&registry, c.world.suite, &signer);
@@ -90,7 +113,12 @@ fn lifecycle_owner_change(s: &mut Scenario, signer: String, action: String, next
         }
     };
     path.push(common::sign(&change, [&signer, &next], &registry));
-    c.world.node(&c.admin.0).pin_owner(pin, path).unwrap();
+    let peer = if replica.is_empty() {
+        &c.admin.0
+    } else {
+        &c.participants[&replica].0
+    };
+    c.world.node(peer).pin_owner(pin, path).unwrap();
 }
 
 #[when(
@@ -237,4 +265,138 @@ fn lifecycle_authority(s: &mut Scenario, outcome: String) {
         _ => unreachable!("the matcher restricts the outcome"),
     };
     assert_eq!(s.lifecycle.outcome.take().unwrap(), expected);
+}
+
+#[when(regex = r"^the parties package the portable lifecycle proof( with owner history)?$")]
+fn package_lifecycle(s: &mut Scenario, include_history: String) {
+    let c = s.channel.as_mut().unwrap();
+    let example = &mut s.lifecycle;
+    let registry = c.world.registry.clone();
+    let statement = example.statement.as_ref().unwrap();
+    let node = c.world.node(&c.admin.0);
+    let (genesis_id, genesis) = group_genesis(node, &c.id, &registry);
+    let boundary = matches!(
+        statement.action(),
+        airc_proto::lifecycle::LifecycleAction::Archive { .. }
+    )
+    .then(|| {
+        let head = common::head_of(node, &c.id, &genesis_id, &registry);
+        MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap()
+    });
+    let proof = LifecycleProof::new(
+        statement.clone(),
+        LifecycleEvidence {
+            genesis,
+            boundary,
+            approvals: example.approvals.clone(),
+            seat_transfers: example.transfers.clone(),
+            owner_history: if include_history.is_empty() {
+                Vec::new()
+            } else {
+                example.owner_path.clone()
+            },
+        },
+        &registry,
+    )
+    .unwrap();
+    example.portable = Some(proof.to_bytes(&registry).unwrap());
+}
+
+#[when(regex = r"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof$")]
+fn portable_receipt(s: &mut Scenario, replica: String) {
+    let c = s.channel.as_mut().unwrap();
+    let example = &mut s.lifecycle;
+    let proof = example.portable.as_ref().unwrap();
+    if replica == "a new replica" {
+        let mut node = common::node(c.world.registry.clone(), b"fresh", b"fresh proof check");
+        example.outcome = Some(
+            node.verify_lifecycle_proof_authority(&c.id, proof)
+                .map(drop),
+        );
+        assert!(node.channels().next().is_none());
+        return;
+    }
+    let peer = if replica == "the mailbox" {
+        s.mailbox.as_ref().unwrap()
+    } else {
+        &c.participants[&replica].0
+    };
+    example.outcome = Some(
+        c.world
+            .node(peer)
+            .verify_lifecycle_proof_authority(&c.id, proof)
+            .map(drop),
+    );
+}
+
+#[then(
+    regex = r"^the receipt check (succeeds|refuses the signer|finds conflicting owner pins|refuses the held rotation|requires a known group)$"
+)]
+fn receipt_authority(s: &mut Scenario, result: String) {
+    let expected = match result.as_str() {
+        "succeeds" => Ok(()),
+        "refuses the signer" => Err(Error::UnavailableSigner),
+        "finds conflicting owner pins" => {
+            Err(airc_proto::Error::Invalid("lifecycle anchor has conflicting owner pins").into())
+        }
+        "refuses the held rotation" => Err(airc_proto::Error::Invalid(
+            "lifecycle evidence does not match the accepted seat rotation",
+        )
+        .into()),
+        "requires a known group" => Err(Error::UnknownChannel),
+        _ => unreachable!("result is constrained"),
+    };
+    assert_eq!(s.lifecycle.outcome.take().unwrap(), expected);
+}
+
+#[when(regex = r"^(\w+) learns of a competing rotation from (\w+) to (\w+)$")]
+fn conflicting_rotation(s: &mut Scenario, replica: String, former: String, other: String) {
+    let c = s.channel.as_mut().unwrap();
+    let registry = c.world.registry.clone();
+    let (from, old_key) = c.participants[&former].clone();
+    let recipient = c.participants[&replica].0.clone();
+    let original = &s.seat_rotations[&former];
+    let source = c.world.node(&from);
+    let first = source.export(&c.id, original).unwrap();
+    let previous = source
+        .valid_ids(&c.id)
+        .unwrap()
+        .into_iter()
+        .filter(|id| id != original)
+        .map(|id| source.export(&c.id, &id).unwrap())
+        .collect::<Vec<_>>();
+
+    let mut branch = common::node(registry.clone(), b"competing-seat", b"alternative rotation");
+    let keys = Identity::named(&registry, c.world.suite, &former);
+    let alternate_key = branch
+        .add_identity(keys.secret, keys.kem, &[], c.world.now_ms)
+        .unwrap();
+    assert_eq!(alternate_key, old_key);
+    branch.join(&c.id);
+    for entry in previous {
+        branch.restore(Stored::Envelope(entry)).unwrap();
+    }
+
+    let (next_peer, next_key) = c.add(&other);
+    let now = c.world.now_ms;
+    let consent = c
+        .world
+        .node(&next_peer)
+        .rotation_proof(&next_key, &c.id, &old_key, now)
+        .unwrap();
+    let id = branch
+        .rotate_identity(&old_key, &c.id, consent, c.world.fresh(), now)
+        .unwrap();
+    let second = branch.export(&c.id, &id).unwrap();
+    c.world
+        .inject(&from, &recipient, &Wire::Fork { first, second });
+    assert!(c.world.node(&recipient).forked(&c.id).contains(&old_key));
+}
+
+#[then(regex = r"^the replica for (\w+) knows (\w+)'s log has forked$")]
+fn knows_log_fork(s: &mut Scenario, replica: String, author: String) {
+    let c = s.channel();
+    let peer = &c.participants[&replica].0;
+    let key = &c.participants[&author].1;
+    assert!(c.world.node(peer).forked(&c.id).contains(key));
 }

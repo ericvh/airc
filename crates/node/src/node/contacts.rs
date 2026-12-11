@@ -32,6 +32,12 @@ fn contact_resolution(paths: &ContactPaths) -> OwnerResolution<'_> {
     resolve_histories(paths.values().map(|path| &path.history))
 }
 
+fn has_signing_key(paths: &ContactPaths, key: &PublicKey) -> bool {
+    paths
+        .values()
+        .any(|path| path.history.signing_keys().any(|known| known == key))
+}
+
 fn path_prefix<'a>(paths: &'a ContactPaths, tip: &OwnerRecordId) -> Option<&'a [Vec<u8>]> {
     paths
         .get(tip)
@@ -109,11 +115,10 @@ impl Contacts {
         anchor: &PublicKey,
         conflict: &'static str,
     ) -> crate::Result<Option<&VerifiedOwnerHistory>> {
-        let mut owners = self.paths.values().filter(|paths| {
-            paths
-                .values()
-                .any(|path| path.history.signing_keys().any(|key| key == anchor))
-        });
+        let mut owners = self
+            .paths
+            .values()
+            .filter(|paths| has_signing_key(paths, anchor));
         let history = if let Some(paths) = owners.next() {
             if owners.next().is_some() {
                 return Err(airc_proto::Error::Invalid(conflict).into());
@@ -133,6 +138,58 @@ impl Contacts {
             return Err(crate::Error::UnavailableSigner);
         }
         Ok(history)
+    }
+
+    /// Resolve the carried history with the local pin and all its known
+    /// branches. A proof must name the selected tip to authorize a decision.
+    pub(super) fn lifecycle_owner_history<'a>(
+        &'a self,
+        anchor: &PublicKey,
+        supplied: Option<&'a VerifiedOwnerHistory>,
+    ) -> crate::Result<Option<&'a VerifiedOwnerHistory>> {
+        const CONFLICT: &str = "lifecycle anchor has conflicting owner pins";
+        let Some(supplied) = supplied else {
+            return self.history_for_anchor(anchor, CONFLICT);
+        };
+        let pin = supplied.owner();
+        if self
+            .paths
+            .iter()
+            .any(|(known, paths)| known != pin && has_signing_key(paths, anchor))
+        {
+            return Err(airc_proto::Error::Invalid(CONFLICT).into());
+        }
+        let candidates = self
+            .paths
+            .get(pin)
+            .into_iter()
+            .flat_map(|paths| paths.values().map(|path| &path.history))
+            .chain(std::iter::once(supplied));
+        match resolve_histories(candidates) {
+            OwnerResolution::Active(latest) if latest.records() == supplied.records() => {
+                Ok(Some(supplied))
+            }
+            _ => Err(crate::Error::UnavailableSigner),
+        }
+    }
+
+    pub(super) fn accepts_lifecycle_signer(
+        &self,
+        signer: &PublicKey,
+        selected: Option<&VerifiedOwnerHistory>,
+    ) -> bool {
+        let Some(selected) =
+            selected.filter(|history| history.signing_keys().any(|key| key == signer))
+        else {
+            return self.accepts_signing_key(signer);
+        };
+        &selected.keys().signing == signer
+            && (self.accepts_signing_key(signer)
+                || self.paths.iter().all(|(owner, paths)| {
+                    owner == selected.owner()
+                        || !has_signing_key(paths, signer)
+                        || matches!(contact_resolution(paths), OwnerResolution::Active(history) if &history.keys().signing == signer)
+                }))
     }
 
     /// Maps an original channel anchor to one trusted active owner history.

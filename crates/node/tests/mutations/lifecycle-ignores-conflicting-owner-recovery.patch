@@ -1,10 +1,9 @@
 --- a/crates/node/src/node/lifecycle.rs
 +++ b/crates/node/src/node/lifecycle.rs
-@@ -222,7 +222,4 @@
-             // remaining the owner's global key. A known change of the root
-             // to a third key leaves competing claims to lifecycle authority.
--            if active != owner {
--                return Err(Error::UnavailableSigner);
--            }
-         }
-         if creator == owner {
+@@ -295,5 +295,5 @@
+     // remaining the owner's global key. A different global successor
+     // and a scoped successor establish competing claims.
+-    if active != owner {
++    if false && active != owner {
+         return Err(Error::UnavailableSigner);
+     }

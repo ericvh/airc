@@ -9,7 +9,7 @@ use super::{LifecycleAction, LifecycleApproval, LifecycleSeatTransfer, Lifecycle
 use crate::delegation::verify_historical_chain;
 use crate::encoding::{check_max, detached, take, take_seq};
 use crate::migration::MigrationHistory;
-use crate::owner::OwnerRecord;
+use crate::owner::{OwnerRecord, VerifiedOwnerHistory};
 use crate::{ChannelId, Error, Genesis, Result, Signed, decode_strict, encode, limits};
 
 detached! {
@@ -39,6 +39,7 @@ pub struct LifecycleProof {
     statement: LifecycleStatement,
     evidence: LifecycleEvidence,
     creating_owner: PublicKey,
+    verified: authority::Verified,
 }
 
 #[derive(Serialize)]
@@ -183,6 +184,17 @@ impl LifecycleProof {
         &self.creating_owner
     }
 
+    /// Verified approvals, with the creating owner first and then observer
+    /// approvals ordered by their original seat keys.
+    pub fn approvals(&self) -> &[LifecycleApproval] {
+        &self.verified.approvals
+    }
+
+    /// Verified owner history supplied for the genesis owner.
+    pub fn creating_owner_history(&self) -> Option<&VerifiedOwnerHistory> {
+        self.verified.owner_history.as_ref()
+    }
+
     fn verify(
         statement: LifecycleStatement,
         mut evidence: LifecycleEvidence,
@@ -208,7 +220,7 @@ impl LifecycleProof {
                 ));
             }
         }
-        authority::verify(
+        let verified = authority::verify(
             &statement,
             &mut evidence,
             &creating_owner,
@@ -219,6 +231,7 @@ impl LifecycleProof {
             statement,
             evidence,
             creating_owner,
+            verified,
         })
     }
 }

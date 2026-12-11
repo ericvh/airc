@@ -89,13 +89,23 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^the lifecycle statement (deletes the group\|archives the group at genesis)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L19) |
-| Given | `^the replica pins (\w+)'s owner enrollment with (\w+) as recovery signer$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L50) |
-| Given | `^the replica learns that (\w+) (rotated\|recovered) owner signing authority to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L69) |
-| When | `^(\w+) approves the lifecycle statement as (the creating owner\|observer \w+)(?: under (the owner enrollment\|the latest owner history\|the seat transfer to \w+))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L96) |
-| Given | `^(\w+) and (\w+) endorse (matching\|conflicting) lifecycle evidence for (\w+)'s seat$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L143) |
-| When | `^(\w+) checks the lifecycle approvals(?: for the group named "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L190) |
-| Then | `^the lifecycle authority check (accepts the approvals\|refuses the signer\|requires every approval\|refuses a different statement\|requires the detached transfer\|needs the accepted rotation\|refuses the rotation\|refuses an unrequired observer approval)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L208) |
+| Given | `^the lifecycle statement (deletes the group\|archives the group at genesis)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L20) |
+| Given | `^the replica(?: for (\w+))? pins (\w+)'s owner enrollment with (\w+) as recovery signer$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L56) |
+| Given | `^the replica(?: for (\w+))? learns that (\w+) (rotated\|recovered) owner signing authority to (\w+)( from enrollment)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L82) |
+| When | `^(\w+) approves the lifecycle statement as (the creating owner\|observer \w+)(?: under (the owner enrollment\|the latest owner history\|the seat transfer to \w+))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L124) |
+| Given | `^(\w+) and (\w+) endorse (matching\|conflicting) lifecycle evidence for (\w+)'s seat$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L171) |
+| When | `^(\w+) checks the lifecycle approvals(?: for the group named "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L218) |
+| Then | `^the lifecycle authority check (accepts the approvals\|refuses the signer\|requires every approval\|refuses a different statement\|requires the detached transfer\|needs the accepted rotation\|refuses the rotation\|refuses an unrequired observer approval)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L236) |
+
+## Check carried lifecycle proofs against known authority
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^the parties package the portable lifecycle proof( with owner history)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L270) |
+| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L305) |
+| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L332) |
+| When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L352) |
+| Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L396) |
 
 ## Preview and verify archive boundaries
 

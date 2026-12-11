@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/lifecycle/receipt.rs
++++ b/crates/node/src/node/lifecycle/receipt.rs
+@@ -135,6 +135,6 @@
+             }
+             match (self.held.get(current), supplied) {
+-                (Some((successor, id)), Some(transfer)) => {
+-                    if successor != &transfer.successor || id != &transfer.rotation {
++                (Some((successor, _)), Some(transfer)) => {
++                    if successor != &transfer.successor {
+                         return Err(rotation_mismatch());
+                     }

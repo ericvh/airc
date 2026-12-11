@@ -814,10 +814,11 @@ key and accepted rotation ID occurs at most once across these paths.
 Owner records follow predecessor order from enrollment and include the
 creating owner's genesis key on the verified path.
 
-A recipient compares the approval authority with its latest trusted
-owner and seat evidence before accepting a decision. For archive history
-it verifies the committed heads against the held author logs. Lifecycle
-exchange, durable application, and purge remain open.
+The node compares a received proof for a tracked group with its pinned
+owner paths and held seat evidence. It can check authority before the
+genesis envelope arrives. For archive history it verifies the committed
+heads against the held author logs. Lifecycle exchange, durable
+application, and purge remain open.
 [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
 [Proof codec](../crates/proto/src/lifecycle/proof.rs)
 
