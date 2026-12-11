@@ -219,7 +219,12 @@ pub(crate) enum Event {
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
-    TimelineAnchor(u64, Stream, Result<Option<String>, Error>, &'static str),
+    TimelineAnchor(
+        u64,
+        Stream,
+        Result<Option<String>, Error>,
+        Option<&'static str>,
+    ),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
@@ -768,12 +773,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 serial,
                 stream,
                 result,
-                "No readable messages in this stream.",
+                Some("No readable messages in this stream."),
             )
         }
         Query::JumpUnread(serial, stream, include_ignored) => {
             let result = connection.call(|client| first_unread(client, &stream, include_ignored));
-            Event::TimelineAnchor(serial, stream, result, "No unread messages in this stream.")
+            Event::TimelineAnchor(serial, stream, result, None)
         }
         Query::Jump(serial, target, include_ignored) => {
             let result = connection.call(|c| jump(c, &target, include_ignored));

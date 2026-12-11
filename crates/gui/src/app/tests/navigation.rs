@@ -57,6 +57,29 @@ fn navigation_skips_a_profile_update_without_a_timeline_row() {
         (screen.chat.app.anchor == Anchor::Around(first.clone())).then_some(())
     });
     screen.until("First visible unread message");
+
+    let position = timeline
+        .page
+        .items
+        .iter()
+        .find(|item| item.id == first)
+        .unwrap()
+        .position;
+    daemon
+        .call(&Request::MessageAck {
+            channel: channel.clone(),
+            sub: None,
+            position,
+        })
+        .unwrap();
+    screen.chat.invoke_command(Command::FirstUnread);
+    assert!(screen.chat.app.pending_jump.is_some());
+    screen.wait_for("the caught-up lookup completed", |screen| {
+        screen.chat.app.pending_jump.is_none().then_some(())
+    });
+    assert_eq!(screen.chat.app.anchor, Anchor::Around(first));
+    assert!(screen.chat.app.note.is_none());
+
     unavailable_reference(&mut screen, &crate::finder::reference(&channel, &update.id));
 }
 

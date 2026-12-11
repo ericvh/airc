@@ -667,13 +667,14 @@ impl Chat {
                 if self.app.stream.as_ref() != Some(&stream) {
                     return;
                 }
-                match result {
-                    Ok(Some(message)) => {
+                match (result, empty) {
+                    (Ok(Some(message)), _) => {
                         self.history(Anchor::Around(message.clone()));
                         self.app.timeline.jump_to(message);
                     }
-                    Ok(None) => self.app.note = Some((empty.into(), false)),
-                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                    (Ok(None), Some(note)) => self.app.note = Some((note.into(), false)),
+                    (Ok(None), None) => {}
+                    (Err(error), _) => self.app.note = Some((error_text(&error), true)),
                 }
             }
             Event::Jump(serial, target, result) => {
