@@ -19,5 +19,8 @@ etcetera = "0.11"
 zeroize = { version = "1", features = ["derive"] }
 url = "2.5"
 
+[dev-dependencies]
+cucumber = { package = "airc-testing", path = "../testing" }
+
 [lints]
 workspace = true

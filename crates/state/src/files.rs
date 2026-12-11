@@ -59,53 +59,8 @@ pub fn private_file(path: &Path) -> io::Result<bool> {
     Ok(metadata.is_file() && owner_only(&metadata))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn writes_complete_bytes_without_replacing_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("new file");
-        write_new(&path, b"contents\0here").unwrap();
-        let error = write_new(&path, b"replacement").unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&path).unwrap(), b"contents\0here");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn refuses_to_save_through_a_dangling_symlink() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("missing target");
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        let error = write_new(&link, b"contents").unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read_link(&link).unwrap(), target);
-        assert!(!target.exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn private_file_needs_a_regular_file_of_mode_0600() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("backup");
-        fs::write(&file, b"x").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(private_file(&file).unwrap());
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
-        assert!(!private_file(&file).unwrap());
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&file, &link).unwrap();
-        assert!(!private_file(&link).unwrap());
-        assert!(!private_file(dir.path()).unwrap());
-        sync_parent(&file).unwrap();
-        sync_parent(Path::new("relative")).unwrap();
-    }
+#[cfg(all(test, unix))]
+#[test]
+fn the_parent_of_a_bare_filename_can_be_flushed() {
+    sync_parent(Path::new("relative")).unwrap();
 }

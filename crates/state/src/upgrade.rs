@@ -81,32 +81,3 @@ fn check_backup(path: &Path, original: &[u8]) -> Result<(), Error> {
         "upgrade backup already exists and is not a private copy of the original",
     )))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_conflicting_backup_blocks_the_upgrade() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        let backup = dir.path().join("state.json.v1");
-        replace(&path, b"old").unwrap();
-        replace(&backup, b"conflict").unwrap();
-        assert!(replace_upgraded(&path, 1, b"old", b"new").is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"old");
-        assert_eq!(fs::read(&backup).unwrap(), b"conflict");
-    }
-
-    #[test]
-    fn an_interrupted_upgrade_reuses_the_original_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        let backup = dir.path().join("state.json.v1");
-        replace(&path, b"old").unwrap();
-        replace(&backup, b"old").unwrap();
-        replace_upgraded(&path, 1, b"old", b"new").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"new");
-        assert_eq!(fs::read(&backup).unwrap(), b"old");
-    }
-}

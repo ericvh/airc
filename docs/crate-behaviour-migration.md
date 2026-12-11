@@ -630,6 +630,52 @@ the reserved request list, and disconnect handling.
 [Mutation patches](../crates/daemon/tests/mutations) ·
 [Daemon step catalog](../crates/daemon/tests/features/step_catalog.md)
 
+### State
+
+[ADR 0044](adr/0044-state-behaviour-tests.md) starts with publishing and
+reusing the private backup of a versioned state file. The second case
+uses the same upgrade and observation steps with a conflicting file at
+the backup path. The refusal identifies that path with `AlreadyExists`.
+The file at the backup path and the original state bytes both survive.
+[Backup feature](../crates/state/tests/features/upgrade/backups.feature) ·
+[Bindings](../crates/state/tests/behaviour/backups.rs)
+
+The backup feature has 39 lines and the integration bindings have
+211 lines, including the runner. The two native backup tests from
+`02baa8c` ran in 0.07 seconds on macOS. The feature runner passed
+six scenarios and 33 steps in 0.18 seconds on the same host, including a
+directory, a group-readable file, and a symbolic link at the backup path. A private matching copy keeps its contents and
+modification time across retry. The file-creation scenarios preserve
+the complete binary record and verify that the refused replacement
+leaves no extra files. The dangling-link case checks the link's stored
+target and observes that the target remains absent.
+[File creation](../crates/state/tests/features/files/creation.feature)
+
+| Native observation | Current observation |
+|---|---|
+| A missing or empty source without keys, a missing or empty destination, an occupied destination, and the same path | The relocation scenarios check the result and the files in both locations, including an unrelated file at the destination. Repeating the request after a successful move leaves the same keys and saved state at the new location. |
+| A running daemon prevents a move | The relocation scenario checks both paths in the refusal, then stops the listener and retries. The fixture uses `daemon.lock` on Windows. The macOS run exercises the socket branch. |
+| The platform directory and the parent of a relative file | Two native Rust checks compare the host's state base and flush the parent of a bare filename. |
+| Default values, each settings form, and validation diagnostics | The reading feature compares the complete configuration, including a block relay list with direct paths disabled. The absent file leaves the directory absent after a confirmed read or open. |
+| Settings round trip and serialized list form | The saving feature varies the network options, checks the literal version and list prefix, and observes that switching a relay-only configuration to direct-only keeps name advertising enabled until the operator changes it. |
+| A current file is not rewritten and a future version is refused | Opening a current file preserves the original CRLF and comment. Reading, opening, or saving against a newer file reports the found and supported versions and preserves its bytes. |
+| An older file reads without writes and opens with a backup | The upgrade feature checks the version 2 header, disabled name advertisement, original bytes at `daemon.yaml.v1`, and a successful read after upgrade. A version 1 file specifying `advertise_name` fails before backup creation. |
+| Relay options, URL recognition, and unusual saved relay addresses | The relay feature checks replacements without changing the other routing setting, the direct-path reset for no relay, and URL forms. The reading feature loads the legacy address and reports it as the only unusual address. |
+
+[Relocation feature](../crates/state/tests/features/directory/relocation.feature) ·
+[Settings features](../crates/state/tests/features/settings) ·
+[State step catalog](../crates/state/tests/features/step_catalog.md)
+
+The original reader accepted a version 1 file containing `advertise_name`.
+The new refusal case failed when the read succeeded. The upgrade now marks
+the unsupported option for decoding to report, using the same mechanism
+as the owner-contact format migration. Older files without the option
+still upgrade without key changes. The retained mutations cover private
+backup creation and reuse, path collisions, relocation, settings
+versions, and relay handling. All 15 patches failed at the corresponding
+observation. The four runners passed 73 scenarios and 279 steps on macOS.
+[Mutation patches](../crates/state/tests/mutations)
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on

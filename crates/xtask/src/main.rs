@@ -68,6 +68,30 @@ const FEATURES: &[Features] = &[
         package: "airc-cli",
         test: &["--test", "cli", "cases::behaviour::gherkin::scenarios"],
     },
+    Features {
+        name: "state-backups",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "backups::scenarios"],
+    },
+    Features {
+        name: "state-file-creation",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "creation::scenarios"],
+    },
+    Features {
+        name: "state-relocation",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--lib", "paths::behaviour::scenarios"],
+    },
+    Features {
+        name: "state-settings",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "settings::scenarios"],
+    },
     daemon("daemon-migration", &["--test", "migration", "scenarios"]),
     daemon(
         "daemon-signing",

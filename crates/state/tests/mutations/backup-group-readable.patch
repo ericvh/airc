@@ -1,0 +1,11 @@
+--- a/crates/state/src/files.rs
++++ b/crates/state/src/files.rs
+@@ -36,7 +36,7 @@
+ /// true on Windows, which has no Unix mode.
+ pub fn owner_only(metadata: &Metadata) -> bool {
+     #[cfg(unix)]
+-    return std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 == 0;
++    return std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o037 == 0;
+     #[cfg(not(unix))]
+     {
+         let _ = metadata;

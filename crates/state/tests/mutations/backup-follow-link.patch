@@ -1,0 +1,9 @@
+--- a/crates/state/src/files.rs
++++ b/crates/state/src/files.rs
+@@ -56,5 +56,5 @@
+ /// access to the group or to others: a usable private upgrade backup.
+ pub fn private_file(path: &Path) -> io::Result<bool> {
+-    let metadata = fs::symlink_metadata(path)?;
++    let metadata = fs::metadata(path)?;
+     Ok(metadata.is_file() && owner_only(&metadata))
+ }
