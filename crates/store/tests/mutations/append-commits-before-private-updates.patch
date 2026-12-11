@@ -1,0 +1,11 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -522,6 +522,8 @@
+                 insert.execute([record]).map_err(&sqlite)?;
+             }
+         }
++        transaction.commit().map_err(&sqlite)?;
++        let transaction = self.connection.transaction().map_err(&sqlite)?;
+         for change in private {
+             match change {
+                 Change::Put(key, value) => transaction.execute(

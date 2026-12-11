@@ -94,12 +94,6 @@ fn append(s: &mut Journal, list: String) {
     s.log().append(records.iter().map(Vec::as_slice)).unwrap();
 }
 
-#[given("the caller appends a record")]
-#[when("the caller appends a record")]
-fn append_any(s: &mut Journal) {
-    s.log().append([b"record".as_slice()]).unwrap();
-}
-
 #[given(regex = r#"^the private state holds "([^"]+)"$"#)]
 fn private_state(s: &mut Journal, value: String) {
     s.log()
@@ -133,7 +127,7 @@ fn refuse_private_update(s: &mut Journal) {
         .unwrap();
 }
 
-#[when(regex = r#"^the caller appends "([^"]+)" with private state "([^"]+)"$"#)]
+#[when(regex = r#"^the caller appends "([^"]+)" with join progress and private state "([^"]+)"$"#)]
 fn append_private(s: &mut Journal, record: String, value: String) {
     let result = s.log().append_with_private(
         [record.as_bytes()],
@@ -289,11 +283,6 @@ fn row_of_several_pages(s: &mut Journal) {
         "{with} bytes with the row, not more than {without} bytes without it"
     );
     s.without_row = Some(without);
-}
-
-#[when("the caller compacts the log")]
-fn compact(s: &mut Journal) {
-    s.log().compact().unwrap();
 }
 
 #[given("the caller tries to compact the log")]

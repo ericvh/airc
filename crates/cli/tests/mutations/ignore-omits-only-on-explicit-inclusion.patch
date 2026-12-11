@@ -1,10 +1,10 @@
 diff --git a/crates/daemon/src/server/ignores.rs b/crates/daemon/src/server/ignores.rs
 --- a/crates/daemon/src/server/ignores.rs
 +++ b/crates/daemon/src/server/ignores.rs
-@@ -228,7 +228,7 @@
+@@ -271,7 +271,7 @@
              .into_iter()
              .filter_map(|item| {
-                 let ignored = self.ignores_item(core, &item);
+                 let ignored = ignores.hides(&mut core.node, &self.me, &item);
 -                if ignored && !include_ignored {
 +                if ignored && include_ignored {
                      omitted += 1;

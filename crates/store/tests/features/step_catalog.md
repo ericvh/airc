@@ -4,6 +4,26 @@ Steps are grouped by the operation or observation they express. The
 keywords show where a step can be used. Matchers are listed as registered,
 with a link to the Rust binding for each runner.
 
+## Store journal steps
+
+[Journal bindings](../../src/tests/gherkin/journal.rs) exercise a real log.
+[Private state](journal/private-state.feature) and
+[compaction](journal/compaction.feature) combine the following steps.
+
+| Example | Phase | Effect |
+|---|---|---|
+| `the caller appends the record "grant"` | Given, When | Append a named record and require success. Use `the records "one", "two"` for a batch or `no records` for an empty append. |
+| `the caller appends "grant" with join progress and private state "redeemed"` | When | Append the record and put join progress followed by private state in one transaction. Save the result. |
+| `the append succeeds` | Then | Check the saved private append result before reopening. |
+| `the append is refused by the second private update` | Then | Check the SQLite error for this log and the trigger's refusal reason. |
+| `the caller tries to compact the log` | Given, When | Save the result and elapsed time. Follow with `the compaction succeeds` or the live-reader refusal. |
+| `the caller opens the log again` | When | Close and reopen the same database. Check records, private state and join progress separately. |
+
+For rollback, seed the old value before `the database refuses updates to
+private state`. The trigger fires on update once the first put is visible.
+The reopened log must contain only the earlier record and old private
+value, with no join progress.
+
 ## Create, open, and inspect databases
 
 | Keyword | Step or matcher | Binding |
@@ -33,49 +53,47 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given, When | `^the caller appends (no records\|the records? "[^"]*"(?:, "[^"]*")*)$` | [Store](../../src/tests/gherkin/journal.rs#L87) |
-| Given, When | `the caller appends a record` | [Store](../../src/tests/gherkin/journal.rs#L97) |
-| Given | `^the private state holds "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L103) |
-| Given | `the database refuses updates to private state` | [Store](../../src/tests/gherkin/journal.rs#L110) |
-| When | `^the caller appends "([^"]+)" with private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L136) |
-| Then | `^the append (succeeds\|is refused by the second private update)$` | [Store](../../src/tests/gherkin/journal.rs#L148) |
-| Then | `^the log gives the private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L171) |
-| Then | `^the log gives (?:join progress "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs#L179) |
-| When | `^the process stops before the end of an append that wrote (the records? .+)$` | [Store](../../src/tests/gherkin/journal.rs#L349) |
+| Given | `^the private state holds "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L97) |
+| Given | `the database refuses updates to private state` | [Store](../../src/tests/gherkin/journal.rs#L104) |
+| When | `^the caller appends "([^"]+)" with join progress and private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L130) |
+| Then | `^the append (succeeds\|is refused by the second private update)$` | [Store](../../src/tests/gherkin/journal.rs#L142) |
+| Then | `^the log gives the private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs#L165) |
+| Then | `^the log gives (?:join progress "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs#L173) |
+| When | `^the process stops before the end of an append that wrote (the records? .+)$` | [Store](../../src/tests/gherkin/journal.rs#L338) |
 
 ## Write and read checkpoints, rows, and records
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `a record of the log holds a body` | [Store](../../src/tests/gherkin/journal.rs#L205) |
-| Given | `a row of the log holds a body` | [Store](../../src/tests/gherkin/journal.rs#L212) |
-| When | `the caller writes a checkpoint` | [Store](../../src/tests/gherkin/journal.rs#L222) |
-| When | `^the caller writes a checkpoint that (deletes\|replaces the value of) the row$` | [Store](../../src/tests/gherkin/journal.rs#L227) |
-| Given, When | `^the caller writes the checkpoint "([^"]*)"$` | [Store](../../src/tests/gherkin/journal.rs#L236) |
-| Given, When | `^the caller writes (?:a checkpoint\|the checkpoint "([^"]*)") with these row changes:$` | [Store](../../src/tests/gherkin/journal.rs#L243) |
-| When | `^the caller writes (an empty checkpoint value\|a checkpoint value of one byte\|a checkpoint value that does not compress\|a long checkpoint value that repeats a short sequence)$` | [Store](../../src/tests/gherkin/journal.rs#L265) |
-| Given | `a row of the log holds a value of several pages` | [Store](../../src/tests/gherkin/journal.rs#L274) |
-| Given | `the stored checkpoint value of the log does not decompress` | [Store](../../src/tests/gherkin/journal.rs#L363) |
-| Then | `the store refuses to open the log because it is damaged` | [Store](../../src/tests/gherkin/journal.rs#L375) |
-| Then | `the log has no checkpoint, no rows, and no records` | [Store](../../src/tests/gherkin/journal.rs#L385) |
-| Then | `^the log gives the checkpoint "([^"]*)"$` | [Store](../../src/tests/gherkin/journal.rs#L390) |
-| Then | `the log gives the checkpoint value that the caller wrote` | [Store](../../src/tests/gherkin/journal.rs#L400) |
-| Then | `^the log gives (no records\|the records? .+?)(?: in order)?$` | [Store](../../src/tests/gherkin/journal.rs#L412) |
-| Then | `the log gives these rows:` | [Store](../../src/tests/gherkin/journal.rs#L424) |
-| Then | `the database stores the checkpoint value in fewer bytes than the value` | [Store](../../src/tests/gherkin/journal.rs#L438) |
+| Given | `a record of the log holds a body` | [Store](../../src/tests/gherkin/journal.rs#L199) |
+| Given | `a row of the log holds a body` | [Store](../../src/tests/gherkin/journal.rs#L206) |
+| When | `the caller writes a checkpoint` | [Store](../../src/tests/gherkin/journal.rs#L216) |
+| When | `^the caller writes a checkpoint that (deletes\|replaces the value of) the row$` | [Store](../../src/tests/gherkin/journal.rs#L221) |
+| Given, When | `^the caller writes the checkpoint "([^"]*)"$` | [Store](../../src/tests/gherkin/journal.rs#L230) |
+| Given, When | `^the caller writes (?:a checkpoint\|the checkpoint "([^"]*)") with these row changes:$` | [Store](../../src/tests/gherkin/journal.rs#L237) |
+| When | `^the caller writes (an empty checkpoint value\|a checkpoint value of one byte\|a checkpoint value that does not compress\|a long checkpoint value that repeats a short sequence)$` | [Store](../../src/tests/gherkin/journal.rs#L259) |
+| Given | `a row of the log holds a value of several pages` | [Store](../../src/tests/gherkin/journal.rs#L268) |
+| Given | `the stored checkpoint value of the log does not decompress` | [Store](../../src/tests/gherkin/journal.rs#L352) |
+| Then | `the store refuses to open the log because it is damaged` | [Store](../../src/tests/gherkin/journal.rs#L364) |
+| Then | `the log has no checkpoint, no rows, and no records` | [Store](../../src/tests/gherkin/journal.rs#L374) |
+| Then | `^the log gives the checkpoint "([^"]*)"$` | [Store](../../src/tests/gherkin/journal.rs#L379) |
+| Then | `the log gives the checkpoint value that the caller wrote` | [Store](../../src/tests/gherkin/journal.rs#L389) |
+| Then | `^the log gives (no records\|the records? .+?)(?: in order)?$` | [Store](../../src/tests/gherkin/journal.rs#L401) |
+| Then | `the log gives these rows:` | [Store](../../src/tests/gherkin/journal.rs#L413) |
+| Then | `the database stores the checkpoint value in fewer bytes than the value` | [Store](../../src/tests/gherkin/journal.rs#L427) |
 
 ## Compact the database and verify physical effects
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the caller compacts the log` | [Store](../../src/tests/gherkin/journal.rs#L294) |
-| Given, When | `the caller tries to compact the log` | [Store](../../src/tests/gherkin/journal.rs#L299) |
-| Given | `a reader is reading the log` | [Store](../../src/tests/gherkin/journal.rs#L307) |
-| When | `the reader stops reading the log` | [Store](../../src/tests/gherkin/journal.rs#L319) |
-| Then | `the compaction succeeds` | [Store](../../src/tests/gherkin/journal.rs#L325) |
-| Given, Then | `the store refuses compaction because a live reader prevents the truncation of the write-ahead log` | [Store](../../src/tests/gherkin/journal.rs#L331) |
-| Then | `no part of the body is in the database or in its write-ahead log` | [Store](../../src/tests/gherkin/journal.rs#L474) |
-| Then | `the database is not larger than the compacted database was without the row` | [Store](../../src/tests/gherkin/journal.rs#L489) |
-| Then | `the write-ahead log of the database is empty` | [Store](../../src/tests/gherkin/journal.rs#L499) |
+| Given, When | `the caller tries to compact the log` | [Store](../../src/tests/gherkin/journal.rs#L288) |
+| Given | `a reader is reading the log` | [Store](../../src/tests/gherkin/journal.rs#L296) |
+| When | `the reader stops reading the log` | [Store](../../src/tests/gherkin/journal.rs#L308) |
+| Then | `the compaction succeeds` | [Store](../../src/tests/gherkin/journal.rs#L314) |
+| Given, Then | `the store refuses compaction because a live reader prevents the truncation of the write-ahead log` | [Store](../../src/tests/gherkin/journal.rs#L320) |
+| Then | `no part of the body is in the database or in its write-ahead log` | [Store](../../src/tests/gherkin/journal.rs#L463) |
+| Then | `the database is not larger than the compacted database was without the row` | [Store](../../src/tests/gherkin/journal.rs#L478) |
+| Then | `the write-ahead log of the database is empty` | [Store](../../src/tests/gherkin/journal.rs#L488) |
 
 ## Prepare, reuse, and reject upgrade backups
 
@@ -109,9 +127,9 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `^the database at "([^"]+)" is readable by the user only$` | [Store](../../src/tests/gherkin/journal.rs#L518) |
-| Then | `the database is readable by the user only` | [Store](../../src/tests/gherkin/journal.rs#L523) |
-| Then | `the write-ahead log of the database is readable by the user only` | [Store](../../src/tests/gherkin/journal.rs#L528) |
-| Given | `a database that others can read` | [Store](../../src/tests/gherkin/journal.rs#L538) |
-| Then | `others can read the database` | [Store](../../src/tests/gherkin/journal.rs#L549) |
+| Then | `^the database at "([^"]+)" is readable by the user only$` | [Store](../../src/tests/gherkin/journal.rs#L507) |
+| Then | `the database is readable by the user only` | [Store](../../src/tests/gherkin/journal.rs#L512) |
+| Then | `the write-ahead log of the database is readable by the user only` | [Store](../../src/tests/gherkin/journal.rs#L517) |
+| Given | `a database that others can read` | [Store](../../src/tests/gherkin/journal.rs#L527) |
+| Then | `others can read the database` | [Store](../../src/tests/gherkin/journal.rs#L538) |
 | Given | `^others can read the database at "([^"]+)"$` | [Store](../../src/tests/gherkin/upgrade.rs#L541) |

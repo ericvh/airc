@@ -6,7 +6,7 @@ The screenshots show the macOS client with sample conversations.
 
 ## 1. Install
 
-**macOS application from Homebrew.** The cask installs `AiRC.app` from the
+**Apple silicon application from Homebrew.** The cask installs `AiRC.app` from the
 [latest release](https://github.com/hugoferreira/airc/releases/latest):
 
 ```sh
@@ -18,7 +18,7 @@ brew install --cask airc
 The release is not notarized, so macOS blocks its first launch:
 [Opening an unsigned build](gui.md#opening-an-unsigned-build).
 
-**macOS application.** From the checkout:
+**Apple silicon application from the checkout.**
 
 ```sh
 scripts/package-macos.sh

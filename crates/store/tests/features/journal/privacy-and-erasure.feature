@@ -12,7 +12,7 @@ Feature: Privacy and erasure of the database
     @unix
     Scenario: A new log is readable by the user only
       When the caller opens a new log
-      And the caller appends a record
+      And the caller appends the record "record"
       Then the database is readable by the user only
       And the write-ahead log of the database is readable by the user only
 
@@ -34,14 +34,16 @@ Feature: Privacy and erasure of the database
     Scenario: A checkpoint discards a record that holds a body
       Given a record of the log holds a body
       When the caller writes a checkpoint
-      And the caller compacts the log
-      Then no part of the body is in the database or in its write-ahead log
+      And the caller tries to compact the log
+      Then the compaction succeeds
+      And no part of the body is in the database or in its write-ahead log
 
     Scenario Outline: A checkpoint <change> a row that holds a body
       Given a row of the log holds a body
       When the caller writes a checkpoint that <change> the row
-      And the caller compacts the log
-      Then no part of the body is in the database or in its write-ahead log
+      And the caller tries to compact the log
+      Then the compaction succeeds
+      And no part of the body is in the database or in its write-ahead log
 
       Examples:
         | change                |

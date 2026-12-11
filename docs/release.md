@@ -2,9 +2,11 @@
 
 A stable release publishes the same version to GitHub, the Homebrew tap, and
 the project site. The release commit is on `master` and has an annotated
-`vX.Y.Z` tag. GitHub serves a universal macOS disk image, a universal command
-zip, and `SHA256SUMS.txt`. The Homebrew formula builds the command from the
-tagged source, and the cask installs the disk image. A push that changes
+`vX.Y.Z` tag. GitHub serves an Apple silicon macOS disk image, an Apple silicon
+command zip, and `SHA256SUMS.txt`. The Homebrew formula builds the command from
+the tagged source, and the Apple silicon cask installs the disk image. AiRC
+0.3.0 was the last release with Intel binaries. Verify those downloads with
+the checksums on the 0.3.0 release. A push that changes
 `site/index.html` deploys the site through the Pages workflow.
 [Releases](https://github.com/hugoferreira/airc/releases) · [Homebrew tap](https://github.com/hugoferreira/homebrew-tap) · [Project site](https://hugosereno.com/airc/) · [Pages workflow](../.github/workflows/pages.yml)
 
@@ -26,8 +28,8 @@ tagged source, and the cask installs the disk image. A push that changes
   [Roadmap](roadmap.md) · [Version stamps](rust-development.md#build-and-release-versions)
 
 ```sh
-previous=0.2.0
-version=0.2.1
+previous=0.3.0
+version=0.3.1
 git log --no-merges "v$previous"..HEAD
 python3 scripts/release.py prepare "$version"
 git diff --check
@@ -40,31 +42,29 @@ Prepare reviewed Markdown notes in a file outside the checkout. Include the
 changes users can see, the upgrade and backup procedure, any mixed-version
 sync limits, and the names of the downloads. Record the signing status and
 link to the setup guide and the comparison with the previous tag. The three
-asset names are `AiRC-X.Y.Z-macos-universal.dmg`,
-`airc-X.Y.Z-macos-universal.zip`, and `SHA256SUMS.txt`.
+asset names are `AiRC-X.Y.Z-macos-aarch64.dmg`,
+`airc-X.Y.Z-macos-aarch64.zip`, and `SHA256SUMS.txt`.
 [Example release notes](https://github.com/hugoferreira/airc/releases/tag/v0.2.0) · [Setup guide](setup.md) · [Backup and restore](daemon.md#backup-and-restore)
 
 ## 2. Build and check the packages
 
-Use an Apple silicon Mac with Rosetta, Xcode command-line tools, Python 3.12
-or later, and the repository's Rust toolchain with both Darwin targets.
-Select Cargo and rustc from the same toolchain. Homebrew's compiler may
-lack the Intel standard library even when Rustup has it installed.
+Use an Apple silicon Mac with native Xcode command-line tools, Python 3.12
+or later, and the repository's Rust toolchain with the `aarch64-apple-darwin`
+target. Select Cargo and rustc from the same toolchain.
 The publishing steps also use `gh`, `curl`, and `brew`.
 
 ```sh
-rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+rustup target add --toolchain stable aarch64-apple-darwin
 export PATH="$(dirname "$(rustup which --toolchain stable rustc)"):$PATH"
-arch -x86_64 /usr/bin/true
 python3 scripts/release.py build "$version"
 ```
 
 `build` runs formatting, a locked fuzz dependency resolution, the workspace
 tests with all features, and Clippy with warnings as errors. It builds the
-desktop and command for both architectures from the clean commit. Packaging
+arm64 desktop and command from the clean commit. Packaging
 reuses the existing Cargo target directory and runs from an exported copy of
-the commit. The check mounts the disk image, verifies signatures, runs both
-architecture slices, checks both bundle version fields and the commit stamp,
+the commit. The check mounts the disk image, verifies signatures and arm64-only
+binaries, checks both bundle version fields and the commit stamp,
 and verifies the command zip. Output goes to `target/releases/X.Y.Z` by
 default. Use `--output DIR` for an ignored directory or a location outside
 the checkout. Pass the same directory to `publish` and `verify`.
@@ -89,18 +89,21 @@ should warn and pause syncing until the other peer upgrades.
 ```sh
 release_dir="$PWD/target/releases/$version"
 scratch=$(mktemp -d)
+# Use macos-aarch64 when the previous release is newer than 0.3.0.
+previous_cli="airc-$previous-macos-universal"
+candidate_cli="airc-$version-macos-aarch64"
 gh release download "v$previous" -R hugoferreira/airc --dir "$scratch" \
-  --pattern "airc-$previous-macos-universal.zip" --pattern SHA256SUMS.txt
+  --pattern "$previous_cli.zip" --pattern SHA256SUMS.txt
 (
   cd "$scratch"
-  awk -v zip="airc-$previous-macos-universal.zip" '$2 == zip { print }' SHA256SUMS.txt |
+  awk -v zip="$previous_cli.zip" '$2 == zip { print }' SHA256SUMS.txt |
     shasum -a 256 -c
 )
-ditto -x -k "$scratch/airc-$previous-macos-universal.zip" "$scratch/previous"
-ditto -x -k "$release_dir/airc-$version-macos-universal.zip" "$scratch/candidate"
+ditto -x -k "$scratch/$previous_cli.zip" "$scratch/previous"
+ditto -x -k "$release_dir/$candidate_cli.zip" "$scratch/candidate"
 python3 scripts/release-upgrade.py \
-  --previous "$scratch/previous/airc-$previous-macos-universal/airc" \
-  --candidate "$scratch/candidate/airc-$version-macos-universal/airc" \
+  --previous "$scratch/previous/$previous_cli/airc" \
+  --candidate "$scratch/candidate/$candidate_cli/airc" \
   --mixed compatible
 ```
 
@@ -132,8 +135,9 @@ order.
 3. Fetch the tagged source archive and the disk image from their public URLs.
    Check the source archive's commit and disk image checksum. In a temporary
    checkout of the tap, update `Formula/airc.rb` and `Casks/airc.rb` together,
-   run `brew style`, and push to `main`. Read both public definitions back
-   and compare their versions and checksums.
+   run `brew style`, and push to `main`. The cask switches to the arm64-only
+   disk image and declares its architecture requirement. Read both public
+   definitions back and compare their versions and checksums.
 4. Wait for the Pages run for the release commit, then retry until the live
    pages, stylesheet, and referenced screenshots match the files from that commit. Use
    `--pages-wait SECONDS` to adjust the default wait of 180 seconds.
@@ -143,7 +147,7 @@ staged packages and a local copy of the release commit.
 
 ```sh
 python3 scripts/release.py verify "$version"
-"$scratch/candidate/airc-$version-macos-universal/airc" --json update check
+"$scratch/candidate/$candidate_cli/airc" --json update check
 ```
 
 The update check should report the new tag as latest and `newer: false` for

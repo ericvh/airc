@@ -143,7 +143,7 @@ Feature: Compact hybrid key sharing through the command line
     Scenario: A queued full invitation shows expiry across a restart
       Given Alice creates a hybrid group
       When Alice issues a full invitation
-      And Alice stops her hybrid daemon
+      And Alice goes offline
       And the invitation expires in five seconds
       And Bob redeems the full invitation
       Then Bob's channel list reports contacting_issuer or issuer_unreachable without the invitation
@@ -205,7 +205,7 @@ Feature: Compact hybrid key sharing through the command line
       Then the resolved contact identifies Bob
       When Bob withdraws the compact contact
       Then Carol cannot resolve the compact contact
-      When Bob stops his hybrid daemon
+      When Bob goes offline
       And Alice grants Bob membership using the resolved contact
       Then Alice sees Bob as a member
       When Alice sends a direct message using the resolved contact

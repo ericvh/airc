@@ -167,11 +167,6 @@ fn membership(s: &mut Scenario, holder: String) {
     });
 }
 
-#[when(regex = r"^(Alice|Bob) stops (?:her|his) hybrid daemon$")]
-fn stop(s: &mut Scenario, participant: String) {
-    s.compact.parties.get_mut(&participant).unwrap().stop();
-}
-
 #[when("the invitation names an address outside Bob's transport policy")]
 fn disallow_route(s: &mut Scenario) {
     let mut invitation = airc_api::text::compact::parse_invitation(&s.compact.invitation).unwrap();
