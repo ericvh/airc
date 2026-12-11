@@ -432,15 +432,8 @@ impl Transport {
     fn compact_route(&self, addr: &PeerAddr) -> Result<::iroh::EndpointAddr, Error> {
         addr.validate()?;
         let endpoint = endpoint_id(&addr.peer)?;
-        if let Some(known) = self
-            .shared
-            .addresses
-            .lock()
-            .expect("lock")
-            .advertised
-            .get(&endpoint)
-        {
-            return Ok(known.clone());
+        if let Some(known) = self.shared.addresses.lock().expect("lock").route(&endpoint) {
+            return Ok(known);
         }
         if addr
             .relays

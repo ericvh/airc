@@ -22,6 +22,14 @@ Feature: Compact hybrid key sharing through the command line
       When Carol presents the same compact invitation
       Then the issuer refuses compact redemption
 
+    Scenario: A one-use invitation admits just one of two concurrent holders
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And Bob and Carol redeem the compact invitation concurrently
+      Then exactly one holder becomes a member
+      When both holders present the compact invitation again
+      Then only the admitted holder can redeem it
+
     Scenario: Restoring a backup invalidates the saved compact invitation
       Given Alice creates a hybrid group
       When Alice issues a one-use compact invitation
@@ -63,6 +71,19 @@ Feature: Compact hybrid key sharing through the command line
       And Bob presents the full invitation
       Then Bob's daemon reports a peer pin conflict and leaves the channel untracked
       When Bob pins Alice's fingerprint
+      And Bob redeems the full invitation
+      Then Bob becomes a member
+
+    Scenario: The replacement fingerprint wins if a restart interrupts cleanup
+      Given Alice creates a hybrid group
+      When Alice issues a full invitation
+      And Bob pins Alice's full key
+      And Bob pins Carol's fingerprint for Alice's endpoint
+      And Bob restarts before the old full pin is removed
+      And Bob presents the full invitation
+      Then Bob's daemon reports a peer pin conflict and leaves the channel untracked
+      When Bob pins Alice's full key
+      And Bob restarts his hybrid daemon
       And Bob redeems the full invitation
       Then Bob becomes a member
 
@@ -110,5 +131,8 @@ Feature: Compact hybrid key sharing through the command line
       Then the resolved contact identifies Bob
       When Bob withdraws the compact contact
       Then Carol cannot resolve the compact contact
-      When Alice grants Bob membership using the resolved contact
+      When Bob stops his hybrid daemon
+      And Alice grants Bob membership using the resolved contact
       Then Alice sees Bob as a member
+      When Alice sends a direct message using the resolved contact
+      Then Alice can read the direct message

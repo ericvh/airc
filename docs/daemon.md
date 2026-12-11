@@ -1204,6 +1204,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_refused` | The issuer refused the compact capability, or the daemon has no matching pending capability | No |
 | `compact_route` | The token's route is outside the local configuration | Configure the route before retrying |
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |
+| `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |

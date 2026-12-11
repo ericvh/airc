@@ -66,3 +66,51 @@ async fn a_reply_received_after_expiry_is_refused() {
         .unwrap();
     assert!(matches!(result, Err(Error::CompactExchange)));
 }
+
+#[tokio::test]
+async fn a_configured_private_route_can_carry_a_compact_exchange() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let mut incoming = issuer.compact_requests();
+    let address = issuer.addr();
+    let mut hint = address.clone();
+    hint.direct = vec!["192.0.2.1:443".parse().unwrap()];
+    let fingerprint = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let expires_ms = now_ms() + 30_000;
+
+    let refused = holder.compact_exchange(&hint, fingerprint, expires_ms, lookup());
+    assert!(matches!(refused.await, Err(Error::CompactRoute)));
+    assert!(!holder.has_address(&address.peer));
+
+    holder.add_private_peer(&address).unwrap();
+    let exchange = holder.compact_exchange(&hint, fingerprint, expires_ms, lookup());
+    let reply = async {
+        incoming.recv().await.unwrap().reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, reply) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Ok(ExchangeReply::Refused)));
+    assert_eq!(
+        holder.configured_address(&address.peer),
+        Some(address.clone())
+    );
+    assert!(!holder.has_public_address(&address.peer));
+}
+
+#[tokio::test]
+async fn a_peer_with_only_the_ordinary_protocol_cannot_receive_a_compact_request() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    issuer
+        .shared
+        .endpoint
+        .set_alpns(vec![super::super::ALPN.to_vec()]);
+    let mut incoming = issuer.compact_requests();
+    let address = issuer.addr();
+    let fingerprint = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let exchange = holder.compact_exchange(&address, fingerprint, now_ms() + 30_000, lookup());
+
+    tokio::select! {
+        result = exchange => assert!(matches!(result, Err(Error::CompactExchange))),
+        _ = incoming.recv() => panic!("the compact request reached the issuer"),
+    }
+}

@@ -125,6 +125,23 @@ pub fn parse_fingerprint(text: &str) -> Option<KeyFingerprint> {
     ))
 }
 
+/// Whether a compact invitation or contact names an unsupported numeric version.
+pub fn unsupported_version(text: &str) -> bool {
+    let Some((kind, rest)) = text.split_once(":v") else {
+        return false;
+    };
+    let supported = match kind {
+        "invite" => INVITE,
+        "contact" => CONTACT,
+        _ => return false,
+    };
+    rest.split_once('.').is_some_and(|(version, _)| {
+        !text.starts_with(supported)
+            && !version.is_empty()
+            && version.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 pub(super) fn is_token(text: &str) -> bool {
     [INVITE, CONTACT, FINGERPRINT].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| {
@@ -134,4 +151,89 @@ pub(super) fn is_token(text: &str) -> bool {
                     .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::Digest;
+
+    const INVITATION: &str = concat!(
+        "invite:v4.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQECAgICAgICAgICAgICAgICAg",
+        "ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA",
+        "QEBAQEBAQAAAADMAUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ",
+        "UFBQ",
+    );
+    const CONTACT_TOKEN: &str = concat!(
+        "contact:v3.AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQECAgICAgICAgICAgICAgICA",
+        "gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "AQEBAQEBAQAAAYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGB",
+        "g",
+    );
+
+    fn capability() -> Capability {
+        Capability {
+            endpoint: [1; 32],
+            peer_auth: KeyFingerprint::from_bytes([2; 48]),
+            expires_ms: 3,
+            secret: decode_strict(&[4; 32]).unwrap(),
+            relays: Vec::new(),
+            direct: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn compact_tokens_keep_their_canonical_text_forms() {
+        let invite = Invitation {
+            channel: ChannelId::Group(Digest::from_slice(Hybrid::ID, &[5; 48])),
+            capability: capability(),
+        };
+        let lookup = Contact {
+            capability: capability(),
+            bundle: KeyFingerprint::from_bytes([6; 48]),
+        };
+        assert_eq!(invitation(&invite).as_deref(), Some(INVITATION));
+        assert_eq!(contact(&lookup).as_deref(), Some(CONTACT_TOKEN));
+        assert_eq!(parse_invitation(INVITATION), Some(invite));
+        assert_eq!(parse_contact(CONTACT_TOKEN), Some(lookup));
+        assert!(parse_invitation(CONTACT_TOKEN).is_none());
+        assert!(parse_contact(INVITATION).is_none());
+        assert!(parse_invitation(&format!("{INVITATION}=")).is_none());
+        let future_contact = CONTACT_TOKEN.replacen("v3.", "v4.", 1);
+        assert!(parse_contact(&future_contact).is_none());
+        assert!(unsupported_version(&future_contact));
+        assert!(!unsupported_version(INVITATION));
+        assert!(!unsupported_version("invite:v.abcdef"));
+
+        // An overlong encoding of the otherwise identical expiry.
+        let mut bytes = URL_SAFE_NO_PAD
+            .decode(CONTACT_TOKEN.strip_prefix(CONTACT).unwrap())
+            .unwrap();
+        bytes.splice(80..81, [0x83, 0x00]);
+        assert!(parse_contact(&format!("{CONTACT}{}", URL_SAFE_NO_PAD.encode(bytes))).is_none());
+    }
+
+    #[test]
+    fn the_compact_input_limit_also_bounds_issuance() {
+        let mut lookup = Contact {
+            capability: capability(),
+            bundle: KeyFingerprint::from_bytes([6; 48]),
+        };
+        let relay = "https://relay.example/";
+        lookup.capability.relays.push(relay.to_owned());
+        // A 2-byte length prefix for the hint gives exactly 759 encoded
+        // bytes, which use 1012 base64url characters plus the token marker.
+        lookup.capability.relays[0].push_str(&"a".repeat(594 - relay.len()));
+        let within = contact(&lookup).unwrap();
+        assert_eq!(within.len(), MAX_TOKEN_BYTES - 1);
+        assert_eq!(parse_contact(&within), Some(lookup.clone()));
+        lookup.capability.relays[0].push('a');
+        let over = format!(
+            "{CONTACT}{}",
+            URL_SAFE_NO_PAD.encode(encode(&lookup).unwrap())
+        );
+        assert!(over.len() > MAX_TOKEN_BYTES);
+        assert!(parse_contact(&over).is_none());
+        assert!(contact(&lookup).is_none());
+    }
 }

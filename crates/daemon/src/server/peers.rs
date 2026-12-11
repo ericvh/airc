@@ -137,25 +137,27 @@ impl Shared {
                     .or_else(|| fingerprint.map(text::compact::fingerprint))
                     .unwrap();
                 let mut core = self.core();
-                let previous_full = core.saved.peer_pins.get(&peer).cloned();
-                core.try_update_saved(&self.paths, |saved| {
-                    if full.is_some() {
-                        saved.peer_pins.insert(peer.clone(), key.clone());
-                    } else {
-                        saved.peer_pins.remove(&peer);
-                    }
-                })?;
                 let mut state = core.compact.clone();
-                let previous = if let Some(fingerprint) = fingerprint {
-                    state.pins.insert(peer.clone(), fingerprint)
+                if let Some(fingerprint) = fingerprint {
+                    // The journaled fingerprint takes precedence if a restart
+                    // interrupts removal of the old full key.
+                    if state.pins.insert(peer.clone(), fingerprint) != Some(fingerprint) {
+                        state.cancel_pending(&id.0);
+                        self.commit_compact(&mut core, state)?;
+                        self.install_pins(&core);
+                    }
+                    core.try_update_saved(&self.paths, |saved| {
+                        saved.peer_pins.remove(&peer);
+                    })?;
                 } else {
-                    state.pins.remove(&peer)
-                };
-                let pin_changed = previous != fingerprint
-                    || previous_full.as_ref() != core.saved.peer_pins.get(&peer);
-                if pin_changed {
-                    state.cancel_pending(&id.0);
-                    self.commit_compact(&mut core, state)?;
+                    // Persist the full key before removing the fingerprint.
+                    let previous = core.try_update_saved(&self.paths, |saved| {
+                        saved.peer_pins.insert(peer.clone(), key.clone())
+                    })?;
+                    if state.pins.remove(&peer).is_some() || previous.as_ref() != Some(&key) {
+                        state.cancel_pending(&id.0);
+                        self.commit_compact(&mut core, state)?;
+                    }
                 }
                 self.install_pins(&core);
                 result(api::PeerPin { peer, key })

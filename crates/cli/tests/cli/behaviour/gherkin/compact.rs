@@ -1,6 +1,7 @@
 use super::Scenario;
 use crate::common::{Party, eventually, succeeded, text};
 use airc_crypto::suites::Hybrid;
+use airc_daemon::state::Paths;
 use cucumber::{given, then, when};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -13,7 +14,11 @@ pub(super) struct Exchange {
     backup: Option<Party>,
     contact: Option<Value>,
     resolved: Option<Value>,
+    direct: Option<Value>,
     response: Option<(Value, i32)>,
+    concurrent: Option<[(Value, i32); 2]>,
+    admitted: Option<&'static str>,
+    before_pin_replacement: Option<Vec<u8>>,
 }
 
 #[given("Alice, Bob and Carol run hybrid daemons")]
@@ -98,9 +103,9 @@ fn restart(s: &mut Scenario, participant: String) {
     party.start();
 }
 
-#[when("Alice stops her hybrid daemon")]
-fn stop_issuer(s: &mut Scenario) {
-    s.compact.parties.get_mut("Alice").unwrap().stop();
+#[when(regex = r"^(Alice|Bob) stops (?:her|his) hybrid daemon$")]
+fn stop(s: &mut Scenario, participant: String) {
+    s.compact.parties.get_mut(&participant).unwrap().stop();
 }
 
 #[when("the invitation names an address outside Bob's transport policy")]
@@ -143,7 +148,7 @@ fn observation(s: &mut Scenario, stage: String) {
 
 #[then("Bob discards the expired full invitation")]
 fn discarded_invitation(s: &mut Scenario) {
-    use airc_daemon::state::{Paths, Saved};
+    use airc_daemon::state::Saved;
 
     let paths = Paths::at(&s.compact.parties["Bob"].dir);
     eventually(
@@ -165,6 +170,32 @@ fn pin_holder(s: &mut Scenario, holder: String, issuer: String) {
     pin_fingerprint(s, &holder, &issuer, &issuer);
 }
 
+#[when("Bob pins Alice's full key")]
+fn pin_full(s: &mut Scenario) {
+    let alice = s.compact.parties["Alice"].json(&["peer", "auth", "show"]);
+    let bob = &s.compact.parties["Bob"];
+    bob.json(&[
+        "peer",
+        "pin",
+        &text(&alice, "endpoint"),
+        &text(&alice, "key"),
+    ]);
+    s.compact.before_pin_replacement = Some(std::fs::read(Paths::at(&bob.dir).saved()).unwrap());
+}
+
+#[when("Bob restarts before the old full pin is removed")]
+fn restart_before_pin_cleanup(s: &mut Scenario) {
+    let bob = s.compact.parties.get_mut("Bob").unwrap();
+    bob.stop();
+    // Keep the journal where the daemon committed the new fingerprint.
+    std::fs::write(
+        Paths::at(&bob.dir).saved(),
+        s.compact.before_pin_replacement.take().unwrap(),
+    )
+    .unwrap();
+    bob.start();
+}
+
 #[when("Bob and Carol update Alice's direct route")]
 fn route(s: &mut Scenario) {
     let addr = text(
@@ -179,6 +210,68 @@ fn route(s: &mut Scenario) {
 #[when(regex = r"^(Bob|Carol) presents the (?:same compact|full) invitation$")]
 fn other_holder(s: &mut Scenario, holder: String) {
     s.compact.response = Some(join_invitation(s, &holder));
+}
+
+#[when("Bob and Carol redeem the compact invitation concurrently")]
+fn concurrent_redemption(s: &mut Scenario) {
+    let ready = std::sync::Barrier::new(2);
+    let invitation = &s.compact.invitation;
+    let bob = &s.compact.parties["Bob"];
+    let carol = &s.compact.parties["Carol"];
+    let answers = std::thread::scope(|scope| {
+        let attempt = |holder| {
+            ready.wait();
+            private_call(holder, &["channel", "join", "-"], invitation)
+        };
+        let bob = scope.spawn(move || attempt(bob));
+        let carol = attempt(carol);
+        [bob.join().unwrap(), carol]
+    });
+    s.compact.concurrent = Some(answers);
+}
+
+#[then("exactly one holder becomes a member")]
+fn exactly_one_holder(s: &mut Scenario) {
+    let [bob, carol] = s.compact.concurrent.take().unwrap();
+    let (winner, loser) = match (bob.1, carol.1) {
+        (0, 1) => ("Bob", carol),
+        (1, 0) => ("Carol", bob),
+        _ => panic!(
+            "expected one successful redemption, got {} and {}",
+            bob.1, carol.1
+        ),
+    };
+    assert_refused(loser);
+    membership(s, winner.to_owned());
+    let members = s.compact.parties["Alice"].json(&["channel", "members", &s.compact.channel]);
+    for name in ["Bob", "Carol"] {
+        let subject = s.compact.parties[name].json(&["identity", "show"]);
+        let listed = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|member| member["identity"] == subject["identity"]);
+        assert_eq!(listed, name == winner, "issuer's roster entry for {name}");
+    }
+    s.compact.admitted = Some(winner);
+}
+
+#[when("both holders present the compact invitation again")]
+fn retry_both(s: &mut Scenario) {
+    concurrent_redemption(s);
+}
+
+#[then("only the admitted holder can redeem it")]
+fn same_holder(s: &mut Scenario) {
+    let [bob, carol] = s.compact.concurrent.take().unwrap();
+    let (winner, loser) = if s.compact.admitted == Some("Bob") {
+        (bob, carol)
+    } else {
+        (carol, bob)
+    };
+    let result = succeed_without_token(winner);
+    assert_eq!(result["channel"], s.compact.channel);
+    assert_refused(loser);
 }
 
 #[when("Alice releases the signing hold")]
@@ -300,13 +393,30 @@ fn grant(s: &mut Scenario) {
 
 #[then("Alice sees Bob as a member")]
 fn granted(s: &mut Scenario) {
-    let bob = s.compact.parties["Bob"].json(&["identity", "show"]);
+    let bob = &s.compact.resolved.as_ref().unwrap()["identity"];
     let members = s.compact.parties["Alice"].json(&["channel", "members", &s.compact.channel]);
     assert!(
         members["members"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|member| member["identity"] == bob["identity"])
+            .any(|member| &member["identity"] == bob)
     );
+}
+
+#[when("Alice sends a direct message using the resolved contact")]
+fn direct(s: &mut Scenario) {
+    let contact = text(s.compact.resolved.as_ref().unwrap(), "contact");
+    s.compact.direct = Some(s.compact.parties["Alice"].json(&[
+        "message",
+        "dm",
+        &contact,
+        "Notes for the next meeting",
+    ]));
+}
+
+#[then("Alice can read the direct message")]
+fn read_direct(s: &mut Scenario) {
+    let channel = text(s.compact.direct.as_ref().unwrap(), "channel");
+    s.compact.parties["Alice"].sees(&channel, &["Notes for the next meeting"]);
 }

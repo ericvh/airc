@@ -258,11 +258,13 @@ impl Shared {
                 let id = channel(&id)?;
                 {
                     let mut core = self.core();
+                    check_compact_idle(&core, &id)?;
                     let mut state = core.compact.clone();
                     let pending = state.pending.get_mut(&id).ok_or_else(refused)?;
                     pending.pins = pin_policy(&core, &pending.invitation.capability.endpoint);
                     pending.resume = true;
                     self.commit_compact(&mut core, state)?;
+                    core.compact_running.insert(id.clone());
                 }
                 self.redeem_compact(id).await
             }
@@ -425,7 +427,7 @@ impl Shared {
 
     pub(super) async fn join_compact(&self, token: &str) -> Result<Value, api::Error> {
         let invite = compact::parse_invitation(token)
-            .ok_or_else(|| api::Error::argument("compact invitation"))?;
+            .ok_or_else(|| token_error(token, "compact invitation"))?;
         let id = invite.channel.clone();
         {
             let mut core = self.core();
@@ -446,12 +448,7 @@ impl Shared {
             if state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&id) {
                 return Err(api::Error::invalid("too many pending compact invitations"));
             }
-            if core.compact_running.contains(&id) {
-                return Err(api::Error::new(
-                    "compact_pending",
-                    "compact admission is already in progress",
-                ));
-            }
+            check_compact_idle(&core, &id)?;
             let expires_ms = invite.capability.expires_ms;
             let pins = pin_policy(&core, &invite.capability.endpoint);
             state.pending.insert(
@@ -468,11 +465,17 @@ impl Shared {
                 CompactStage::CONTACTING_ISSUER,
             );
             self.commit_compact_observation(&mut core, state, observation)?;
+            core.compact_running.insert(id.clone());
         }
         self.redeem_compact(id).await
     }
 
+    /// Drives a join reserved under the same lock that selected its invitation.
     async fn redeem_compact(&self, id: ChannelId) -> Result<Value, api::Error> {
+        let _attempt = Attempt {
+            shared: self,
+            channel: &id,
+        };
         let (address, expires_ms, exchange) = {
             let mut core = self.core();
             let pending = core
@@ -499,12 +502,6 @@ impl Shared {
                     now(),
                 )
                 .map_err(node_error)?;
-            if !core.compact_running.insert(id.clone()) {
-                return Err(api::Error::new(
-                    "compact_pending",
-                    "compact admission is already in progress",
-                ));
-            }
             let address = capability.address();
             let exchange = self.transport.compact_exchange(
                 &address,
@@ -513,10 +510,6 @@ impl Shared {
                 ExchangeRequest::Join(request),
             );
             (address, capability.expires_ms, exchange)
-        };
-        let _attempt = Attempt {
-            shared: self,
-            channel: &id,
         };
         let reply = match exchange.await {
             Ok(reply) => reply,
@@ -605,6 +598,7 @@ impl Shared {
             .map(|(id, _)| id.clone());
         if let Some(id) = next {
             core.compact_retry_cursor = Some(id.clone());
+            core.compact_running.insert(id.clone());
             let shared = Arc::clone(self);
             tokio::spawn(async move {
                 let _ = shared.redeem_compact(id).await;
@@ -614,7 +608,7 @@ impl Shared {
 
     async fn resolve_compact_contact(&self, token: &str) -> Result<Value, api::Error> {
         let token =
-            compact::parse_contact(token).ok_or_else(|| api::Error::argument("compact contact"))?;
+            compact::parse_contact(token).ok_or_else(|| token_error(token, "compact contact"))?;
         let capability = token.capability;
         let reply = self
             .transport
@@ -712,6 +706,16 @@ pub(super) fn invitation_pin(
     Ok((pins.operator.is_none() && pins.owners.is_empty()).then(|| text::peer_auth_key(key)))
 }
 
+fn check_compact_idle(core: &Core, id: &ChannelId) -> Result<(), api::Error> {
+    if core.compact_running.contains(id) {
+        return Err(api::Error::new(
+            "compact_pending",
+            "compact admission is already in progress",
+        ));
+    }
+    Ok(())
+}
+
 fn refused() -> api::Error {
     api::Error::new("compact_refused", "the compact capability was refused")
 }
@@ -722,6 +726,16 @@ pub(super) fn journal_unavailable() -> api::Error {
 
 fn too_long() -> api::Error {
     api::Error::invalid("the routes do not fit a compact token")
+}
+
+fn token_error(token: &str, kind: &str) -> api::Error {
+    if compact::unsupported_version(token) {
+        return api::Error::new(
+            "compact_version",
+            "this daemon does not support the compact token version; check for an update",
+        );
+    }
+    api::Error::argument(kind)
 }
 
 fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
@@ -738,7 +752,7 @@ fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
         }
         _ => api::Error::new(
             "compact_exchange",
-            "the peer did not complete compact key sharing",
+            "the peer did not complete compact key sharing; check its route and version",
         ),
     }
 }

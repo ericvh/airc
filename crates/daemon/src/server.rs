@@ -812,7 +812,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                 }
                 None => break,
             },
-            Some(exchange) = compact_requests.recv() => shared.receive_compact(exchange),
+            Some(exchange) = compact_requests.recv() => {
+                shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
+                shared.receive_compact(exchange);
+            },
             _ = timer.tick() => {
                 ticks += 1;
                 sweep_helpers = shared.tick(ticks);

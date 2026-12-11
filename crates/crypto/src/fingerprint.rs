@@ -79,7 +79,7 @@ impl Drop for CompactSecret {
 
 #[cfg(test)]
 mod tests {
-    use super::KeyFingerprint;
+    use super::{CompactSecret, KeyFingerprint};
     use crate::{PublicKey, SuiteId};
 
     #[test]
@@ -97,5 +97,12 @@ mod tests {
         );
         let differently_tagged = PublicKey::new(SuiteId(2), (0..32).collect());
         assert_ne!(fingerprint, KeyFingerprint::peer_auth(&differently_tagged));
+    }
+
+    #[test]
+    fn compact_secret_verifiers_are_separated_by_purpose() {
+        let secret = CompactSecret(std::array::from_fn(|index| u8::try_from(index).unwrap()));
+        assert_ne!(secret.invitation_verifier(), secret.contact_verifier());
+        assert_eq!(format!("{secret:?}"), "CompactSecret(..)");
     }
 }

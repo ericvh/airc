@@ -250,15 +250,34 @@ signed grant and a compact contact resolved with both daemons running
 relay-only. The executable CLI feature covers redemption across restart,
 restore after redemption, conflicting pins, holder pins in required
 mode, compatibility with full invitations, and contact withdrawal.
-The transport loopback tests cover pin removal before a queued exchange
-connects, a change to an unrelated endpoint's pin, and reply expiry.
-The store feature checks commit and rollback of a private update with
-the appended record.
+Two concurrent holders compete for one use. Only the admitted holder
+can redeem it again, and the issuer's roster lists only that holder.
+The pin test restarts with both the journaled fingerprint and the
+old full pin in `state.json`, as after interrupted pin cleanup.
+A resolved contact can grant membership and address a direct message
+while the issuer is offline.
+
+The transport loopback tests cover an approved private route, pin
+removal before a queued exchange connects, a change to an unrelated
+endpoint's pin, reply expiry, and refusal by a peer that offers only
+the ordinary protocol. The text fixtures fix the compact encodings
+and check the input ceiling, noncanonical encodings, and newer
+token versions. The store feature checks commit and rollback of a
+private update with the appended record.
 [CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
 [Transport tests](../../crates/net/src/iroh/compact/tests.rs) ·
 [Private state transactions](../../crates/store/tests/features/journal/private-state.feature)
 
+The daemon reserves an attempt under the same lock that stages its
+invitation. Pin replacement persists the new form before deleting the
+other form. If a restart interrupts cleanup, the journaled fingerprint
+takes precedence while both forms are present.
+
 The acceptance checks cover the transport, node, and CLI boundaries.
+The current build still needs channel-scoped cancellation. It also
+needs to demonstrate that failed tentative routes cannot be reused
+through iroh's internal address cache. The private-route test observes
+the AiRC address book and discovery eligibility.
 
 - Fix encoding and fingerprint test vectors. Check cross-purpose
   separation, exact key and suite matching, both size limits, legacy
