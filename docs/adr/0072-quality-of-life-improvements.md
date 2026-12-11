@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. Activity rows can be marked read in place. The other
-improvements are pending.
+Proposed. Activity rows can be marked read in place. The avatar can copy
+the attached identity's contact token, and the invitation form can generate
+and copy in one step. The other improvements are pending.
 
 ## Context
 
@@ -67,9 +68,9 @@ the same action. [Shared desktop commands, ADR 0024](0024-native-macos-commands.
 
 | Action | Current path | Proposed path |
 |---|---|---|
-| Copy my contact | Own avatar → **Identity** → copy **Contact token** | Own avatar context menu → **Copy contact token**. Use the attached identity's token and acknowledge the copy in place. [Account settings](../gui.md#settings-window) |
+| Copy my contact (implemented) | Own avatar → **Identity** → copy **Contact token** | Own avatar context menu → **Copy contact token**. Use the attached identity's token and acknowledge the copy in place. [Account settings](../gui.md#settings-window) |
 | Switch daemons | Toolbar status → **Other daemons** → choose a daemon | Toolbar status menu → choose a recent daemon. Show the selected daemon and distinguish local and SSH targets. Use the same connection and identity checks as the full picker. [Daemon selection](../gui.md#settings-window) |
-| Generate and copy an invitation | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
+| Generate and copy an invitation (implemented) | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
 | Set a message reminder | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
 | Change a member's role | **Details → Members →** member actions → **Change role…** | Open the participant's contextual menu from their name or avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
 

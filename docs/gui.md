@@ -318,7 +318,9 @@ identity from the credential store. This is not verified.
   and explicit mentions under **Mentions**. [Daemon command reference](daemon.md)
 - The avatar at the bottom of the rail opens the
   [settings window](#settings-window): at **Status**, or at **Profile**
-  while no display name is set.
+  while no display name is set. Its context menu offers **Copy contact
+  token**. The application menu and Command/Ctrl+Option/Alt+C also copy
+  the attached identity's token.
 - Avatars appear in the timeline, the member list, and the rail. A member
   without a picture is shown by initials on a color derived from its
   identity. Status emoji follow names in the timeline and mark avatars in
@@ -330,6 +332,7 @@ identity from the credential store. This is not verified.
 - Use **Channel actions → Invite participants** to choose the role, history, expiry, and
   uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
   issuing daemon must remain available while the ticket is redeemed.
+  **Generate and copy** copies the issued token and shows its details.
 - Select a group to see its nested sub-channels. Each stream has its own
   history and cursor. **Channel actions → Follow sub-channels** sets which
   sub-channels of that channel this identity receives: chosen from a list,

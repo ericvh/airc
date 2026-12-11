@@ -89,6 +89,8 @@ commands! {
     Settings => "settings" in "AiRC" as "Settings…" chord key(Comma) symbol "gearshape";
     /// Open the local participant profile.
     Profile => "profile" in "AiRC" as "Profile…" symbol "person.crop.circle";
+    /// Copy the attached identity's contact token.
+    CopyContact => "copy-contact" in "AiRC" as "Copy Contact Token" chord option(C) symbol "doc.on.doc";
     /// Open the daemon status and controls.
     Daemon => "daemon" in "AiRC" as "Daemon…" symbol "server.rack";
     /// Open the channel creation form.

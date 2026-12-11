@@ -112,6 +112,9 @@ impl Chat {
                 },
                 PendingWrite::Later,
             ),
+            Action::Rail(RailAction::CopyContact) => {
+                self.invoke_command(crate::commands::Command::CopyContact);
+            }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
                     let pane = if workspace.profile.card.is_none() {
@@ -208,6 +211,9 @@ impl Chat {
                     fetch: true,
                     activity: None,
                 });
+            }
+            Action::DialogAction(DialogAction::GenerateAndCopy(request)) => {
+                self.begin_write(request, PendingWrite::InviteCopy);
             }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {

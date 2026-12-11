@@ -1066,6 +1066,29 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     let channel = api.create("studio");
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
+    let avatar = screen
+        .ctx
+        .read_response(Id::unique(panels::IDENTITY_BUTTON))
+        .unwrap()
+        .rect
+        .center();
+    screen.paint(vec![egui::Event::PointerMoved(avatar)]);
+    for pressed in [true, false] {
+        screen.paint(vec![egui::Event::PointerButton {
+            pos: avatar,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    screen.click("Copy contact token");
+    let identity: Status = api.call_as(&Request::Status).unwrap();
+    assert_eq!(
+        screen.copied_text.as_deref(),
+        Some(identity.contact.as_str())
+    );
+    assert!(screen.chat.app.settings.is_none());
+
     screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
     screen.until("No display name");
 

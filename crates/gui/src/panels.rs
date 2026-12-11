@@ -31,6 +31,7 @@ pub(crate) enum RailAction {
     Scope(Scope),
     Conversation(NavAction),
     Identity,
+    CopyContact,
     Activity,
     Later,
 }
@@ -164,8 +165,17 @@ pub(crate) fn rail(
                     action = Some(RailAction::Conversation(next));
                 }
             });
-        if identity_button(ui, me).clicked() {
+        let identity = identity_button(ui, me);
+        if identity.clicked() {
             action = Some(RailAction::Identity);
+        }
+        if online && me.is_some() {
+            identity.context_menu(|ui| {
+                if Icon::Copy.menu_item(ui, "Copy contact token").clicked() {
+                    action = Some(RailAction::CopyContact);
+                    ui.close();
+                }
+            });
         }
     });
     action

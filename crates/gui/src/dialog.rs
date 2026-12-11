@@ -147,8 +147,16 @@ impl Content {
 pub(crate) enum DialogAction {
     Close,
     Submit(Request),
+    /// Copy the returned invitation after the daemon completes issuance.
+    GenerateAndCopy(Request),
     /// A choice in the list of running countdowns.
     Countdown(crate::countdown::ListAction),
+}
+
+pub(crate) fn copy_invitation(ctx: &Context, invite: &Invite) {
+    ctx.copy_text(invite.invite.clone());
+    let now = ctx.input(|input| input.time);
+    ctx.data_mut(|data| data.insert_temp(Id::unique("invitation-copied"), now));
 }
 
 impl Dialog {
@@ -164,6 +172,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
+        let invitation_form = matches!(&self.content, Content::Invite(_));
         let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
@@ -203,10 +212,18 @@ impl Dialog {
                     } else {
                         primary(label)
                     };
-                    if ui.add_enabled(enabled, submit).clicked()
+                    let generate = ui.add_enabled(enabled, submit).clicked();
+                    let copy = invitation_form
+                        && ui
+                            .add_enabled(enabled, egui::Button::new("Generate and copy"))
+                            .clicked();
+                    if (generate || copy)
                         && let Some(request) = request
                     {
                         match self.retry.prepare(request) {
+                            Ok(request) if copy => {
+                                return Some(DialogAction::GenerateAndCopy(request));
+                            }
                             Ok(request) => return Some(DialogAction::Submit(request)),
                             Err(error) => self.error = Some(error),
                         }
@@ -238,8 +255,7 @@ impl Dialog {
                 widgets::trailing(ui, |ui| {
                     let label = if copied { "Copied" } else { "Copy invitation" };
                     if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
-                        ui.ctx().copy_text(invite.invite.clone());
-                        ui.data_mut(|data| data.insert_temp(id, now));
+                        copy_invitation(ui.ctx(), invite);
                     }
                     if copied {
                         ui.ctx()

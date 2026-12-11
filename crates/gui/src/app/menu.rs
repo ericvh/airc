@@ -42,6 +42,7 @@ impl Chat {
         let overlay = self.has_overlay();
         match command {
             Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
+            Command::CopyContact => self.app.online && self.app.workspace.is_some() && !overlay,
             Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
             Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
             Command::Attach => self
@@ -101,6 +102,13 @@ impl Chat {
                 } else {
                     Pane::Profile
                 });
+                return;
+            }
+            Command::CopyContact => {
+                if let Some(workspace) = &self.app.workspace {
+                    self.ctx.copy_text(workspace.identity.contact.clone());
+                    self.app.note = Some(("Contact token copied.".into(), false));
+                }
                 return;
             }
             Command::Daemon => Action::Daemon,

@@ -128,7 +128,7 @@ the creator is one.
 
 **Generate invitation** shows the start of the token, how many participants
 it admits, and when it expires. **Copy invitation** puts the full `invite:…`
-token on the clipboard.
+token on the clipboard. **Generate and copy** performs both steps.
 
 ![The Invitation ready dialog with the token, what it admits, when it expires, and the Copy invitation button](images/setup-invitation-ready.jpg)
 

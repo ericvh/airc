@@ -26,6 +26,7 @@ pub(super) enum PendingWrite {
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
     Dialog,
+    InviteCopy,
     RequestKeys,
     Subchannel(String),
     Direct(String),
@@ -219,7 +220,12 @@ impl Chat {
                 }
                 self.select(stream);
             }
-            WriteResult::Invite(invite) => self.app.open(Content::Invitation(invite)),
+            WriteResult::Invite(invite) => {
+                if matches!(target, PendingWrite::InviteCopy) {
+                    crate::dialog::copy_invitation(&self.ctx, &invite);
+                }
+                self.app.open(Content::Invitation(invite));
+            }
             WriteResult::CompactContact(contact) => self.app.open(Content::CompactContact(contact)),
             WriteResult::Written(written) => match target {
                 PendingWrite::Subchannel(channel) => {
