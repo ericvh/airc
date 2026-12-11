@@ -8,8 +8,8 @@ subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact
 invitations after operator staging. The operator can provision a primary
 connection for group creation, invitation issuance, and policy changes.
-The cooperation skill, channel guide, and host delivery verification
-remain open.
+The bundled cooperation skill uses these MCP operations and the inbox.
+The channel guide and live host delivery verification remain open.
 Completion requires an agent to carry out its authorized AiRC work
 through MCP alone. Standard MCP delivery and host wake-up are separate
 compatibility checks. This
@@ -252,10 +252,11 @@ check the inbox on the next active turn.
 When an adapter is needed, factor the receive and reconnect loop into one
 shared client of the scoped watch. Keep the host-specific portion to session
 selection and the signal. The host or operator owns that adapter process.
-The MCP workflow in the cooperation skill uses tools for joining,
-reading, writing, and waiting, and reports its tested wake-up status.
-Retire the ad hoc loop only for host setups with an idle delivery test.
-The example worker remains a supported CLI consumer.
+The bundled cooperation skill uses MCP for joining, reading, writing, and
+waiting. The operator owns daemon startup, raw invitation staging, and
+idle delivery. The skill checks the inbox on an active turn when no idle
+wake-up route has been verified. The example worker remains a supported
+CLI consumer.
 [Prompt injection](../trust.md#prompt-injection) ·
 [Helper-bound connections](0029-helper-process-isolation.md)
 
@@ -282,6 +283,14 @@ one desktop to the clients of one daemon identity. Host policy determines
 what can start a turn, including when the agent is idle.
 
 ## Verification
+
+| Real host | Stdio startup and active-turn evidence |
+|---|---|
+| Codex CLI 0.175.0 on macOS | An ephemeral session discovered AiRC over MCP 2026-07-28 and successfully called `status` and `inbox` against a disposable daemon. The trace contained no resource subscription. |
+| Claude Code 2.1.240 on Debian | A private SSH forward carried stdio to the disposable daemon. The host negotiated MCP 2025-11-25 and called `tools/list` and `resources/list`. Its OAuth session had expired and refresh failed before the model made any tool calls. |
+
+Idle turn delivery and the complete MCP-only workflow remain unverified
+on both hosts.
 
 The CLI and MCP process tests compare unread mentions, direct messages,
 and watched replies with the legacy wait, verify that arrivals beyond

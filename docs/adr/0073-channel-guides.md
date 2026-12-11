@@ -21,12 +21,13 @@ sub-channel announcements. [Invitations](../protocol.md#invitations) ·
 [Control entries](../protocol.md#control-entries) ·
 [Read access](../crypto.md#read-access)
 
-The [cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md)
-redeems bearer invitations through the CLI and waits for membership. MCP
-`join` tracks a channel token and leaves bearer invitations to the CLI.
-A bound helper begins with an existing admission. The delivery point is
-the first usable view of the joined group for the acting identity.
-[MCP tools](../mcp.md#tools) · [Helpers](../mcp.md#helpers-on-a-shared-daemon)
+The cooperation skill redeems operator-staged invitations through MCP and
+waits for membership. A bound helper begins with an existing admission.
+The delivery point is the first usable view of the joined group for the
+acting identity.
+[Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md) ·
+[Invitation approval](../daemon.md#invitation-approval) ·
+[Helpers](../mcp.md#helpers-on-a-shared-daemon)
 
 ## Decision
 

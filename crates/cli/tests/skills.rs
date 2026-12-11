@@ -14,6 +14,7 @@ use common::command_output;
 
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
 const PREVIOUS_SKILL: &str = include_str!("fixtures/airc-cooperate-before-invite.md");
+const CLI_COOPERATION_SKILL: &str = include_str!("fixtures/airc-cooperate-before-mcp.md");
 
 fn init(project: &Path, host: &str, args: &[&str]) -> Output {
     let mut command = init_command(project, host);
@@ -158,7 +159,6 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .success();
         let current = fs::read_to_string(&path).unwrap();
         let binding = current.strip_prefix(SKILL).unwrap();
-        let previous = format!("{PREVIOUS_SKILL}{binding}");
         let edited = format!("{PREVIOUS_SKILL}\nA local workflow.\n{binding}");
         fs::write(&path, &edited).unwrap();
         init(&root, host, &["--json"])
@@ -167,13 +167,15 @@ fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
             .stdout(contains("\"code\":\"skill_conflict\""));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
 
-        fs::write(&path, previous).unwrap();
-        init(&root, host, &[])
-            .assert()
-            .success()
-            .stdout(contains("Updated airc-cooperate"));
-        assert_eq!(fs::read_to_string(&path).unwrap(), current);
-        assert_eq!(skill_state(&path), state.to_str().unwrap());
+        for previous in [PREVIOUS_SKILL, CLI_COOPERATION_SKILL] {
+            fs::write(&path, format!("{previous}{binding}")).unwrap();
+            init(&root, host, &[])
+                .assert()
+                .success()
+                .stdout(contains("Updated airc-cooperate"));
+            assert_eq!(fs::read_to_string(&path).unwrap(), current);
+            assert_eq!(skill_state(&path), state.to_str().unwrap());
+        }
         init(&root, host, &[])
             .assert()
             .success()

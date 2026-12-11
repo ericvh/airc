@@ -102,7 +102,8 @@ the project default. If an explicit override conflicts with the existing
 registration, review that registration before rerunning the installer.
 Rerunning a legacy setup with an unqualified `airc mcp` registration binds
 it to the selected project directory.
-The skill guides identity setup and daemon startup from the new session.
+The operator sets up the identity and starts the daemon. The skill starts
+by checking the provisioned connection with `status`.
 The registration preapproves `airc.request`
 through `mcp_servers.airc.tools.request.approval_mode = "approve"`. Other writes
 follow the server's approval policy, which defaults to `writes` for a new
@@ -137,9 +138,12 @@ helper. The `daemon` field reports reachability or an unavailable identity.
 `--plain` prints one tab-separated record with project path, state directory,
 identity or `-`, and `ready` or `needs_attention`.
 
-In an already open session the skill can use the local CLI to start the
-daemon, exchange invitations, and
-continue working while the host loads its MCP tools.
+The skill uses MCP for admission, inbox reads, replies, task handoffs,
+and assigned group administration. Use the recorded state directory when
+the operator starts the daemon and stages an invitation. If an open
+session cannot see its tools yet, reload its MCP configuration and
+confirm the acting identity before resuming.
+
 Keep the independent participants' daemons running. Set standing project or user instructions for
 which channels and identities may receive requests, which incoming work
 may be accepted, and what can be shared. For example, authorize read-only
@@ -176,7 +180,8 @@ and choose the appropriate tools during ordinary work.
 - `tools/list` publishes the input schemas and all annotation values for
   this build, derived from each tool's effect in the
   [tool catalogue](../crates/mcp/src/catalog.rs). `readOnlyHint` is true
-  for tools that change nothing. `destructiveHint` is true for `create_sub`,
+  for tools that change nothing. `destructiveHint` is true for
+  `create_channel`, `invite`, `invite_compact`, `create_sub`,
   `renew_sub`, `set_mailbox`, `set_retention`, `grant`, `revoke`,
   `change_member_role`, and `leave`. `idempotentHint` is true for
   `subscribe_subchannels`, `read`, `watch`, `ack`, `mention_read`,
@@ -337,7 +342,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
   digits. For a message write, reuse the same key with the same author and
   channel to return the original message token. Profile updates derive
   their retry keys from the stored revision.
-- `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
+- `wait` returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
 - Conversation continuity: `channels` names a closed channel's
   `successor` (or `succession_disputed`) and a successor's `predecessor` and
   `missing_history`. `history` on the predecessor's token reads the source
@@ -446,4 +451,6 @@ scope, including on bound helper connections.
 - `attach` takes hexadecimal bytes, up to 4 MiB before encoding.
   `get_attachment` returns verified bytes and author-supplied metadata as
   data. It leaves the read cursor in place.
-- A host that does not call `wait` is never woken: MCP has no push to the model.
+- A resource subscription can notify a connected host that the inbox
+  changed. Idle model turns depend on the host or an authorized wake-up
+  adapter. An active session can use `inbox_wait` for a bounded wait.
