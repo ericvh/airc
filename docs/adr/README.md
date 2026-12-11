@@ -88,7 +88,7 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0070](0070-docker-mailboxes.md) | Run keyless mailboxes in Docker | Proposed |
 | [0071](0071-company-gitlab-channel-admission.md) | Use a channel's GitLab forge as an optional admission identity provider | Proposed |
 | [0072](0072-quality-of-life-improvements.md) | Prioritise quality-of-life improvements to existing workflows | Proposed |
-| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Proposed |
+| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Accepted |
 | [0074](0074-mcp-message-delivery.md) | Complete agent workflows over MCP | Proposed |
 | [0075](0075-owner-channel-archive-and-deletion.md) | Let the creating owner archive or delete a group channel | Proposed |
 | [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Accepted |

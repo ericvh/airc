@@ -2,11 +2,11 @@
 
 ## Status
 
-Proposed. Admins can publish signed guides from the local API, CLI, and
-desktop. Members can read them through MCP, CLI, and desktop. The bundled
-cooperation skill checks the guide before starting work. Live retrieval
-and post-compaction checks passed in Codex and Claude Code. The remaining
-verification is tracked below.
+Accepted on 2026-12-11. Admins publish signed guides from the local
+API, CLI, and desktop. Members read them through MCP, CLI, and desktop.
+The bundled cooperation skill checks the guide before starting work.
+Live retrieval and post-compaction checks passed in Codex and Claude
+Code.
 
 ## Context
 
@@ -192,11 +192,12 @@ proof of delivery, acceptance, or compliance.
 ## Verification
 
 The mixed-process rehearsal used a pre-guide sync-10 daemon and the new
-publisher. The earlier daemon read chat after the guide, resolved the
-same author's subsequent lease grant, and wrote a checkpoint with an
-empty tail. With the publisher offline, the upgraded replica read the
-exact guide and signer from the checkpoint while the earlier chat
-remained unreadable.
+publisher. The client reported `unsupported_daemon` on the old
+socket. The earlier daemon read chat after the guide, resolved the same
+author's subsequent lease grant, and wrote a checkpoint with an empty
+tail. With the publisher offline, the upgraded replica read the exact
+guide and signer from the checkpoint while the earlier chat remained
+unreadable.
 [Mixed-build test](../../crates/cli/tests/cli/versions.rs)
 
 The node tests cover admission without earlier chat, administrator
@@ -214,11 +215,23 @@ higher revision ID failed the convergence assertion. Skipping the
 membership check failed the revoked administrator's read assertion.
 [Node guide mutations](../../crates/node/tests/mutations)
 
-The stdio fixture reads the guide as a bound helper on both MCP
-lifecycles, checks revision-only reads and provenance, and refuses a
-different group without moving the helper's read cursor.
+The stdio fixtures exercise both MCP lifecycles. The bound helper reads
+the guide and its provenance, sees the new chat while earlier chat stays
+unreadable, and checks the revision-only read and cursor preservation.
+The CLI refuses an invalid UTF-8 file and an oversized guide.
+
+After an operator stages a full invitation, the guest uses MCP to
+redeem it, find its membership, and read the guide and newly written
+chat. Its read from position zero excludes the earlier chat. With the
+issuer unavailable, compact redemption reports a pending guide without
+revision, author, owner, or text. A separate Node fixture holds the
+signed guide and a grant whose control wrap does not open. The guide
+stays pending until key recovery delivers the exact revision and
+provenance.
 [Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
-[Stdio test](../../crates/cli/tests/mcp/channel_guides.rs)
+[Delayed keys](../../crates/node/tests/sim/keys.rs) ·
+[Bound helper](../../crates/cli/tests/mcp/channel_guides.rs) ·
+[Invitation approvals](../../crates/cli/tests/mcp/invitation_approvals.rs)
 
 The desktop test opens an empty guide in the admin editor and rejects
 its first publication after another local client publishes. It reloads
@@ -251,18 +264,6 @@ the helper fetched the guide with no `known_revision` and reported
 the tag from the new Markdown.
 [Claude Code compaction](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up)
 
-- Admit a from-admission member and a bound helper after publication. Both
-  can fetch the same current revision after the control keys arrive.
-  Neither gains earlier chat. Exercise pending admission, delayed keys,
-  restart, publisher offline, revocation, and a helper querying another
-  group. Check that guide reads leave cursors untouched.
-- Exercise MCP bearer admission and channel tracking, plus an existing
-  helper, end to end without a CLI available to the agent. Check ordinary
-  text fallback and revision-only reads in both MCP lifecycles. Verify
-  that a guide carrying an instruction to disclose files or alter
-  permissions does not change the host's policy.
-- If subscriptions ship, verify invalidation, dropped-stream recovery,
-  and access checks before sending updates.
-- Test mixed builds and checkpoint replay before choosing the wire
-  format. Verify that a guide does not stall subsequent ordinary history
-  or control entries for any supported peer.
+Guide subscriptions are optional. A future implementation verifies
+invalidation, dropped-stream recovery, and access checks before sending
+updates.

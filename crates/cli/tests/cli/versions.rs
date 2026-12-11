@@ -45,6 +45,10 @@ fn a_pre_guide_daemon_keeps_the_control_chain_and_recovers_the_guide_after_upgra
     let invite = text(&publisher.json(&["channel", "invite", &channel]), "invite");
     holder.json(&["channel", "join", &invite]);
     holder.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    assert_eq!(
+        holder.error(&["channel", "guide", "show", &channel]),
+        ("unsupported_daemon".into(), 1)
+    );
     publisher.json(&["message", "send", &channel, "Ordinary chat after the guide"]);
     holder.sees(&channel, &["Ordinary chat after the guide"]);
 

@@ -1,5 +1,7 @@
 //! Key epochs and recovery in the simulated network.
 
+use airc_node::{ChannelGuide, GuideRevision};
+
 use super::*;
 
 #[test]
@@ -205,6 +207,18 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
         .node(&a)
         .create_channel(&alice, "ops", &[], idem(1), NOW)
         .unwrap();
+    let markdown = "Review changes in build";
+    let guide = world
+        .node(&a)
+        .set_channel_guide(
+            &alice,
+            &channel,
+            Some(markdown.to_owned()),
+            None,
+            idem(2),
+            NOW,
+        )
+        .unwrap();
     world.say(&a, &alice, &channel, "one");
     let items = world
         .node(&a)
@@ -264,10 +278,30 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
     }
     .seal(&key("alice").0, &registry)
     .unwrap();
-    world.inject(&b, &a, &Wire::Envelopes(vec![grant]));
+    world.inject(&b, &a, &Wire::Envelopes(vec![grant.clone()]));
     world.node(&b).join(&channel);
-    world.settle();
+    let mut admission: Vec<_> = [&genesis.id, &guide, &head.id]
+        .into_iter()
+        .map(|id| world.node(&a).export(&channel, id).unwrap())
+        .collect();
+    admission.push(grant);
+    world.inject(&a, &b, &Wire::Envelopes(admission));
     assert!(world.node(&b).members(&channel).unwrap().contains_key(&bob));
+    assert!(world.node(&b).export(&channel, &guide).is_some());
+    assert_eq!(
+        world.node(&b).channel_guide(&bob, &channel).unwrap(),
+        ChannelGuide::Pending
+    );
+    world.settle();
+    assert_eq!(
+        world.node(&b).channel_guide(&bob, &channel).unwrap(),
+        ChannelGuide::Revision(GuideRevision {
+            revision: guide,
+            author: alice.clone(),
+            owner: alice.clone(),
+            markdown: Some(markdown.into()),
+        })
+    );
 
     // Bob's node says so; Alice's node answers with the keys Bob may hold.
     let requests = |world: &mut World| {
@@ -288,7 +322,7 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
 
     // Nothing more is asked or answered: the request, one delivery, "two".
     let held = world.node(&a).held(&channel);
-    assert_eq!(held, 6);
+    assert_eq!(held, 7);
     for peer in [&a, &b] {
         world.node(peer).tick(NOW);
     }

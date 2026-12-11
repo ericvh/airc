@@ -17,12 +17,13 @@ without access to protected keys or unable to sign.
 The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
 include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
 
-The roadmap branch is prioritising [owner-controlled group archives and
-deletion](adr/0075-owner-channel-archive-and-deletion.md) and [channel
-guides](adr/0073-channel-guides.md). The detached lifecycle statements
-and approvals are implemented. Replica authority, proof delivery, and
-purge recovery remain open. Live Claude Code guide retrieval and
-post-compaction refresh passed.
+The roadmap branch is implementing [owner-controlled group archives
+and deletion](adr/0075-owner-channel-archive-and-deletion.md). The
+detached lifecycle statements and approvals are implemented. Replica
+authority, proof delivery, and purge recovery remain open. The
+[channel guide ADR](adr/0073-channel-guides.md) is accepted. Its checks
+include staged MCP admission, delayed control keys, mixed builds, and
+guide refresh after context compaction in Codex and Claude Code.
 
 Close out the implemented proposals during this work. Review
 [ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise

@@ -13,6 +13,10 @@ fn a_bound_helper_reads_the_original_guide_with_provenance_and_scope() {
         "channel",
     );
     let identity = text(&party.json(&["daemon", "status"]), "identity");
+    let earlier = text(
+        &party.json(&["message", "send", &group, "Earlier conversation"]),
+        "id",
+    );
     let file = party.dir.join("guide.md");
     let path = file.to_str().unwrap();
     let set = ["channel", "guide", "set", &group, path];
@@ -30,6 +34,10 @@ fn a_bound_helper_reads_the_original_guide_with_provenance_and_scope() {
     let revision = text(&party.json(&first), "id");
     assert_eq!(party.error(&first).0, "guide_revision_changed");
     let helper = text(&party.json(&["sub", "create", &group]), "identity");
+    let welcome = text(
+        &party.json(&["message", "send", &group, "Welcome to the group"]),
+        "id",
+    );
 
     let mut legacy = Mcp::start_helper(&party, &helper);
     let mut inline = Mcp::spawn(&party, &["mcp", "--helper", &helper], Some("2026-07-28"));
@@ -57,6 +65,10 @@ fn a_bound_helper_reads_the_original_guide_with_provenance_and_scope() {
             mcp.call("channels", json!({}))["channels"][0]["cursor"],
             before
         );
+        let read = mcp.call("read", json!({ "channel": group, "after": 0 }));
+        let entries = read["items"].as_array().unwrap();
+        assert!(entries.iter().any(|entry| entry["id"] == welcome));
+        assert!(entries.iter().all(|entry| entry["id"] != earlier));
     }
     let clear = text(
         &party.json(&[
