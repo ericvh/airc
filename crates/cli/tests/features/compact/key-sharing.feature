@@ -76,6 +76,23 @@ Feature: Compact hybrid key sharing through the command line
       And Bob redeems the compact invitation
       Then Bob becomes a member
 
+  Rule: A compact invitation grants only the history access its issuer chose.
+
+    Scenario Outline: A new member reads its granted history
+      Given Alice creates a hybrid group
+      When Alice sends "Before admission" to the group
+      And Alice issues a compact invitation with <history> history
+      And Bob redeems the compact invitation
+      Then Bob becomes a member
+      And Alice's roster lists Bob with <history> history
+      When Alice sends "After admission" to the group
+      Then Bob reads <messages>
+
+      Examples:
+        | history | messages                             |
+        | new     | only the message after admission     |
+        | full    | both messages                        |
+
   Rule: A full invitation must agree with an existing fingerprint pin.
 
     Scenario: A full invitation conflicts with a pin until the holder changes it
@@ -132,6 +149,7 @@ Feature: Compact hybrid key sharing through the command line
       And Bob presents the same compact invitation
       Then Bob's channel list reports route_approval_required without the invitation
       And Bob's channel list reports expired without the invitation
+      And Bob's live compact state no longer holds the retry credential
       When Bob restarts his hybrid daemon
       Then Bob's channel list reports expired without the invitation
 
@@ -144,8 +162,11 @@ Feature: Compact hybrid key sharing through the command line
       And the invitation names an address outside Bob's transport policy
       And Bob presents the same compact invitation
       Then Bob can cancel the pending join
+      When Bob backs up the hybrid daemon
+      Then Bob's backup keeps the pending invitation in a private journal
       When Bob cancels the pending join
-      Then Bob's channel list reports invitation_required without the invitation
+      Then Bob's live compact state no longer holds the retry credential
+      And Bob's channel list reports invitation_required without the invitation
       When Bob restarts his hybrid daemon
       And Bob and Carol update Alice's direct route
       Then Bob cannot resume the cancelled invitation
@@ -169,6 +190,18 @@ Feature: Compact hybrid key sharing through the command line
       Then Alice sees Bob as a member
       When Alice sends a direct message using the resolved contact
       Then Alice can read the direct message
+
+    Scenario Outline: A contact fingerprint must match both public keys
+      When Bob issues a compact contact
+      And Alice presents the contact with a fingerprint for a different <key>
+      Then Alice's daemon refuses to resolve the contact
+      When Alice resolves the compact contact
+      Then the resolved contact identifies Bob
+
+      Examples:
+        | key         |
+        | signing key |
+        | KEM key     |
 
     Scenario: Restoring a backup does not restore a withdrawn contact
       When Bob issues a compact contact

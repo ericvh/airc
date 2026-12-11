@@ -689,7 +689,8 @@ daemon retries an unanswered compact invitation until its expiry.
 stops further retries. Its JSON result reports whether a token was
 removed. A request already sent can still result in admission.
 Pass the compact token through stdin so it stays out of process
-arguments. The existing full export remains available without `--compact`.
+arguments. CLI and API error diagnostics redact compact bearer
+tokens. The existing full export remains available without `--compact`.
 
 `airc contact issue --ttl SECONDS` issues a compact contact. Pipe it into
 `airc contact resolve` to get the verified full contact for grants or

@@ -598,19 +598,34 @@ impl Shared {
 
     pub(super) fn retry_compact(self: &Arc<Self>) {
         let mut core = self.core();
-        if !core.compact_running.is_empty() || core.journal_failed {
+        if core.journal_failed {
             return;
         }
         let at = now();
-        let mut state = core.compact.clone();
-        state
-            .pending
-            .retain(|_, pending| pending.invitation.capability.expires_ms > at);
-        state.issued.retain(|_, issued| issued.expires_ms > at);
-        if (state.pending.len() != core.compact.pending.len()
-            || state.issued.len() != core.compact.issued.len())
-            && self.commit_compact(&mut core, state).is_err()
-        {
+        let expired = core
+            .compact
+            .pending_channels()
+            .any(|(_, expiry)| expiry <= at)
+            || core
+                .compact
+                .issued
+                .values()
+                .any(|issued| issued.expires_ms <= at);
+        if expired {
+            let mut state = core.compact.clone();
+            state.pending.retain(|id, pending| {
+                let valid = pending.invitation.capability.expires_ms > at;
+                if !valid && let Some(Some(cancellation)) = core.compact_running.get(id) {
+                    cancellation.cancel();
+                }
+                valid
+            });
+            state.issued.retain(|_, issued| issued.expires_ms > at);
+            if self.commit_compact(&mut core, state).is_err() {
+                return;
+            }
+        }
+        if !core.compact_running.is_empty() {
             return;
         }
         let mut active = core

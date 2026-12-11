@@ -20,6 +20,7 @@ pub(super) struct Exchange {
     admitted: Option<&'static str>,
     before_pin_replacement: Option<Vec<u8>>,
     before_failed_redemption: Option<(i64, Vec<u8>)>,
+    first_message: Option<String>,
 }
 
 #[given("Alice, Bob and Carol run hybrid daemons")]
@@ -47,6 +48,69 @@ fn invitation(s: &mut Scenario, form: String) {
     }
     let result = s.compact.parties["Alice"].json(&args);
     s.compact.invitation = text(&result, "invite");
+}
+
+#[when(regex = r"^Alice issues a compact invitation with (new|full) history$")]
+fn invitation_with_history(s: &mut Scenario, history: String) {
+    let result = s.compact.parties["Alice"].json(&[
+        "channel",
+        "invite",
+        &s.compact.channel,
+        "--compact",
+        "--history",
+        &history,
+    ]);
+    s.compact.invitation = text(&result, "invite");
+}
+
+#[when(expr = "Alice sends {string} to the group")]
+fn send(s: &mut Scenario, message: String) {
+    let written =
+        s.compact.parties["Alice"].json(&["message", "send", &s.compact.channel, &message]);
+    s.compact
+        .first_message
+        .get_or_insert_with(|| text(&written, "id"));
+}
+
+#[then(regex = r"^Alice's roster lists Bob with (new|full) history$")]
+fn member_history(s: &mut Scenario, history: String) {
+    let bob = s.compact.parties["Bob"].json(&["identity", "show"]);
+    let members = s.compact.parties["Alice"].json(&["channel", "members", &s.compact.channel]);
+    let member = members["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["identity"] == bob["identity"])
+        .unwrap();
+    assert_eq!(member["history"], history);
+}
+
+#[then(regex = r"^Bob reads (only the message after admission|both messages)$")]
+fn visible_history(s: &mut Scenario, messages: String) {
+    let expected: &[&str] = if messages == "both messages" {
+        &["Before admission", "After admission"]
+    } else {
+        &["After admission"]
+    };
+    let bob = &s.compact.parties["Bob"];
+    bob.sees(&s.compact.channel, expected);
+    let id = s.compact.first_message.as_deref().unwrap();
+    let command = [
+        "message",
+        "context",
+        &s.compact.channel,
+        id,
+        "--radius",
+        "0",
+    ];
+    if expected.len() == 1 {
+        assert_eq!(bob.error(&command), ("not_found".to_owned(), 1));
+    } else {
+        let context = bob.json(&command);
+        let item = &context["page"]["items"][0];
+        assert_eq!(item["id"], id);
+        assert_eq!(item["text"], "Before admission");
+    }
 }
 
 #[then("the compact invitation fits in 320 characters")]
@@ -347,28 +411,29 @@ fn restore(s: &mut Scenario, operator: String) {
 
 const COMPACT_STATE_KEY: &[u8] = b"compact-capabilities/v1";
 
-fn issuer_database(s: &Scenario) -> rusqlite::Connection {
-    let database = Paths::at(&s.compact.parties["Alice"].dir).journal();
-    rusqlite::Connection::open(database).unwrap()
+fn database(party: &Party) -> rusqlite::Connection {
+    rusqlite::Connection::open(Paths::at(&party.dir).journal()).unwrap()
 }
 
 fn redemption_records(db: &rusqlite::Connection) -> (i64, Vec<u8>) {
     let count = db
         .query_row("SELECT count(*) FROM records", [], |row| row.get(0))
         .unwrap();
-    let capability = db
-        .query_row(
-            "SELECT value FROM private_state WHERE key = ?1",
-            [COMPACT_STATE_KEY],
-            |row| row.get(0),
-        )
-        .unwrap();
-    (count, capability)
+    (count, private_capabilities(db))
+}
+
+fn private_capabilities(db: &rusqlite::Connection) -> Vec<u8> {
+    db.query_row(
+        "SELECT value FROM private_state WHERE key = ?1",
+        [COMPACT_STATE_KEY],
+        |row| row.get(0),
+    )
+    .unwrap()
 }
 
 #[when("Alice's journal refuses the compact redemption update")]
 fn refuse_append(s: &mut Scenario) {
-    let db = issuer_database(s);
+    let db = database(&s.compact.parties["Alice"]);
     s.compact.before_failed_redemption = Some(redemption_records(&db));
     // The store has appended the grant inside the open transaction by
     // the time this trigger refuses the invitation debit.
@@ -397,7 +462,7 @@ fn unchanged_after_failure(s: &mut Scenario) {
             .daemon_log()
             .contains("fixture refused compact redemption")
     );
-    let (records, capability) = redemption_records(&issuer_database(s));
+    let (records, capability) = redemption_records(&database(&s.compact.parties["Alice"]));
     let (previous_records, previous_capability) =
         s.compact.before_failed_redemption.take().unwrap();
     assert_eq!(records, previous_records, "the failed grant left a record");
@@ -409,7 +474,7 @@ fn unchanged_after_failure(s: &mut Scenario) {
 
 #[when("Alice restarts after the failed append")]
 fn restart_after_failed_append(s: &mut Scenario) {
-    issuer_database(s)
+    database(&s.compact.parties["Alice"])
         .execute_batch("DROP TRIGGER refuse_compact_redemption;")
         .unwrap();
     s.compact.parties.get_mut("Alice").unwrap().start();
@@ -428,6 +493,59 @@ fn resolve(s: &mut Scenario) {
         &["contact", "resolve"],
         &token,
     )));
+}
+
+#[when(
+    regex = r"^Alice presents the contact with a fingerprint for a different (signing key|KEM key)$"
+)]
+fn mismatched_contact(s: &mut Scenario, key: String) {
+    use airc_api::text::{self, compact};
+    use airc_proto::compact::ContactBundle;
+
+    let full_contact = |participant| {
+        let identity = s.compact.parties[participant].json(&["identity", "show"]);
+        text::parse_contact(&text(&identity, "contact")).unwrap()
+    };
+    let bob = full_contact("Bob");
+    let carol = full_contact("Carol");
+    let mismatched = if key == "signing key" {
+        ContactBundle {
+            identity: carol.identity,
+            kem_key: bob.kem,
+            chain: bob.chain,
+        }
+    } else {
+        ContactBundle {
+            identity: bob.identity,
+            kem_key: carol.kem,
+            chain: bob.chain,
+        }
+    };
+    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
+    let mut offer = compact::parse_contact(&token).unwrap();
+    let expected = mismatched.fingerprint().unwrap();
+    assert_ne!(offer.bundle, expected);
+    offer.bundle = expected;
+    let different = compact::contact(&offer).unwrap();
+    let answer = private_call(
+        &s.compact.parties["Alice"],
+        &["contact", "resolve"],
+        &different,
+    );
+    assert!(!answer.0.to_string().contains(&different));
+    s.compact.response = Some(answer);
+}
+
+#[then("Alice's daemon refuses to resolve the contact")]
+fn reject_mismatched_contact(s: &mut Scenario) {
+    let answer = s.compact.response.take().unwrap();
+    assert!(
+        !answer
+            .0
+            .to_string()
+            .contains(&text(s.compact.contact.as_ref().unwrap(), "contact"))
+    );
+    assert_refused(answer);
 }
 
 #[then("the resolved contact identifies Bob")]
@@ -534,4 +652,42 @@ fn cancel_again(s: &mut Scenario) {
     assert_eq!(stdout, "no\n");
     assert!(stderr.is_empty());
     assert_eq!(status, 0);
+}
+
+fn holds_retry_secret(party: &Party, invitation: &str) -> bool {
+    let invitation = airc_api::text::compact::parse_invitation(invitation).unwrap();
+    let secret = airc_proto::encode(&invitation.capability.secret).unwrap();
+    private_capabilities(&database(party))
+        .windows(secret.len())
+        .any(|window| window == secret)
+}
+
+#[then("Bob's backup keeps the pending invitation in a private journal")]
+fn private_backup(s: &mut Scenario) {
+    let backup = s.compact.backup.as_ref().unwrap();
+    let bob = &s.compact.parties["Bob"];
+    for copy in [bob, backup] {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = Paths::at(&copy.dir).journal();
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert!(holds_retry_secret(copy, &s.compact.invitation));
+    }
+}
+
+#[then("Bob's live compact state no longer holds the retry credential")]
+fn no_retry_secret(s: &mut Scenario) {
+    eventually(
+        "the compact credential is absent from the live journal",
+        || !holds_retry_secret(&s.compact.parties["Bob"], &s.compact.invitation),
+        || "the retry credential is still saved".to_owned(),
+    );
+    if let Some(backup) = &s.compact.backup {
+        assert!(holds_retry_secret(backup, &s.compact.invitation));
+    }
 }

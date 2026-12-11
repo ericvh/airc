@@ -156,6 +156,25 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_refusals_do_not_echo_compact_bearers() {
+    let party = Party::new("compact-mcp-input");
+    let mut mcp = Mcp::start(&party);
+    let token = "invite:v4.synthetic_bearer";
+    for arguments in [json!({"channel": token}), json!({(token): true})] {
+        let result = mcp.request(
+            "tools/call",
+            json!({"name": "join", "arguments": arguments}),
+        );
+        assert!(!result.to_string().contains("synthetic_bearer"));
+        assert_eq!(
+            result["result"]["structuredContent"]["code"],
+            "invalid_argument"
+        );
+    }
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
 fn mcp_cancels_a_pending_join_by_channel_token() {
     use airc_api::text::compact;
     use airc_crypto::suites::Hybrid;

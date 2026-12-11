@@ -130,9 +130,14 @@ pub struct Error {
 impl Error {
     /// An error that retrying does not fix.
     pub fn new(code: &str, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let message = match crate::text::compact::redact_bearers(&message) {
+            std::borrow::Cow::Borrowed(_) => message,
+            std::borrow::Cow::Owned(redacted) => redacted,
+        };
         Self {
             code: code.to_owned(),
-            message: message.into(),
+            message,
             retryable: false,
         }
     }
@@ -163,7 +168,7 @@ impl Error {
 }
 
 /// One line of the daemon's answer.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Response {
     /// Whether the request succeeded.
     pub ok: bool,
@@ -173,6 +178,19 @@ pub struct Response {
     /// The failure, when not `ok`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Error>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Explicit issuance results contain the token handed to the caller.
+        f.debug_struct("Response")
+            .field("ok", &self.ok)
+            .field(
+                "error",
+                &self.error.as_ref().map(|error| error.code.as_str()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl From<Result<serde_json::Value, Error>> for Response {

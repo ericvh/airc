@@ -260,9 +260,11 @@ pub fn tools() -> Value {
 }
 
 fn failed(code: &str, message: &str, retryable: bool) -> CallToolResult {
-    CallToolResult::structured_error(
-        json!({ "code": code, "message": message, "retryable": retryable }),
-    )
+    CallToolResult::structured_error(json!({
+        "code": code,
+        "message": airc_api::text::compact::redact_bearers(message),
+        "retryable": retryable
+    }))
 }
 
 /// Checks the arguments of a tool call and forms the daemon request.

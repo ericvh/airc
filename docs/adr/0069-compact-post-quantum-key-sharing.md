@@ -277,8 +277,9 @@ and check the input ceiling, noncanonical encodings, and newer
 token versions. The store feature checks commit and rollback of a
 private update with the appended record. The CLI injects a journal
 failure after the grant record is inserted into the transaction and
-before the private update commits. The issuer stops, its record count and private capability
-are unchanged, and a retry after restart consumes one use.
+before the private update commits. The issuer stops, its record
+count and private capability are unchanged, and a retry after restart
+consumes one use.
 
 The contact restore scenario verifies that a live token from the
 backup is refused after withdrawal and restore. A fresh token for
@@ -287,9 +288,32 @@ tests exhaust the unconfigured proof and authenticated-request
 allowances separately. An unconfigured peer cannot dispatch a request
 and a configured peer still completes an exchange in each case.
 These tests exercise compact admission after the QUIC handshake.
+
+The CLI compares from-admission and full-history grants against the
+same messages and requests the exact pre-admission entry after new
+content has synced. Contact lookups refuse an expected fingerprint
+with either public key changed. The retry fixture checks that
+cancellation and expiry remove the secret from the live compact
+record. A backup made while a join is pending retains that secret,
+and the live and backup journals use mode 0600 on Unix. Expiry
+can discard a local attempt after the issuer has committed its
+grant, as can cancellation.
+
+The local API omits bearer payloads from debug output. The CLI and
+MCP tests check redaction in bad arguments and refusal replies.
+Trace output from both the issuer and the holder stays free of
+the contact token used in the test.
+
+The recorded upgrade test used the macOS 0.2.5 archive
+(`a8b048970951`). It issued a full hybrid invitation before
+restarting the issuer with the current build. The daemon retains its identity and
+endpoint and keeps the older journal copy. The holder redeems the
+original invitation and reads messages from before and after the
+upgrade.
 [CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
 [Transport tests](../../crates/net/src/iroh/compact/tests.rs) ·
-[Private state transactions](../../crates/store/tests/features/journal/private-state.feature)
+[Private state transactions](../../crates/store/tests/features/journal/private-state.feature) ·
+[Upgrade test](../../crates/cli/tests/cli/versions.rs)
 
 The daemon reserves an attempt under the same lock that stages its
 invitation. Pin replacement persists the new form before deleting the
@@ -312,23 +336,19 @@ eligibility.
   a classical-only peer, and an `airc/2` peer without compact support.
   Verify both sides' required pin checks and that a matching hybrid
   exchange succeeds. Change and remove pins during a queued operation.
-- Redeem an invitation across loopback and a self-hosted relay. Check
-  expiry, use counts under concurrent requests, history limits, and a
-  legacy invitation after upgrade. Stop the issuer immediately before
-  commit and again after commit but before sending the reply. Retry
-  and verify a single committed grant and debit.
+- Repeat compact redemption across the self-hosted relay. Verify the
+  issuer-side expiry. Stop the issuer immediately before commit and
+  again after commit but before sending the reply. Retry and verify a
+  single committed grant and debit.
 - Measure token length and connection traffic for default, direct-only,
   and custom relay routes. Refuse an unapproved route before dialing
   and confirm that a failed exchange leaves the address book and
   discovery state intact. Verify progress of configured peers while
   the earlier QUIC handshake admission limit is saturated.
 - Resolve a contact, verify its grant and direct-message paths, and
-  reuse it after its issuer goes offline. Refuse a mismatched signing
-  key or KEM key, an expired or withdrawn lookup, and unsolicited
-  disclosure. Check that the same daemon errors reach the CLI, MCP, and
-  desktop. Verify redaction in arguments, logs, errors, and integration
-  transcripts, and check the lifetime and protection of retry secrets
-  and their backups.
+  reuse it after its issuer goes offline. Verify issuer-side contact
+  expiry, refusal of unsolicited disclosure, and error parity in the
+  CLI, MCP, and desktop.
 
 [Executable behaviour guide](../bdd-best-practices.md) ·
 [Network rehearsal](../network-test.md)

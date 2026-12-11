@@ -3,6 +3,64 @@ use predicates::prelude::*;
 use serde_json::Value;
 
 #[test]
+fn usage_errors_hide_compact_bearers_in_arguments() {
+    let party = Party::new("compact-usage");
+    let bearer = "contact:v3.synthetic_bearer";
+    let (out, err, status) = party.plain(&["contact", "resolve", bearer], None);
+    assert_eq!(status, 2);
+    assert!(out.is_empty());
+    assert!(err.contains("[redacted compact token]"));
+    assert!(!err.contains("synthetic_bearer"));
+
+    let (out, err, status) = party.plain(&["--json", "contact", "resolve", bearer], None);
+    assert_eq!(status, 2);
+    assert!(err.is_empty());
+    assert!(!out.contains("synthetic_bearer"));
+    let result: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(result["error"]["code"], "usage");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("[redacted compact token]")
+    );
+}
+
+#[test]
+fn compact_bearers_stay_out_of_daemon_diagnostics() {
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("compact-issuer-log", Hybrid::ID);
+    let mut holder = Party::new_with_suite("compact-holder-log", Hybrid::ID);
+    for daemon in [&mut issuer, &mut holder] {
+        daemon.start_daemon_with(
+            &assert_cmd::cargo::cargo_bin("airc"),
+            &["--no-relay", "--loopback"],
+            &[("AIRC_LOG", "trace")],
+        );
+    }
+    let issued = issuer.json(&["contact", "issue"]);
+    let token = text(&issued, "contact");
+    let (out, err, status) = holder.plain(&["--json", "contact", "resolve"], Some(&token));
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    assert!(!out.contains(&token));
+
+    let malformed = "invite:v4.synthetic_bearer";
+    let (out, err, status) = holder.plain(&["--json", "channel", "join", "-"], Some(malformed));
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(!out.contains(malformed));
+    for daemon in [&mut issuer, &mut holder] {
+        daemon.stop();
+        let log = daemon.daemon_log();
+        assert!(log.contains("TRACE"), "trace logging was not enabled");
+        assert!(!log.contains(&token));
+        assert!(!log.contains(malformed));
+    }
+}
+
+#[test]
 fn reading_within_a_budget_bulk_input_and_plain_output() {
     let (alice, bob, channel) = pair(("bulk-a", "bulk-b"));
     let bob_id = text(&bob.json(&["daemon", "status"]), "identity");

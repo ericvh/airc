@@ -352,6 +352,48 @@ fn a_build_without_name_frames_keeps_syncing_with_an_advertising_daemon() {
     );
 }
 
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_COMPACT pointing at a daemon from before compact sharing"]
+fn a_full_invitation_issued_by_the_older_daemon_redeems_after_upgrade() {
+    use airc_crypto::suites::Hybrid;
+
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_COMPACT")
+            .expect("supply the build before compact sharing"),
+    );
+    let mut issuer = Party::new_with_suite("old-inviter", Hybrid::ID);
+    let mut holder = Party::new_with_suite("new-invited", Hybrid::ID);
+    issuer.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    let initial = issuer.json(&["daemon", "status"]);
+    let channel = text(
+        &issuer.json(&["channel", "create", "Field notes"]),
+        "channel",
+    );
+    let issued = issuer.json(&["channel", "invite", &channel, "--history", "full"]);
+    let invitation = text(&issued, "invite");
+    assert!(airc_api::text::parse_invite(&invitation).is_some());
+    issuer.json(&["message", "send", &channel, "Before upgrade"]);
+    issuer.stop();
+
+    issuer.start();
+    holder.start();
+    let upgraded = issuer.json(&["daemon", "status"]);
+    assert_eq!(upgraded["identity"], initial["identity"]);
+    assert_eq!(upgraded["endpoint"], initial["endpoint"]);
+    assert_eq!(upgraded["release"]["version"], BUILD_VERSION);
+    assert_ne!(
+        upgraded["release"]["version"],
+        initial["release"]["version"]
+    );
+    assert!(kept_upgrade_copy(&issuer.dir));
+
+    holder.json(&["channel", "join", &invitation]);
+    holder.json(&["peer", "add", &text(&upgraded, "addr")]);
+    holder.sees(&channel, &["Before upgrade"]);
+    issuer.json(&["message", "send", &channel, "After upgrade"]);
+    holder.sees(&channel, &["Before upgrade", "After upgrade"]);
+}
+
 /// A daemon of a build from before peer authentication (ALPN airc/1 only)
 /// is reported `absent` in compatibility mode and refused in required mode.
 #[test]

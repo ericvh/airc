@@ -1,5 +1,6 @@
 //! Text forms of compact invitations, contacts, and peer pins.
 
+use std::borrow::Cow;
 use std::net::SocketAddr;
 
 use airc_crypto::{CompactSecret, KeyFingerprint, suites::Hybrid};
@@ -142,6 +143,42 @@ pub fn unsupported_version(text: &str) -> bool {
     })
 }
 
+/// Removes compact bearer tokens from unstructured diagnostics.
+pub fn redact_bearers(text: &str) -> Cow<'_, str> {
+    let mut redacted = String::new();
+    let mut copied = 0;
+    for (colon, _) in text.match_indices(":v") {
+        let Some(prefix) = ["invite", "contact"]
+            .into_iter()
+            .find(|prefix| text[..colon].ends_with(prefix))
+        else {
+            continue;
+        };
+        let tail = &text[colon + 2..];
+        let version_end = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+        let Some(payload) = version_end
+            .strip_prefix('.')
+            .filter(|_| version_end.len() < tail.len())
+        else {
+            continue;
+        };
+        let suffix = payload.trim_start_matches(|c: char| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=')
+        });
+        if suffix.len() == payload.len() {
+            continue;
+        }
+        redacted.push_str(&text[copied..(colon - prefix.len()).max(copied)]);
+        redacted.push_str("[redacted compact token]");
+        copied = text.len() - suffix.len();
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    redacted.push_str(&text[copied..]);
+    Cow::Owned(redacted)
+}
+
 pub(super) fn is_token(text: &str) -> bool {
     [INVITE, CONTACT, FINGERPRINT].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| {
@@ -180,6 +217,64 @@ mod tests {
             relays: Vec::new(),
             direct: Vec::new(),
         }
+    }
+
+    #[test]
+    fn diagnostics_remove_compact_tokens_but_keep_surrounding_text() {
+        assert!(matches!(
+            redact_bearers("unknown channel"),
+            Cow::Borrowed(_)
+        ));
+        let message = format!("η: '{INVITATION}', then '{CONTACT_TOKEN}'.");
+        assert_eq!(
+            redact_bearers(&message),
+            "η: '[redacted compact token]', then '[redacted compact token]'."
+        );
+        assert_eq!(
+            redact_bearers("unknown version contact:v120.TEST-KEY_=="),
+            "unknown version [redacted compact token]"
+        );
+        assert_eq!(
+            redact_bearers("invite:v4. and invite:v"),
+            "invite:v4. and invite:v"
+        );
+    }
+
+    #[test]
+    fn api_debug_keeps_operations_but_omits_bearers() {
+        use crate::api::{Call, Error, Invite, Request, Response};
+
+        let join = Request::ChannelJoin {
+            channel: INVITATION.to_owned(),
+        };
+        let resolve = Request::ContactResolve {
+            token: CONTACT_TOKEN.to_owned(),
+        };
+        assert_eq!(format!("{join:?}"), "Request { op: \"channel_join\", .. }");
+        assert_eq!(
+            format!("{resolve:?}"),
+            "Request { op: \"contact_resolve\", .. }"
+        );
+
+        let malformed = Call {
+            acting: Some(CONTACT_TOKEN.to_owned()),
+            request: join,
+        };
+        assert!(!format!("{malformed:?}").contains(CONTACT_TOKEN));
+
+        let issued = Invite {
+            invite: INVITATION.to_owned(),
+            channel: "ch:sample".to_owned(),
+            expires_ms: 3,
+            uses: 1,
+        };
+        assert!(!format!("{issued:?}").contains(INVITATION));
+        let result = serde_json::to_value(&issued).unwrap();
+        assert_eq!(result["invite"], INVITATION);
+        let response = Response::from(Ok(result));
+        assert!(!format!("{response:?}").contains(INVITATION));
+        let failure = Error::invalid(format!("unknown argument {CONTACT_TOKEN}"));
+        assert_eq!(failure.message, "unknown argument [redacted compact token]");
     }
 
     #[test]

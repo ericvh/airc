@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 /// One request line: a [`Request`] and the identity it acts as.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Call {
     /// Identity token of the daemon's own identity or of a sub-identity it
     /// holds. The daemon's own identity when absent on a trusted connection.
@@ -18,6 +18,15 @@ pub struct Call {
     pub request: Request,
 }
 
+impl std::fmt::Debug for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("identity_override", &self.acting.is_some())
+            .field("request", &self.request)
+            .finish()
+    }
+}
+
 /// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
 /// request with the same key takes effect once. The daemon picks a random
 /// key when it is absent.
@@ -25,7 +34,7 @@ pub struct Call {
 /// `channel` takes a channel token or, except in `channel_join`, the name of
 /// a tracked channel. A name that no tracked channel has is refused with
 /// `unknown_channel`, and one that several have with `ambiguous_channel`.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Reports [`Status`].
@@ -1514,6 +1523,16 @@ pub enum Request {
     /// Lists the sub-identities this daemon holds that the acting identity
     /// created. Result: `{"subs":[Sub…]}`.
     SubList,
+}
+
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Arguments can carry bearer credentials, including on operations
+        // whose ordinary callers supply only channel or contact identifiers.
+        f.debug_struct("Request")
+            .field("op", &self.operation().as_str())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The longest a request waits, in milliseconds: a longer `wait_ms` is cut

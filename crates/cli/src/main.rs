@@ -31,12 +31,21 @@ fn main() -> ExitCode {
                 error.kind(),
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             );
+            let message = error.render().to_string();
+            let message = airc_api::text::compact::redact_bearers(&message);
             if !json || shown || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             {
-                error.exit();
+                if matches!(message, std::borrow::Cow::Borrowed(_)) {
+                    error.exit();
+                }
+                if error.use_stderr() {
+                    let _ = std::io::stderr().write_all(message.as_bytes());
+                } else {
+                    let _ = std::io::stdout().write_all(message.as_bytes());
+                }
+                return ExitCode::from(if error.use_stderr() { 2 } else { 0 });
             }
             // The contract of --json holds for a usage error too.
-            let message = error.render().to_string();
             let message = message
                 .lines()
                 .next()

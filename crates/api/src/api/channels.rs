@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// An issued invitation.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Invite {
     /// The token to hand over. It is a secret until it expires.
     pub invite: String,
@@ -14,6 +14,16 @@ pub struct Invite {
     pub expires_ms: u64,
     /// Number of identities it admits.
     pub uses: u32,
+}
+
+impl std::fmt::Debug for Invite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Invite")
+            .field("channel", &self.channel)
+            .field("expires_ms", &self.expires_ms)
+            .field("uses", &self.uses)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A compact contact returned by an explicit issuance operation.
