@@ -1353,6 +1353,57 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Returns a bounded page of unread addressed message references and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum number of references, from 1 through 100. Defaults to 100.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "inbox"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "description": "Revision returned by `inbox_read` or a previous `inbox_wait`.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "Maximum wait in milliseconds, capped at 300,000. Zero checks at once.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "type": "object"
+      },
+      "name": "inbox_wait"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Lists unread group mentions and the original message destinations.",
       "inputSchema": {
         "additionalProperties": false,

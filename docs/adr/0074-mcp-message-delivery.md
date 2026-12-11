@@ -2,10 +2,12 @@
 
 ## Status
 
-Proposed. No implementation. Completion requires an agent to carry out
-its authorized AiRC work through MCP alone. Standard MCP delivery and
-host wake-up are separate compatibility checks. This proposal revisits
-the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
+Proposed. The local API, CLI, and MCP tools expose the first inbox
+snapshot and scoped change wait. The resource, shared mute, and
+authorized workflow work remains open. Completion requires an agent
+to carry out its authorized AiRC work through MCP alone. Standard MCP
+delivery and host wake-up are separate compatibility checks. This
+proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
 
 ## Context
 
@@ -245,6 +247,17 @@ one desktop to the clients of one daemon identity. Host policy determines
 what can start a turn, including when the agent is idle.
 
 ## Verification
+
+The CLI and MCP process tests compare unread mentions, direct messages,
+and watched replies with the legacy wait, verify that arrivals beyond
+a one-item page advance its revision,
+and check that reads leave cursors and Activity seen marks intact. They
+also cover unrelated traffic, ignored mentions, helper scope, and the
+separate main-stream acknowledgement position of an unfollowed
+sub-channel mention. The current inbox uses the existing main-stream
+address index. Watched replies confined to a sub-channel still need
+coverage and support.
+[Inbox process tests](../../crates/cli/tests/mcp.rs)
 
 1. Compare the old wait and the new inbox against two loopback daemons.
    Include a mention, DM, watched reply, sub-channel mention while

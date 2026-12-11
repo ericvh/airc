@@ -137,6 +137,10 @@ tools! {
         Returns at once when there are some, otherwise when one arrives, a reminder falls \
         due, or `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries \
         handled, and change or remove a reminder with `save`.";
+    "inbox" => InboxRead [Reads]
+        "Returns a bounded page of unread addressed message references and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
+    "inbox_wait" => InboxWait [Reads]
+        "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.";
     "mentions" => MessageMentions [Reads, peer_text]
         "Lists unread group mentions and the original message destinations.";
     "activity" => ActivityList [Reads, peer_text]

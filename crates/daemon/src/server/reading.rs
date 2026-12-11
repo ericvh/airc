@@ -7,6 +7,7 @@ use airc_proto::{ChannelId, MsgId};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use super::ignores::ChannelIgnores;
 use super::waiting::{self, Wait};
 use super::{Answer, Core, DEFAULT_LIMIT, Shared, api, encoded, now, page_limit, result, text};
 
@@ -230,43 +231,44 @@ impl Shared {
         limit: usize,
         mentions_only: bool,
     ) -> Result<Vec<api::Addressed>, api::Error> {
-        const CHUNK: usize = 256;
-        let channels = self.scoped_channels(core)?;
+        let mut channels = self.scoped_channels(core)?;
+        if mentions_only {
+            channels.retain(|id| !id.is_direct());
+        }
+        Ok(
+            self.addressed_page(core, &channels, limit, |core, id, channel, item| {
+                if mentions_only && !self.unread_mention(core, id, channel, item) {
+                    return None;
+                }
+                Some(api::Addressed {
+                    channel: channel.to_owned(),
+                    channel_kind: api::ChannelKind::of(id),
+                    message: self.message_out(&mut core.node, item),
+                })
+            }),
+        )
+    }
+
+    /// Maps the readable, unignored addressed entries of the given channels
+    /// without letting a busy channel fill the whole page.
+    pub(super) fn addressed_page<T>(
+        &self,
+        core: &mut Core,
+        channels: &[ChannelId],
+        limit: usize,
+        mut project: impl FnMut(&mut Core, &ChannelId, &str, &airc_node::Item) -> Option<T>,
+    ) -> Vec<T> {
         let mut matches = Vec::new();
-        for id in &channels {
-            if mentions_only && id.is_direct() {
-                continue;
-            }
+        for id in channels {
             let ignores = self.channel_ignores(core, id);
             let channel = text::channel(id);
-            let mut after = core.node.cursor(&self.me, id);
             let mut found = VecDeque::new();
-            while found.len() < limit {
-                let batch = (limit - found.len()).min(CHUNK);
-                let Ok(items) = core.node.read_addressed(&self.me, id, after, batch) else {
-                    break;
-                };
-                let Some(last) = items.last() else {
-                    break;
-                };
-                after = last.position;
-                for item in items.iter().filter(|item| item.addressed) {
-                    if ignores.hides(&mut core.node, &self.me, item) {
-                        continue;
-                    }
-                    if mentions_only && !self.unread_mention(core, id, &channel, item) {
-                        continue;
-                    }
-                    found.push_back(api::Addressed {
-                        channel: channel.clone(),
-                        channel_kind: api::ChannelKind::of(id),
-                        message: self.message_out(&mut core.node, item),
-                    });
-                }
-                if items.len() < batch {
-                    break;
-                }
-            }
+            self.visit_addressed(core, id, &ignores, limit, |core, item| {
+                let mapped = project(core, id, &channel, item);
+                let included = mapped.is_some();
+                found.extend(mapped);
+                included
+            });
             if !found.is_empty() {
                 matches.push(found);
             }
@@ -283,6 +285,41 @@ impl Shared {
             }
             matches.retain(|found| !found.is_empty());
         }
-        Ok(out)
+        out
+    }
+
+    /// Visits indexed, unignored addresses after the main-stream cursor.
+    /// A visitor returning true counts the entry towards its limit.
+    pub(super) fn visit_addressed(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        ignores: &ChannelIgnores,
+        mut remaining: usize,
+        mut visit: impl FnMut(&mut Core, &airc_node::Item) -> bool,
+    ) {
+        const CHUNK: usize = 256;
+        let mut after = core.node.cursor(&self.me, id);
+        while remaining != 0 {
+            let batch = remaining.min(CHUNK);
+            let Ok(items) = core.node.read_addressed(&self.me, id, after, batch) else {
+                break;
+            };
+            let Some(last) = items.last() else {
+                break;
+            };
+            after = last.position;
+            for item in &items {
+                if item.addressed
+                    && !ignores.hides(&mut core.node, &self.me, item)
+                    && visit(core, item)
+                {
+                    remaining -= 1;
+                }
+            }
+            if items.len() < batch {
+                break;
+            }
+        }
     }
 }

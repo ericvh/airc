@@ -373,6 +373,271 @@ fn cli_and_mcp_refuse_a_withdrawn_compact_contact_without_disclosing_it() {
 }
 
 #[test]
+fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
+    let (mut sender, mut receiver, channel) = pair(("inbox-sender", "inbox-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let mut mcp = Mcp::start(&receiver);
+    let empty = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["more"], false);
+    assert_eq!(empty, receiver.json(&["message", "inbox", "--limit", "1"]));
+    receiver
+        .assert(&["--plain", "message", "inbox"], None)
+        .success()
+        .stdout("")
+        .stderr("");
+    assert_eq!(
+        receiver.error(&["message", "inbox", "--limit", "101"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        mcp.fails("inbox_wait", json!({"revision": "malformed"})),
+        "invalid_argument"
+    );
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": empty["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    let first = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "first addressed text",
+        "--mention",
+        &identity,
+    ]);
+    let first_change =
+        &mcp.answer_before(pending, Instant::now() + Duration::from_secs(4))["result"];
+    assert_eq!(first_change["isError"], false);
+    assert_eq!(first_change["structuredContent"]["changed"], true);
+
+    let page = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(
+        page["revision"],
+        first_change["structuredContent"]["revision"]
+    );
+    assert_eq!(page["items"][0]["message"], first["id"]);
+    assert_eq!(page["more"], false);
+    assert!(!page.to_string().contains("first addressed text"));
+    let activity = mcp.call("activity", json!({"unread_only": true}));
+    assert_eq!(mcp.call("inbox", json!({"limit": 1})), page);
+    assert_eq!(mcp.call("activity", json!({"unread_only": true})), activity);
+    assert_eq!(
+        mcp.call("wait", json!({}))["items"][0]["message"]["id"],
+        first["id"]
+    );
+
+    let ordinary = sender.json(&["message", "send", &channel, "ordinary traffic"]);
+    receiver.sees(&channel, &["first addressed text", "ordinary traffic"]);
+    assert_eq!(
+        mcp.call(
+            "inbox_wait",
+            json!({"revision": page["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": page["revision"], "changed": false})
+    );
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": page["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    let second = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "second addressed text",
+        "--mention",
+        &identity,
+    ]);
+    let second_change =
+        &mcp.answer_before(pending, Instant::now() + Duration::from_secs(4))["result"];
+    assert_eq!(second_change["isError"], false);
+    assert_eq!(second_change["structuredContent"]["changed"], true);
+    let second_page = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(second_page["items"], page["items"]);
+    assert_eq!(second_page["more"], true);
+    assert_eq!(
+        second_page["revision"],
+        second_change["structuredContent"]["revision"]
+    );
+    let cli = receiver.json(&["message", "inbox"]);
+    assert_eq!(cli["revision"], second_page["revision"]);
+    assert_eq!(cli["items"][1]["message"], second["id"]);
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": second_page["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    mcp.call(
+        "ack",
+        json!({"channel": channel, "position": second_page["items"][0]["position"]}),
+    );
+    let ack_change = mcp.answer_before(pending, Instant::now() + Duration::from_secs(4));
+    assert_eq!(ack_change["result"]["structuredContent"]["changed"], true);
+    let remaining = mcp.call("inbox", json!({}));
+    assert_eq!(items(&remaining, "items").len(), 1);
+    assert_eq!(remaining["items"][0]["message"], second["id"]);
+    assert_eq!(remaining["more"], false);
+    let history = receiver.json(&["message", "read", &channel, "--after", "0"]);
+    let position = items(&history, "items")
+        .into_iter()
+        .find(|item| item["id"] == ordinary["id"])
+        .unwrap()["position"]
+        .clone();
+    mcp.call("ack", json!({"channel": channel, "position": position}));
+    assert_eq!(mcp.call("inbox", json!({})), remaining);
+    let revision = text(&remaining, "revision");
+    receiver
+        .assert(&["--plain", "message", "inbox-wait", &revision], None)
+        .success()
+        .stdout(format!("{revision}\tfalse\n"))
+        .stderr("");
+
+    let sender_id = text(&sender.json(&["identity", "show"]), "identity");
+    receiver.json(&["ignore", "add", &sender_id]);
+    let ignored = mcp.call("inbox", json!({}));
+    assert_eq!(ignored["items"], json!([]));
+    let third = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "ignored addressed text",
+        "--mention",
+        &identity,
+    ]);
+    receiver.until_rpc(
+        &airc_api::api::Request::MessageRead {
+            channel,
+            sub: None,
+            after: None,
+            limit: None,
+            wait_ms: 0,
+            ack: false,
+            max_bytes: None,
+            include_ignored: true,
+        },
+        |result| {
+            items(result, "items")
+                .iter()
+                .any(|item| item["id"] == third["id"])
+        },
+    );
+    assert_eq!(
+        mcp.call(
+            "inbox_wait",
+            json!({"revision": ignored["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": ignored["revision"], "changed": false})
+    );
+    receiver.json(&["ignore", "remove", &sender_id]);
+    let visible = mcp.call("inbox", json!({}));
+    assert_eq!(items(&visible, "items").len(), 2);
+    assert_ne!(visible["revision"], ignored["revision"]);
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn the_inbox_distinguishes_an_unfollowed_mention_from_its_acknowledgement_position() {
+    let (mut sender, mut receiver, channel) = pair(("notice-sender", "notice-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let sub = text(
+        &sender.json(&["subchannel", "create", &channel, "unfollowed"]),
+        "id",
+    );
+    let message = text(
+        &sender.json(&[
+            "message",
+            "send",
+            &channel,
+            "--sub",
+            &sub,
+            "sub-channel text",
+            "--mention",
+            &identity,
+        ]),
+        "id",
+    );
+    let snapshot = receiver.until(&["message", "inbox"], |value| {
+        value["items"][0]["origin"]["message"] == message
+    });
+    let notice = &snapshot["items"][0];
+    assert_ne!(notice["message"], message);
+    assert_eq!(notice["origin"]["sub"], sub);
+    let mut mcp = Mcp::start(&receiver);
+    let old = mcp.call("wait", json!({}));
+    assert_eq!(notice["message"], old["items"][0]["message"]["id"]);
+    assert_eq!(notice["position"], old["items"][0]["message"]["position"]);
+    assert_eq!(mcp.call("inbox", json!({})), snapshot);
+    mcp.call(
+        "ack",
+        json!({"channel": channel, "position": notice["position"]}),
+    );
+    assert_eq!(mcp.call("inbox", json!({}))["items"], json!([]));
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn the_inbox_and_legacy_wait_agree_on_direct_messages_and_watched_replies() {
+    let (mut sender, mut receiver, channel) = pair(("watch-sender", "watch-receiver"));
+    let root = text(
+        &receiver.json(&["message", "send", &channel, "watched root"]),
+        "id",
+    );
+    sender.sees(&channel, &["watched root"]);
+    let reply = text(
+        &sender.json(&[
+            "message",
+            "send",
+            &channel,
+            "watched reply",
+            "--reply-to",
+            &root,
+        ]),
+        "id",
+    );
+    let contact = text(&receiver.json(&["identity", "show"]), "contact");
+    let direct = text(
+        &sender.json(&["message", "dm", &contact, "direct text"]),
+        "id",
+    );
+    let ready = receiver.until(&["message", "inbox"], |value| {
+        items(value, "items").len() == 2
+    });
+    let mut mcp = Mcp::start(&receiver);
+    let old = mcp.call("wait", json!({}));
+    let mut expected = [direct, reply];
+    expected.sort();
+    let mut legacy: Vec<_> = items(&old, "items")
+        .iter()
+        .map(|item| text(&item["message"], "id"))
+        .collect();
+    legacy.sort();
+    let mut current: Vec<_> = items(&ready, "items")
+        .iter()
+        .map(|item| text(item, "message"))
+        .collect();
+    current.sort();
+    assert_eq!(legacy, expected);
+    assert_eq!(current, expected);
+    assert!(!ready.to_string().contains("direct text"));
+    assert!(!ready.to_string().contains("watched reply"));
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
 fn the_server_follows_the_protocol() {
     let party = Party::new("mcp-proto");
     let mut mcp = Mcp::start(&party);
@@ -435,6 +700,8 @@ fn the_server_follows_the_protocol() {
             "message_at",
             "ack",
             "wait",
+            "inbox",
+            "inbox_wait",
             "mentions",
             "activity",
             "activity_read",
@@ -1246,6 +1513,17 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     let addressed = sub.call("wait", json!({}));
     assert_eq!(items(&addressed, "items").len(), 1);
     assert_eq!(addressed["items"][0]["message"]["id"], inside_message);
+    let inbox = sub.call("inbox", json!({}));
+    assert_eq!(items(&inbox, "items").len(), 1);
+    assert_eq!(inbox["items"][0]["message"], inside_message);
+    assert_eq!(inbox["items"][0]["channel"], channel);
+    assert_eq!(
+        sub.call(
+            "inbox_wait",
+            json!({"revision": inbox["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": inbox["revision"], "changed": false})
+    );
     let activity = sub.call("activity", json!({}));
     assert_eq!(items(&activity, "items").len(), 1);
     assert_eq!(activity["items"][0]["target"]["channel"], channel);
@@ -1287,8 +1565,20 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
         "tools/call",
         json!({"name": "read", "arguments": {"channel": channel, "after": 100_000, "wait_ms": 60_000}}),
     );
+    let inbox_waiting = sub.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": inbox["revision"], "wait_ms": 60_000}}),
+    );
+    parent.call(
+        "send",
+        json!({"channel": outside, "text": "outside inbox change", "mentions": [helper]}),
+    );
     assert_eq!(sub.call("status", json!({}))["identity"], helper);
-    assert!(!sub.aside.iter().any(|answer| answer["id"] == waiting));
+    assert!(
+        !sub.aside
+            .iter()
+            .any(|answer| answer["id"] == waiting || answer["id"] == inbox_waiting)
+    );
     assert_eq!(
         sub.process
             .read_before(Instant::now() + Duration::from_millis(250))
@@ -1300,6 +1590,12 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     let ended = sub.answer_before(waiting, Instant::now() + Duration::from_secs(3));
     assert_eq!(ended["result"]["isError"], true);
     assert_eq!(ended["result"]["structuredContent"]["code"], "io");
+    let inbox_ended = sub.answer_before(inbox_waiting, Instant::now() + Duration::from_secs(3));
+    assert_eq!(inbox_ended["result"]["isError"], true);
+    assert!(matches!(
+        inbox_ended["result"]["structuredContent"]["code"].as_str(),
+        Some("io" | "unknown_identity")
+    ));
     assert_eq!(sub.fails("status", json!({})), "unknown_identity");
     assert_eq!(other.call("status", json!({}))["identity"], other_identity);
     assert_eq!(

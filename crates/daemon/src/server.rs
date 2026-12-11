@@ -32,6 +32,7 @@ mod cursors;
 mod history;
 mod identity;
 mod ignores;
+mod inbox;
 mod join;
 mod later;
 mod leases;
@@ -284,6 +285,8 @@ struct Inner {
     changed: watch::Sender<u64>,
     stream_watches: Mutex<waiting::Watches<ReadableStream>>,
     address_watches: Mutex<waiting::Watches<PublicKey>>,
+    inbox_watches: Mutex<waiting::Watches<PublicKey>>,
+    inbox_revisions: std::hash::RandomState,
     /// Datagrams on their way out. The daemon starts every send at once.
     outbox: Mutex<Outbox<OutboundDatagram>>,
     stop: Notify,
@@ -545,9 +548,18 @@ impl Shared {
     }
 
     fn publish_addresses(&self, identities: impl IntoIterator<Item = PublicKey>) {
-        self.address_watches
+        let address = self.address_watches.lock().expect("address watches");
+        let inbox = self.inbox_watches.lock().expect("inbox watches");
+        for identity in identities {
+            address.publish_ref(&identity);
+            inbox.publish_ref(&identity);
+        }
+    }
+
+    fn publish_inboxes(&self, identities: impl IntoIterator<Item = PublicKey>) {
+        self.inbox_watches
             .lock()
-            .expect("address watches")
+            .expect("inbox watches")
             .publish(identities);
     }
 
@@ -577,6 +589,7 @@ impl Shared {
             if !stored.is_empty() {
                 self.touch();
             }
+            self.invalidate_inboxes(&core, &stored, &streams, &invalidated, &addresses);
             // Only what the journal now holds is recorded outside it.
             self.record_signing(&mut core);
             if !streams.is_empty() {
@@ -762,6 +775,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
+            inbox_watches: Mutex::new(waiting::Watches::default()),
+            inbox_revisions: std::hash::RandomState::new(),
             outbox: Mutex::new(Outbox::new(usize::MAX)),
             stop: Notify::new(),
             requests: watch::Sender::new(Requests::default()),

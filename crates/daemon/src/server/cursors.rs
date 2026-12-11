@@ -13,9 +13,13 @@ impl Shared {
         sub: Option<&MsgId>,
         position: u64,
     ) -> Result<u64, api::Error> {
+        let before = core.node.cursor_in(&self.me, id, sub);
         core.node.ack_in(&self.me, id, sub, position);
         let cursor = core.node.cursor_in(&self.me, id, sub);
         self.save_cursor(core, id, sub, cursor)?;
+        if sub.is_none() && cursor != before {
+            self.publish_inboxes([self.me.clone()]);
+        }
         Ok(cursor)
     }
 

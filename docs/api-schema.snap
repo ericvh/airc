@@ -52,6 +52,8 @@ source: crates/cli/tests/cli/output.rs
     "identity_rotation_proof": "RotationOffer",
     "ignore_list": "Ignores",
     "ignore_set": "Ignores",
+    "inbox_read": "Inbox",
+    "inbox_wait": "InboxChange",
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
@@ -3223,6 +3225,54 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads a bounded page of unread addressed references. Result: [`Inbox`].",
+        "properties": {
+          "limit": {
+            "default": null,
+            "description": "Maximum number of references, from 1 through 100. Defaults to 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "inbox_read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Waits until the acting identity's inbox changes. Result: [`InboxChange`].",
+        "properties": {
+          "op": {
+            "const": "inbox_wait",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision returned by `inbox_read` or a previous `inbox_wait`.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "Maximum wait in milliseconds, capped at 300,000. Zero checks at once.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "revision"
         ],
         "type": "object"
       },
@@ -7120,6 +7170,110 @@ source: crates/cli/tests/cli/output.rs
         "items"
       ],
       "title": "Ignores",
+      "type": "object"
+    },
+    "Inbox": {
+      "$defs": {
+        "InboxEntry": {
+          "description": "A reference to an addressed entry, without its text.",
+          "properties": {
+            "channel": {
+              "description": "Channel holding the main-stream entry.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the main-stream entry.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InboxOrigin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original sub-channel message when the main-stream entry is a mention notice."
+            },
+            "position": {
+              "description": "Acknowledgement position in the channel's main stream.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "position"
+          ],
+          "type": "object"
+        },
+        "InboxOrigin": {
+          "description": "The original destination of a sub-channel mention.",
+          "properties": {
+            "message": {
+              "description": "Message token in that sub-channel. The message may not be held yet.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sub",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A bounded snapshot of the acting identity's unread addressed messages.",
+      "properties": {
+        "items": {
+          "description": "Oldest unread references, interleaved across channels.",
+          "items": {
+            "$ref": "#/$defs/InboxEntry"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether further unread references remain.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque local revision to pass to `inbox_wait`. It covers the whole view.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "items",
+        "more"
+      ],
+      "title": "Inbox",
+      "type": "object"
+    },
+    "InboxChange": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The latest revision at the end of an inbox wait.",
+      "properties": {
+        "changed": {
+          "description": "Whether it differs from the caller's revision. False on timeout.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque revision of the acting identity's view.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "changed"
+      ],
+      "title": "InboxChange",
       "type": "object"
     },
     "Invite": {

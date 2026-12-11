@@ -229,6 +229,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `message_at` | `message_at` | find a timeline entry by date or at the beginning |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
+| `inbox` | `inbox_read` | unread addressed references, revision, and whether more remain |
+| `inbox_wait` | `inbox_wait` | wait for the acting identity's inbox revision to change |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |
 | `activity` | `activity_list` | list activity with kind, text, unread, and cursor filters |

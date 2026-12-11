@@ -28,6 +28,26 @@ pub struct SearchPage {
 }
 
 impl Node {
+    /// A fingerprint of the main-stream addresses still unread by `me`.
+    /// Computes over indexed positions and envelope IDs, without reading
+    /// message bodies. An empty addressed view contributes no fingerprint.
+    pub fn unread_addressed_revision(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Option<u64>> {
+        let cursor = self.cursor(me, channel);
+        self.refresh_pending_addressing(channel);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(replica.addressed_revision(reader, cursor, registry))
+    }
+
+    pub(super) fn refresh_pending_addressing(&mut self, channel: &ChannelId) {
+        if self.addressing_pending.remove(channel) {
+            self.refresh_addressing_in(channel);
+        }
+    }
+
     /// Reads the main-stream entries that address `me` after a cursor.
     pub fn read_addressed(
         &mut self,
@@ -36,9 +56,7 @@ impl Node {
         after: u64,
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
-        if self.addressing_pending.remove(channel) {
-            self.refresh_addressing_in(channel);
-        }
+        self.refresh_pending_addressing(channel);
         let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
             .addressed(reader, after, limit, registry)

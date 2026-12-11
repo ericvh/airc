@@ -1,6 +1,7 @@
 //! Positions of readable entries addressing a local identity.
 
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use airc_crypto::Registry;
 use airc_proto::MsgId;
@@ -12,6 +13,8 @@ pub(super) struct Index {
     through: usize,
     pub(super) positions: BTreeSet<usize>,
     references: BTreeSet<MsgId>,
+    /// The last cursor and its unread fingerprint, if measured.
+    unread_revision: Option<(u64, Option<u64>)>,
     pub(super) dirty: bool,
 }
 
@@ -71,6 +74,9 @@ impl Channel {
         };
         index.dirty = false;
         index.through = len;
+        if changed {
+            index.unread_revision = None;
+        }
         changed
     }
 
@@ -105,19 +111,21 @@ impl Channel {
             )
             .into_iter()
             .collect();
-        let positions = &mut self
+        let index = &mut self
             .views
             .get_mut(reader.identity)
             .expect("reader view")
-            .addressed
-            .positions;
+            .addressed;
         let mut modified = false;
         for position in changed {
             modified |= if additions.contains(&position) {
-                positions.insert(position)
+                index.positions.insert(position)
             } else {
-                positions.remove(&position)
+                index.positions.remove(&position)
             };
+        }
+        if modified {
+            index.unread_revision = None;
         }
         modified
     }
@@ -156,6 +164,37 @@ impl Channel {
                 }
             }
         }
+    }
+
+    pub(crate) fn addressed_revision(
+        &mut self,
+        reader: Reader<'_>,
+        after: u64,
+        registry: &Registry,
+    ) -> Option<u64> {
+        self.refresh_addressed(reader, registry);
+        let view = self.views.get_mut(reader.identity)?;
+        let index = &mut view.addressed;
+        if let Some((cursor, fingerprint)) = index.unread_revision
+            && cursor == after
+        {
+            return fingerprint;
+        }
+        let start = usize::try_from(after).unwrap_or(usize::MAX);
+        let mut positions = index.positions.range(start..).peekable();
+        let fingerprint = positions.peek().is_some().then(|| {
+            #[expect(
+                clippy::disallowed_types,
+                reason = "the fingerprint is process-local and never stored or sent"
+            )]
+            let mut hash = DefaultHasher::new();
+            for &position in positions {
+                (position as u64 + 1, &view.order[position]).hash(&mut hash);
+            }
+            hash.finish()
+        });
+        index.unread_revision = Some((after, fingerprint));
+        fingerprint
     }
 
     pub(crate) fn addressed(

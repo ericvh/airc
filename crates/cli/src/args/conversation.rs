@@ -390,6 +390,20 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
     },
+    /// Read addressed message references without moving any cursor.
+    Inbox {
+        /// Maximum number of references, from 1 through 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// Wait for the addressed inbox to change.
+    InboxWait {
+        /// The revision returned by 'airc --json message inbox'.
+        revision: String,
+        /// Maximum wait in seconds, capped at 300. 0 checks at once.
+        #[arg(long, default_value_t = 0, value_name = "SECONDS")]
+        timeout: u64,
+    },
     /// List the unread mentions in group channels and the messages that
     /// contain them.
     Mentions {

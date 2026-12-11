@@ -105,6 +105,7 @@ The documents that state the rules are linked from each section.
 | Cancel join | Discard a pending compact invitation and stop its local retries | `channel_join_cancel`, `airc channel join-cancel`, MCP `join_cancel` |
 | Contact reference | A single-use, expiring reference to a compact contact staged in the receiving daemon's memory | `ContactReference`, `contact_stage`, `contact_resolve_reference`, `airc contact stage`, MCP `resolve_contact` |
 | Message reference | A versioned desktop token that identifies a message by its channel and entry identifiers. Opening it uses the attached identity's readable history | `airc:message:v1/` |
+| Inbox, inbox revision | An acting identity's view of unread addressed references, and the opaque revision a client waits on | `Inbox`, `InboxEntry`, `InboxOrigin`, `InboxChange`, `inbox_read`, `inbox_wait` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
 | Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |

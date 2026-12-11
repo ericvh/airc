@@ -1034,6 +1034,20 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Reads a bounded page of unread addressed references. Result: [`Inbox`].
+    InboxRead {
+        /// Maximum number of references, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Waits until the acting identity's inbox changes. Result: [`InboxChange`].
+    InboxWait {
+        /// Revision returned by `inbox_read` or a previous `inbox_wait`.
+        revision: String,
+        /// Maximum wait in milliseconds, capped at 300,000. Zero checks at once.
+        #[serde(default)]
+        wait_ms: u64,
+    },
     /// Lists activity for the acting identity. Result: [`ActivityPage`].
     ActivityList {
         /// A single category, or every category when absent.
@@ -1559,7 +1573,9 @@ impl Request {
     /// Whether the request may wait for an entry to arrive.
     pub fn waits(&self) -> bool {
         match self {
-            Self::MessageWait { wait_ms, .. } | Self::MessageRead { wait_ms, .. } => *wait_ms > 0,
+            Self::MessageWait { wait_ms, .. }
+            | Self::MessageRead { wait_ms, .. }
+            | Self::InboxWait { wait_ms, .. } => *wait_ms > 0,
             Self::MessageFetch { wait_ms, .. } | Self::AttachmentGet { wait_ms, .. } => {
                 wait_ms.unwrap_or(DEFAULT_FETCH_WAIT_MS) > 0
             }

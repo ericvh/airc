@@ -677,6 +677,28 @@ bob$   airc channel join ch:…
 
 One side adding the other's address is enough; the other side syncs over the connection it accepts.
 
+### Addressed inbox
+
+`airc message inbox --limit N` reads up to 100 unread addressed
+references for the acting identity. `--json` includes the opaque
+`revision`, the `items`, and `more`. Each item holds the channel,
+the main-stream message token, and the acknowledgement position.
+A sub-channel mention also names its original sub-channel and message
+under `origin`. Use the main-stream position to acknowledge the
+notice and the original tokens to locate its destination. `--plain`
+prints five tab-separated fields. The order is channel, message,
+position, origin sub-channel, and origin message. The last two fields
+are empty for an ordinary entry.
+
+`airc message inbox-wait REVISION --timeout SECONDS` waits for the
+revision to change, with a maximum of 300 seconds. Omit the timeout or
+use zero to check immediately. Its JSON result contains `revision`
+and `changed`. The plain result prints those two fields separated
+by a tab. A timeout succeeds with `changed: false`. Readers take a
+new snapshot on a changed revision. A snapshot or wait does not move
+read cursors or mark Activity seen. The existing `message wait` also
+returns due reminders and helper expiry notices.
+
 ### Compact key sharing
 
 `airc channel invite CHANNEL --compact` issues an `invite:v4.` token for

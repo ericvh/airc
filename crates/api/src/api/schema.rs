@@ -160,6 +160,8 @@ operation_results! {
     MessageContext = "message_context" => MessageContext,
     MessageAt = "message_at" => MessageAt,
     MessageWait = "message_wait" => "{items: [Addressed], reminders?: [LaterItem]}" [Addressed, LaterItem],
+    InboxRead = "inbox_read" => Inbox,
+    InboxWait = "inbox_wait" => InboxChange,
     MessageMentions = "message_mentions" => MentionResults,
     ActivityList = "activity_list" => ActivityPage,
     ActivityRead = "activity_read" => ActivityRead,

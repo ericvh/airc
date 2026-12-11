@@ -117,7 +117,7 @@ requests! {
     ChannelChangeMemberRole { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelRevoke { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelRequestKeys { channel } => [Channel(channel)] handle_channel;
-    ChannelLeave { channel } => [Channel(channel)] handle_channel;
+    ChannelLeave { channel } => [Channel(channel), addressed] handle_channel;
     MailboxSet { channel } => [DaemonChannel(channel)] handle_channel;
     MailboxRegister { channel } => [DaemonChannel(channel)] handle_mailboxes;
     MailboxList => [Daemon] handle_mailboxes;
@@ -181,6 +181,8 @@ requests! {
     MessageMentions => [Identity] handle_message.await;
     MessageMentionRead { channel } => [Channel(channel), local] handle_message.await;
     MessageWait => [Identity] handle_message.await;
+    InboxRead => [Identity] handle_inbox.await;
+    InboxWait => [Identity] handle_inbox.await;
     MessageAck { channel } => [Channel(channel), local] handle_message.await;
     MessageUnread { channel } => [Channel(channel), local] handle_message.await;
 

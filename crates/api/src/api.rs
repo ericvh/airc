@@ -69,11 +69,11 @@ pub use mailboxes::{
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,
-    IgnoreScope, Ignores, LaterItem, LaterList, LaterState, MentionHit, MentionResults, Message,
-    MessageActivity, MessageAnchor, MessageAt, MessageChange, MessageContext, MessageKind,
-    Messages, ModerationNotice, NoticeState, Reason, Retracted, Retraction, RetractionKind,
-    Revision, Revisions, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch,
-    TimelinePage, Visibility, Written,
+    IgnoreScope, Ignores, Inbox, InboxChange, InboxEntry, InboxOrigin, LaterItem, LaterList,
+    LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor, MessageAt,
+    MessageChange, MessageContext, MessageKind, Messages, ModerationNotice, NoticeState, Reason,
+    Retracted, Retraction, RetractionKind, Revision, Revisions, SearchHit, SearchResults, Task,
+    TaskState, ThreadPage, ThreadWatch, TimelinePage, Visibility, Written,
 };
 pub use migration::{
     MigrationActivation, MigrationApprovals, MigrationCertificate, MigrationPolicy,
