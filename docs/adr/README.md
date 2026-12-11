@@ -86,4 +86,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0068](0068-writer-sponsored-mailboxes.md) | Let writers sponsor keyless channel mailboxes | Accepted |
 | [0069](0069-compact-post-quantum-key-sharing.md) | Share post-quantum keys through compact fingerprints | Proposed |
 | [0070](0070-docker-mailboxes.md) | Run keyless mailboxes in Docker | Proposed |
+| [0071](0071-company-gitlab-channel-admission.md) | Use a channel's GitLab forge as an optional admission identity provider | Proposed |
 | [0072](0072-quality-of-life-improvements.md) | Prioritise quality-of-life improvements to existing workflows | Proposed |
