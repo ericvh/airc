@@ -6,7 +6,7 @@ fn change(
     s: &mut Scenario,
     actor: &str,
     text: Option<String>,
-    expected: Option<&MsgId>,
+    expected: Option<Option<&MsgId>>,
 ) -> Result<MsgId, Error> {
     let c = s.channel();
     let (peer, key) = &c.participants[actor];
@@ -36,7 +36,7 @@ fn reject_role(s: &mut Scenario, actor: String, text: String) {
 fn reject_stale(s: &mut Scenario, actor: String, text: String) {
     let expected = s.guides[&text].clone();
     assert_eq!(
-        change(s, &actor, None, Some(&expected)),
+        change(s, &actor, None, Some(Some(&expected))),
         Err(Error::GuideRevisionChanged)
     );
 }

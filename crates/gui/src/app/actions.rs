@@ -778,6 +778,11 @@ impl Chat {
         use crate::channel_window::ChannelAction;
         match action {
             ChannelAction::Close => self.app.channel_window = None,
+            ChannelAction::ReloadGuide => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.reset_guide();
+                }
+            }
             ChannelAction::Mute(muted) => {
                 if let Some(stream) = self
                     .app
@@ -789,6 +794,14 @@ impl Chat {
                 }
             }
             ChannelAction::Dialog(content) => self.app.open(content),
+            ChannelAction::Write(request, write @ crate::channel_window::Write::Guide { .. }) => {
+                if let Some(identity) = self.guide_identity() {
+                    self.begin_operation(
+                        Query::WriteChannelGuide(request, identity.to_owned()),
+                        PendingWrite::Channel(write),
+                    );
+                }
+            }
             ChannelAction::Write(request, write) => {
                 self.begin_write(request, PendingWrite::Channel(write));
             }

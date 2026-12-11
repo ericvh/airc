@@ -26,6 +26,7 @@ pub(crate) enum Glyph {
     Invitations,
     Grant,
     Helpers,
+    Guide,
     Policy,
     SubChannels,
     Forge,
@@ -44,7 +45,7 @@ fn rect(a: (f32, f32), b: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 21] = [
+    pub(crate) const SHEET: [(Self, &'static str); 22] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
@@ -63,6 +64,7 @@ impl Glyph {
         (Self::Invitations, "Invitations"),
         (Self::Grant, "Grant access"),
         (Self::Helpers, "Helpers"),
+        (Self::Guide, "Guide"),
         (Self::Policy, "Policy"),
         (Self::SubChannels, "Sub-channels"),
         (Self::Forge, "Forge"),
@@ -75,6 +77,7 @@ impl Glyph {
         let body = |points: &[(f32, f32)]| pen.fill_convex(points, tones.secondary);
         let fill = |points: &[(f32, f32)]| pen.fill_convex(points, tones.primary);
         match self {
+            Self::Guide => Icon::Info.paint_duotone(painter, center, size, tones),
             Self::Profile => Icon::Person.paint_duotone(painter, center, size, tones),
             Self::Messages => Icon::Direct.paint_duotone(painter, center, size, tones),
             Self::IgnoredChat => {

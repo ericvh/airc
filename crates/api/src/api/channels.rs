@@ -187,6 +187,9 @@ pub enum ChannelGuideStatus {
     Unknown,
 }
 
+/// The expected revision selector for the first publication of a group guide.
+pub const UNSET_CHANNEL_GUIDE_REVISION: &str = "unset";
+
 /// Guide and provenance as seen by the acting identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ChannelGuide {

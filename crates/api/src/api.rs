@@ -59,7 +59,7 @@ pub use channels::{
     ApprovedJoin, Channel, ChannelGuide, ChannelGuideStatus, ChannelKind, ChannelPolicy,
     CompactContactIssued, CompactContactResolved, ContactReference, Forge, ForgeProvider, History,
     HistoryArchivePart, HistoryExport, HistoryImport, InvitationApproval, Invite, JoinStage,
-    Member, Retention, Role, Subchannel, Subscriptions,
+    Member, Retention, Role, Subchannel, Subscriptions, UNSET_CHANNEL_GUIDE_REVISION,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,

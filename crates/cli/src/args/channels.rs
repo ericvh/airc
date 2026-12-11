@@ -398,6 +398,9 @@ pub(crate) enum ChannelGuideCommand {
         /// Refuse the write if this revision has changed.
         #[arg(long, value_name = "REVISION")]
         expected_revision: Option<String>,
+        /// Refuse the first publication if a revision already exists.
+        #[arg(long, conflicts_with = "expected_revision")]
+        expected_unset: bool,
         #[command(flatten)]
         idem: Idem,
     },

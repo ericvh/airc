@@ -4,7 +4,7 @@ use airc_daemon::{
     state::Keys,
 };
 use airc_proto::ParticipantKind;
-use egui::Id;
+use egui::{Id, Key, Modifiers};
 
 use super::{
     fixture::{Fixture, Screen},
@@ -17,6 +17,57 @@ fn wait_for_role(screen: &mut Screen, identity: &str, role: Option<Role>) {
         let held = members.iter().find(|member| member.identity == identity);
         (held.map(|member| member.role) == role).then_some(())
     });
+}
+
+#[test]
+fn desktop_guide_requires_reload_after_a_conflicting_first_publication() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("owner");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Guide editors");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Guide editors");
+    screen.click_control(Id::unique("conversation-options"));
+    screen.click("Channel guide…");
+    screen.until("There is no channel guide.");
+    screen.click("Write guide");
+    screen.input("A draft from the desktop.");
+
+    let first: Written = daemon
+        .call_as(&Request::ChannelGuideSet {
+            channel: channel.clone(),
+            markdown: Some("Check the test logs.".into()),
+            expected_revision: None,
+            idem: None,
+        })
+        .unwrap();
+    screen.click("Publish guide");
+    screen.until("the channel guide changed");
+    screen.click("Discard and reload");
+    screen.until("Check the test logs.");
+    screen.until(airc_api::text::short(&first.id));
+    screen.until("Signed by");
+    screen.until("Owner");
+
+    screen.click("Edit guide");
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input("Use the review queue.");
+    screen.click("Publish guide");
+    screen.until("Channel guide published.");
+
+    let read = Request::ChannelGuide {
+        channel,
+        known_revision: None,
+    };
+    let published: api::ChannelGuide = daemon.call_as(&read).unwrap();
+    assert_eq!(published.markdown.as_deref(), Some("Use the review queue."));
+    screen.until("Use the review queue.");
+    screen.click("Clear guide");
+    screen.until("Channel guide cleared.");
+    screen.until("There is no channel guide.");
+    let cleared: api::ChannelGuide = daemon.call_as(&read).unwrap();
+    assert!(cleared.markdown.is_none());
+    assert_ne!(cleared.revision, published.revision);
 }
 
 #[test]

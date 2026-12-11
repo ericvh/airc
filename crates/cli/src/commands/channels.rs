@@ -458,6 +458,7 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
             channel,
             file,
             expected_revision,
+            expected_unset,
             idem,
         } => {
             let bytes = crate::files::read_limited(
@@ -473,7 +474,9 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
                 session.call(Request::ChannelGuideSet {
                     channel,
                     markdown: Some(markdown),
-                    expected_revision,
+                    expected_revision: expected_unset
+                        .then(|| api::UNSET_CHANNEL_GUIDE_REVISION.to_owned())
+                        .or(expected_revision),
                     idem: idem.idem,
                 })?,
             )

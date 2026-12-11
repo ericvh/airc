@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed. A signed guide can be published through the local API and CLI
-and read through MCP as the acting member. Desktop editing, bundled
-skill integration, and live host retrieval checks remain open.
+Proposed. Admins can publish signed guides from the local API, CLI, and
+desktop. Members can read them through MCP, CLI, and desktop. Bundled
+skill integration and live host retrieval checks remain open.
 
 ## Context
 
@@ -49,7 +49,8 @@ the selected envelope ID as the revision, including for a clear. Check
 admin authority at the cited membership and entry validity under
 resolution. A later revoke or fork proof can invalidate a revision and
 change the visible guide. Return the newly selected revision in that case.
-A local editor can supply the expected revision and reload on conflict.
+A local editor can require the expected revision, including its absence
+on the first publication, and reload on conflict.
 This detects edits already visible locally. Concurrent peers still resolve
 by the signed chain. [Forge revision chains](../subchannels.md#identity-and-announcements) ·
 [Entry validity](../protocol.md#validity-node)
@@ -204,6 +205,11 @@ revision-only reads and provenance, and refuses a different group
 without moving the helper's read cursor.
 [Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
 [Stdio test](../../crates/cli/tests/mcp/channel_guides.rs)
+
+The desktop test opens an empty guide in the admin editor and rejects
+its first publication after another local client publishes. It reloads
+the signed revision, then edits and clears it through the desktop.
+[Desktop test](../../crates/gui/src/app/tests/administration.rs)
 
 - Verify admin-only publication and clearing, deterministic convergence
   with concurrent edits, and recomputation after a fork or removal voids

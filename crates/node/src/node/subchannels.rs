@@ -186,14 +186,14 @@ impl Node {
         self.edit_channel_under(me, channel, change, None, idem, now_ms)
     }
 
-    /// Publishes or clears the guide as an administrator. If supplied,
-    /// `expected` must match the current resolved revision.
+    /// Publishes or clears the guide as an administrator. An expectation
+    /// checks the current resolved revision, including its absence.
     pub fn set_channel_guide(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
         markdown: Option<String>,
-        expected: Option<&MsgId>,
+        expected: Option<Option<&MsgId>>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
@@ -212,7 +212,7 @@ impl Node {
         me: &PublicKey,
         channel: &ChannelId,
         change: ChannelChange,
-        expected: Option<&MsgId>,
+        expected: Option<Option<&MsgId>>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
@@ -234,7 +234,7 @@ impl Node {
                 ChannelGuide::Revision(guide) => Some(guide.revision),
             },
         };
-        if expected.is_some() && expected != previous.as_ref() {
+        if expected.is_some_and(|expected| expected != previous.as_ref()) {
             return Err(Error::GuideRevisionChanged);
         }
         let body = Body::Subchannel(SubOp::Channel { previous, change });

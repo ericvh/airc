@@ -174,10 +174,21 @@ impl Shared {
                 expected_revision,
                 idem,
             } => {
-                let expected = optional_message(expected_revision.as_deref())?;
+                let expected = match expected_revision.as_deref() {
+                    Some(api::UNSET_CHANNEL_GUIDE_REVISION) => Some(None),
+                    Some(revision) => Some(Some(message(revision)?)),
+                    None => None,
+                };
                 self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    node.set_channel_guide(me, id, markdown, expected.as_ref(), key, at)
-                        .map_err(super::node_error)
+                    node.set_channel_guide(
+                        me,
+                        id,
+                        markdown,
+                        expected.as_ref().map(Option::as_ref),
+                        key,
+                        at,
+                    )
+                    .map_err(super::node_error)
                 })
             }
             Request::SubchannelSubscribe {

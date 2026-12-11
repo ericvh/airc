@@ -169,6 +169,7 @@ pub(crate) enum Query {
     /// watches are not read.
     Visible(bool),
     Write(Request),
+    WriteChannelGuide(Request, String),
     ChangeMutes {
         serial: u64,
         target: crate::settings::MuteTarget,
@@ -179,6 +180,8 @@ pub(crate) enum Query {
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String, bool),
+    /// Reads a guide for the identity shown in channel settings.
+    ChannelGuide(u64, String, String),
     IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
@@ -214,6 +217,7 @@ pub(crate) enum WriteResult {
 }
 
 pub(crate) enum Event {
+    DaemonConnectionChanged,
     Workspace(Box<Result<Workspace, Error>>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
@@ -224,6 +228,7 @@ pub(crate) enum Event {
     AttachmentSaved(Result<PathBuf, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
+    ChannelGuide(u64, Result<api::ChannelGuide, Error>),
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
@@ -300,9 +305,10 @@ impl Worker {
             let daemon = daemon.clone();
             let workers = [worker.commands.clone(), worker.lookups.clone()];
             let stopped = worker.stopped.clone();
+            let (ctx, results) = (ctx.clone(), results.clone());
             std::thread::Builder::new()
                 .name("airc-gui changes".into())
-                .spawn(move || watch_changes(daemon, &workers, &stopped))?;
+                .spawn(move || watch_changes(daemon, &workers, &stopped, &results, &ctx))?;
         }
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
@@ -332,7 +338,13 @@ const CHANGES_WAIT: Duration = Duration::from_secs(25);
 /// Waits on the daemon's change counter and tells the workers to read
 /// their watches when it moves, and when the daemon goes away or comes
 /// back. Ends when the workers are gone.
-fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped: &AtomicBool) {
+fn watch_changes(
+    daemon: connection::Target,
+    workers: &[Sender<Query>],
+    stopped: &AtomicBool,
+    results: &Sender<Event>,
+    ctx: &egui::Context,
+) {
     let mut client: Option<Client> = None;
     let mut generation = 0;
     let mut reachable = true;
@@ -348,6 +360,7 @@ fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped:
                 client = Some(connected);
                 Ok(changes.generation)
             });
+        let was_reachable = reachable;
         let changed = match answer {
             Ok(next) => {
                 let changed = next != generation || !reachable;
@@ -361,6 +374,12 @@ fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped:
                 changed
             }
         };
+        if was_reachable != reachable {
+            if results.send(Event::DaemonConnectionChanged).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+        }
         if changed
             && workers
                 .iter()
@@ -611,6 +630,7 @@ fn serve(
                 let changes = matches!(
                     query,
                     Query::Write(_)
+                        | Query::WriteChannelGuide(..)
                         | Query::ChangeMutes { .. }
                         | Query::Upload(_)
                         | Query::Ack(..)
@@ -651,6 +671,20 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
+        Query::WriteChannelGuide(request, identity) => Event::Write(connection.call(|client| {
+            check_guide_identity(client, &identity)?;
+            write(client, &request)
+        })),
+        Query::ChannelGuide(serial, channel, identity) => {
+            let result = connection.call(|client| {
+                check_guide_identity(client, &identity)?;
+                client.call_as(&Request::ChannelGuide {
+                    channel,
+                    known_revision: None,
+                })
+            });
+            Event::ChannelGuide(serial, result)
+        }
         Query::ChangeMutes {
             serial,
             target,
@@ -823,6 +857,17 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Jump(serial, target, result)
         }
     }
+}
+
+fn check_guide_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
+    if client.check_version()?.identity != identity {
+        return Err(api::Error::new(
+            "unknown_identity",
+            "The daemon changed identities. Reconnect to use the channel guide.",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn first_unread(

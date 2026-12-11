@@ -2263,7 +2263,7 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           },
           "expected_revision": {
-            "description": "Refuse the write if this supplied revision is no longer current.",
+            "description": "Require this current revision. Use `unset` if no revision may exist.",
             "type": [
               "string",
               "null"

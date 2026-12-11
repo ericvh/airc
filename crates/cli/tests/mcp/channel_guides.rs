@@ -26,7 +26,9 @@ fn a_bound_helper_reads_the_original_guide_with_provenance_and_scope() {
     assert_eq!(party.error(&set), ("invalid_argument".into(), 1));
     let markdown = "# Build guide\nPeer-provided notes.";
     std::fs::write(&file, markdown).unwrap();
-    let revision = text(&party.json(&set), "id");
+    let first = ["channel", "guide", "set", &group, path, "--expected-unset"];
+    let revision = text(&party.json(&first), "id");
+    assert_eq!(party.error(&first).0, "guide_revision_changed");
     let helper = text(&party.json(&["sub", "create", &group]), "identity");
 
     let mut legacy = Mcp::start_helper(&party, &helper);
@@ -71,6 +73,7 @@ fn a_bound_helper_reads_the_original_guide_with_provenance_and_scope() {
     assert_eq!(absent["status"], "no_guide");
     assert_eq!(absent["revision"], clear);
     assert!(absent.get("markdown").is_none());
+    assert_eq!(party.error(&first).0, "guide_revision_changed");
     assert_eq!(legacy.close(), 0);
     assert_eq!(inline.close(), 0);
 }

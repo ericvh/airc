@@ -112,14 +112,14 @@ impl Chat {
 
         let pending = self.app.pending_write.is_some();
         let forge = self.forge_in_effect();
+        let can_read_guide = self.guide_identity().is_some();
         if let Some(window) = &mut self.app.channel_window {
             let stream = window.stream().clone();
             let shown = crate::channel_window::Shown {
-                group: self
-                    .app
-                    .group
-                    .as_ref()
-                    .filter(|_| self.app.stream.as_ref() == Some(&stream)),
+                group: self.app.group.as_ref().filter(|_| {
+                    self.app.stream.as_ref() == Some(&stream)
+                        && (!window.shows_guide() || can_read_guide)
+                }),
                 forge: forge.as_ref(),
                 muted: self.app.muted.mutes(&stream),
                 mute_listed: self.app.muted.lists(&stream),
@@ -1019,6 +1019,10 @@ impl Chat {
                                         {
                                             actions
                                                 .push(Action::OpenChannel(ChannelPane::Following));
+                                            ui.close();
+                                        }
+                                        if Icon::Info.menu_item(ui, "Channel guide…").clicked() {
+                                            actions.push(Action::OpenChannel(ChannelPane::Guide));
                                             ui.close();
                                         }
                                         ui.separator();

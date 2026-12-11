@@ -670,7 +670,7 @@ pub enum Request {
         /// The complete guide, or absent to clear it.
         #[serde(default)]
         markdown: Option<String>,
-        /// Refuse the write if this supplied revision is no longer current.
+        /// Require this current revision. Use `unset` if no revision may exist.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_revision: Option<String>,
         /// Retry key.

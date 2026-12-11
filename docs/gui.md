@@ -858,7 +858,7 @@ name.
 open conversation: a navigation on the left, as in the settings window, and
 the rows of the chosen pane on the right. Its panes are in three groups.
 
-![The channel window once per pane, for an admin of a sample channel: Notifications, Following, Keys, Invitations, Grant access, Helpers, Policy, Sub-channels, and Forge](images/channel.png)
+![The channel window once per pane, for an admin of a sample channel](images/channel.png)
 
 | Group | Pane | Content |
 |---|---|---|
@@ -868,13 +868,19 @@ the rows of the chosen pane on the right. Its panes are in three groups.
 | People | **Invitations** | The role, history access, expiry, and uses of a bearer ticket, and whether it is compact. **Generate invitation** shows it in a dialog; **Generate and copy** also copies it. |
 | | **Grant access** | Admission by contact token, named as **Join a channel** names an inviter. Admins grant any role and full history; operators grant Reader and Writer access from admission. |
 | | **Helpers** | The helpers this identity issued, each with **Renew…**, **Copy identity**, and **Remove…**, and a new helper's role, lifetime in minutes, and sub-channels to follow. |
-| Channel | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
+| Channel | **Guide** | The group's peer-authored Markdown, shared with its sub-channels. The pane shows the current revision, signer, and owner. Admins can publish or clear the guide. |
+| | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
 | | **Sub-channels** | The sub-channels, each with **Rename…**, **Edit description…**, and **Archive…** or **Reopen…** for operators and admins, and a new sub-channel. Creating one opens it. |
 | | **Forge** | The forge provider, URL, and repository of the conversation. Clearing a sub-channel's forge makes it inherit its nearest parent setting. Only admins change it. |
 
 - **Invitations** and **Grant access** are open to operators and admins,
   **Helpers** to members that are not helpers themselves. A pane the
   member cannot use is dimmed in the navigation.
+- **Channel actions → Channel guide…** opens the guide directly. The pane
+  displays Markdown as text with inert links. A conflicting publication or
+  clear asks the editor to reload. **Discard and reload** drops the draft
+  and fetches the current revision. The pane retries while the guide syncs
+  and reads again after reconnect.
 - A pane that sends a change keeps its button in a bar under its rows. The
   result shows at the top of the pane. A form without an edit of its own
   takes what the daemon reports once the change arrives.

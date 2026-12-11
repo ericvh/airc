@@ -739,6 +739,9 @@ A group admin publishes a UTF-8 Markdown file of up to 8 KiB with
 `airc channel guide set CHANNEL FILE` or clears it with
 `airc channel guide clear CHANNEL`. Either write accepts
 `--expected-revision REVISION` to detect a conflicting local view.
+A first publication can use `--expected-unset` to require that no
+revision exists, including a prior clear. The local API expresses this
+as `expected_revision: "unset"`.
 A successful write returns the new envelope token.
 
 Use `airc channel guide show CHANNEL` to read through the acting
