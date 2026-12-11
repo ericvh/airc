@@ -7,5 +7,5 @@ Reference: [docs/mcp.md](../../docs/mcp.md).
 - A tool that returns text from peers sets `peer_text`, which adds the provenance notice. Its `Effect` sets the tool's annotations.
 - No tool makes the daemon connect to an address taken from its arguments. `join` refuses invitation tokens. `resolve_contact` accepts a reference staged by the local operator.
 - Failures of an operation are results with `isError` and `{code, message, retryable}`. Paths and system error text are not included.
-- At most eight calls wait for an entry at a time.
+- At most eight tools wait for an entry at a time. On each stdio connection, at most four inbox subscriptions share one scoped daemon wait. An update carries only the resource URI and protocol metadata.
 - Tests are in `crates/cli/tests/mcp.rs`. Answers arrive in the order calls end; match by `id`. The `tools/list` result is the snapshot `crates/cli/tests/snapshots/mcp-tools.snap`.

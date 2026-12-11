@@ -28,6 +28,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
 
 mod catalog;
+mod inbox;
 
 use airc_api::api::MAX_WAIT_MS;
 use catalog::{Effect, JOIN_OP, TOOLS, Tool};
@@ -359,8 +360,13 @@ enum Access {
 }
 
 /// The MCP server of one state directory.
-#[derive(Clone)]
 pub struct Server {
+    handler: Handler,
+    legacy_inbox: Arc<inbox::LegacyInbox>,
+}
+
+#[derive(Clone)]
+struct Handler {
     paths: Paths,
     access: Access,
     /// Number of calls that may be waiting for an entry.
@@ -369,16 +375,35 @@ pub struct Server {
     /// when a call finds no daemon or cannot read its answer, as after a
     /// restart, so that the next call checks again.
     checked: Arc<AtomicBool>,
+    inbox: Arc<inbox::Inbox>,
+}
+
+impl Clone for Server {
+    fn clone(&self) -> Self {
+        // A clone can serve a different connection to the same identity.
+        // Its observations and legacy subscription belong to that connection.
+        Self {
+            handler: Handler {
+                inbox: Arc::default(),
+                ..self.handler.clone()
+            },
+            legacy_inbox: Arc::default(),
+        }
+    }
 }
 
 impl Server {
     /// A server for the daemon of `paths`.
     pub fn new(paths: Paths) -> Self {
         Self {
-            paths,
-            access: Access::Trusted(None),
-            waiting: Arc::new(AtomicUsize::new(0)),
-            checked: Arc::new(AtomicBool::new(false)),
+            handler: Handler {
+                paths,
+                access: Access::Trusted(None),
+                waiting: Arc::new(AtomicUsize::new(0)),
+                checked: Arc::new(AtomicBool::new(false)),
+                inbox: Arc::default(),
+            },
+            legacy_inbox: Arc::default(),
         }
     }
 
@@ -386,10 +411,15 @@ impl Server {
     /// identity or of a sub-identity it holds.
     #[must_use]
     pub fn acting(mut self, identity: Option<String>) -> Self {
-        self.access = Access::Trusted(identity);
+        self.handler.access = Access::Trusted(identity);
+        self.handler.checked = Arc::default();
+        self.handler.inbox = Arc::default();
+        self.legacy_inbox = Arc::default();
         self
     }
+}
 
+impl Handler {
     /// Sends `request`, after checking that the daemon speaks this build's
     /// local API version: before the first call, and again after a call that
     /// found no daemon or could not read its answer.
@@ -430,16 +460,75 @@ impl Server {
     }
 }
 
-impl ServerHandler for Server {
+impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("airc", env!("CARGO_PKG_VERSION")))
-            .with_instructions(match &self.access {
-                Access::Trusted(None) => INSTRUCTIONS.to_owned(),
-                Access::Trusted(Some(_)) | Access::Helper(_) => {
-                    format!("{INSTRUCTIONS} {SUB_INSTRUCTIONS}")
-                }
-            })
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_resources_subscribe()
+                .build(),
+        )
+        .with_server_info(Implementation::new("airc", env!("CARGO_PKG_VERSION")))
+        .with_instructions(match &self.access {
+            Access::Trusted(None) => INSTRUCTIONS.to_owned(),
+            Access::Trusted(Some(_)) | Access::Helper(_) => {
+                format!("{INSTRUCTIONS} {SUB_INSTRUCTIONS}")
+            }
+        })
+    }
+
+    async fn initialize(
+        &self,
+        request: rmcp::model::InitializeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::InitializeResult, ErrorData> {
+        // The SDK sets peer info during the real handshake. An initialize
+        // request on a live inline connection must leave that lifecycle alone.
+        self.negotiate_initialize(&request)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, ErrorData> {
+        Ok(self.list_inbox_resource().await)
+    }
+
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        self.read_inbox_resource(&request.uri).await.map(Into::into)
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &rmcp::model::SubscriptionFilter,
+    ) -> Option<rmcp::model::SubscriptionFilter> {
+        Some(inbox::subscription_filter(requested))
+    }
+
+    async fn listen(&self, context: rmcp::service::SubscriptionContext) -> Result<(), ErrorData> {
+        self.listen_to_inbox(context).await
+    }
+
+    async fn subscribe(
+        &self,
+        request: rmcp::model::SubscribeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.subscribe_to_inbox(&request.uri, context).await
+    }
+
+    async fn unsubscribe(
+        &self,
+        request: rmcp::model::UnsubscribeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        inbox::unsubscribe_from_inbox(&request.uri, &context).await
     }
 
     async fn list_tools(
@@ -493,28 +582,27 @@ pub async fn serve(paths: &Paths, acting: Option<String>) -> std::io::Result<()>
 /// the helper process. The helper sandbox sets the helper process's access
 /// to other resources.
 pub async fn serve_helper(paths: &Paths, identity: String) -> std::io::Result<()> {
-    let server = Server {
-        access: Access::Helper(identity),
-        ..Server::new(paths.clone())
-    };
-    tokio::time::timeout(Duration::from_secs(5), server.request(&Request::Status))
-        .await
-        .map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out binding the helper")
-        })?
-        .map_err(|error| {
-            if error.unknown_operation("sub_bind") {
-                std::io::Error::other(HELPER_UNSUPPORTED)
-            } else {
-                std::io::Error::other(error)
-            }
-        })?;
+    let mut server = Server::new(paths.clone());
+    server.handler.access = Access::Helper(identity);
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        server.handler.request(&Request::Status),
+    )
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out binding the helper"))?
+    .map_err(|error| {
+        if error.unknown_operation("sub_bind") {
+            std::io::Error::other(HELPER_UNSUPPORTED)
+        } else {
+            std::io::Error::other(error)
+        }
+    })?;
     serve_stdio(server).await
 }
 
 async fn serve_stdio(server: Server) -> std::io::Result<()> {
     let running = server
-        .serve(rmcp::transport::stdio())
+        .serve(inbox::stdio())
         .await
         .map_err(std::io::Error::other)?;
     running
@@ -528,7 +616,7 @@ async fn serve_stdio(server: Server) -> std::io::Result<()> {
 mod tests {
     #[test]
     fn the_version_check_is_repeated_after_the_daemon_goes_away() {
-        let server = Server::new(Paths::at("/nonexistent"));
+        let server = Server::new(Paths::at("/nonexistent")).handler;
         server.checked.store(true, Ordering::SeqCst);
         server.forget(&client::Error::Api(api::Error::new("not_found", "x")));
         assert!(server.checked.load(Ordering::SeqCst), "a refusal keeps it");

@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 mod common;
+#[path = "mcp/inbox_resources.rs"]
+mod inbox_resources;
 use common::process::LineProcess;
 use common::*;
 
@@ -15,6 +17,7 @@ struct Mcp {
     process: LineProcess,
     next: u64,
     aside: Vec<Value>,
+    inline_version: Option<&'static str>,
 }
 
 impl Mcp {
@@ -36,13 +39,7 @@ impl Mcp {
     }
 
     fn launch(party: &Party, args: &[&str], scoped: bool) -> Self {
-        let mut command = party.command(args);
-        command.stdin(Stdio::piped());
-        let mut mcp = Self {
-            process: LineProcess::spawn(command),
-            next: 0,
-            aside: Vec::new(),
-        };
+        let mut mcp = Self::spawn(party, args, None);
         let hello = mcp.request(
             "initialize",
             json!({
@@ -65,6 +62,17 @@ impl Mcp {
         mcp
     }
 
+    fn spawn(party: &Party, args: &[&str], inline_version: Option<&'static str>) -> Self {
+        let mut command = party.command(args);
+        command.stdin(Stdio::piped());
+        Self {
+            process: LineProcess::spawn(command),
+            next: 0,
+            aside: Vec::new(),
+            inline_version,
+        }
+    }
+
     fn write(&mut self, message: &Value) {
         self.write_bytes(format!("{message}\n").as_bytes());
     }
@@ -83,17 +91,28 @@ impl Mcp {
     }
 
     fn answer_before(&mut self, id: u64, deadline: Instant) -> Value {
-        if let Some(at) = self.aside.iter().position(|held| held["id"] == id) {
+        self.frame_before(deadline, &format!("response {id}"), |frame| {
+            frame["id"] == id
+        })
+    }
+
+    fn frame_before(
+        &mut self,
+        deadline: Instant,
+        what: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Value {
+        if let Some(at) = self.aside.iter().position(&matches) {
             return self.aside.remove(at);
         }
         loop {
             let line = self
                 .process
                 .read_before(deadline)
-                .unwrap_or_else(|error| panic!("waiting for MCP response {id}: {error}"));
+                .unwrap_or_else(|error| panic!("waiting for MCP {what}: {error}"));
             let message: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(message["jsonrpc"], "2.0");
-            if message["id"] == id {
+            if matches(&message) {
                 return message;
             }
             self.aside.push(message);
@@ -101,9 +120,16 @@ impl Mcp {
     }
 
     /// Sends a request without reading its answer; returns its ID.
-    fn send(&mut self, method: &str, params: Value) -> u64 {
+    fn send(&mut self, method: &str, mut params: Value) -> u64 {
         self.next += 1;
         let id = self.next;
+        if let Some(version) = self.inline_version {
+            params["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            });
+        }
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         id
     }
@@ -769,8 +795,8 @@ fn the_server_follows_the_protocol() {
 
     // Errors of the protocol, and of a tool.
     assert_eq!(
-        mcp.request("resources/list", json!({}))["error"]["code"],
-        -32601
+        mcp.request("resources/list", json!({}))["result"]["resources"],
+        json!([])
     );
     let unknown = mcp.request("tools/call", json!({ "name": "stop", "arguments": {} }));
     assert_eq!(unknown["error"]["code"], -32602);

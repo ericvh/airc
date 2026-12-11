@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed. The local API, CLI, and MCP tools expose the first inbox
-snapshot and scoped change wait. The resource, shared mute, and
-authorized workflow work remains open. Completion requires an agent
-to carry out its authorized AiRC work through MCP alone. Standard MCP
+Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
+and scoped change wait. The inbox resource supports both MCP
+subscription lifecycles. Shared mutes and the authorized workflow work
+remain open. Completion requires an agent to carry out its authorized
+AiRC work through MCP alone. Standard MCP
 delivery and host wake-up are separate compatibility checks. This
 proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
 
@@ -258,6 +259,19 @@ sub-channel mention. The current inbox uses the existing main-stream
 address index. Watched replies confined to a sub-channel still need
 coverage and support.
 [Inbox process tests](../../crates/cli/tests/mcp.rs)
+
+Real stdio tests cover the handshake and inline subscription paths,
+including an inline request selecting an older application revision.
+They verify authorization before acknowledgment, a change between
+acknowledgment and the first read, a shared daemon wait, cancellation,
+the subscription limit, an arrival beyond a full page, and catch-up
+after reconnect. The legacy subscription resumes after the daemon
+restarts. Revoking a bound
+helper closes its inline subscription and blocks later reads and
+subscriptions. A blocked-writer fixture checks that an ended
+observation discards its queued update, including an update queued
+behind an SDK protocol-error response.
+[Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
 
 1. Compare the old wait and the new inbox against two loopback daemons.
    Include a mention, DM, watched reply, sub-channel mention while

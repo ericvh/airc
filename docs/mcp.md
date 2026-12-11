@@ -158,10 +158,10 @@ and choose the appropriate tools during ordinary work.
   2025-11-25. The server lists every revision `rmcp` 3.12 knows, including
   2026-07-28, which carries the lifecycle in each request's `_meta` in place
   of `initialize`.
-- Capabilities: `tools`. No resources, prompts, sampling, or server-initiated requests.
+- The server advertises tools and subscribable resources.
 - Calls run concurrently. Match each answer to its request by `id`.
-  Each server shares eight waiting slots among `wait`, `read`,
-  `fetch_message`, and `get_attachment`. A call with positive `wait_ms`
+  Each server shares eight waiting slots among `wait`, `inbox_wait`,
+  `read`, `fetch_message`, and `get_attachment`. A call with positive `wait_ms`
   uses a slot for its duration. `fetch_message` and `get_attachment` default
   to a 5,000 ms wait. If every slot is in use, another waiting call receives
   the retryable tool error `busy`. `notifications/cancelled` closes the
@@ -181,6 +181,35 @@ and choose the appropriate tools during ordinary work.
   `change_member_role`, and `leave`. `idempotentHint` is true for
   `subscribe_subchannels`, `read`, `watch`, `ack`, `mention_read`,
   `activity_read`, and `save`. Every tool sets `openWorldHint`.
+
+## Inbox resource
+
+`airc://self/inbox` reads the same bounded snapshot as the `inbox` tool.
+The URI addresses the identity provisioned for this server. Use
+`resources/list` to discover it and `resources/read` to retrieve its JSON
+content. A read leaves acknowledgement to the caller.
+
+On the inline lifecycle, send `subscriptions/listen` with the URI in
+`notifications.resourceSubscriptions`. Use the acknowledgment's
+subscription ID to match subsequent `notifications/resources/updated`
+frames. Cancel a subscription with `notifications/cancelled` and its
+request ID. On the handshake lifecycle, call `resources/subscribe` and
+`resources/unsubscribe` with the same URI.
+
+Take a fresh snapshot after each subscription acknowledgment and after
+reconnecting. The update contains only the URI and, on the inline
+lifecycle, protocol metadata. Treat it as a reason to read the latest
+snapshot. Several arrivals can share an update. An inline stdio
+connection allows four inbox subscriptions. A handshake connection
+allows one subscription to the inbox URI. Both use one daemon wait
+for the inbox.
+A lost daemon connection is retried while the subscription remains
+open. If the acting helper loses admission, observations end and the
+writer discards updates still waiting to be written. A frame whose
+write has begun can finish.
+
+[Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
+[Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
 ## Tools
 
