@@ -8,8 +8,9 @@ Feature: Private state alongside journal records
     Scenario: A successful append keeps the record and both private updates
       Given the caller opens a new log
       And the private state holds "unused"
-      When the caller successfully appends "grant" with private state "redeemed"
-      And the caller opens the log again
+      When the caller appends "grant" with join progress and private state "redeemed"
+      Then the append succeeds
+      When the caller opens the log again
       Then the log gives the record "grant"
       And the log gives the private state "redeemed"
       And the log gives the join progress
@@ -19,8 +20,9 @@ Feature: Private state alongside journal records
       And the caller appends the record "earlier grant"
       And the private state holds "unused"
       And the database refuses updates to private state
-      When the caller unsuccessfully appends "new grant" with private state "redeemed"
-      And the caller opens the log again
+      When the caller appends "new grant" with join progress and private state "redeemed"
+      Then the database refuses the second private update
+      When the caller opens the log again
       Then the log gives the record "earlier grant"
       And the log gives the private state "unused"
       And the log gives no join progress

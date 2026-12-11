@@ -37,6 +37,16 @@ Feature: Compaction
         | put    | a   | one   |
       And the caller appends the record "one"
 
+    Scenario: Compaction keeps the private updates that accompany a record
+      When the caller appends "grant" with join progress and private state "redeemed"
+      Then the append succeeds
+      When the caller tries to compact the log
+      Then the compaction succeeds
+      When the caller opens the log again
+      Then the log gives the records "one", "grant" in order
+      And the log gives the private state "redeemed"
+      And the log gives the join progress
+
     Scenario: A compaction that succeeds keeps the contents of the log
       When the caller tries to compact the log
       Then the compaction succeeds
@@ -61,12 +71,14 @@ Feature: Compaction
   Rule: Compaction truncates the write-ahead log and gives back the unused pages of the database
 
     Scenario: Compaction empties the write-ahead log
-      Given the caller appends a record
-      When the caller compacts the log
-      Then the write-ahead log of the database is empty
+      Given the caller appends the record "record"
+      When the caller tries to compact the log
+      Then the compaction succeeds
+      And the write-ahead log of the database is empty
 
     Scenario: Compaction gives back the pages of a row that a checkpoint deletes
       Given a row of the log holds a value of several pages
       When the caller writes a checkpoint that deletes the row
-      And the caller compacts the log
-      Then the database is not larger than the compacted database was without the row
+      And the caller tries to compact the log
+      Then the compaction succeeds
+      And the database is not larger than the compacted database was without the row

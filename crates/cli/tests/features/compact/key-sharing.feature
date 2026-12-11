@@ -15,7 +15,7 @@ Feature: Compact hybrid key sharing through the command line
       Then the compact invitation fits in 320 characters
       When Bob redeems the compact invitation
       Then Bob becomes a member
-      When Alice restarts her hybrid daemon
+      When Alice restarts the daemon
       And Bob and Carol update Alice's direct route
       And Bob redeems the compact invitation again
       Then Bob remains a member
@@ -71,13 +71,13 @@ Feature: Compact hybrid key sharing through the command line
     Scenario: A queued full invitation shows expiry across a restart
       Given Alice creates a hybrid group
       When Alice issues a full invitation
-      And Alice stops her hybrid daemon
+      And Alice goes offline
       And the invitation expires in five seconds
       And Bob redeems the full invitation
       Then Bob's channel list reports contacting_issuer or issuer_unreachable without the invitation
       And Bob discards the expired full invitation
       And Bob's channel list reports expired without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports expired without the invitation
 
     Scenario: A compact invitation shows that its route needs approval
@@ -86,7 +86,7 @@ Feature: Compact hybrid key sharing through the command line
       And the invitation names an address outside Bob's transport policy
       And Bob presents the same compact invitation
       Then Bob's channel list reports route_approval_required without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports route_approval_required without the invitation
 
     Scenario: A compact invitation shows expiry across a restart
@@ -97,7 +97,7 @@ Feature: Compact hybrid key sharing through the command line
       And Bob presents the same compact invitation
       Then Bob's channel list reports route_approval_required without the invitation
       And Bob's channel list reports expired without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports expired without the invitation
 
   Rule: A contact lookup resolves the issuer's exact keys until withdrawn.

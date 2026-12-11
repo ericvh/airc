@@ -20,6 +20,8 @@ use std::time::Duration;
 /// What the last operation on a file gave.
 #[derive(Debug)]
 enum Outcome {
+    /// [`Log::append_with_private`].
+    Appended(Result<(), Error>),
     /// [`Log::open`] or [`Log::open_upgrading`].
     Opened(Result<Contents, Error>),
     /// [`inspect`].

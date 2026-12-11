@@ -128,27 +128,6 @@ fn second_channel(s: &mut Scenario, owner: String, writer: String) {
     assert!(channel.second_channel.replace(second).is_none());
 }
 
-#[given(regex = r#"^(\w+) sends "([^"]+)" in their second channel$"#)]
-fn send_second(s: &mut Scenario, actor: String, body: String) {
-    let channel = s.channel();
-    let second = channel.second_channel.as_deref().unwrap();
-    let id = text(
-        &channel.parties[&actor].json(&["message", "send", second, &body]),
-        "id",
-    );
-    channel.remember(&body, id);
-}
-
-#[given(regex = r#"^(\w+) receives "([^"]+)" in their second channel$"#)]
-fn receive_second(s: &mut Scenario, actor: String, body: String) {
-    let channel = s.channel();
-    let second = channel.second_channel.as_deref().unwrap();
-    let id = &channel.messages[&body];
-    channel.parties[&actor].until(&["message", "history", second], |result| {
-        read_message(result, "history", id).is_some_and(|item| item["text"] == body)
-    });
-}
-
 #[then(regex = r#"^(\w+)'s history in their second channel (includes|omits) "([^"]+)"$"#)]
 fn second_history(s: &mut Scenario, actor: String, expectation: String, body: String) {
     let channel = s.channel();
@@ -238,11 +217,6 @@ fn unread(s: &mut Scenario, actor: String) {
         .find(|row| row["channel"] == channel.channel)
         .expect("the channel must be listed");
     assert_eq!(row["unread"], 0, "{row}");
-}
-
-#[when(regex = r"^(\w+) goes offline$")]
-fn offline(s: &mut Scenario, actor: String) {
-    s.channel().parties.get_mut(&actor).unwrap().stop();
 }
 
 #[when(regex = r"^(\w+) joins through (\w+)$")]

@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 mod gherkin;
 
+enum Destination {
+    First,
+    Second,
+}
+
 struct Channel {
     parties: BTreeMap<String, Party>,
     channel: String,
@@ -23,8 +28,18 @@ impl Channel {
         }
     }
 
-    fn send(&mut self, sender: &str, body: &str, reply_to: Option<&str>) {
-        let mut args = vec!["message", "send", self.channel.as_str(), body];
+    fn id(&self, destination: Destination) -> &str {
+        match destination {
+            Destination::First => &self.channel,
+            Destination::Second => self
+                .second_channel
+                .as_deref()
+                .expect("share a second channel first"),
+        }
+    }
+
+    fn send(&mut self, destination: Destination, sender: &str, body: &str, reply_to: Option<&str>) {
+        let mut args = vec!["message", "send", self.id(destination), body];
         if let Some(parent) = reply_to {
             args.extend(["--reply-to", &self.messages[parent]]);
         }
@@ -39,8 +54,8 @@ impl Channel {
         );
     }
 
-    fn receive(&self, participant: &str, message: &str) {
-        self.parties[participant].until(&["message", "history", &self.channel], |value| {
+    fn receive(&self, destination: Destination, participant: &str, message: &str) {
+        self.parties[participant].until(&["message", "history", self.id(destination)], |value| {
             value["items"]
                 .as_array()
                 .unwrap()
@@ -108,12 +123,6 @@ impl Channel {
             ),
             "{participant}: watch result for {root:?}: {result}"
         );
-    }
-
-    fn restart(&mut self, participant: &str) {
-        let party = self.parties.get_mut(participant).unwrap();
-        party.stop();
-        party.start();
     }
 
     fn stop(mut self) {

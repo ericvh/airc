@@ -1,6 +1,6 @@
 //! Steps of `journal/`: appends, checkpoints, rows, compaction, and erasure.
 
-use super::{Journal, records};
+use super::{Journal, Outcome, records};
 use crate::{Change, Contents, Error};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
@@ -79,7 +79,6 @@ fn create(s: &mut Journal) {
     s.contents();
 }
 
-#[given("the caller opens the log again")]
 #[when("the caller opens the log again")]
 fn reopen(s: &mut Journal) {
     s.open(s.path.clone());
@@ -93,12 +92,6 @@ fn append(s: &mut Journal, list: String) {
         list => records(list),
     };
     s.log().append(records.iter().map(Vec::as_slice)).unwrap();
-}
-
-#[given("the caller appends a record")]
-#[when("the caller appends a record")]
-fn append_any(s: &mut Journal) {
-    s.log().append([b"record".as_slice()]).unwrap();
 }
 
 #[given(regex = r#"^the private state holds "([^"]+)"$"#)]
@@ -115,26 +108,16 @@ fn refuse_private_update(s: &mut Journal) {
         .execute_batch(
             "CREATE TEMP TRIGGER refuse_private BEFORE UPDATE ON private_state
          WHEN NEW.key = CAST('private' AS BLOB)
+           AND EXISTS (SELECT 1 FROM private_state
+                       WHERE key = CAST('progress' AS BLOB)
+                         AND value = CAST('awaiting grant' AS BLOB))
          BEGIN SELECT RAISE(ABORT, 'private state write refused'); END",
         )
         .unwrap();
 }
 
-#[when(regex = r#"^the caller successfully appends "([^"]+)" with private state "([^"]+)"$"#)]
+#[when(regex = r#"^the caller appends "([^"]+)" with join progress and private state "([^"]+)"$"#)]
 fn append_private(s: &mut Journal, record: String, value: String) {
-    s.log()
-        .append_with_private(
-            [record.as_bytes()],
-            [
-                Change::Put(b"progress", b"awaiting grant"),
-                Change::Put(b"private", value.as_bytes()),
-            ],
-        )
-        .unwrap();
-}
-
-#[when(regex = r#"^the caller unsuccessfully appends "([^"]+)" with private state "([^"]+)"$"#)]
-fn refuse_append_private(s: &mut Journal, record: String, value: String) {
     let result = s.log().append_with_private(
         [record.as_bytes()],
         [
@@ -142,12 +125,25 @@ fn refuse_append_private(s: &mut Journal, record: String, value: String) {
             Change::Put(b"private", value.as_bytes()),
         ],
     );
+    s.outcome = Some(Outcome::Appended(result));
+}
+
+#[then("the append succeeds")]
+fn append_succeeds(s: &mut Journal) {
     assert!(
-        result
-            .unwrap_err()
-            .to_string()
-            .contains("private state write refused")
+        matches!(s.outcome, Some(Outcome::Appended(Ok(())))),
+        "expected a successful append, got {:?}",
+        s.outcome
     );
+}
+
+#[then("the database refuses the second private update")]
+fn private_update_refused(s: &mut Journal) {
+    let Some(Outcome::Appended(Err(Error::Sqlite { path, source }))) = &s.outcome else {
+        panic!("expected SQLite to refuse the append, got {:?}", s.outcome);
+    };
+    assert_eq!(path, &s.path);
+    assert_eq!(source.to_string(), "private state write refused");
 }
 
 #[then(regex = r#"^the log gives the private state "([^"]+)"$"#)]
@@ -270,12 +266,6 @@ fn row_of_several_pages(s: &mut Journal) {
         "{with} bytes with the row, not more than {without} bytes without it"
     );
     s.without_row = Some(without);
-}
-
-#[given("the caller compacts the log")]
-#[when("the caller compacts the log")]
-fn compact(s: &mut Journal) {
-    s.log().compact().unwrap();
 }
 
 #[given("the caller tries to compact the log")]
