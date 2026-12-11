@@ -635,6 +635,15 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         })
         .unwrap();
     let event = &activity.items[0].cursor.event;
+    let selected = reader.chat.app.stream.clone();
+    let anchor = reader.chat.app.anchor.clone();
+    reader.click_control(Id::unique(("activity-mark-read", event.as_str())));
+    reader.wait_for(
+        "Activity marked read without opening the message",
+        |screen| (screen.chat.app.activity.unread() == 0).then_some(()),
+    );
+    assert_eq!(reader.chat.app.stream, selected);
+    assert_eq!(reader.chat.app.anchor, anchor);
     reader.click_control(Id::unique(("activity-results", event.as_str())));
     reader.until("Can you check this build?");
     assert_eq!(

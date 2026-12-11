@@ -256,13 +256,17 @@ impl Chat {
                 ui.label(caption("Connect to the daemon to view Activity."));
                 return;
             }
-            if let Some(target) = self.app.activity.show(
+            if let Some(selection) = self.app.activity.show(
                 ui,
                 self.app.jumping(JumpSource::Activity),
                 &self.app.known,
                 self.preferences.pictures.then_some(&self.app.faces),
             ) {
-                actions.push(Action::OpenActivity(target));
+                use crate::activity::Selection;
+                actions.push(match selection {
+                    Selection::Open(target) => Action::OpenActivity(target),
+                    Selection::MarkRead(event) => Action::MarkActivityRead(event),
+                });
             }
         });
     }

@@ -41,6 +41,7 @@ pub(super) enum Action {
     SetIgnore(airc_api::api::IgnoreScope, bool),
     CloseActivity,
     OpenActivity(Target),
+    MarkActivityRead(String),
     Finder(FinderAction),
     Later(LaterAction),
     Earlier,
@@ -93,6 +94,9 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Activity);
             }
             Action::OpenActivity(target) => self.jump(target),
+            Action::MarkActivityRead(event) => {
+                self.lookup(Query::ActivityRead(event));
+            }
             Action::Rail(RailAction::Later) => {
                 self.act(Action::CloseActivity);
                 self.app.later.open = true;

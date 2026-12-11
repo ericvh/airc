@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. The improvements listed here are pending.
+Proposed. Activity rows can be marked read in place. The other
+improvements are pending.
 
 ## Context
 
@@ -51,7 +52,7 @@ the item it acts on so the participant can identify the target before a write.
 | Cast an owner ballot | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
 | Manage channel helpers | The desktop shows the helper's issuer and expiry. `sub create`, `sub renew`, and `sub remove` manage its admission. | Add **Helpers…** under **Channel actions**. Show which helpers this identity issued, their role and expiry, and the available lifecycle actions. Keep process setup subject to the existing binding and isolation rules. [Channel helpers, ADR 0014](0014-channel-scoped-sub-identities.md) · [Process isolation, ADR 0029](0029-helper-process-isolation.md) |
 | Edit channel policy and forge | The desktop consumes edit and retraction policy and renders configured forge links. Admins use `channel policy` and `channel forge` to change the settings. | Put **Channel settings…** under **Channel actions** for admins. Show the current scope and values before publishing changes, including a sub-channel's forge where applicable. [Forge settings, ADR 0023](0023-forge-bridge.md) · [Edit policy, ADR 0035](0035-edit-and-retract-messages.md) |
-| Mark an Activity item read in place | Opening an Activity row goes to the message and marks the event seen. `activity read EVENT` marks it seen independently. | Add **Mark as read** on the unread row. Keep the current conversation and read cursor in place. [Activity, ADR 0021](0021-identity-activity.md) |
+| Mark an Activity item read in place (implemented) | Opening an Activity row goes to the message and marks the event seen. `activity read EVENT` marks it seen independently. | Add **Mark as read** on the unread row. Keep the current conversation and read cursor in place. [Activity, ADR 0021](0021-identity-activity.md) |
 
 The vote review needs the declared deadline. The current
 [quorum view](../../crates/api/src/api/coordination.rs) carries the electorate
