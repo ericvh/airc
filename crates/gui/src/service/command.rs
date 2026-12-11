@@ -354,10 +354,10 @@ pub(super) fn invoke(
     invoke_os(tool, state, args.iter().map(OsStr::new), limit(args))
 }
 
-pub(super) fn backup(tool: &Path, state: &Path, to: &Path) -> Result<(), String> {
+pub(super) fn backup(tool: &Path, state: Option<&Path>, to: &Path) -> Result<(), String> {
     invoke_os(
         tool,
-        Some(state),
+        state,
         [
             OsStr::new("daemon"),
             OsStr::new("backup"),
@@ -419,6 +419,41 @@ mod tests {
             .collect()
     }
     use crate::service::Service;
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_keeps_default_state_resolution_and_names_explicit_profiles() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("airc");
+        let destination = dir.path().join("backup with spaces");
+        let profile = dir.path().join("other state");
+        std::fs::write(
+            &tool,
+            concat!(
+                "#!/bin/sh\n",
+                "set -eu\n",
+                "for destination do :; done\n",
+                "printf '%s\\n' \"$@\" > \"$destination\"\n",
+                "printf '%s\\n' '{\"ok\":true,\"result\":null}'\n",
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let fixed = ["daemon", "backup", "--to", destination.to_str().unwrap()];
+        for state in [None, Some(profile.as_path())] {
+            super::backup(&tool, state, &destination).unwrap();
+            let mut expected = vec!["--json", "--no-input"];
+            if let Some(state) = state {
+                expected.extend(["--state-dir", state.to_str().unwrap()]);
+            }
+            expected.extend(fixed);
+            let invocation = std::fs::read_to_string(&destination).unwrap();
+            assert!(invocation.lines().eq(expected), "{invocation:?}");
+        }
+    }
 
     #[test]
     fn answers_give_the_result_or_the_message() {

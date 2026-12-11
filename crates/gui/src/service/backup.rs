@@ -49,7 +49,7 @@ impl DaemonPane {
                 if let Some(path) = choice
                     && let Some(tool) = self.tool.clone()
                 {
-                    let state = self.paths.dir.clone();
+                    let state = command::explicit(&self.paths);
                     let ctx = ctx.clone();
                     let (send, receive) = mpsc::channel();
                     self.busy = Some("Writing backup…");
@@ -57,7 +57,7 @@ impl DaemonPane {
                     self.notice = None;
                     self.backup = Some(Backup::Running(receive));
                     std::thread::spawn(move || {
-                        let result = command::backup(&tool, &state, &path)
+                        let result = command::backup(&tool, state.as_deref(), &path)
                             .map(|()| path)
                             .map_err(|reason| {
                                 Failure::new(
