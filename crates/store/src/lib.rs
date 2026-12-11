@@ -505,11 +505,11 @@ impl Log {
         self.append_with_private(records, None)
     }
 
-    /// Appends records and applies one private state change in the same transaction.
-    pub fn append_with_private<'a>(
+    /// Appends records and applies private state changes in the same transaction.
+    pub fn append_with_private<'a, 'state>(
         &mut self,
         records: impl IntoIterator<Item = &'a [u8]>,
-        private: Option<Change<'_>>,
+        private: impl IntoIterator<Item = Change<'state>>,
     ) -> Result<(), Error> {
         let path = self.path.clone();
         let sqlite = sqlite_at(&path);
@@ -522,7 +522,7 @@ impl Log {
                 insert.execute([record]).map_err(&sqlite)?;
             }
         }
-        if let Some(change) = private {
+        for change in private {
             match change {
                 Change::Put(key, value) => transaction.execute(
                     "INSERT INTO private_state (key, value) VALUES (?1, ?2)

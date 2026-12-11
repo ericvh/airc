@@ -272,6 +272,12 @@ impl Shared {
                 saved.joins.push(token);
             }
         })?;
+        self.observe_full_join(
+            &mut core,
+            &invite.channel,
+            &invite.addr.peer,
+            invite.expires_ms,
+        )?;
         self.install_pins(&core);
         core.node
             .request_join(me, &invite.addr.peer, &invite.channel, invite.secret, at)
@@ -307,7 +313,12 @@ impl Shared {
 
     fn channel_list(&self) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let ids = self.scoped_channels(&core)?;
+        let mut ids = self.scoped_channels(&core)?;
+        if self.me == self.main {
+            ids.extend(core.join_observations.channels().cloned());
+            ids.sort_unstable();
+            ids.dedup();
+        }
         let channels: Vec<api::Channel> = ids
             .iter()
             .map(|id| self.channel_info(&mut core, id))
@@ -480,24 +491,7 @@ impl Shared {
         let join_stage = if member {
             None
         } else {
-            core.saved
-                .joins
-                .iter()
-                .rev()
-                .filter_map(|token| text::parse_invite(token))
-                .find(|invite| &invite.channel == id)
-                .map(|invite| {
-                    let (active, contact) = self.transport.peer_state(&invite.addr.peer);
-                    if invite.expires_ms <= now() {
-                        api::JoinStage::Expired
-                    } else if active.is_some() {
-                        api::JoinStage::AwaitingGrant
-                    } else if contact.failing_since_ms.is_some() {
-                        api::JoinStage::IssuerUnreachable
-                    } else {
-                        api::JoinStage::ContactingIssuer
-                    }
-                })
+            self.join_stage(core, id)
         };
         api::Channel {
             channel: text::channel(id),

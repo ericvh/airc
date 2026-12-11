@@ -120,6 +120,16 @@ pub enum JoinStage {
     AwaitingGrant,
     /// Transport reports that it could not reach the inviter.
     IssuerUnreachable,
+    /// Transport reached the inviter but could not verify the required proof.
+    IssuerAuthenticationFailed,
+    /// The compact invitation needs a route approved in local settings.
+    RouteApprovalRequired,
+    /// The compact exchange did not complete.
+    ExchangeIncomplete,
+    /// The inviter refused redemption, or the local attempt was cancelled.
+    InvitationRequired,
+    /// The compact attempt was paused after a state restore.
+    ResumeRequired,
     /// The tracked invitation's recorded lifetime ended.
     Expired,
     /// An observation from a newer build.
@@ -136,6 +146,19 @@ impl JoinStage {
             Self::AwaitingGrant => "Waiting for the channel grant to arrive.",
             Self::IssuerUnreachable => {
                 "The inviter could not be reached. Check that their daemon is running and that you have a route to it."
+            }
+            Self::IssuerAuthenticationFailed => {
+                "Peer authentication failed. Confirm the inviter’s key and check both daemons’ pins."
+            }
+            Self::RouteApprovalRequired => {
+                "The inviter needs an approved route. Check the peer address or relay configuration."
+            }
+            Self::ExchangeIncomplete => {
+                "The invitation exchange is incomplete. Check the inviter’s daemon, route, and build."
+            }
+            Self::InvitationRequired => "Ask the inviter for a valid invitation.",
+            Self::ResumeRequired => {
+                "Invitation retry is paused after a restore. Check the inviter’s key before retrying."
             }
             Self::Expired => "The invitation expired. Ask the inviter for a new one.",
             Self::Unknown => "Waiting for admission.",

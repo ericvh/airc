@@ -166,7 +166,13 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             Ok(Output::single(
                 value,
                 channel.channel.clone(),
-                format!("Tracking channel {}", channel.channel),
+                format!(
+                    "Tracking channel {}{}",
+                    channel.channel,
+                    channel
+                        .join_stage
+                        .map_or_else(String::new, |stage| format!("\n{}", stage.message()))
+                ),
             ))
         }
         ChannelCommand::Migrate {
@@ -596,10 +602,15 @@ fn channel_line(channel: &api::Channel) -> String {
     if let Some(missing) = channel.missing_history {
         succession.push_str(&format!("  {missing} history epochs to deliver"));
     }
-    format!(
+    let mut line = format!(
         "{name}  {} unread{member}  {}{succession}",
         channel.unread, channel.channel
-    )
+    );
+    if let Some(stage) = channel.join_stage {
+        line.push_str("  ");
+        line.push_str(stage.message());
+    }
+    line
 }
 
 pub(super) fn revoke_all(

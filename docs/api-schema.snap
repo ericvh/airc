@@ -5862,6 +5862,31 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             {
+              "const": "issuer_authentication_failed",
+              "description": "Transport reached the inviter but could not verify the required proof.",
+              "type": "string"
+            },
+            {
+              "const": "route_approval_required",
+              "description": "The compact invitation needs a route approved in local settings.",
+              "type": "string"
+            },
+            {
+              "const": "exchange_incomplete",
+              "description": "The compact exchange did not complete.",
+              "type": "string"
+            },
+            {
+              "const": "invitation_required",
+              "description": "The inviter refused redemption, or the local attempt was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "resume_required",
+              "description": "The compact attempt was paused after a state restore.",
+              "type": "string"
+            },
+            {
               "const": "expired",
               "description": "The tracked invitation's recorded lifetime ended.",
               "type": "string"

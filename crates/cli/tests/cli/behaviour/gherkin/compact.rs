@@ -1,5 +1,5 @@
 use super::Scenario;
-use crate::common::{Party, succeeded, text};
+use crate::common::{Party, eventually, succeeded, text};
 use airc_crypto::suites::Hybrid;
 use cucumber::{given, then, when};
 use serde_json::Value;
@@ -91,11 +91,66 @@ fn membership(s: &mut Scenario, holder: String) {
     });
 }
 
-#[when("Alice restarts her hybrid daemon")]
-fn restart(s: &mut Scenario) {
-    let alice = s.compact.parties.get_mut("Alice").unwrap();
-    alice.stop();
-    alice.start();
+#[when(regex = r"^(Alice|Bob) restarts (?:her|his) hybrid daemon$")]
+fn restart(s: &mut Scenario, participant: String) {
+    let party = s.compact.parties.get_mut(&participant).unwrap();
+    party.stop();
+    party.start();
+}
+
+#[when("Alice stops her hybrid daemon")]
+fn stop_issuer(s: &mut Scenario) {
+    s.compact.parties.get_mut("Alice").unwrap().stop();
+}
+
+#[when("the invitation names an address outside Bob's transport policy")]
+fn disallow_route(s: &mut Scenario) {
+    let mut invitation = airc_api::text::compact::parse_invitation(&s.compact.invitation).unwrap();
+    invitation.capability.direct = vec!["192.0.2.1:40352".parse().unwrap()];
+    s.compact.invitation = airc_api::text::compact::invitation(&invitation).unwrap();
+}
+
+#[when("the invitation expires in five seconds")]
+fn shorten_expiry(s: &mut Scenario) {
+    let expires_ms = airc_api::text::now_ms() + 5_000;
+    s.compact.invitation = if s.compact.invitation.starts_with("invite:v4.") {
+        let mut token = airc_api::text::compact::parse_invitation(&s.compact.invitation).unwrap();
+        token.capability.expires_ms = expires_ms;
+        airc_api::text::compact::invitation(&token).unwrap()
+    } else {
+        let mut token = airc_api::text::parse_invite(&s.compact.invitation).unwrap();
+        token.expires_ms = expires_ms;
+        airc_api::text::invite(&token)
+    };
+}
+
+#[then(regex = r"^Bob's channel list reports ([a-z_]+(?: or [a-z_]+)?) without the invitation$")]
+fn observation(s: &mut Scenario, stage: String) {
+    let listing = s.compact.parties["Bob"].until(&["channel", "list"], |listing| {
+        listing["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| {
+                channel["channel"] == s.compact.channel
+                    && stage
+                        .split(" or ")
+                        .any(|stage| channel["join_stage"] == stage)
+            })
+    });
+    assert!(!listing.to_string().contains(&s.compact.invitation));
+}
+
+#[then("Bob discards the expired full invitation")]
+fn discarded_invitation(s: &mut Scenario) {
+    use airc_daemon::state::{Paths, Saved};
+
+    let paths = Paths::at(&s.compact.parties["Bob"].dir);
+    eventually(
+        "expired full invitation removed from saved joins",
+        || Saved::load(&paths).is_ok_and(|saved| !saved.joins.contains(&s.compact.invitation)),
+        || "the retry credential is still saved".to_owned(),
+    );
 }
 
 #[given("Alice starts requiring peer authentication")]

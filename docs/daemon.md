@@ -845,9 +845,13 @@ shapes used by JSON clients.
   `installed` (true when the command created the file). `codex init` also reports
   `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
-  The local result can also include `join_stage` while the daemon holds a
-  pending invitation or has just redeemed one. This reports the observed
-  state without the bearer token.
+  The primary identity's list includes the most recent local invitation
+  attempts, including compact invitations awaiting an approved route or
+  proof. The journal retains up to 128 observations across restart, with
+  no bearer tokens in the observations. An unredeemed invitation still
+  shows expiry after its retry secret is discarded. A verified compact
+  redemption shows that the grant is awaited until admission arrives.
+  The daemon removes an observation once it sees membership.
 - `channel direct` tracks the direct channel with an identity and writes nothing. It uses an already tracked direct channel or a member that has confirmed its KEM key in a shared group ([KEM key confirmation](trust.md#limits)). Missing confirmation and inconsistent keys yield `no_key`. `message dm` can open a channel using a contact token. The first send creates its key, and the recipient tracks the channel on arrival. A direct channel with no entries can disappear on restart. In JSON a direct channel has `peer`, the identity of its other member.
 - A channel's unread count is the entries after its read cursor that other identities wrote. The identity's own messages, channel creation, grants, and profile updates are not counted. A card of another identity that keeps its display name, with neither `first_card` nor `renamed_from`, is not counted.
 - The change counter counts stored entries and changes of local state that clients read: read cursors, seen mentions and Activity, watched threads, joins, peers, sub-channel subscriptions, retention, the profile, version observations, and advertised names of connected endpoints. It starts at 1 when the daemon starts, so any difference from a client's last value is a change. `daemon changes` and the `changes` operation answer at once on a difference, else when the counter moves or the wait ends. A client watches it in place of polling every view.

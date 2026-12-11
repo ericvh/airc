@@ -114,6 +114,7 @@ fn refuse_private_update(s: &mut Journal) {
         .connection
         .execute_batch(
             "CREATE TEMP TRIGGER refuse_private BEFORE UPDATE ON private_state
+         WHEN NEW.key = CAST('private' AS BLOB)
          BEGIN SELECT RAISE(ABORT, 'private state write refused'); END",
         )
         .unwrap();
@@ -124,7 +125,10 @@ fn append_private(s: &mut Journal, record: String, value: String) {
     s.log()
         .append_with_private(
             [record.as_bytes()],
-            Some(Change::Put(b"private", value.as_bytes())),
+            [
+                Change::Put(b"progress", b"awaiting grant"),
+                Change::Put(b"private", value.as_bytes()),
+            ],
         )
         .unwrap();
 }
@@ -133,7 +137,10 @@ fn append_private(s: &mut Journal, record: String, value: String) {
 fn refuse_append_private(s: &mut Journal, record: String, value: String) {
     let result = s.log().append_with_private(
         [record.as_bytes()],
-        Some(Change::Put(b"private", value.as_bytes())),
+        [
+            Change::Put(b"progress", b"awaiting grant"),
+            Change::Put(b"private", value.as_bytes()),
+        ],
     );
     assert!(
         result
@@ -149,6 +156,19 @@ fn check_private_state(s: &mut Journal, expected: String) {
         s.log.as_ref().unwrap().private(b"private").unwrap(),
         Some(expected.into_bytes())
     );
+}
+
+#[then("the log gives the join progress")]
+fn check_progress(s: &mut Journal) {
+    assert_eq!(
+        s.log().private(b"progress").unwrap().as_deref(),
+        Some(b"awaiting grant".as_slice()),
+    );
+}
+
+#[then("the log gives no join progress")]
+fn no_progress(s: &mut Journal) {
+    assert!(s.log().private(b"progress").unwrap().is_none());
 }
 
 /// Keeps `body` for the erasure observation, after a check that the files

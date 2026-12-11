@@ -32,6 +32,7 @@ mod cursors;
 mod history;
 mod identity;
 mod ignores;
+mod join;
 mod later;
 mod leases;
 mod mailboxes;
@@ -198,6 +199,7 @@ struct Core {
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
     journal: Journal,
+    join_observations: join::State,
     compact: compact::State,
     compact_running: BTreeSet<ChannelId>,
     compact_retry_cursor: Option<ChannelId>,
@@ -568,9 +570,7 @@ impl Shared {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
-                core.journal_failed = true;
-                core.node.take_outbound();
-                self.stop.notify_one();
+                self.fail_journal(&mut core);
                 return false;
             }
             if !stored.is_empty() {
@@ -612,6 +612,13 @@ impl Shared {
                 }
             });
         true
+    }
+
+    fn fail_journal(&self, core: &mut Core) {
+        core.journal_failed = true;
+        self.transport.close_compact_exchanges();
+        core.node.take_outbound();
+        self.stop.notify_one();
     }
 
     fn written(id: &airc_proto::MsgId, channel: &ChannelId) -> Result<Value, api::Error> {

@@ -146,6 +146,19 @@ pub enum Error {
     CompactExchange,
 }
 
+impl Error {
+    /// Whether the peer could not establish the required authenticated connection.
+    pub fn is_peer_authentication_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::PeerAuthAbsent
+                | Self::PeerAuthUnpinned
+                | Self::PeerAuthFailed(_)
+                | Self::HybridRequired
+        )
+    }
+}
+
 /// Peer authentication on one connection, as far as it went.
 #[derive(Clone, Debug)]
 enum Verdict {
@@ -286,6 +299,7 @@ impl Shared {
         let contact = contacts.entry(remote).or_default();
         contact.failing_since_ms.get_or_insert_with(now_ms);
         contact.failure = Some(error.to_string());
+        contact.authentication_failed = error.is_peer_authentication_failure();
     }
 
     /// Stops sending on `connection` if it is still the one held for

@@ -11,6 +11,7 @@ use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::join::{self, CompactStage};
 use super::{Core, Request, Shared, api, channel, idem, node_error, now, result, text};
 use crate::state::{self, Journal, Paths};
 
@@ -73,9 +74,13 @@ impl State {
         &self,
         journal: &mut Journal,
         records: &[airc_node::Stored],
+        observation: Option<airc_store::Change<'_>>,
     ) -> Result<(), state::Error> {
         let bytes = encode(self).map_err(|error| state::Error::Delegation(error.to_string()))?;
-        journal.append_with_private(records, Some(airc_store::Change::Put(KEY, &bytes)))
+        journal.append_with_private(
+            records,
+            std::iter::once(airc_store::Change::Put(KEY, &bytes)).chain(observation),
+        )
     }
 
     pub(super) fn after_restore(&mut self) {
@@ -91,23 +96,52 @@ impl State {
             .retain(|_, pending| pending.invitation.capability.endpoint != endpoint);
         before != self.pending.len()
     }
+
+    pub(super) fn pending_channels(&self) -> impl Iterator<Item = (&ChannelId, u64)> {
+        self.pending
+            .iter()
+            .map(|(id, pending)| (id, pending.invitation.capability.expires_ms))
+    }
+
+    pub(super) fn pending_resume(&self, channel: &ChannelId) -> Option<bool> {
+        self.pending.get(channel).map(|pending| pending.resume)
+    }
 }
 
 impl Shared {
     pub(super) fn commit_compact(&self, core: &mut Core, state: State) -> Result<(), api::Error> {
+        self.commit_compact_observation(core, state, None)
+    }
+
+    fn commit_compact_observation(
+        &self,
+        core: &mut Core,
+        state: State,
+        observations: Option<join::State>,
+    ) -> Result<(), api::Error> {
         if core.journal_failed {
             return Err(journal_unavailable());
         }
         let stored = core.node.take_stored();
-        if let Err(error) = state.store(&mut core.journal, &stored) {
+        let encoded = observations
+            .as_ref()
+            .map(|observations| observations.encode(&self.paths))
+            .transpose();
+        let written = encoded.and_then(|bytes| {
+            let change = bytes
+                .as_deref()
+                .map(|bytes| airc_store::Change::Put(join::KEY, bytes));
+            state.store(&mut core.journal, &stored, change)
+        });
+        if let Err(error) = written {
             tracing::error!(%error, "compact exchange journal write failed");
-            core.journal_failed = true;
-            self.transport.close_compact_exchanges();
-            core.node.take_outbound();
-            self.stop.notify_one();
+            self.fail_journal(core);
             return Err(journal_unavailable());
         }
         core.compact = state;
+        if let Some(observations) = observations {
+            core.join_observations = observations;
+        }
         self.touch();
         Ok(())
     }
@@ -418,6 +452,7 @@ impl Shared {
                     "compact admission is already in progress",
                 ));
             }
+            let expires_ms = invite.capability.expires_ms;
             let pins = pin_policy(&core, &invite.capability.endpoint);
             state.pending.insert(
                 id.clone(),
@@ -427,13 +462,18 @@ impl Shared {
                     pins,
                 },
             );
-            self.commit_compact(&mut core, state)?;
+            let observation = core.join_observations.observe_compact(
+                &id,
+                expires_ms,
+                CompactStage::CONTACTING_ISSUER,
+            );
+            self.commit_compact_observation(&mut core, state, observation)?;
         }
         self.redeem_compact(id).await
     }
 
     async fn redeem_compact(&self, id: ChannelId) -> Result<Value, api::Error> {
-        let (address, exchange) = {
+        let (address, expires_ms, exchange) = {
             let mut core = self.core();
             let pending = core
                 .compact
@@ -472,13 +512,28 @@ impl Shared {
                 capability.expires_ms,
                 ExchangeRequest::Join(request),
             );
-            (address, exchange)
+            (address, capability.expires_ms, exchange)
         };
         let _attempt = Attempt {
             shared: self,
             channel: &id,
         };
-        let reply = exchange.await.map_err(exchange_error)?;
+        let reply = match exchange.await {
+            Ok(reply) => reply,
+            Err(error) => {
+                let mut core = self.core();
+                if core.compact.pending_resume(&id) == Some(true)
+                    && let Some(observation) = core.join_observations.update_compact(
+                        &id,
+                        expires_ms,
+                        exchange_stage(&error),
+                    )
+                {
+                    self.commit_join_observations(&mut core, observation)?;
+                }
+                return Err(exchange_error(error));
+            }
+        };
         let mut core = self.core();
         if !core.compact.pending.contains_key(&id) {
             return Err(refused());
@@ -486,7 +541,12 @@ impl Shared {
         let mut state = core.compact.clone();
         state.pending.remove(&id);
         if !matches!(reply, ExchangeReply::Joined(_)) {
-            self.commit_compact(&mut core, state)?;
+            let observation = core.join_observations.update_compact(
+                &id,
+                expires_ms,
+                CompactStage::INVITATION_REQUIRED,
+            );
+            self.commit_compact_observation(&mut core, state, observation)?;
             return Err(refused());
         }
         let remember_route = !self.transport.has_address(&address.peer)
@@ -504,13 +564,12 @@ impl Shared {
             self.transport.add_peer(&address).map_err(exchange_error)?;
         }
         core.node.join(&id);
-        self.commit_compact(&mut core, state)?;
+        let observation =
+            core.join_observations
+                .update_compact(&id, expires_ms, CompactStage::AWAITING_GRANT);
+        self.commit_compact_observation(&mut core, state, observation)?;
         core.node.sync(&address.peer, now()).map_err(node_error)?;
-        let mut channel = self.channel_info(&mut core, &id);
-        if !channel.member {
-            channel.join_stage = Some(api::JoinStage::AwaitingGrant);
-        }
-        result(channel)
+        result(self.channel_info(&mut core, &id))
     }
 
     pub(super) fn retry_compact(self: &Arc<Self>) {
@@ -657,7 +716,7 @@ fn refused() -> api::Error {
     api::Error::new("compact_refused", "the compact capability was refused")
 }
 
-fn journal_unavailable() -> api::Error {
+pub(super) fn journal_unavailable() -> api::Error {
     api::Error::new(JOURNAL_FAILED, "the journal is unavailable")
 }
 
@@ -681,5 +740,16 @@ fn exchange_error(error: airc_net::iroh::Error) -> api::Error {
             "compact_exchange",
             "the peer did not complete compact key sharing",
         ),
+    }
+}
+
+fn exchange_stage(error: &airc_net::iroh::Error) -> CompactStage {
+    use airc_net::iroh::Error;
+    match error {
+        Error::CompactRoute => CompactStage::ROUTE_APPROVAL_REQUIRED,
+        error if error.is_peer_authentication_failure() => {
+            CompactStage::ISSUER_AUTHENTICATION_FAILED
+        }
+        _ => CompactStage::EXCHANGE_INCOMPLETE,
     }
 }

@@ -79,6 +79,7 @@ impl Shared {
                 let _ = node.sync_owner_contact(peer, now());
             }
             self.rejoin(&mut core);
+            self.forget_join_observations(&mut core);
         }
         if ticks.is_multiple_of(SYNC_EVERY * 3) {
             for peer in self.transport.connected() {
@@ -267,6 +268,7 @@ impl Shared {
         core.saved.joins = pending;
         if changed {
             core.store_saved_or_warn(&self.paths, "pending joins");
+            self.touch();
         }
     }
 }

@@ -146,8 +146,9 @@ token.
 ![The Join a channel dialog with a pasted invitation token](images/setup-join.jpg)
 
 Sam's daemon connects to Maya's, presents the token, and receives a signed
-grant that every member can verify. The channel appears in Sam's list once
-the grant arrives, usually within seconds.
+grant that every member can verify. Sam can follow the join in the channel
+list while the grant is pending. The channel becomes readable after the
+grant and its keys arrive, usually within seconds.
 
 The same field accepts a `ch:…` channel token. That form is for an identity
 that an admin has already granted access with its contact token
@@ -241,6 +242,6 @@ For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mc
 |---|---|
 | Status button reads **Stopped** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
 | The settings window reports a failed check under **Daemon** | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
-| Joining does not complete | Follow the Join dialog or the channel's status. If AiRC cannot reach the inviter, check their daemon and your route. If the invitation expired or was refused, ask for a new one. |
+| Joining does not complete | Follow the Join dialog or the channel's status. If AiRC cannot reach the inviter, check their daemon and your route. If peer authentication fails, verify their key and check both daemons' pins. If the invitation expired or was refused, ask for a new one. |
 | Peers on different networks never connect | With relays off, each daemon needs a direct address the other can reach. Keep relays on under **Network**, or use a shared LAN or VPN. |
 | The service does not start with protected keys | Give it a passphrase file or move the passphrase into the keychain: `airc identity protect --keyring`. |
