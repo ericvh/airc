@@ -1,4 +1,4 @@
-use airc_api::api::IgnoreScope;
+use airc_api::api::{IgnoreScope, Ignores};
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
     TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -327,6 +327,7 @@ impl Sidebar {
         selected: Option<&Stream>,
         online: bool,
         can_ignore: bool,
+        ignores: Option<&Ignores>,
     ) -> Option<NavAction> {
         let mut action = None;
         if self.rows.is_empty() {
@@ -378,6 +379,31 @@ impl Sidebar {
                             muted,
                             listed,
                         } => {
+                            let ignored = direct_peer.as_deref().zip(ignores).map_or_default(
+                                |(peer, list)| {
+                                    crate::ignores::InChannel {
+                                        list,
+                                        channel: &target.channel,
+                                    }
+                                    .participant(peer)
+                                },
+                            );
+                            let ignore_hint = if ignored.everywhere {
+                                Some("Ignored in all channels")
+                            } else if ignored.here() {
+                                Some("Ignored in this DM")
+                            } else {
+                                None
+                            };
+                            #[cfg(test)]
+                            if *direct {
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        Id::unique(("dm-ignore-badge", target.channel.as_str())),
+                                        ignore_hint,
+                                    )
+                                });
+                            }
                             let active = selected == Some(target);
                             let count = *unread;
                             let unread = count > 0;
@@ -386,11 +412,14 @@ impl Sidebar {
                             let id = ui.make_persistent_id(("conversation", target));
                             let response = ui.interact(rect, id, Sense::click());
                             response.widget_info(|| {
-                                let title = if *muted {
-                                    format!("{title} (muted)")
-                                } else {
-                                    title.clone()
-                                };
+                                let mut title = title.clone();
+                                if *muted {
+                                    title.push_str(" (muted)");
+                                }
+                                if let Some(hint) = ignore_hint {
+                                    title.push_str(" · ");
+                                    title.push_str(hint);
+                                }
                                 WidgetInfo::selected(Role::Button, true, active, title)
                             });
                             if active || response.hovered() || response.has_focus() {
@@ -440,6 +469,17 @@ impl Sidebar {
                             } else {
                                 7.0
                             };
+                            let suffix = if ignore_hint.is_some() {
+                                Icon::EyeOff.paint(
+                                    ui.painter(),
+                                    pos2(rect.right() - suffix - 8.0, rect.center().y),
+                                    15.0,
+                                    color,
+                                );
+                                suffix + 21.0
+                            } else {
+                                suffix
+                            };
                             let left = x + 23.0;
                             let mut job = identifiers::label(title, 13.0, color);
                             job.wrap.max_width = (rect.right() - left - suffix).max(10.0);
@@ -453,6 +493,9 @@ impl Sidebar {
                             );
                             let response = response.on_hover_ui(|ui| {
                                 ui.label(identifiers::label(title, 12.0, TEXT));
+                                if let Some(hint) = ignore_hint {
+                                    ui.label(caption(hint));
+                                }
                             });
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
@@ -464,15 +507,21 @@ impl Sidebar {
                                 }
                                 if let Some(peer) = direct_peer {
                                     ui.separator();
-                                    ui.add_enabled_ui(can_ignore, |ui| {
-                                        for (label, channel) in [
+                                    ui.add_enabled_ui(can_ignore && ignores.is_some(), |ui| {
+                                        for (label, applied, channel) in [
                                             (
                                                 "Ignore participant in this DM",
+                                                "Participant ignored in this DM",
                                                 Some(target.channel.as_str()),
                                             ),
-                                            ("Ignore participant in all channels", None),
+                                            (
+                                                "Ignore participant in all channels",
+                                                "Participant ignored in all channels",
+                                                None,
+                                            ),
                                         ] {
-                                            if Icon::EyeOff.menu_item(ui, label).clicked() {
+                                            if ignored.action(ui, label, applied, channel.is_none())
+                                            {
                                                 action = Some(NavAction::Ignore(
                                                     IgnoreScope::Identity {
                                                         identity: peer.clone(),

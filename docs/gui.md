@@ -763,6 +763,10 @@ notifies its user when the countdown ends.
 Use **Ignore…** in a message's actions to hide its thread, its author in
 this channel, or its author across channels. Right-click a DM in the
 sidebar to ignore the other participant in that DM or in all channels.
+An eye-off icon marks DMs covered by either participant rule. Hover over
+the row to see its scope. The menus mark covered scopes as already
+ignored and disable those actions. A channel-specific ignore still
+offers the all-channels action.
 Open **Settings → Account → Ignored chat** to review rules and see owners
 whose key histories the daemon has pinned. Hover over a row or focus its
 action with the keyboard to ignore an owner or remove a rule. Use **Enter an owner token…** to

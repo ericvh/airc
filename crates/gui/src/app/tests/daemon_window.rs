@@ -114,11 +114,12 @@ fn ignored_chat_explains_an_unsupported_daemon_and_recovers_on_a_new_reply() {
     let _daemon = fixture.start(&paths);
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
-    // Supply the legacy response after opening the pane, without a live query.
+    // Supply ignore-list replies without a live watch.
     drop(screen.chat.worker.take());
+    screen.chat.app.ignores = None;
     screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
     screen.click("Ignored chat");
-    screen.until("Retry");
+    screen.until("Loading ignores…");
     screen.chat.handle(Event::Ignores(Err(api::Error::new(
         "invalid_request",
         "unknown variant `ignore_list`, expected one of `status`, `changes`, `stop` at line 1 column 20",
@@ -132,7 +133,7 @@ fn ignored_chat_explains_an_unsupported_daemon_and_recovers_on_a_new_reply() {
     screen.until("Daemon build");
 
     screen.click("Ignored chat");
-    screen.until("Retry");
+    screen.until("Ignored chat requires a newer AiRC daemon.");
     screen
         .chat
         .handle(Event::Ignores(Ok(api::Ignores { items: Vec::new() })));

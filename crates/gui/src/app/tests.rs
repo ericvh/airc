@@ -1491,7 +1491,7 @@ fn the_dm_context_menu_ignores_its_other_participant_without_opening_it() {
     let peer = Keys::public(&friend).unwrap().identity.to_string();
     let shared = owner_api.create("Shared");
     owner_api.share(&friend_api, &shared);
-    friend_api.send(&shared, "Confirming shared membership", &[]);
+    let chat = friend_api.send(&shared, "Confirming shared membership", &[]);
     let open_dm = Request::ChannelDirect {
         identity: peer.clone(),
     };
@@ -1505,13 +1505,14 @@ fn the_dm_context_menu_ignores_its_other_participant_without_opening_it() {
     screen.chat.select(Stream::main(shared.clone()));
     screen.until("Message #Shared");
 
-    for (label, channel) in [
-        ("Ignore participant in this DM", Some(direct.channel)),
-        ("Ignore participant in all channels", None),
-    ] {
-        let row = screen.wait_for_label("the DM row", |label, at| {
+    let dm_row = |screen: &mut Screen| {
+        screen.wait_for_label("the DM row", |label, at| {
             label == short(&peer) && at.x < CONVERSATION_LEFT
-        });
+        })
+    };
+    let open_menu = |screen: &mut Screen| {
+        screen.paint(vec![Event::PointerGone]);
+        let row = dm_row(screen);
         screen.paint(vec![Event::PointerMoved(row)]);
         for pressed in [true, false] {
             screen.paint(vec![Event::PointerButton {
@@ -1521,17 +1522,110 @@ fn the_dm_context_menu_ignores_its_other_participant_without_opening_it() {
                 modifiers: Modifiers::NONE,
             }]);
         }
+    };
+    let enabled = |screen: &Screen, label: &str| {
+        let id = screen
+            .ctx
+            .data(|data| data.get_temp::<Id>(crate::ignores::action_probe(label)))?;
+        screen
+            .ctx
+            .read_response(id)
+            .map(|response| response.enabled())
+    };
+    let badge_id = Id::unique(("dm-ignore-badge", direct.channel.as_str()));
+    let local = api::IgnoreScope::Identity {
+        identity: peer.clone(),
+        channel: Some(direct.channel),
+    };
+    let everywhere = api::IgnoreScope::Identity {
+        identity: peer.clone(),
+        channel: None,
+    };
+    for (label, wanted, applied, hint) in [
+        (
+            "Ignore participant in this DM",
+            &local,
+            "Participant ignored in this DM",
+            "Ignored in this DM",
+        ),
+        (
+            "Ignore participant in all channels",
+            &everywhere,
+            "Participant ignored in all channels",
+            "Ignored in all channels",
+        ),
+    ] {
+        open_menu(&mut screen);
         screen.click(label);
-        let wanted = api::IgnoreScope::Identity {
-            identity: peer.clone(),
-            channel,
-        };
         screen.wait_for("the participant ignore", |screen| {
             let list = screen.chat.app.ignores.as_ref()?.as_ref().ok()?;
-            list.items.contains(&wanted).then_some(())
+            list.items.contains(wanted).then_some(())
         });
         assert_eq!(screen.chat.app.stream, Some(Stream::main(shared.clone())));
+        assert_eq!(
+            screen
+                .ctx
+                .data(|data| data.get_temp::<Option<&'static str>>(badge_id)),
+            Some(Some(hint))
+        );
+        open_menu(&mut screen);
+        screen.until(applied);
+        assert_eq!(enabled(&screen, applied), Some(false));
+        if wanted == &local {
+            screen.wait_for("the all-channels action stays enabled", |screen| {
+                (enabled(screen, "Ignore participant in all channels") == Some(true)).then_some(())
+            });
+        } else {
+            assert_eq!(
+                enabled(&screen, "Participant ignored in this DM"),
+                Some(false)
+            );
+        }
+        screen.key(egui::Key::Escape, Modifiers::NONE);
     }
+    // Revealed messages use the same covered scopes in their own menus.
+    screen.click_control(Id::unique("conversation-ignored"));
+    screen.until("Confirming shared membership");
+    screen.click_widget("the revealed message's menu", |ctx| {
+        ctx.data(|data| data.get_temp::<Id>(Id::unique(("message-menu-probe", &chat))))
+    });
+    screen.click("Ignore…");
+    screen.until("Author ignored in this channel");
+    assert_eq!(
+        enabled(&screen, "Author ignored in this channel"),
+        Some(false)
+    );
+    assert_eq!(
+        enabled(&screen, "Author ignored in all channels"),
+        Some(false)
+    );
+    screen.key(egui::Key::Escape, Modifiers::NONE);
+    screen.key(egui::Key::Escape, Modifiers::NONE);
+    // A write by another client updates the live sidebar and menus.
+    for scope in [everywhere, local] {
+        owner_api
+            .call(&Request::IgnoreSet {
+                scope: scope.clone(),
+                active: false,
+            })
+            .unwrap();
+        screen.wait_for("external removal", |screen| {
+            let list = crate::ignores::known(&screen.chat.app.ignores)?;
+            (!list.items.contains(&scope)).then_some(())
+        });
+    }
+    assert_eq!(
+        screen
+            .ctx
+            .data(|data| data.get_temp::<Option<&'static str>>(badge_id)),
+        Some(None)
+    );
+    open_menu(&mut screen);
+    screen.wait_for("both cleared actions are enabled", |screen| {
+        (enabled(screen, "Ignore participant in this DM") == Some(true)
+            && enabled(screen, "Ignore participant in all channels") == Some(true))
+        .then_some(())
+    });
 }
 
 #[test]

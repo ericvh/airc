@@ -113,6 +113,7 @@ impl Thread {
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,
+        ignores: Option<&airc_api::api::Ignores>,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
         let watched = self.watch_target().map(|(_, watched)| watched);
@@ -232,6 +233,10 @@ impl Thread {
                         watch: watched.is_some(),
                         unread: true,
                         revising: self.revise,
+                        ignores: ignores.map(|list| crate::ignores::InChannel {
+                            list,
+                            channel: &self.key.stream.channel,
+                        }),
                     },
                     COMPOSER_INSET,
                     Some(previews::View {

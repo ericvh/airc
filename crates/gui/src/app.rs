@@ -64,6 +64,7 @@ pub struct Chat {
     lookup_serial: u64,
     activity_poll: Poll,
     later_poll: Poll,
+    ignores_poll: Poll,
     thread_poll: Poll,
     participant_poll: Poll,
     /// The file chooser that is open, and what its choice is for.
@@ -255,6 +256,7 @@ impl Chat {
             lookup_serial: 0,
             activity_poll: Poll::default(),
             later_poll: Poll::default(),
+            ignores_poll: Poll::default(),
             thread_poll: Poll::default(),
             participant_poll: Poll::default(),
             picking: None,

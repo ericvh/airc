@@ -16,7 +16,7 @@ use crate::participant::PaneAction as ParticipantAction;
 use crate::picker::Pending;
 use crate::profile::ProfileAction;
 use crate::service::DaemonPane;
-use crate::settings_window::{IgnoreListError, Pane, SettingsWindow};
+use crate::settings_window::{Pane, SettingsWindow};
 use crate::theme::short;
 use crate::thread;
 
@@ -468,13 +468,8 @@ impl Chat {
             }
             Action::OpenIgnores => self.open_settings(Pane::IgnoredChat),
             Action::ReadIgnores => {
-                self.app.ignores = None;
                 self.app.ignore_owners = None;
-                if !self.enqueue(Query::Ignores) {
-                    self.app.ignores = Some(Err(IgnoreListError::Request(
-                        "The daemon is unavailable.".into(),
-                    )));
-                }
+                self.ignores_poll.invalidate();
                 if !self.lookup(Query::IgnoreOwners) {
                     self.app.ignore_owners = Some(Err("The daemon is unavailable.".into()));
                 }

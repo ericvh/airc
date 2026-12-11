@@ -512,7 +512,7 @@ impl Timeline {
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
-        can: Permissions,
+        can: Permissions<'_>,
         composer_inset: i8,
         mut previews: Option<previews::View<'_>>,
     ) -> Option<Action> {

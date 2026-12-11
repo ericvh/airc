@@ -141,6 +141,7 @@ impl Chat {
             match result {
                 Ok(WriteResult::Ignores(ignores)) => {
                     self.app.ignores = Some(Ok(ignores));
+                    self.ignores_poll.invalidate();
                     self.page_poll.invalidate();
                     self.thread_poll.invalidate();
                     self.workspace_poll.invalidate();

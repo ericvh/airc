@@ -85,6 +85,12 @@ impl Chat {
             Some(Watch::Workspace),
             WORKSPACE_REFRESH,
         );
+        self.ignores_poll.watch(
+            &worker.commands,
+            Slot::Ignores,
+            online.then_some(Watch::Ignores),
+            WORKSPACE_REFRESH,
+        );
         self.activity_poll.watch(
             &worker.lookups,
             Slot::Activity,
@@ -204,6 +210,7 @@ impl Chat {
                             self.stash_drafts();
                             self.clear_connection_caches();
                             self.app = App::default();
+                            self.ignores_poll.invalidate();
                         }
                         if self.app.workspace.is_none() {
                             self.restore_drafts(&workspace.identity.identity);
@@ -525,6 +532,7 @@ impl Chat {
                 );
             }
             Event::Ignores(result) => {
+                self.ignores_poll.busy = false;
                 self.app.ignores = Some(result.map_err(|error| {
                     if error.unknown_operation(Operation::IgnoreList.as_str()) {
                         IgnoreListError::RequiresUpgrade

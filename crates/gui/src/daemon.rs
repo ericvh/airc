@@ -124,6 +124,7 @@ pub(crate) enum Watch {
     Alerts,
     /// The messages saved for later.
     Later,
+    Ignores,
     /// The profile of a participant.
     Participant(String),
 }
@@ -139,6 +140,7 @@ pub(crate) enum Slot {
     Activity,
     Alerts,
     Later,
+    Ignores,
     Participant,
 }
 
@@ -169,7 +171,6 @@ pub(crate) enum Query {
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String, bool),
-    Ignores,
     IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
@@ -370,6 +371,7 @@ enum Answer {
     Activity(api::ActivityPage),
     Alerts(api::ActivityPage),
     Later(api::LaterList),
+    Ignores(api::Ignores),
     Participant(Box<participant::Participant>),
 }
 
@@ -402,6 +404,7 @@ impl Watch {
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
+                Self::Ignores => Answer::Ignores(client.call_as(&Request::IgnoreList)?),
                 Self::Participant(identity) => {
                     Answer::Participant(Box::new(participant::read(client, identity)?))
                 }
@@ -428,6 +431,7 @@ impl Watch {
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
             Self::Alerts => Event::Alerts(take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
+            Self::Ignores => Event::Ignores(take!(Ignores)),
             Self::Participant(identity) => Event::Participant(identity.clone(), take!(Participant)),
         }
     }
@@ -665,9 +669,6 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })
             }),
         ),
-        Query::Ignores => {
-            Event::Ignores(connection.call(|client| client.call_as(&Request::IgnoreList)))
-        }
         Query::IgnoreOwners => Event::IgnoreOwners(connection.call(lists::owners)),
         Query::Original(key) => {
             let result = connection.call(|c| {

@@ -330,11 +330,13 @@ impl Chat {
                 ui.add_space(11.0);
                 let listed = self.app.listed_stream();
                 let can_ignore = self.app.online && self.app.pending_write.is_none();
-                if let Some(action) =
-                    self.app
-                        .sidebar
-                        .show(ui, listed.as_ref(), self.app.online, can_ignore)
-                {
+                if let Some(action) = self.app.sidebar.show(
+                    ui,
+                    listed.as_ref(),
+                    self.app.online,
+                    can_ignore,
+                    crate::ignores::known(&self.app.ignores),
+                ) {
                     actions.push(Action::Navigation(action));
                 }
             });
@@ -393,6 +395,8 @@ impl Chat {
                     })
                     .or_default()
             });
+            let ignores = crate::ignores::known(&self.app.ignores)
+                .filter(|_| self.app.online && self.app.pending_write.is_none());
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
@@ -400,6 +404,7 @@ impl Chat {
                 draft,
                 can_write,
                 self.app.pending_write.is_some(),
+                ignores,
                 &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
@@ -741,6 +746,12 @@ impl Chat {
             watch: self.app.can_watch_timeline(),
             unread: self.app.online,
             revising: self.app.revise_permissions(),
+            ignores: crate::ignores::known(&self.app.ignores)
+                .filter(|_| self.app.online && self.app.pending_write.is_none())
+                .map(|list| crate::ignores::InChannel {
+                    list,
+                    channel: &stream.channel,
+                }),
         };
         let previews = previews::View {
             cache: &mut self.app.previews,

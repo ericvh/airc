@@ -41,7 +41,7 @@ impl Button<'_> {
 struct Commands<'a> {
     quick: &'a [String],
     content: bool,
-    can: Permissions,
+    can: Permissions<'a>,
 }
 
 impl<'a> Commands<'a> {
@@ -82,7 +82,7 @@ impl<'a> Toolbar<'a> {
         ui: &Ui,
         id: Id,
         rect: Rect,
-        can: Permissions,
+        can: Permissions<'a>,
         content: bool,
         quick: &'a [String],
     ) -> Self {
@@ -229,6 +229,10 @@ impl<'a> Toolbar<'a> {
                 Button::More => {
                     let more =
                         Icon::More.control(ui, bounds, style("More actions", self.menu_open));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(Id::unique(("message-menu-probe", &message.id)), more.id)
+                    });
                     egui::Popup::menu(&more)
                         .show(|ui| {
                             let Commands { content, can, .. } = self.commands;
@@ -248,6 +252,9 @@ impl<'a> Toolbar<'a> {
                                     copy: content,
                                     watched: activity.is_some_and(Activity::watched),
                                     saved: crate::later::Saved::of(ui.ctx(), &message.id),
+                                    ignores: can
+                                        .ignores
+                                        .map(|rules| rules.participant(&message.author)),
                                     revise,
                                 },
                             )
@@ -275,6 +282,8 @@ struct Menu {
     watched: bool,
     /// Whether it is saved for later, and its reminder.
     saved: Option<crate::later::Saved>,
+    /// The author's ignore state when the app is ready to write a rule.
+    ignores: Option<crate::ignores::Participant>,
     /// Which edits and retractions it offers.
     revise: Revise,
 }
@@ -298,7 +307,7 @@ struct Revise {
 }
 
 impl Revise {
-    fn of(message: &Message, can: Permissions, me: Option<&str>, now_ms: u64) -> Self {
+    fn of(message: &Message, can: Permissions<'_>, me: Option<&str>, now_ms: u64) -> Self {
         let chat = message.kind == airc_api::api::MessageKind::Chat;
         let own = me == Some(message.author.as_str());
         // By this computer's clock against the author's: for a daemon over
@@ -384,15 +393,14 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         }
         ui.separator();
     }
-    if offer.unread
-        && !message.ignored
+    if let Some(ignored) = &offer.ignores
         && matches!(
             message.kind,
             airc_api::api::MessageKind::Chat | airc_api::api::MessageKind::Forward
         )
     {
         ui.menu_button((Icon::EyeOff.menu_glyph(), "Ignore…"), |ui| {
-            if ui.button("This thread").clicked() {
+            if !message.ignored && ui.button("This thread").clicked() {
                 choose(
                     ui,
                     Action::Ignore {
@@ -402,11 +410,19 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
                     },
                 );
             }
-            for (label, everywhere) in [
-                ("Author in this channel", false),
-                ("Author in all channels", true),
+            for (label, applied, everywhere) in [
+                (
+                    "Author in this channel",
+                    "Author ignored in this channel",
+                    false,
+                ),
+                (
+                    "Author in all channels",
+                    "Author ignored in all channels",
+                    true,
+                ),
             ] {
-                if ui.button(label).clicked() {
+                if ignored.action(ui, label, applied, everywhere) {
                     choose(
                         ui,
                         Action::Ignore {
