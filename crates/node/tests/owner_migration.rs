@@ -41,7 +41,7 @@ fn a_retired_voter_cannot_sign_again_but_its_certificate_remains_verifiable() {
         acl: vec![MsgId(suite.hash(&[b"source ACL"]))],
         history: suite.hash(&[b"history"]),
         successor: ChannelId::Group(suite.hash(&[b"successor"])),
-        successor_version: airc_proto::PROTOCOL_VERSION,
+        successor_version: airc_proto::MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"roster"]),
     };
     let mut node = contact_replica();
@@ -391,7 +391,7 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
             acl: vec![genesis.clone()],
             history: suite.hash(&[b"history"]),
             successor: roster.successor().clone(),
-            successor_version: airc_proto::PROTOCOL_VERSION,
+            successor_version: airc_proto::MAX_ENVELOPE_VERSION,
             roster: roster.commitment(&f.registry).unwrap(),
         };
         node.validate_migration_roster(&creator_key, &proposal, &roster)
@@ -428,7 +428,7 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
         MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
         SuccessorTerms,
     };
-    use airc_proto::{Observer, PROTOCOL_VERSION};
+    use airc_proto::{MAX_ENVELOPE_VERSION, Observer};
 
     let f = Enrollment::new();
     let creator = f.classic(80);
@@ -541,7 +541,7 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
         acl: vec![genesis],
         history: history.commitment(&f.registry).unwrap(),
         successor: roster.successor().clone(),
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: roster.commitment(&f.registry).unwrap(),
     };
     let votes = [&next.secret, &observer.secret]
@@ -974,7 +974,7 @@ fn a_certified_cutover_applies_after_a_seat_and_voter_owner_rotates() {
         acl: vec![],
         history: history.commitment(&registry).unwrap(),
         successor: roster.successor().clone(),
-        successor_version: airc_proto::PROTOCOL_VERSION,
+        successor_version: airc_proto::MAX_ENVELOPE_VERSION,
         roster: roster.commitment(&registry).unwrap(),
     };
     let votes = [&next.secret, &b.owner.secret]

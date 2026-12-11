@@ -56,27 +56,108 @@ pub(super) fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
 }
 
 #[derive(Default)]
+struct Routes {
+    peers: HashMap<EndpointId, EndpointAddr>,
+    /// Counted because multiple configured endpoints can name one socket.
+    direct: HashMap<SocketAddr, usize>,
+}
+
+impl Routes {
+    fn insert(&mut self, addr: EndpointAddr) {
+        for socket in addr.ip_addrs() {
+            *self.direct.entry(*socket).or_default() += 1;
+        }
+        if let Some(previous) = self.peers.insert(addr.id, addr) {
+            for socket in previous.ip_addrs() {
+                let count = self.direct.get_mut(socket).expect("indexed route");
+                *count -= 1;
+                if *count == 0 {
+                    self.direct.remove(socket);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct AddressBook {
-    pub(super) advertised: HashMap<EndpointId, EndpointAddr>,
-    pub(super) private: HashMap<EndpointId, EndpointAddr>,
-    pub(super) sponsored: HashMap<EndpointId, EndpointAddr>,
+    advertised: Routes,
+    private: Routes,
+    sponsored: Routes,
 }
 
 impl AddressBook {
+    pub(super) fn add_advertised(&mut self, addr: EndpointAddr) {
+        self.advertised.insert(addr);
+    }
+
+    pub(super) fn add_private(&mut self, addr: EndpointAddr) {
+        self.private.insert(addr);
+    }
+
+    pub(super) fn set_sponsored(&mut self, peers: HashMap<EndpointId, EndpointAddr>) {
+        let mut direct = HashMap::new();
+        for socket in peers.values().flat_map(EndpointAddr::ip_addrs) {
+            *direct.entry(*socket).or_default() += 1;
+        }
+        self.sponsored = Routes { peers, direct };
+    }
+
+    pub(super) fn advertised(&self) -> &HashMap<EndpointId, EndpointAddr> {
+        &self.advertised.peers
+    }
+
     pub(super) fn contains(&self, peer: &EndpointId) -> bool {
-        self.advertised.contains_key(peer)
-            || self.private.contains_key(peer)
-            || self.sponsored.contains_key(peer)
+        self.advertised.peers.contains_key(peer)
+            || self.private.peers.contains_key(peer)
+            || self.sponsored.peers.contains_key(peer)
+    }
+
+    pub(super) fn contains_direct(&self, socket: &SocketAddr) -> bool {
+        self.advertised.direct.contains_key(socket)
+            || self.private.direct.contains_key(socket)
+            || self.sponsored.direct.contains_key(socket)
     }
 
     pub(super) fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
-        match (self.advertised.get(peer), self.private.get(peer)) {
+        match (
+            self.advertised.peers.get(peer),
+            self.private.peers.get(peer),
+        ) {
             (Some(public), Some(private)) => Some(EndpointAddr::from_parts(
                 *peer,
                 public.addrs.union(&private.addrs).cloned(),
             )),
             (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
-            (None, None) => self.sponsored.get(peer).cloned(),
+            (None, None) => self.sponsored.peers.get(peer).cloned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_stays_indexed_only_while_an_approved_route_uses_it() {
+        let first = ::iroh::SecretKey::from_bytes(&[1; 32]).public();
+        let second = ::iroh::SecretKey::from_bytes(&[2; 32]).public();
+        let shared = "127.0.0.1:5000".parse().unwrap();
+        let replacement = "127.0.0.1:5001".parse().unwrap();
+        let mut book = AddressBook::default();
+        book.add_private(EndpointAddr::new(first).with_ip_addr(shared));
+        book.add_private(EndpointAddr::new(second).with_ip_addr(shared));
+
+        book.add_private(EndpointAddr::new(first).with_ip_addr(replacement));
+        assert!(book.contains_direct(&shared));
+        assert!(book.contains_direct(&replacement));
+        book.add_private(EndpointAddr::new(second));
+        assert!(!book.contains_direct(&shared));
+
+        book.set_sponsored([(first, EndpointAddr::new(first).with_ip_addr(shared))].into());
+        assert!(book.contains_direct(&shared));
+        book.set_sponsored(HashMap::new());
+        assert!(!book.contains_direct(&shared));
+        assert!(book.contains_direct(&replacement));
     }
 }

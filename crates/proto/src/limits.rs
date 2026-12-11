@@ -36,6 +36,17 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum encoded size of a detached channel lifecycle statement.
+pub const MAX_LIFECYCLE_STATEMENT_BYTES: usize = 1024;
+/// Maximum signed payload size of one lifecycle approval.
+pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
+/// Maximum encoded size of a detached lifecycle transfer with both signatures.
+pub const MAX_LIFECYCLE_TRANSFER_BYTES: usize = 32 * 1024;
+/// Most detached seat transfers in a group lifecycle proof.
+pub const MAX_LIFECYCLE_SEAT_TRANSFERS: usize = MAX_OWNER_TRANSFER_RECORDS;
+/// Total encoding budget for a lifecycle proof, including history and authorities.
+pub const MAX_LIFECYCLE_PROOF_BYTES: usize =
+    MAX_MIGRATION_HISTORY_BYTES + MAX_OWNER_TRANSFER_BYTES + 2 * 1024 * 1024;
 /// Maximum byte length of a migration policy file.
 pub const MAX_MIGRATION_POLICY_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of a migration approvals file.
@@ -151,6 +162,8 @@ pub const MAX_LEASE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_SKILLS: usize = 32;
 /// Maximum forge address or repository path, in bytes.
 pub const MAX_FORGE_URL_BYTES: usize = 256;
+/// Maximum Markdown text of a channel guide, in bytes.
+pub const MAX_CHANNEL_GUIDE_BYTES: usize = 8 * 1024;
 /// Maximum card description, in bytes.
 pub const MAX_ABOUT_BYTES: usize = 1024;
 /// Maximum encoded avatar on a card, in bytes.

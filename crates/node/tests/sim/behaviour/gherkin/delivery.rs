@@ -80,11 +80,13 @@ fn online(s: &mut Scenario, actor: String) {
     );
 }
 
-#[when(regex = r"^(\w+) restarts from the journal$")]
-fn restart(s: &mut Scenario, actor: String) {
+#[when(regex = r"^(\w+) restarts from the (journal|checkpoint)$")]
+fn restart(s: &mut Scenario, actor: String, source: String) {
     let c = s.channel();
     let (peer, identity) = &c.participants[&actor];
-    let journal = c.world.node(peer).take_stored();
+    let previous = c.world.node(peer);
+    let checkpoint = (source == "checkpoint").then(|| previous.checkpoint().unwrap());
+    let journal = previous.take_stored();
     let keys = Identity::named(&c.world.registry, c.world.suite, &actor);
     let mut node = common::node(c.world.registry.clone(), &peer.0, actor.as_bytes());
     assert_eq!(
@@ -92,8 +94,12 @@ fn restart(s: &mut Scenario, actor: String) {
             .unwrap(),
         *identity
     );
-    for entry in journal {
-        node.restore(entry).unwrap();
+    if let Some(checkpoint) = checkpoint {
+        node.restore_checkpoint(&checkpoint).unwrap();
+    } else {
+        for entry in journal {
+            node.restore(entry).unwrap();
+        }
     }
     node.restored();
     c.world.nodes.insert(peer.clone(), node);

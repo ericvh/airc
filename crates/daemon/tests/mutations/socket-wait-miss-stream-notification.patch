@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/reading.rs
++++ b/crates/daemon/src/server/reading.rs
+@@ -43,7 +43,7 @@
+         let changes = if wait_ms == 0 {
+             self.changed.subscribe()
+         } else {
+-            self.stream_watch(id, sub)
++            self.stream_watch(id, None)
+         };
+         waiting::until(changes, || {
+             let mut core = self.core();

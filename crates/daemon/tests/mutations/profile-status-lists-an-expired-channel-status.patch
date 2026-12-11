@@ -1,0 +1,19 @@
+--- a/crates/daemon/src/server/profile.rs
++++ b/crates/daemon/src/server/profile.rs
+@@ -270,7 +270,6 @@
+         core: &mut Core,
+         id: &ChannelId,
+     ) -> Result<Vec<api::MemberStatus>, api::Error> {
+-        let at = now();
+         Ok(core
+             .node
+             .statuses(&self.me, id)
+@@ -285,7 +284,7 @@
+                     text: status.text,
+                     until_ms: status.until_ms,
+                 };
+-                current(&status, at).then(|| api::MemberStatus {
++                (!status.is_clear()).then(|| api::MemberStatus {
+                     identity: text::identity(&item.envelope.author),
+                     owner: text::identity(&item.owner),
+                     status,

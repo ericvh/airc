@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use n0_future::StreamExt;
+use ::iroh::{EndpointAddr, EndpointId};
+use n0_future::{Stream, StreamExt};
 
 use super::{Error, Transport, endpoint_id};
 use crate::{PeerAddr, PeerId};
@@ -16,25 +17,18 @@ impl Transport {
     /// This returns an address hint without connecting or adding the peer.
     pub async fn lookup(&self, peer: &PeerId) -> Result<PeerAddr, Error> {
         let id = endpoint_id(peer)?;
-        let lookup = self
-            .shared
-            .endpoint
-            .address_lookup()
-            .map_err(|_| Error::NoAddress)?;
+        let lookup = self.lookup_addresses(id).ok_or(Error::NoAddress)?;
         tokio::time::timeout(TIMEOUT, async {
-            let mut answers = std::pin::pin!(lookup.resolve(id));
+            let mut answers = std::pin::pin!(lookup);
             while let Some(reply) = answers.next().await {
-                let Ok(Ok(item)) = reply else {
-                    continue;
-                };
-                let mut addr = PeerAddr::from_iroh(&item.into_endpoint_addr());
-                if !self.relayed {
+                let mut addr = PeerAddr::from_iroh(&reply);
+                if self.relays == super::Relays::Disabled {
                     addr.relays.clear();
                 }
                 if !self.direct {
                     addr.direct.clear();
                 }
-                if addr.peer == *peer && (!addr.direct.is_empty() || !addr.relays.is_empty()) {
+                if !addr.direct.is_empty() || !addr.relays.is_empty() {
                     return Ok(addr);
                 }
             }
@@ -42,5 +36,20 @@ impl Transport {
         })
         .await
         .map_err(|_| Error::NoAddress)?
+    }
+
+    pub(super) fn lookup_addresses(
+        &self,
+        peer: EndpointId,
+    ) -> Option<impl Stream<Item = EndpointAddr> + use<>> {
+        let lookup = self.shared.endpoint.address_lookup().ok()?;
+        (!lookup.is_empty()).then(|| {
+            lookup.resolve(peer).filter_map(move |reply| {
+                let Ok(Ok(item)) = reply else {
+                    return None;
+                };
+                (item.endpoint_id() == peer).then(|| item.into_endpoint_addr())
+            })
+        })
     }
 }

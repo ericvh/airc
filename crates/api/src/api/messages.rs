@@ -38,6 +38,24 @@ pub struct Ignores {
     pub items: Vec<IgnoreScope>,
 }
 
+/// A conversation with notification delivery muted.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Mute {
+    /// Channel token.
+    pub channel: String,
+    /// Sub-channel announcement token. Absent to mute the entire channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+}
+
+/// The acting identity's explicit notification mutes.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Mutes {
+    /// The stored rules, ordered by channel and sub-channel token.
+    pub items: Vec<Mute>,
+}
+
 /// An entry this daemon wrote.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Written {
@@ -438,6 +456,53 @@ pub struct Addressed {
     pub channel_kind: ChannelKind,
     /// The entry.
     pub message: Message,
+}
+
+/// A bounded snapshot of the acting identity's unread addressed messages.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Inbox {
+    /// Opaque local revision to pass to `inbox_wait`. It covers the whole view.
+    pub revision: String,
+    /// Oldest unread references, interleaved across channels.
+    pub items: Vec<InboxEntry>,
+    /// Whether further unread references remain.
+    pub more: bool,
+}
+
+/// A reference to an addressed entry, without its text.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct InboxEntry {
+    /// Channel holding the entry.
+    pub channel: String,
+    /// Message token of the entry.
+    pub message: String,
+    /// Acknowledgement position in the entry's stream.
+    pub position: u64,
+    /// Sub-channel announcement token of the acknowledgement stream.
+    /// Absent for the main stream, including for signed mention notices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    /// Original sub-channel message when the main-stream entry is a mention notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<InboxOrigin>,
+}
+
+/// The original destination of a sub-channel mention.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct InboxOrigin {
+    /// Sub-channel announcement token.
+    pub sub: String,
+    /// Message token in that sub-channel. The message may not be held yet.
+    pub message: String,
+}
+
+/// The latest revision at the end of an inbox wait.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct InboxChange {
+    /// Opaque revision of the acting identity's view.
+    pub revision: String,
+    /// Whether it differs from the caller's revision. False on timeout.
+    pub changed: bool,
 }
 
 /// Where a task stands.

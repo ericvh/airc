@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// An issued invitation.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Invite {
     /// The token to hand over. It is a secret until it expires.
     pub invite: String,
@@ -16,6 +16,16 @@ pub struct Invite {
     pub uses: u32,
 }
 
+impl std::fmt::Debug for Invite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Invite")
+            .field("channel", &self.channel)
+            .field("expires_ms", &self.expires_ms)
+            .field("uses", &self.uses)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A compact contact returned by an explicit issuance operation.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CompactContactIssued {
@@ -25,6 +35,57 @@ pub struct CompactContactIssued {
     pub reference: String,
     /// When the token expires, Unix milliseconds.
     pub expires_ms: u64,
+}
+
+/// An expiring daemon-local reference to a staged compact contact.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ContactReference {
+    /// Single-use reference to pass to contact resolution.
+    pub reference: String,
+    /// When the daemon stops accepting this reference, in Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for ContactReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContactReference")
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A short-lived approval to redeem one exact invitation on this daemon.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InvitationApproval {
+    /// Single-use reference for the approved admission.
+    pub approval: String,
+    /// The primary identity allowed to redeem it.
+    pub identity: String,
+    /// Channel named by the invitation.
+    pub channel: String,
+    /// When the daemon stops accepting this approval, in Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for InvitationApproval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvitationApproval")
+            .field("channel", &self.channel)
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Admission started with an invitation approved by the daemon operator.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovedJoin {
+    /// The channel to look up to observe admission.
+    pub channel: String,
+    /// Whether this identity is already a member.
+    pub member: bool,
+    /// Current observation while the daemon is trying to join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_stage: Option<JoinStage>,
 }
 
 /// Public keys verified against a compact contact token.
@@ -110,6 +171,46 @@ impl ChannelKind {
     }
 }
 
+/// What a daemon can establish about the group guide.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelGuideStatus {
+    /// Admission, keys, or a known control dependency are still pending.
+    Pending,
+    /// The replica resolves no guide or an explicit clear.
+    NoGuide,
+    /// The replica can read the selected guide.
+    Available,
+    /// A status reported by a newer build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+/// The expected revision selector for the first publication of a group guide.
+pub const UNSET_CHANNEL_GUIDE_REVISION: &str = "unset";
+
+/// Guide and provenance as seen by the acting identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChannelGuide {
+    /// Stable group channel token.
+    pub channel: String,
+    /// Outcome at the current replica.
+    pub status: ChannelGuideStatus,
+    /// Envelope token of a selected publication or clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// Signing identity of the selected publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Owner accountable for that signing identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Peer-authored text when available and not already known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+}
+
 /// What a daemon can establish about an invitation's local join attempt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -184,6 +285,9 @@ pub struct Channel {
     /// A local join observation. Contains neither the invitation nor its secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join_stage: Option<JoinStage>,
+    /// Whether this identity can cancel a saved compact invitation for this channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_cancel_join: bool,
     /// The read cursor.
     pub cursor: u64,
     /// Number of readable entries after the cursor written by other

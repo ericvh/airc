@@ -12,10 +12,12 @@ use airc_proto::{
 mod activity_feed;
 mod addressing;
 mod admission;
+pub(crate) mod archive;
 mod attachments;
 mod checkpoint;
 mod contracts;
 mod epochs;
+mod guide;
 pub(crate) mod mailbox;
 mod migration;
 mod quorum;
@@ -28,6 +30,7 @@ mod views;
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
 pub(crate) use checkpoint::{decode_row, row_key, version_3};
+pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
@@ -77,6 +80,9 @@ pub enum Reject {
     /// The envelope predates this replica's retention boundary.
     #[error("entry precedes the retained epochs")]
     OutsideRetention,
+    /// The envelope is outside the selected archive branch.
+    #[error("entry is outside the archived history")]
+    OutsideArchive,
     /// The body is not encrypted. Only ACL operations travel in the clear.
     #[error("body is not sealed")]
     Plaintext,
@@ -111,6 +117,8 @@ struct View {
     social: BTreeMap<Option<MsgId>, social::Index>,
     #[serde(skip)]
     addressed: addressing::Index,
+    #[serde(skip)]
+    sub_addressed: addressing::SubIndexes,
     #[serde(skip)]
     feed: Option<BTreeMap<MsgId, u64>>,
     order: Vec<MsgId>,
@@ -189,6 +197,12 @@ pub(crate) struct Channel {
     /// node's applied cutovers, which the checkpoint keeps.
     #[serde(skip)]
     boundary: Option<BTreeMap<PublicKey, u64>>,
+    /// Checked history of the selected archive receipt.
+    #[serde(skip)]
+    archive: Option<archive::AppliedArchive>,
+    /// A verified competing proof whose structural history is incomplete.
+    #[serde(skip)]
+    pending_archive: Option<Arc<airc_proto::migration::MigrationHistory>>,
     /// Retractions held, references among opened bodies, and bodies
     /// withheld under retractions. Rebuilt from the entries; not saved.
     #[serde(skip)]
@@ -328,6 +342,8 @@ impl Channel {
             failed: Vec::new(),
             watches: BTreeMap::new(),
             boundary: None,
+            archive: None,
+            pending_archive: None,
             revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
         }
@@ -474,6 +490,20 @@ impl Channel {
         outside(&self.boundary, author, seq)
     }
 
+    /// Drops opened and transient history, keeping signed evidence until purge.
+    pub(crate) fn discard_opened_history(&mut self) {
+        self.keyring.clear();
+        self.opened = IdMap::default();
+        self.pending.clear();
+        self.views.clear();
+        self.subchannel_cache.clear();
+        self.watches.clear();
+        self.dirty.clear();
+        self.failed.clear();
+        self.revisions = revisions::State::default();
+        self.summary.take();
+    }
+
     /// Whether an applied cutover closed the channel to new entries.
     pub(crate) fn is_closed(&self) -> bool {
         self.boundary.is_some()
@@ -489,6 +519,10 @@ impl Channel {
         self.acl
             .remove_where(|author, seq| heads.get(author).is_none_or(|last| seq > *last));
         self.boundary = Some(heads);
+        if self.is_archived() {
+            self.summary_changed();
+        }
+        self.refresh_archive_access();
         self.revisions.mark_recheck();
         self.subchannel_cache.clear();
         self.invalidate_addressing();
@@ -594,6 +628,10 @@ impl Channel {
     /// Whether a held entry currently counts. Validity can be withdrawn by a
     /// later revoke, demotion, or fork proof.
     pub fn is_valid(&mut self, id: &MsgId) -> bool {
+        self.archive_allows(id) && self.valid_before_archive(id)
+    }
+
+    fn valid_before_archive(&mut self, id: &MsgId) -> bool {
         // Borrows the held envelope while the ACL graph updates its caches:
         // cloning it, ciphertext included, cost more than the check.
         let Self {
@@ -611,14 +649,15 @@ impl Channel {
     }
 
     fn valid_envelope(&mut self, id: &MsgId, envelope: &Envelope) -> bool {
-        valid_envelope(
-            &mut self.acl,
-            &self.forks,
-            &self.boundary,
-            &self.direct,
-            id,
-            envelope,
-        )
+        self.archive_allows(id)
+            && valid_envelope(
+                &mut self.acl,
+                &self.forks,
+                &self.boundary,
+                &self.direct,
+                id,
+                envelope,
+            )
     }
 
     /// IDs of every valid entry.
@@ -629,6 +668,32 @@ impl Channel {
                 self.is_valid(&id).then_some(id)
             })
             .collect()
+    }
+
+    /// Genesis that anchors lifecycle authority even when its key update was voided.
+    pub(crate) fn lifecycle_genesis(&self) -> Option<&crate::acl::AclEntry> {
+        self.acl.genesis()
+    }
+
+    /// Exact permanent-seat rotations accepted by the local ACL resolver.
+    pub(crate) fn permanent_rotations(&mut self) -> BTreeMap<PublicKey, (PublicKey, MsgId)> {
+        self.acl.current().permanent_rotations.clone()
+    }
+
+    /// Fork evidence for a terminal permanent seat can hide a conflicting
+    /// fresh rotation. A fork that contains only content leaves its seat.
+    pub(crate) fn has_disputed_seat_rotation(&self, seat: &PublicKey, registry: &Registry) -> bool {
+        let Some(fork) = self.fork(seat) else {
+            return false;
+        };
+        let fresh_rotation = |body: &Body| matches!(body, Body::Acl(airc_proto::AclOp::Rotate { keys, .. }) if keys.fresh);
+        [&fork.first, &fork.second].iter().any(|signed| {
+            Envelope::open(signed, registry)
+                .is_ok_and(|verified| fresh_rotation(&verified.envelope.body))
+        }) || self
+            .slots
+            .range((seat.clone(), fork.seq)..=(seat.clone(), u64::MAX))
+            .any(|(_, id)| fresh_rotation(&self.entries[id].envelope.body))
     }
 
     /// Whether the replica has no genesis yet.

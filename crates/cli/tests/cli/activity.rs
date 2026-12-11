@@ -61,6 +61,7 @@ fn reaction_group_marks_survive_newer_reactions_and_removals() {
         idem: None,
     });
     let query = Request::ActivityList {
+        include_mutes: false,
         kind: Some(api::ActivityKind::Reaction),
         unread_only: false,
         query: Some("Group these reactions".into()),
@@ -160,6 +161,7 @@ fn reading_past_a_reaction_marks_it_seen() {
         idem: None,
     });
     let query = Request::ActivityList {
+        include_mutes: false,
         kind: Some(api::ActivityKind::Reaction),
         unread_only: false,
         query: None,

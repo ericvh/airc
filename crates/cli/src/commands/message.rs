@@ -280,6 +280,11 @@ pub(super) fn execute(
             wait_ms: timeout.saturating_mul(1000),
             limit: Some(limit),
         })?),
+        MessageCommand::Inbox { limit } => inbox(call(Request::InboxRead { limit: Some(limit) })?),
+        MessageCommand::InboxWait { revision, timeout } => inbox_wait(call(Request::InboxWait {
+            revision,
+            wait_ms: timeout.saturating_mul(1000),
+        })?),
         MessageCommand::Mentions { limit } => {
             mentions(call(Request::MessageMentions { limit: Some(limit) })?)
         }
@@ -652,6 +657,63 @@ fn wait(value: Value) -> Result<Output, Failure> {
         text: lines.join("\n"),
         value,
     })
+}
+
+fn inbox(value: Value) -> Result<Output, Failure> {
+    let inbox: api::Inbox = typed(&value)?;
+    let plain = records(inbox.items.iter().map(|item| {
+        let (sub, message) = item
+            .origin
+            .as_ref()
+            .map_or((item.sub.as_deref().unwrap_or_default(), ""), |origin| {
+                (origin.sub.as_str(), origin.message.as_str())
+            });
+        vec![
+            item.channel.clone(),
+            item.message.clone(),
+            item.position.to_string(),
+            sub.to_owned(),
+            message.to_owned(),
+        ]
+    }));
+    let mut lines: Vec<_> = inbox
+        .items
+        .iter()
+        .map(|item| {
+            let destination = item.sub.as_ref().map_or_else(
+                || item.channel.clone(),
+                |sub| format!("{} / {sub}", item.channel),
+            );
+            format!(
+                "{}  {}  position {}",
+                destination, item.message, item.position
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push("Inbox is empty".to_owned());
+    }
+    if inbox.more {
+        lines.push("More unread references remain".to_owned());
+    }
+    lines.push(format!("Revision {}", inbox.revision));
+    Ok(Output {
+        plain,
+        text: lines.join("\n"),
+        value,
+    })
+}
+
+fn inbox_wait(value: Value) -> Result<Output, Failure> {
+    let change: api::InboxChange = typed(&value)?;
+    let status = if change.changed {
+        "changed to"
+    } else {
+        "unchanged at"
+    };
+    let plain = format!("{}\t{}", change.revision, change.changed);
+    let text = format!("Inbox {status} {}", change.revision);
+    Ok(Output::single(value, plain, text))
 }
 
 /// `message mentions`: the daemon's answer `value`.

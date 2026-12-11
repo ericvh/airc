@@ -7,6 +7,8 @@
 //! position in the author's log.
 
 mod body;
+mod lifecycle;
+mod lifecycle_proof;
 
 use airc_proto::Error;
 use cucumber::{World, given, then, when};
@@ -16,6 +18,8 @@ use cucumber::{World, given, then, when};
 #[derive(Debug, Default, World)]
 struct Protocol {
     case: Option<body::Case>,
+    lifecycle: Option<lifecycle::Case>,
+    proof: Option<lifecycle_proof::Case>,
     outcome: Option<Result<(), Error>>,
 }
 
@@ -98,9 +102,8 @@ fn takes(_: &mut Protocol, threshold: String, owners: usize, required: usize) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Protocol>::new(
-        "AIRC_PROTO_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-    )
-    .run_blocking();
+    cucumber::Features::<Protocol>::new("AIRC_PROTO_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
+cucumber::step_usage_test!(Protocol, FEATURES);

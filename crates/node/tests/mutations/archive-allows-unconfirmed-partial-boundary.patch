@@ -1,0 +1,15 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -64,11 +64,5 @@
+     /// The statement committing to this preview. A preview with gaps or
+     /// excluded entries requires explicit acceptance.
+-    pub fn statement(&self, accept_partial: bool) -> Result<&LifecycleStatement> {
+-        if !accept_partial && (!self.gaps.is_empty() || self.excluded_entries != 0) {
+-            return Err(ProtocolError::Invalid(
+-                "partial archive boundary requires explicit acceptance",
+-            )
+-            .into());
+-        }
++    pub fn statement(&self, _accept_partial: bool) -> Result<&LifecycleStatement> {
+         Ok(&self.statement)
+     }

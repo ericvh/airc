@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -399,5 +399,5 @@
+         let owner_history = match proof.creating_owner_history() {
+             Some(history)
+-                if scoped.is_none_or(|contacts| !contacts.knows_lifecycle_path(history))
++                if admitted && scoped.is_none_or(|contacts| !contacts.knows_lifecycle_path(history))
+                     && (self
+                         .contacts

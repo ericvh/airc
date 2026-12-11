@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -578,7 +578,7 @@
+         self.invalidate_outbound();
+         if let Some(mut replica) = self.channels.remove(channel) {
+             replica.discard_opened_history();
+-            self.retired_channels.insert(channel.clone(), replica);
++            self.channels.insert(channel.clone(), replica);
+         }
+         self.cursors.retain(|(_, id, _), _| id != channel);
+         self.renewing.retain(|(_, id, _)| id != channel);

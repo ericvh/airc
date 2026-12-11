@@ -19,9 +19,18 @@ pub enum Error {
     /// The selected member no longer matches the requested role transition.
     #[error("the member’s role or admission changed. Refresh the member list and try again.")]
     MemberRoleChanged,
+    /// The resolved guide differs from the local editor's expected revision.
+    #[error("the channel guide changed. Read the current revision and try again.")]
+    GuideRevisionChanged,
     /// The channel replica refused the entry.
     #[error("rejected: {0}")]
     Rejected(#[from] Reject),
+    /// A durable archive closed the group to new entries.
+    #[error("the group channel is archived")]
+    ArchivedChannel,
+    /// A durable tombstone retired the group channel.
+    #[error("the group channel is deleted")]
+    DeletedChannel,
     /// A certified cutover closed the channel; new entries go to the
     /// successor it names.
     #[error("the channel was succeeded by another channel")]

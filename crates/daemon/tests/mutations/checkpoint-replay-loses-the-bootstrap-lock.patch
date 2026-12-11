@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -151,7 +151,7 @@
+             evidence: BTreeMap::new(),
+             abandonments: Abandonments::default(),
+         };
+-        for (source, policy) in bootstraps {
++        for (source, policy) in bootstraps.into_iter().take(0) {
+             migrations.restore_bootstrap(source, policy, registry)?;
+         }
+         for (source, bytes) in evidence {

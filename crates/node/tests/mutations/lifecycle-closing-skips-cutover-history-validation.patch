@@ -1,0 +1,13 @@
+--- a/crates/node/src/node/succession.rs
++++ b/crates/node/src/node/succession.rs
+@@ -305,7 +305,9 @@
+         let policy =
+             pinned.or_else(|unpinned| bootstrap.map(|b| b.policy().clone()).ok_or(unpinned))?;
+         let id = self.verify_certificate_under(certificate, &policy)?;
+-        self.check_migration_source(proposal, history, MigrationStage::Applying)?;
++        if self.require_lifecycle_writable(&proposal.source).is_ok() {
++            self.check_migration_source(proposal, history, MigrationStage::Applying)?;
++        }
+         self.check_roster(proposal, roster, MigrationStage::Applying)?;
+         if !self.cutovers.knows(&proposal.source, &id) {
+             let kept = self.migrations.evidence(&proposal.source).or(bootstrap);

@@ -1,0 +1,14 @@
+--- a/crates/node/src/node.rs
++++ b/crates/node/src/node.rs
+@@ -825,6 +825,11 @@
+     pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
+         let replica = self.replica(channel)?;
+         let mut members = replica.members();
++        for member in members.values_mut() {
++            if member.role == airc_proto::Role::Reader {
++                member.permanent = false;
++            }
++        }
+         members.retain(|identity, member| {
+             if !replica.permits_archive_member(identity) {
+                 return false;

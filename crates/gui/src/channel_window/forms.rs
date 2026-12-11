@@ -357,7 +357,9 @@ impl GrantForm {
 
     fn valid(&self) -> bool {
         let token = self.contact.trim();
-        text::parse_contact(token).is_some() || text::compact::parse_contact(token).is_some()
+        text::parse_contact(token).is_some()
+            || text::compact::parse_contact(token).is_some()
+            || (token.starts_with("contact:v") && text::compact::unsupported_version(token))
     }
 
     pub(super) fn request(&self) -> Option<Request> {

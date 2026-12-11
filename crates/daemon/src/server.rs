@@ -23,6 +23,7 @@ use crate::text;
 use startup::{Loaded, prepare_core};
 
 mod activity;
+mod approval;
 mod attachments;
 mod background;
 mod channels;
@@ -32,6 +33,7 @@ mod cursors;
 mod history;
 mod identity;
 mod ignores;
+mod inbox;
 mod join;
 mod later;
 mod leases;
@@ -39,6 +41,7 @@ mod mailboxes;
 mod mentions;
 mod messages;
 mod migration;
+mod mutes;
 mod names;
 mod owners;
 mod peers;
@@ -201,7 +204,9 @@ struct Core {
     journal: Journal,
     join_observations: join::State,
     compact: compact::State,
-    compact_running: BTreeSet<ChannelId>,
+    contact_references: compact::ContactReferences,
+    invitation_approvals: approval::Invitations,
+    compact_running: BTreeMap<ChannelId, Option<airc_net::iroh::CompactCancellation>>,
     compact_retry_cursor: Option<ChannelId>,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
@@ -283,6 +288,8 @@ struct Inner {
     changed: watch::Sender<u64>,
     stream_watches: Mutex<waiting::Watches<ReadableStream>>,
     address_watches: Mutex<waiting::Watches<PublicKey>>,
+    inbox_watches: Mutex<waiting::Watches<PublicKey>>,
+    inbox_revisions: std::hash::RandomState,
     /// Datagrams on their way out. The daemon starts every send at once.
     outbox: Mutex<Outbox<OutboundDatagram>>,
     stop: Notify,
@@ -313,6 +320,9 @@ impl std::ops::Deref for Shared {
 /// The parts of a multi-part history archive, held for
 /// `history_export_part`.
 struct HeldExport {
+    /// The source channel.
+    source: ChannelId,
+    archive_revision: Option<u64>,
     /// The manifest ID.
     id: String,
     /// The encoded parts, in order.
@@ -326,6 +336,14 @@ struct HeldExport {
 const HELD_EXPORT_MS: u64 = 10 * 60 * 1000;
 
 impl HeldExport {
+    fn authorize(&self, node: &Node) -> airc_node::Result<()> {
+        node.require_not_deleted(&self.source)?;
+        if self.archive_revision != node.archive_revision(&self.source) {
+            return Err(airc_node::Error::ArchivedChannel);
+        }
+        Ok(())
+    }
+
     fn expired(&self, now_ms: u64) -> bool {
         now_ms.saturating_sub(self.at_ms) > HELD_EXPORT_MS
     }
@@ -342,6 +360,7 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::UnknownChannel => ("unknown_channel", false),
         E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
         E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
+        E::GuideRevisionChanged => ("guide_revision_changed", false),
         // Both clear once more of the channel has arrived.
         E::NotSynced => ("not_synced", true),
         // The member's first entry in a shared channel clears it.
@@ -360,6 +379,8 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::NotEditable(_) => ("not_editable", false),
         E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        E::ArchivedChannel => ("archived_channel", false),
+        E::DeletedChannel => ("deleted_channel", false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),
@@ -544,9 +565,18 @@ impl Shared {
     }
 
     fn publish_addresses(&self, identities: impl IntoIterator<Item = PublicKey>) {
-        self.address_watches
+        let address = self.address_watches.lock().expect("address watches");
+        let inbox = self.inbox_watches.lock().expect("inbox watches");
+        for identity in identities {
+            address.publish_ref(&identity);
+            inbox.publish_ref(&identity);
+        }
+    }
+
+    fn publish_inboxes(&self, identities: impl IntoIterator<Item = PublicKey>) {
+        self.inbox_watches
             .lock()
-            .expect("address watches")
+            .expect("inbox watches")
             .publish(identities);
     }
 
@@ -559,6 +589,7 @@ impl Shared {
             let stored = core.node.take_stored();
             let streams = core.node.take_readable_streams();
             let addresses = core.node.take_addressed_changes();
+            let sub_addresses = core.node.take_subchannel_addressed_changes();
             let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
@@ -576,6 +607,14 @@ impl Shared {
             if !stored.is_empty() {
                 self.touch();
             }
+            self.invalidate_inboxes(
+                &core,
+                &stored,
+                &streams,
+                &invalidated,
+                &addresses,
+                sub_addresses,
+            );
             // Only what the journal now holds is recorded outside it.
             self.record_signing(&mut core);
             if !streams.is_empty() {
@@ -592,6 +631,13 @@ impl Shared {
             if !addresses.is_empty() {
                 self.publish_addresses(addresses);
             }
+            if core
+                .history_export
+                .as_ref()
+                .is_some_and(|held| held.authorize(&core.node).is_err())
+            {
+                core.history_export = None;
+            }
             core.node.take_outbound()
         };
         self.outbox
@@ -600,13 +646,14 @@ impl Shared {
             .send(outbox, |outbound| {
                 let shared = Arc::clone(self);
                 async move {
-                    let datagram = outbound.datagram;
+                    let datagram = &outbound.datagram;
                     let _ = shared
                         .transport
-                        .send_with_peer_proof(
+                        .send_with_peer_proof_if(
                             &datagram.to,
                             &datagram.bytes,
                             outbound.required_proof,
+                            Some(outbound.permit()),
                         )
                         .await;
                 }
@@ -761,6 +808,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
+            inbox_watches: Mutex::new(waiting::Watches::default()),
+            inbox_revisions: std::hash::RandomState::new(),
             outbox: Mutex::new(Outbox::new(usize::MAX)),
             stop: Notify::new(),
             requests: watch::Sender::new(Requests::default()),
@@ -812,7 +861,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                 }
                 None => break,
             },
-            Some(exchange) = compact_requests.recv() => shared.receive_compact(exchange),
+            Some(exchange) = compact_requests.recv() => {
+                shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
+                shared.receive_compact(exchange);
+            },
             _ = timer.tick() => {
                 ticks += 1;
                 sweep_helpers = shared.tick(ticks);

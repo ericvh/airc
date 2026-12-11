@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/stored.rs
++++ b/crates/node/src/node/stored.rs
+@@ -215,7 +215,8 @@
+             }
+             Stored::ModerationNotice(notice) => self.restore_clear_notice(notice)?,
+             Stored::SealedModerationNotice(sealed) => self.restore_sealed_notice(sealed),
+-            Stored::SigningHold(hold) => self.restore_signing_hold(hold),
++            Stored::SigningHold(Some(_)) => {}
++            Stored::SigningHold(None) => self.restore_signing_hold(None),
+             Stored::MigrationAbandonment {
+                 source,
+                 owner,

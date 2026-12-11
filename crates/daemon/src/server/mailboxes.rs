@@ -64,8 +64,8 @@ impl Shared {
                 })
             })
             .transpose()?;
-        self.core()
-            .node
+        let mut core = self.core();
+        core.node
             .register_mailbox(&self.me, &id, &addr.peer, address)
             .map_err(super::node_error)?;
         if key.is_some() {

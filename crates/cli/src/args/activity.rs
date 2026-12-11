@@ -13,6 +13,9 @@ pub(crate) struct ActivityArgs {
     /// Show only rows that are not marked as seen.
     #[arg(long)]
     pub(crate) unread: bool,
+    /// Include the acting identity and its notification mutes in the JSON result.
+    #[arg(long)]
+    pub(crate) include_mutes: bool,
     /// Show only rows whose excerpt contains this text. The match ignores
     /// case.
     #[arg(long, value_name = "TEXT")]

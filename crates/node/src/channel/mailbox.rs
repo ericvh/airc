@@ -112,9 +112,17 @@ impl Channel {
             .is_some_and(|record| &record.id == id)
     }
 
+    pub(crate) fn archive_allows_registration(&self, value: &MailboxRegistration) -> bool {
+        self.archive.as_ref().is_none_or(|archive| {
+            current(&archive.access, value)
+                && !blocked(&archive.access, value.transport, &value.endpoint)
+        })
+    }
+
     pub(crate) fn registration_active(&mut self, value: &MailboxRegistration) -> bool {
         let state = self.acl.current();
         value.address.is_some()
+            && self.archive_allows_registration(value)
             && current(&state, value)
             && !blocked(&state, value.transport, &value.endpoint)
     }
@@ -245,6 +253,9 @@ impl Channel {
             registration.value.transport == transport && registration.value.endpoint == endpoint
         }) {
             let value = &registration.value;
+            if !self.archive_allows_registration(value) {
+                continue;
+            }
             if !blocked(&state, transport, endpoint)
                 && current(&state, value)
                 && value.address.as_ref().is_some_and(|address| {

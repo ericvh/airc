@@ -9,8 +9,8 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+airc-api = { path = "../crates/api" }
 airc-crypto = { path = "../crates/crypto" }
-airc-daemon = { path = "../crates/daemon" }
 airc-proto = { path = "../crates/proto" }
 libfuzzer-sys = "0.4"
 

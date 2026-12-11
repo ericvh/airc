@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/inbox.rs
++++ b/crates/daemon/src/server/inbox.rs
+@@ -249,7 +249,7 @@
+         } else {
+             Some(self.active_helper(&mut self.core())?.admission.subscribe())
+         };
+-        let deadline = waiting::deadline(wait_ms);
++        let deadline = waiting::deadline(wait_ms / 2);
+         let changes = self
+             .inbox_watches
+             .lock()

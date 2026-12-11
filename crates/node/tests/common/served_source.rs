@@ -26,7 +26,7 @@ pub fn served_source() -> ServedSource {
         MigrationCertificate, MigrationHistory, MigrationOwner, MigrationPolicy, MigrationProposal,
         MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter, SuccessorTerms,
     };
-    use airc_proto::{Observer, PROTOCOL_VERSION};
+    use airc_proto::{MAX_ENVELOPE_VERSION, Observer};
 
     let f = Enrollment::new();
     let registry = f.registry.clone();
@@ -160,7 +160,7 @@ pub fn served_source() -> ServedSource {
         acl: vec![revoke],
         history: history.commitment(&registry).unwrap(),
         successor: roster.successor().clone(),
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: roster.commitment(&registry).unwrap(),
     };
     let votes = [&next.secret, &observer.secret]

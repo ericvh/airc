@@ -202,6 +202,9 @@ impl Shared {
         id: &ChannelId,
         history: api::History,
     ) -> Result<(), api::Error> {
+        core.node
+            .require_lifecycle_writable(id)
+            .map_err(super::node_error)?;
         let actor = core
             .node
             .members(id)
@@ -238,22 +241,45 @@ impl Shared {
 
     /// Joins with an invitation token: asks the inviter to be admitted.
     fn channel_join_invited(&self, token: String) -> Result<Value, api::Error> {
-        let me = &self.me;
         let invite =
             text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
-        if invite.expires_ms <= now() {
+        let mut core = self.core();
+        let at = now();
+        self.import_full_invitation(&mut core, &token, &invite, at)?;
+        core.node
+            .request_join(
+                &self.me,
+                &invite.addr.peer,
+                &invite.channel,
+                invite.secret,
+                at,
+            )
+            .map_err(super::node_error)?;
+        core.node
+            .sync(&invite.addr.peer, now())
+            .map_err(super::node_error)?;
+        result(self.channel_info(&mut core, &invite.channel))
+    }
+
+    /// Records the verified route and invitation for the normal join driver.
+    pub(super) fn import_full_invitation(
+        &self,
+        core: &mut Core,
+        token: &str,
+        invite: &text::Invite,
+        at: u64,
+    ) -> Result<(), api::Error> {
+        if invite.expires_ms <= at {
             return Err(api::Error::new(
                 "invitation_expired",
                 "the invitation has expired",
             ));
         }
-        let mut core = self.core();
-        let at = now();
         core.node
-            .check_join_authority(me, &invite.channel, at)
+            .check_join_authority(&self.me, &invite.channel, at)
             .map_err(super::node_error)?;
         let pin =
-            super::compact::invitation_pin(&core, &invite.addr.peer, invite.peer_auth.as_ref())?;
+            super::compact::invitation_pin(core, &invite.addr.peer, invite.peer_auth.as_ref())?;
         self.transport
             .add_peer(&invite.addr)
             .map_err(|_| api::Error::argument("invitation"))?;
@@ -268,24 +294,13 @@ impl Shared {
             if !saved.channels.contains(&channel) {
                 saved.channels.push(channel);
             }
-            if !saved.joins.contains(&token) {
-                saved.joins.push(token);
+            if !saved.joins.iter().any(|held| held == token) {
+                saved.joins.push(token.to_owned());
             }
         })?;
-        self.observe_full_join(
-            &mut core,
-            &invite.channel,
-            &invite.addr.peer,
-            invite.expires_ms,
-        )?;
-        self.install_pins(&core);
-        core.node
-            .request_join(me, &invite.addr.peer, &invite.channel, invite.secret, at)
-            .map_err(super::node_error)?;
-        core.node
-            .sync(&invite.addr.peer, now())
-            .map_err(super::node_error)?;
-        result(self.channel_info(&mut core, &invite.channel))
+        self.observe_full_join(core, &invite.channel, &invite.addr.peer, invite.expires_ms)?;
+        self.install_pins(core);
+        Ok(())
     }
 
     /// Tracks a channel by its token. A direct channel this identity is no
@@ -301,6 +316,9 @@ impl Shared {
         }
         let id = channel(&token)?;
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         core.node.join(&id);
         if !core.saved.channels.contains(&token) {
             core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
@@ -499,6 +517,7 @@ impl Shared {
             name,
             member,
             join_stage,
+            can_cancel_join: self.me == self.main && core.compact.pending_resume(id).is_some(),
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,
@@ -577,6 +596,9 @@ impl Shared {
             ));
         }
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         let kem = match recipient {
             Some(token) => contact(token)?.kem,
             None => core.node.history_recipient(&self.me, &id).ok_or_else(|| {
@@ -602,6 +624,8 @@ impl Shared {
             (manifest, export.parts.len())
         });
         core.history_export = multi.as_ref().map(|(manifest, _)| super::HeldExport {
+            source: id.clone(),
+            archive_revision: core.node.archive_revision(&id),
             id: manifest.clone(),
             parts: export.parts,
             at_ms: super::now(),
@@ -639,6 +663,10 @@ impl Shared {
                     "export: not a multi-part archive this daemon still holds; export it again",
                 )
             })?;
+        if let Err(error) = held.authorize(&core.node) {
+            core.history_export = None;
+            return Err(super::node_error(error));
+        }
         let part = held
             .parts
             .get(index)

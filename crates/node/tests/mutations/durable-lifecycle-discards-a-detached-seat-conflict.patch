@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -161,5 +161,5 @@
+         match self.0.get(&Self::position(transfer)) {
+             None => admitted,
+-            Some(witnesses) => witnesses.second.is_none() && &witnesses.first.digest != digest,
++            Some(witnesses) => admitted && witnesses.second.is_none() && &witnesses.first.digest != digest,
+         }
+     }

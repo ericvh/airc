@@ -189,22 +189,24 @@ fn import_parts(s: &mut Scenario, selection: String) {
     h.record_import(imported);
 }
 
-#[then(regex = r"^the import of the first archive part (adds entries|adds no entries)$")]
-fn first_part_entries(s: &mut Scenario, state: String) {
+#[then(
+    regex = r"^the archive import (is incomplete and adds entries|is incomplete and adds no entries|is complete)$"
+)]
+fn archive_import_result(s: &mut Scenario, expected: String) {
     let h = s.recovery.as_ref().unwrap();
-    let imported = h.imported.as_ref().expect("import the first part");
-    assert!(
-        !imported.missing_parts.is_empty(),
-        "expected an incomplete import"
-    );
-    assert_eq!(imported.stored > 0, state == "adds entries", "{imported:?}");
-}
-
-#[then("the recovered device reports no missing archive parts")]
-fn complete_import(s: &mut Scenario) {
-    let h = s.recovery.as_ref().unwrap();
-    let imported = h.imported.as_ref().expect("import the remaining parts");
-    assert!(imported.missing_parts.is_empty(), "{imported:?}");
+    let imported = h
+        .imported
+        .as_ref()
+        .expect("import the archive or its parts first");
+    let complete = expected == "is complete";
+    assert_eq!(imported.missing_parts.is_empty(), complete, "{imported:?}");
+    if !complete {
+        assert_eq!(
+            imported.stored > 0,
+            expected == "is incomplete and adds entries",
+            "{imported:?}"
+        );
+    }
 }
 
 #[when("the recovered device restarts from its journal")]

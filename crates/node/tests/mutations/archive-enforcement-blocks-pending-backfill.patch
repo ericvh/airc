@@ -1,0 +1,11 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -231,7 +231,7 @@
+                 .slots
+                 .contains_key(&(envelope.author.clone(), envelope.seq));
+         }
+-        let Some(pending) = &self.pending_archive else {
++        let Some(pending) = self.pending_archive.as_ref().filter(|_| !self.is_archived()) else {
+             return false;
+         };
+         let heads = pending.heads();

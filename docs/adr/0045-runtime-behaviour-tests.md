@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. Runtime feature migration is pending.
+Proposed. The outbox family has migrated. Recording, journal upgrades,
+and rehearsal remain open.
 
 ## Context
 
@@ -97,3 +98,35 @@ passed and 2 ignored. Map each assertion of the
 observation or to the retained overlap test. An out-of-order expected
 datagram must fail at the queue observation. Run each feature by tag,
 then the runtime crate tests. Review each binding against its step text.
+
+
+## Outbox evidence
+
+The outbox feature runs five scenarios and 57 steps on a paused Tokio
+clock. The two-slot case observes the first two admissions, then the
+next two and the last one, in exact queue order. Each transport send
+acknowledges actual completion and the driver observes it through
+`Outbox::finished`. The one-slot refill case completes the second
+send first and uses only the same steps as the two-slot case.
+
+The fixture records admission when the driver invokes the transport
+factory. This tests FIFO dispatch independently of Tokio's task polling
+order. The transport separately signals its first poll and actual
+completion. The clear case establishes that the first send is active
+before clearing and verifies that it still completes. The deadline
+case observes the active send one clock tick before the deadline, its
+cancellation at the deadline, and admission of the next datagram.
+The zero-limit case proves that one send is admitted and the other waits.
+
+The Runtime catalog groups the 11 used registrations by purpose.
+`cargo xtask step-usage runtime-outbox` resolves all 57 authored steps.
+[Outbox feature](../../crates/runtime/tests/features/outbox/admission.feature) ·
+[Runtime step catalog](../../crates/runtime/tests/features/step_catalog.md)
+
+The full Runtime and xtask suites and strict Clippy passed. Each outbox
+mutation failed at the expected feature observation. A zero limit
+without the fallback failed first admission. Aborting the transport
+during a clear failed the in-progress observation. Extending the
+timeout failed the deadline observation. Taking datagrams from the end
+of the queue failed the first admission-order checks.
+[Outbox mutation patches](../../crates/runtime/tests/mutations)

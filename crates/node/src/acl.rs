@@ -184,6 +184,8 @@ pub(crate) struct Resolution {
     /// Sub-identities one issuer may have as members at a time.
     pub max_subs: u8,
     pub members: BTreeMap<PublicKey, Member>,
+    /// Identities that held the admin role in the resolved history.
+    pub(crate) admin_history: BTreeSet<PublicKey>,
     pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Endpoints disabled by an admin, including those without a prior admin grant.
@@ -205,6 +207,9 @@ pub(crate) struct Resolution {
     /// Seat rotations that took effect: each former identity and its
     /// successor.
     pub successors: BTreeMap<PublicKey, PublicKey>,
+    /// The exact move of a permanent seat. An ordinary membership held
+    /// later by a former key cannot replace its permanent-seat lineage.
+    pub permanent_rotations: BTreeMap<PublicKey, (PublicKey, MsgId)>,
 }
 
 impl Resolution {
@@ -503,22 +508,28 @@ impl AclGraph {
         self.has_genesis
     }
 
-    /// Original owner keys of the permanent seats. The channel ID commits
-    /// to these genesis fields even when a fork voids its key update.
-    pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
+    /// The accepted genesis fields, including archived fork evidence.
+    pub(crate) fn genesis(&self) -> Option<&AclEntry> {
         self.ops
             .values()
             .chain(self.archive.values())
-            .find_map(|entry| match &entry.op {
-                Op::Create {
-                    owner, observers, ..
-                } => Some(
-                    std::iter::once(owner)
-                        .chain(observers.iter().map(|(key, _)| key))
-                        .collect(),
-                ),
-                _ => None,
-            })
+            .find(|entry| matches!(entry.op, Op::Create { .. }))
+    }
+
+    /// Original owner keys of the permanent seats. The channel ID commits
+    /// to these genesis fields even when a fork voids its key update.
+    pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
+        let Op::Create {
+            owner, observers, ..
+        } = &self.genesis()?.op
+        else {
+            unreachable!("genesis lookup returns a creation");
+        };
+        Some(
+            std::iter::once(owner)
+                .chain(observers.iter().map(|(key, _)| key))
+                .collect(),
+        )
     }
 
     /// Current heads, ascending.
@@ -536,6 +547,34 @@ impl AclGraph {
         self.heads.insert(id.clone());
         self.current = None;
         self.ops.insert(id, entry);
+    }
+
+    /// Reconstructs the held ACL before a migration cutover removed
+    /// operations, while keeping the known fork limits.
+    pub(crate) fn before_cutover(&self, forked: impl Fn(&PublicKey, u64) -> bool) -> Self {
+        let mut graph = Self::default();
+        for (id, entry) in self.ops.iter().chain(&self.archive) {
+            graph.ops.insert(id.clone(), entry.clone());
+        }
+        graph.ancestry = Ancestry::derive(&graph.ops, &graph.archive);
+        graph.remove_where(forked);
+        graph
+    }
+
+    /// Finds the unreferenced operations among a causally complete subset.
+    pub(crate) fn frontier_where(
+        &self,
+        includes: impl Fn(&MsgId, &AclEntry) -> bool,
+    ) -> Vec<MsgId> {
+        let mut held = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        for (id, entry) in &self.ops {
+            if includes(id, entry) {
+                held.insert(id);
+                parents.extend(&entry.auth);
+            }
+        }
+        held.difference(&parents).map(|id| (*id).clone()).collect()
     }
 
     /// Drops the operations whose log position `outside` selects, keeping
@@ -953,6 +992,7 @@ impl<'a> Pass {
             return Step::Skip;
         }
         state.creator = Some(at.entry.author.clone());
+        state.admin_history.insert(at.entry.author.clone());
         state.max_subs = *max_subs;
         state.changes.insert(id.clone());
         state.members.insert(
@@ -1054,6 +1094,9 @@ impl<'a> Pass {
                     },
                 );
             }
+        }
+        if *granted == Role::Admin {
+            state.admin_history.insert(subject.clone());
         }
         Step::Apply(None)
     }
@@ -1194,6 +1237,11 @@ impl<'a> Pass {
                 .rotated_owners
                 .insert(successor.clone(), previous.owner.clone());
         }
+        if previous.permanent {
+            state
+                .permanent_rotations
+                .insert(entry.author.clone(), (successor.clone(), at.id.clone()));
+        }
         previous.prior_identities.insert(entry.author.clone());
         state
             .successors
@@ -1202,6 +1250,9 @@ impl<'a> Pass {
         previous.admitted_by = at.id.clone();
         previous.role_by = at.id.clone();
         previous.writer_since = (previous.role >= Role::Writer).then(|| at.id.clone());
+        if previous.role == Role::Admin {
+            state.admin_history.insert(successor.clone());
+        }
         state.members.insert(successor.clone(), previous);
         Step::Apply(Some((&entry.author, Some(entry.seq))))
     }

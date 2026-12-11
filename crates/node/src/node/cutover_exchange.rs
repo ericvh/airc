@@ -45,6 +45,10 @@ pub(super) struct EvidencePulls {
 }
 
 impl EvidencePulls {
+    pub(super) fn discard_source(&mut self, source: &ChannelId) {
+        self.pulls.retain(|_, pull| &pull.source != source);
+    }
+
     pub(super) fn expire(&mut self, now_ms: u64) {
         self.pulls
             .retain(|_, pull| now_ms.saturating_sub(pull.last_progress_ms) < PULL_TIMEOUT_MS);
@@ -99,6 +103,9 @@ impl Node {
         }
         match frame {
             MigrationExchange::Offer { source, cutovers } => {
+                if self.require_not_deleted(&source).is_err() {
+                    return;
+                }
                 for cutover in cutovers {
                     if self.versions.refresh_successor(from, &cutover, now_ms)
                         || self.cutovers.knows(&source, &cutover)
@@ -172,6 +179,10 @@ impl Node {
         now_ms: u64,
     ) {
         let key = (from.clone(), cutover.clone());
+        if self.require_not_deleted(&source).is_err() {
+            self.cutover_pulls.pulls.remove(&key);
+            return;
+        }
         let Some(pull) = self.cutover_pulls.pulls.get_mut(&key) else {
             return;
         };

@@ -1,0 +1,12 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -260,8 +260,6 @@
+     pub(crate) fn archive_allows(&self, id: &MsgId) -> bool {
+         self.archive.is_none()
+             || self.entries.get(id).is_some_and(|entry| {
+-                self.in_archive(id, &entry.envelope)
+-                    && !self.outside_boundary(&entry.envelope.author, entry.envelope.seq)
+-                    && !self.archive_voids(id)
++                self.in_archive(id, &entry.envelope) && !self.archive_voids(id)
+             })
+     }

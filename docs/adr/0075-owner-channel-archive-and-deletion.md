@@ -2,7 +2,19 @@
 
 ## Status
 
-Proposed. No implementation.
+Proposed. Protocol verifies detached statements and the authority evidence
+in portable lifecycle proofs. A node checks received proofs for tracked
+groups against known owner histories and permanent-seat evidence. It can
+also preview and check archive boundaries and durably record receipts.
+A selected receipt closes authoring, admission, key updates, mailbox
+registration, and migration votes across replay. Deletion also refuses
+unapplied cutovers and isolates the source from ordinary reads, transfers,
+history import and export, and decoded keys. Checkpoint and journal replay
+preserve this isolation and the proof authority evidence. Archives enforce
+their selected branch and the applied cutover, preserve locally known
+restrictions, and keep excluded entries available to their local authors.
+Portable evidence of voided structural positions, proof delivery, client
+integration, and purge remain open.
 
 ## Context
 
@@ -75,10 +87,13 @@ per-author heads, including the head IDs. The owner's node builds it from
 the valid history it holds, within the bounds of the
 [certified cutover](../succession.md#source-boundary) history model. The
 boundary comprises contiguous author prefixes that together include all
-causal dependencies. A position the owner replica never fetched can
+causal dependencies, including signed sub-channel announcement and control
+predecessor references. A position the owner replica never fetched can
 exclude later entries it holds, including entries by other authors that
 depend on the gap. Previously held content can still establish
-continuity through its retained structural records.
+continuity through its retained structural records. A voided position is
+included only where a valid entry needs its structural record as part of
+an author prefix or dependency.
 [Retention](../mailbox.md#choose-how-much-a-replica-keeps)
 
 Before signing, preview the exact boundary. Report known gaps and the
@@ -104,8 +119,8 @@ boundary. Report such entries to their author as excluded from the archive.
 Archive keeps those local entries available for manual recovery and excludes
 them from shared history and transfer. A later delete purges them too.
 
-The group ID does not reopen. Work can continue in a fresh group, with any
-certified successor governed by its own lifecycle. Concurrent accepted
+The group ID does not reopen. A fresh group can use the same name.
+A certified successor is governed by its own lifecycle. Concurrent accepted
 archive statements resolve by the lowest canonical statement digest.
 Every resolved archive state is read-only.
 
@@ -250,6 +265,180 @@ if acknowledgements are available. Such a receipt is a signed claim of
 application with no proof of erasure. [Local API](0003-cli-first-daemon-contract.md) ·
 [MCP adapter](0004-mcp-adapter.md)
 
+## First implementation milestone
+
+A detached statement commits to a group, a transition, and the archive
+boundary when present. The statement digest remains stable across new
+approvals. Archive reuses the cutover history representation, with
+ordered author heads and exact envelope IDs. Its signature covers the
+statement digest, approver, authority head, and signer.
+
+The protocol checks bounded canonical encoding, signatures, and the
+exact statement and boundary commitments. A genesis observer approval
+must come from the named seat key. Observer successors must use the
+channel suite and claim a detached seat transfer. Replica verification
+must still establish the head and the signer's authority from the
+genesis and the latest trusted evidence. It must verify that the
+archive includes the genesis and has contiguous, causally closed
+history.
+[Encoding](../protocol.md#channel-lifecycle-statements) ·
+[Protocol scenarios](../../crates/proto/tests/features/lifecycle/statement.feature)
+
+The focused feature passed 18 scenarios and 58 steps. The full
+Protocol suite and strict Clippy also passed. Temporarily ignoring the
+signed statement allowed the three mismatched approvals and failed
+their refusal checks. Ignoring the body of the archive commitment or
+accepting another signer as the genesis observer each failed its
+specific refusal check.
+[Mutation patches](../../crates/proto/tests/mutations)
+
+## Detached seat transfers
+
+Both endpoint keys sign a versioned group, original seat, accepted
+rotation ID, preceding transfer commitment, and the former and successor
+keys. The codec bounds incoming data before decoding. The first transfer
+starts with the original seat key. A continuation must name the preceding
+commitment and preserve the group, seat, and key continuity.
+
+The generated test exercises all three production suites. It changes a
+signed group, seat, rotation, or predecessor and renews only one signature
+at a time. It also checks canonical decoding and rejects a bad predecessor
+after both endpoints have signed. The replica authority check compares
+these transfers with the accepted permanent-seat rotations.
+[Transfer codec](../../crates/proto/src/lifecycle/transfer.rs) ·
+[Transfer test](../../crates/proto/tests/lifecycle_transfers.rs)
+
+The Protocol suite and strict Clippy passed. The generated test failed
+with each signature check removed independently.
+[Transfer mutations](../../crates/proto/tests/mutations)
+
+## Authority on a replica that holds the genesis
+
+A replica checks the exact group, statement commitment, creating-owner
+signature, and one approval per original observer seat for deletion.
+The ACL resolver records permanent-seat rotations with their signed
+entry IDs. A former seat key can later hold and rotate an ordinary
+membership while the original permanent seat retains its lineage.
+An approval by an observer successor requires the detached transfers
+for that lineage.
+
+The verifier derives the owner from the authenticated genesis, including
+when a delegate created the group. It resolves pinned history from that
+owner's key. A scoped creator-seat transfer can move active authority
+while the original owner key stays active globally. If the accepted
+seat is on the trusted owner path, its latest active root and history
+head authorize the approval. A newer owner root on a different path
+from the accepted seat leaves authority disputed.
+
+The scenarios exercise both orders of conflicting detached transfers,
+duplicate observer endorsements, reuse of a former seat key as an
+ordinary member, journal replay, and planned rotation and recovery.
+The verifier checks authority against the supplied proof and held
+history. Durable recording of conflicting transfer evidence and
+acceptance of decisions during replay remain open.
+[Node authority scenarios](../../crates/node/tests/features/sim/lifecycle/authority.feature)
+
+All 29 authority scenarios and their 262 steps passed. The Node and
+Protocol suites and strict Clippy passed. Omitting a required observer,
+ignoring conflicting recovery, or using an ordinary rotation for the
+permanent seat each failed its corresponding feature observation.
+[Authority mutation patches](../../crates/node/tests/mutations)
+
+### Archive boundary preview and held-history verification
+
+A replica previews exact author heads, known log gaps, missing dependency
+IDs, and the count and ranges of held valid entries outside the cut.
+The creating owner approves the resulting statement. A partial preview
+requires explicit acceptance before it yields the unsigned statement
+committing to its heads. Verification distinguishes missing history from
+a mismatch with held history. Retained structural records establish
+continuity after the replica prunes ciphertext.
+
+The node filters shared streams and transfers to the selected branch and
+the cutover, and retains exclusions established by its held ACL and fork
+evidence. A preferred pending proof permits bounded backfill without
+widening shared history before selection. A known voided legacy envelope
+with no detachable header cannot be served as a structural record.
+
+The proof commits to exact heads. A replica that lacks the ACL operation or
+fork evidence that voided a structural position still needs portable
+evidence of that exclusion. The daemon catch-up and confirmation flow
+also remains open. The preview reports missing IDs directly referenced by
+valid excluded entries. Catch-up also needs to follow structural records
+that those entries depend on.
+Thirteen archive scenarios passed, along with the Node and Protocol suites
+and strict Clippy. Eight mutation patches triggered their corresponding
+feature observations.
+[Node archive boundary scenarios](../../crates/node/tests/features/sim/lifecycle/archive.feature) ·
+[Node mutation patches](../../crates/node/tests/mutations)
+
+### Portable proof verification
+
+A recipient with the expected group ID can verify a versioned proof from
+public genesis, authority paths and approvals. The creating owner's
+genesis key may occur after enrollment on its verified owner history.
+Detached seat paths require fresh successors across all permanent seats.
+The proof carries the archive's exact committed history heads when the
+statement archives the group.
+
+All 24 portable proof scenarios and their 125 steps passed, including
+Hybrid signatures. The Protocol and Node suites and strict Clippy passed.
+Seven mutation patches triggered their corresponding scenario checks.
+[Portable proof scenarios](../../crates/proto/tests/features/lifecycle/proof.feature) ·
+[Encoding](../protocol.md#portable-channel-lifecycle-proofs) ·
+[Proof mutation patches](../../crates/proto/tests/mutations)
+
+### Authority at receipt of a portable proof
+
+The node checks proofs for tracked groups, including groups whose genesis
+has yet to arrive. An enrolled creating owner's supplied path must agree
+with the recipient's pin and be selected by the owner-history resolver.
+A newer verified recovery can supersede conflicting ordinary rotations.
+Held retirements of signing keys apply to every required approval.
+
+Detached seat transfers can establish authority before the rotation
+envelope arrives. Each transfer must agree with held permanent rotations.
+A fork that voids a held fresh rotation or carries a competing fresh
+rotation disputes the terminal seat. A fork confined to ordinary content
+leaves seat authority in place.
+
+All 18 receipt scenarios, the Node and Protocol suites, and strict Clippy
+passed. Six new mutation patches and two updated patches triggered the
+corresponding scenario checks.
+[Receipt authority scenarios](../../crates/node/tests/features/sim/lifecycle/receipt.feature)
+
+### Durable receipts and scoped authority
+
+The journal commits a checked receipt before the node installs it. A
+receipt can carry new owner history or seat evidence even when another
+approval refuses the decision. Retained authority applies to that group.
+Conflicting endorsements from the same seat position remain available
+after a restart. They dispute new approvals while the selected proof
+keeps the authority verified at its original receipt.
+
+An archive whose history is missing can wait for backfill. The node
+keeps the lowest pending archive commitment, accepts renewed approvals
+for it, and checks current authority at promotion. Contradictory held
+history clears that pending boundary. Once the archive checks its held
+history, it competes with other verified archives by lowest statement
+commitment. A deletion receipt takes precedence over both verified and
+pending archives.
+
+Journal version 33 and checkpoint version 15 carry receipts and conflict
+evidence. Earlier journals and checkpoints are readable. The shared
+runtime writer records queued node events and the receipt in one append
+transaction. It preserves the forced checkpoint for queued retention.
+
+Applying these receipts to authoring, reading, sync, purge and the
+operator-facing APIs remains open.
+
+Twelve durable receipt scenarios passed. SQLite replay and checkpoint
+tests passed, including a version-32 journal with a version-14 checkpoint.
+The Node, Protocol, Runtime and Store suites, the CLI runtime cases, and
+strict Clippy passed. Five mutation patches triggered scenario failures.
+[Durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature) ·
+[Runtime journal](../../crates/runtime/src/journal.rs)
+
 ## Consequences
 
 Upgraded groups give their creating owner a new power over shared
@@ -269,6 +458,23 @@ files after cleanup. It cannot attest to physical erasure or discover
 every holder.
 
 ## Verification
+
+The [node closing scenarios](../../crates/node/tests/features/sim/lifecycle/closing.feature)
+exercise open writes while an archive awaits history, refusal after
+receipt replay, normal cutover validation after archive, and independent
+successor activation after deletion. The daemon's migration authority
+test opens both a journal tail and a checkpoint for a stopped authority
+and refuses to sign a cutover of a deleted group in each case.
+The [deletion scenario](../../crates/node/tests/features/sim/lifecycle/deletion-isolation.feature)
+exercises local reads, file imports and exports, and a previously queued
+fetch reply. The journal test reopens a tombstone in a checkpoint and in
+a tail, including a tail following a checkpoint of the live group.
+The [archive enforcement scenarios](../../crates/node/tests/features/sim/lifecycle/archive-enforcement.feature)
+exercise authorized in-bound sync, excluded edits and attachments, both
+orders of boundary size, held revocations, and a competing fork branch.
+Recovery verifies the original attachment bytes after checkpoint replay.
+The Node, Runtime, Daemon, and Mailbox suites and strict Clippy passed.
+Four Node mutations and the Runtime replay mutation failed their expected checks.
 
 Verify these cases before release.
 

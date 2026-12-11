@@ -7,7 +7,7 @@ use airc_crypto::{PublicKey, Registry};
 use airc_proto::{Body, ChannelChange, ChannelId, IdemKey, MsgId, Role, SubChange, SubOp};
 
 use super::{Error, Stored};
-use crate::channel::{Channel, Reject};
+use crate::channel::{Channel, ChannelGuide, Reject};
 use crate::subchannel::{ChannelSettings, Subchannel, Subscription};
 
 pub(super) type ChannelSubscriptions = BTreeMap<PublicKey, Preferences>;
@@ -79,6 +79,20 @@ impl Node {
             .replica(channel)?
             .channel_settings(me, &registry)
             .clone())
+    }
+
+    /// Reads the resolved group guide through a current local membership.
+    /// The lookup leaves all message cursors untouched.
+    pub fn channel_guide(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<ChannelGuide> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        self.replica(channel)?.channel_guide(me, &registry)
     }
 
     fn manages_subchannels(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
@@ -169,6 +183,39 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        self.edit_channel_under(me, channel, change, None, idem, now_ms)
+    }
+
+    /// Publishes or clears the guide as an administrator. An expectation
+    /// checks the current resolved revision, including its absence.
+    pub fn set_channel_guide(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        markdown: Option<String>,
+        expected: Option<Option<&MsgId>>,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        self.edit_channel_under(
+            me,
+            channel,
+            ChannelChange::Guide(markdown),
+            expected,
+            idem,
+            now_ms,
+        )
+    }
+
+    fn edit_channel_under(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        change: ChannelChange,
+        expected: Option<Option<&MsgId>>,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
@@ -176,10 +223,20 @@ impl Node {
             return Err(airc_proto::Error::Invalid("channel settings in a direct channel").into());
         }
         self.holds_role(me, channel, Role::Admin)?;
-        let previous = self
-            .channel_settings(me, channel)?
-            .revision(&change)
-            .cloned();
+        let previous = match &change {
+            ChannelChange::Forge(_) => self
+                .channel_settings(me, channel)?
+                .forge_revision()
+                .cloned(),
+            ChannelChange::Guide(_) => match self.channel_guide(me, channel)? {
+                ChannelGuide::Pending => return Err(Error::NotSynced),
+                ChannelGuide::Absent => None,
+                ChannelGuide::Revision(guide) => Some(guide.revision),
+            },
+        };
+        if expected.is_some_and(|expected| expected != previous.as_ref()) {
+            return Err(Error::GuideRevisionChanged);
+        }
         let body = Body::Subchannel(SubOp::Channel { previous, change });
         self.author(me, channel, body, Some(idem), now_ms)
     }
@@ -224,6 +281,9 @@ impl Node {
         idem: IdemKey,
         patterns: BTreeSet<Subscription>,
     ) {
+        if self.require_not_deleted(&channel).is_err() {
+            return;
+        }
         let prefs = self
             .subscriptions
             .entry(channel.clone())

@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/state/migration.rs
++++ b/crates/daemon/src/state/migration.rs
+@@ -45,7 +45,6 @@
+                         | Stored::MigrationBootstrapLock { .. }
+                         | Stored::MigrationAbandonment { .. }
+                         | Stored::MigrationUnlock { .. }
+-                        | Stored::LifecycleReceipt { .. }
+                         | Stored::SigningHold(_)
+                 )
+             },

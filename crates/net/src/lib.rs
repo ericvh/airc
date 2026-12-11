@@ -14,6 +14,7 @@ pub mod sim;
 pub use config::{Config, Contact, Limits, PeerAddr, Relays};
 
 use core::fmt;
+use std::sync::{Arc, RwLock};
 
 /// Largest admitted peer datagram. A fork proof can carry two signed envelopes.
 pub const MAX_DATAGRAM_BYTES: usize = 2 * 1024 * 1024;
@@ -29,6 +30,46 @@ impl fmt::Debug for PeerId {
             write!(f, "{byte:02x}")?;
         }
         write!(f, ")")
+    }
+}
+
+/// Permission shared by a queue and the datagrams it has handed to a
+/// driver. Revocation prevents unfinished frames from being completed.
+#[derive(Clone, Default)]
+pub struct DatagramPermit(Arc<PermitState>);
+
+#[derive(Default)]
+struct PermitState {
+    revoked: RwLock<bool>,
+    #[cfg(feature = "iroh")]
+    changed: tokio::sync::Notify,
+}
+
+impl DatagramPermit {
+    /// Whether the permit can still be used.
+    pub fn is_valid(&self) -> bool {
+        !*self.0.revoked.read().expect("datagram permit")
+    }
+
+    /// Invalidates this permit and every clone of it.
+    pub fn revoke(&self) {
+        *self.0.revoked.write().expect("datagram permit") = true;
+        #[cfg(feature = "iroh")]
+        self.0.changed.notify_waiters();
+    }
+
+    #[cfg(feature = "iroh")]
+    async fn revoked(&self) {
+        let notified = self.0.changed.notified();
+        if self.is_valid() {
+            notified.await;
+        }
+    }
+
+    #[cfg(feature = "iroh")]
+    fn while_valid<T>(&self, operation: impl FnOnce() -> T) -> Option<T> {
+        let revoked = self.0.revoked.read().expect("datagram permit");
+        (!*revoked).then(operation)
     }
 }
 

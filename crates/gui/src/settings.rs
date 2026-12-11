@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use airc_api::api::Mute;
 use airc_state::Paths;
 use airc_state::settings::SettingsFile;
 use airc_state::settings::Upgrade;
@@ -30,9 +31,12 @@ pub struct Settings {
     /// Named SSH endpoints and their pinned AiRC identities.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ssh_connections: Vec<crate::RemoteDaemon>,
-    /// Conversations that raise no desktop notification.
+    /// Legacy conversations that raise no desktop notification.
     #[serde(skip_serializing_if = "Muted::is_empty")]
     pub muted: Muted,
+    /// Legacy rules handled for each selected daemon and identity.
+    #[serde(skip_serializing_if = "MuteImports::is_empty")]
+    pub(crate) mute_imports: MuteImports,
     /// When the update check last answered, Unix milliseconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_checked_ms: Option<u64>,
@@ -93,21 +97,72 @@ pub struct Countdown {
     pub message: Option<String>,
 }
 
-/// Conversations that raise no notification, kept in `gui.yaml`. A muted
+/// Conversations that raise no notification. A muted
 /// channel mutes its sub-channels too. Unread counts are unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Muted(BTreeSet<MutedStream>);
+pub struct Muted(BTreeSet<Mute>);
 
-/// One muted channel, or one muted sub-channel of a channel.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// A local daemon directory or a remote socket, independent of SSH tunnel paths.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum DaemonLocation {
+    Local { directory: PathBuf },
+    Ssh { host: String, socket: String },
+}
+
+/// The destination for acknowledged legacy notification rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MutedStream {
-    /// Channel token.
-    pub channel: String,
-    /// Sub-channel announcement token; absent for the channel itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sub: Option<String>,
+pub(crate) struct MuteTarget {
+    pub(crate) location: DaemonLocation,
+    pub(crate) identity: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MuteImport {
+    target: MuteTarget,
+    handled: Muted,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct MuteImports(Vec<MuteImport>);
+
+impl MuteImports {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn pending(&self, legacy: &Muted, target: &MuteTarget) -> Muted {
+        self.0
+            .iter()
+            .find(|entry| &entry.target == target)
+            .map_or_else(
+                || legacy.clone(),
+                |entry| Muted(legacy.0.difference(&entry.handled.0).cloned().collect()),
+            )
+    }
+
+    pub(crate) fn record(&mut self, legacy: &Muted, target: &MuteTarget, rules: &[Mute]) {
+        let handled = rules
+            .iter()
+            .filter(|rule| legacy.0.contains(*rule))
+            .cloned();
+        let mut handled = handled.peekable();
+        if handled.peek().is_none() {
+            return;
+        }
+        if let Some(entry) = self.0.iter_mut().find(|entry| &entry.target == target) {
+            entry.handled.0.extend(handled);
+        } else {
+            self.0.push(MuteImport {
+                target: target.clone(),
+                handled: Muted(handled.collect()),
+            });
+        }
+    }
 }
 
 impl Muted {
@@ -125,25 +180,31 @@ impl Muted {
     /// Whether `stream` itself is on the list. A sub-channel of a muted
     /// channel is muted without being listed.
     pub(crate) fn lists(&self, stream: &Stream) -> bool {
-        self.0.contains(&MutedStream::of(stream))
+        self.0.contains(&Mute {
+            channel: stream.channel.clone(),
+            sub: stream.sub.clone(),
+        })
     }
 
     /// Adds `stream` to the list, or takes it off.
     pub(crate) fn set(&mut self, stream: &Stream, muted: bool) {
-        if muted {
-            self.0.insert(MutedStream::of(stream));
-        } else {
-            self.0.remove(&MutedStream::of(stream));
-        }
-    }
-}
-
-impl MutedStream {
-    fn of(stream: &Stream) -> Self {
-        Self {
+        let rule = Mute {
             channel: stream.channel.clone(),
             sub: stream.sub.clone(),
+        };
+        if muted {
+            self.0.insert(rule);
+        } else {
+            self.0.remove(&rule);
         }
+    }
+
+    pub(crate) fn rules(&self) -> impl Iterator<Item = &Mute> {
+        self.0.iter()
+    }
+
+    pub(crate) fn merge(&mut self, rules: impl IntoIterator<Item = Mute>) {
+        self.0.extend(rules);
     }
 }
 
@@ -225,7 +286,7 @@ const DROP_MEASURE: Upgrade = |settings| {
 
 impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    const VERSION: u32 = 12;
+    const VERSION: u32 = 13;
 
     /// One step per earlier version, from 1 on.
     const UPGRADES: &[Upgrade] = &[
@@ -238,6 +299,7 @@ impl SettingsFile for Settings {
         KEEP,
         KEEP,
         DROP_MEASURE,
+        KEEP,
         KEEP,
         KEEP,
     ];
@@ -312,6 +374,61 @@ mod tests {
             Settings::load(&paths),
             Err(Error::Settings { .. })
         ));
+    }
+
+    #[test]
+    fn v12_mutes_remain_pending_for_each_daemon_and_identity_until_handled() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let original = "version: 12\nmuted:\n- channel: ch:team\n  sub: msg:build\n";
+        std::fs::write(paths.gui_settings(), original).unwrap();
+        let mut settings = Settings::open(&paths).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("gui.yaml.v12")).unwrap(),
+            original,
+        );
+        let target = MuteTarget {
+            location: DaemonLocation::Ssh {
+                host: "test".to_owned(),
+                socket: "/srv/airc.sock".to_owned(),
+            },
+            identity: "first identity".to_owned(),
+        };
+        let other_identity = MuteTarget {
+            identity: "second identity".to_owned(),
+            ..target.clone()
+        };
+        let other_daemon = MuteTarget {
+            location: DaemonLocation::Local {
+                directory: dir.path().to_owned(),
+            },
+            ..target.clone()
+        };
+        let legacy: Vec<_> = settings.muted.rules().cloned().collect();
+        assert_eq!(
+            settings.mute_imports.pending(&settings.muted, &target),
+            settings.muted
+        );
+        settings
+            .mute_imports
+            .record(&settings.muted, &target, &legacy);
+        settings
+            .mute_imports
+            .record(&settings.muted, &target, &legacy);
+        settings.save(&paths).unwrap();
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
+        assert!(
+            settings
+                .mute_imports
+                .pending(&settings.muted, &target)
+                .is_empty()
+        );
+        for target in [other_identity, other_daemon] {
+            assert_eq!(
+                settings.mute_imports.pending(&settings.muted, &target),
+                settings.muted
+            );
+        }
     }
 
     #[test]
@@ -395,7 +512,7 @@ mod tests {
         let original = "version: 11\ncountdowns:\n- at_ms: 1797000000000\n  text: tea\n";
         std::fs::write(paths.gui_settings(), original).unwrap();
         let settings = Settings::open(&paths).unwrap();
-        assert_eq!(settings.version, Version(12));
+        assert_eq!(settings.version, Version(Settings::VERSION));
         assert_eq!(
             settings.countdowns,
             [Countdown {

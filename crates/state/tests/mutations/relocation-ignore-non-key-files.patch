@@ -1,0 +1,11 @@
+--- a/crates/state/src/paths.rs
++++ b/crates/state/src/paths.rs
+@@ -178,7 +178,7 @@
+         return Ok(());
+     }
+     let vacant = match fs::read_dir(to) {
+-        Ok(mut entries) => entries.next().is_none(),
++        Ok(_) => !Paths::at(to).keys().exists(),
+         Err(e) => e.kind() == io::ErrorKind::NotFound,
+     };
+     if !vacant {

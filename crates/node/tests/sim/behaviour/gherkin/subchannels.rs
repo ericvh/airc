@@ -184,3 +184,36 @@ fn mention_notice(s: &mut Scenario, reader: String, message: String) {
         "{reader}: sub-channel notices"
     );
 }
+
+#[then(
+    regex = r#"^the addressed read for (\w+) in sub-channel "([^"]+)" returns (no messages|"[^"]+"(?:, "[^"]+")*)$"#
+)]
+fn addressed_subchannel(
+    s: &mut Scenario,
+    reader: String,
+    stream: String,
+    messages: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    let sub = s.subchannels[&stream].clone();
+    let c = s.channel();
+    let (peer, key) = &c.participants[&reader];
+    let expected: Vec<_> = if messages == "no messages" {
+        Vec::new()
+    } else {
+        expected_messages(step, &messages)
+            .into_iter()
+            .map(|message| c.messages[message].clone())
+            .collect()
+    };
+    let entries = c
+        .world
+        .node(peer)
+        .read_addressed_in(key, &c.id, Some(&sub), 0, usize::MAX)
+        .unwrap();
+    let actual: Vec<_> = entries.into_iter().map(|item| item.id).collect();
+    assert_eq!(
+        actual, expected,
+        "addressed messages for {reader} in {stream}"
+    );
+}

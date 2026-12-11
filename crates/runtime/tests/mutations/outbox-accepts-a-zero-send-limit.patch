@@ -1,0 +1,9 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -75,5 +75,5 @@
+             sends: JoinSet::new(),
+             pending: VecDeque::new(),
+-            limit: limit.max(1),
++            limit,
+         }
+     }

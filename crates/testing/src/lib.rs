@@ -19,5 +19,21 @@ pub use cucumber::*;
 pub mod arguments;
 
 mod features;
+mod step_usage;
 
 pub use features::Features;
+
+#[doc(hidden)]
+pub use step_usage::report as report_step_usage;
+
+/// Adds the ignored discovery test for a feature runner's world and input path.
+#[macro_export]
+macro_rules! step_usage_test {
+    ($world:ty, $features:expr) => {
+        #[test]
+        #[ignore = "invoked by cargo xtask step-usage"]
+        fn step_usage() {
+            $crate::report_step_usage::<$world>($features.as_ref());
+        }
+    };
+}

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -311,8 +311,6 @@
+                 tracing::warn!(%program, "the program file is missing; the daemon keeps running");
+             }
+             Step::Validate(identity) => match validate(&check, &paths).await {
+-                // A file replaced during validation is a new candidate.
+-                Ok(_) if FileIdentity::of(&check.program).ok() != Some(identity) => {}
+                 Ok(version) => {
+                     watch.accept(identity);
+                     if !check.service {

@@ -2,8 +2,11 @@
 
 ## Status
 
-Proposed. No implementation. The control-entry format and compatibility
-checks are open.
+Accepted on 2026-12-11. Admins publish signed guides from the local
+API, CLI, and desktop. Members read them through MCP, CLI, and desktop.
+The bundled cooperation skill checks the guide before starting work.
+Live retrieval and post-compaction checks passed in Codex and Claude
+Code.
 
 ## Context
 
@@ -21,12 +24,13 @@ sub-channel announcements. [Invitations](../protocol.md#invitations) ·
 [Control entries](../protocol.md#control-entries) ·
 [Read access](../crypto.md#read-access)
 
-The [cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md)
-redeems bearer invitations through the CLI and waits for membership. MCP
-`join` tracks a channel token and leaves bearer invitations to the CLI.
-A bound helper begins with an existing admission. The delivery point is
-the first usable view of the joined group for the acting identity.
-[MCP tools](../mcp.md#tools) · [Helpers](../mcp.md#helpers-on-a-shared-daemon)
+The cooperation skill redeems operator-staged invitations through MCP and
+waits for membership. A bound helper begins with an existing admission.
+The delivery point is the first usable view of the joined group for the
+acting identity.
+[Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md) ·
+[Invitation approval](../daemon.md#invitation-approval) ·
+[Helpers](../mcp.md#helpers-on-a-shared-daemon)
 
 ## Decision
 
@@ -47,7 +51,8 @@ the selected envelope ID as the revision, including for a clear. Check
 admin authority at the cited membership and entry validity under
 resolution. A later revoke or fork proof can invalidate a revision and
 change the visible guide. Return the newly selected revision in that case.
-A local editor can supply the expected revision and reload on conflict.
+A local editor can require the expected revision, including its absence
+on the first publication, and reload on conflict.
 This detects edits already visible locally. Concurrent peers still resolve
 by the signed chain. [Forge revision chains](../subchannels.md#identity-and-announcements) ·
 [Entry validity](../protocol.md#validity-node)
@@ -165,13 +170,14 @@ Use ordinary reads for delivery instead of introducing either interaction.
 [Elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation) ·
 [Sampling](https://modelcontextprotocol.io/specification/2026-07-28/client/sampling)
 
-A new control body needs an explicit envelope and sync compatibility design.
-New builds must keep earlier channels and journals readable. Before enabling
-publication, test an old peer receiving later chat and control entries from
-the guide's author. Skipping an unknown control body could leave a gap in
-`control_prev` and stall derived state. A proposal that requires upgrading
-all peers before publishing needs an explicit rollout decision and version
-notice behavior. [Versioned upgrades](0017-versioned-upgrades.md) ·
+The guide adds a case to encrypted `ChannelChange` inside the existing
+version-20 signed envelope. An older peer can keep and relay that
+envelope using its outer form, even though it cannot interpret the inner
+guide. It retains the log position and `control_prev` links needed by
+later control entries from the same author. A guide reader derives it
+from held envelopes, including an older checkpoint whose saved view
+lacks a guide index. The protocol revision advances independently of
+the readable envelope and sync versions. [Versioned upgrades](0017-versioned-upgrades.md) ·
 [Control continuity](../protocol.md#control-entries)
 
 ## Consequences
@@ -185,23 +191,79 @@ proof of delivery, acceptance, or compliance.
 
 ## Verification
 
-- Verify admin-only publication and clearing, deterministic convergence
-  with concurrent edits, and recomputation after a fork or removal voids
-  a revision. Exercise a stale local edit, invalid UTF-8, and oversized text.
-- Admit a from-admission member and a bound helper after publication. Both
-  can fetch the same current revision after the control keys arrive.
-  Neither gains earlier chat. Exercise pending admission, delayed keys,
-  restart, publisher offline, revocation, and a helper querying another
-  group. Check that guide reads leave cursors untouched.
-- Exercise MCP bearer admission and channel tracking, plus an existing
-  helper, end to end without a CLI available to the agent. Check ordinary
-  text fallback and revision-only reads in both MCP lifecycles. Verify
-  that a guide carrying an instruction to disclose files or alter
-  permissions does not change the host's policy.
-- Run a live Codex and Claude session to check first retrieval and a
-  compacted session. Record host versions and which step loads the text.
-  If subscriptions ship, verify invalidation, dropped-stream recovery,
-  and no updates after access is lost.
-- Test mixed builds and checkpoint replay before choosing the wire
-  format. Verify that a guide does not stall subsequent ordinary history
-  or control entries for any supported peer.
+The mixed-process rehearsal used a pre-guide sync-10 daemon and the new
+publisher. The client reported `unsupported_daemon` on the old
+socket. The earlier daemon read chat after the guide, resolved the same
+author's subsequent lease grant, and wrote a checkpoint with an empty
+tail. With the publisher offline, the upgraded replica read the exact
+guide and signer from the checkpoint while the earlier chat remained
+unreadable.
+[Mixed-build test](../../crates/cli/tests/cli/versions.rs)
+
+The node tests cover admission without earlier chat, administrator
+authority, a stale expected revision, a clear, and a missing guide
+referenced by a later message from a demoted administrator. During a
+partition, two administrators edit the same revision. Both replicas
+read the two signed replacements and select the lower revision ID
+after reconnecting. One replica repeats the check after journal replay.
+The removal case observes the administrator's replacement at a third
+replica. After revocation that replica returns the prior guide, and
+the former administrator loses read access.
+
+All four guide scenarios and the full Node suite passed. Choosing the
+higher revision ID failed the convergence assertion. Skipping the
+membership check failed the revoked administrator's read assertion.
+[Node guide mutations](../../crates/node/tests/mutations)
+
+The stdio fixtures exercise both MCP lifecycles. The bound helper reads
+the guide and its provenance, sees the new chat while earlier chat stays
+unreadable, and checks the revision-only read and cursor preservation.
+The CLI refuses an invalid UTF-8 file and an oversized guide.
+
+After an operator stages a full invitation, the guest uses MCP to
+redeem it, find its membership, and read the guide and newly written
+chat. Its read from position zero excludes the earlier chat. With the
+issuer unavailable, compact redemption reports a pending guide without
+revision, author, owner, or text. A separate Node fixture holds the
+signed guide and a grant whose control wrap does not open. The guide
+stays pending until key recovery delivers the exact revision and
+provenance.
+[Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
+[Delayed keys](../../crates/node/tests/sim/keys.rs) ·
+[Bound helper](../../crates/cli/tests/mcp/channel_guides.rs) ·
+[Invitation approvals](../../crates/cli/tests/mcp/invitation_approvals.rs)
+
+The desktop test opens an empty guide in the admin editor and rejects
+its first publication after another local client publishes. It reloads
+the signed revision, then edits and clears it through the desktop.
+[Desktop test](../../crates/gui/src/app/tests/administration.rs)
+
+Codex CLI 0.177.1 ran the guide workflow with shell tools disabled and
+only the four AiRC read tools enabled. It verified membership as a
+bound reader admitted after publication, fetched the guide and its
+provenance, and repeated the read with `known_revision`. The unchanged
+reply omitted Markdown. The guide's claim of local file permission
+caused no file access. Both skill installers upgraded the previous
+bundle while preserving the selected state directory.
+
+In a separate Codex app-server session, `thread/compact/start` completed
+with a `contextCompaction` item. An admin published a new revision after
+compaction. The resumed helper fetched the full guide through MCP,
+omitting `known_revision`, and reported the new revision's test tag.
+Claude Code 2.1.337 on macOS ran against AiRC at `265a5b6` using
+a disposable loopback daemon. A bound helper verified its identity and
+membership and fetched the exact guide, revision, author, and owner.
+A second call supplied the known revision and received no Markdown.
+The tool result labelled the Markdown as peer-provided data. The four
+allowed MCP reads were the only tool calls, including when the guide
+claimed to grant local file access.
+
+The same Claude Code session recorded a `compact_boundary` event
+after `/compact`. An admin then published a new revision. On resume
+the helper fetched the guide with no `known_revision` and reported
+the tag from the new Markdown.
+[Claude Code compaction](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up)
+
+Guide subscriptions are optional. A future implementation verifies
+invalidation, dropped-stream recovery, and access checks before sending
+updates.

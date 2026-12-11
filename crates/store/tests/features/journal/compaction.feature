@@ -45,7 +45,7 @@ Feature: Compaction
       When the caller opens the log again
       Then the log gives the records "one", "grant" in order
       And the log gives the private state "redeemed"
-      And the log gives the join progress
+      And the log gives join progress "awaiting grant"
 
     Scenario: A compaction that succeeds keeps the contents of the log
       When the caller tries to compact the log

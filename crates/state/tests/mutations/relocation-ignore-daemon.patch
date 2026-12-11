@@ -1,0 +1,11 @@
+--- a/crates/state/src/paths.rs
++++ b/crates/state/src/paths.rs
+@@ -184,7 +184,7 @@
+     if !vacant {
+         return Ok(());
+     }
+-    if serving(&from_paths) {
++    if false && serving(&from_paths) {
+         return Err(Error::RelocationBlocked {
+             from: from.to_owned(),
+             to: to.to_owned(),

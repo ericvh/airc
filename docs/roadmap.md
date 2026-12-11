@@ -12,14 +12,21 @@ without access to protected keys or unable to sign.
 | Order | Work | Completion evidence |
 |---|---|---|
 | 1 | **Packaged upgrade and restore.** Run the Homebrew formula and cask upgrade checks and rehearse a restore from an older copy onto another machine. [ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) · [ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification) | `launchd` restarts the installed daemon, protected keys open, and the daemon keeps its identity and history. The restored daemon holds signing until it has peer evidence of its latest position or the operator releases the hold. |
-| 2 | **Behaviour tests for changed paths.** Prioritize daemon read and wait behaviour, state upgrades, and restart persistence in [ADR 0043](adr/0043-daemon-behaviour-tests.md), [ADR 0044](adr/0044-state-behaviour-tests.md), and [ADR 0045](adr/0045-runtime-behaviour-tests.md). Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+| 2 | **Behaviour tests for changed paths.** The vocabulary pass in [ADR 0076](adr/0076-composable-behaviour-test-steps.md) met its reduction target. The [runtime migration](adr/0045-runtime-behaviour-tests.md) has moved outbox admission, clearing, and timeouts to Gherkin. Recording and journal upgrades come next. The [daemon](adr/0043-daemon-behaviour-tests.md) and [state-directory](adr/0044-state-behaviour-tests.md) migrations are complete. Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
 
 The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
 include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
 
-[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) proposes owner-controlled
-group archives and deletion, including proof delivery to offline replicas and
-purge recovery after restart.
+[Owner-controlled group archives and deletion](adr/0075-owner-channel-archive-and-deletion.md)
+is in development. The protocol verifies detached lifecycle proofs. The
+node checks them against scoped authority evidence. A durable receipt
+closes writes and admission and preserves applied cutovers. Deletion
+isolates retained history before purge. Archive boundaries limit shared history under the
+replica's held authority evidence. Portable exclusion evidence, proof
+delivery, client integration, and purge recovery remain open.
+The accepted [channel guide ADR](adr/0073-channel-guides.md)
+covers staged MCP admission, delayed control keys, mixed builds, and
+guide refresh after context compaction in Codex and Claude Code.
 
 Close out the implemented proposals during this work. Review
 [ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise
@@ -129,13 +136,15 @@ the workspace assessment records dispositions for the other test families.
 ### Crate-local behaviour tests
 
 `airc-testing` owns the `cucumber` dependency, the scenario runner, and
-the shared step-argument parsing. The Node, CLI, and Store feature targets run
-on it, and the migrations below add their features through it.
+the shared step-argument parsing. The CLI, Daemon, Node, Protocol,
+State, and Store features use it.
 [Shared test crate](adr/0047-shared-behaviour-test-crate.md)
 
 Accepted ADR 0041 moved the Store tests to features: 97 scenarios, with
-two tests retained in Rust. Proposed ADRs 0042–0046 and 0048–0053 cover
-Keys, Daemon, State, Runtime, Desktop, MCP, Mailbox, the command line,
+two tests retained in Rust. Accepted ADR 0043 covers the Daemon migration
+and records the checks retained in Rust. Accepted ADR 0044 covers the
+State migration. Proposed ADRs 0042, 0045–0046, and 0048–0053 cover
+Keys, Runtime, Desktop, MCP, Mailbox, the command line,
 the local API, the network, and protocol and cryptography. ADR 0053 has a
 protocol runner and body scenarios. The existing Protocol and Crypto test
 migration is pending. Amended ADR 0039 classifies the retained Node tests
@@ -147,10 +156,9 @@ dependencies, and the scope of common test helpers.
 
 ### Behaviour test vocabulary
 
-Proposed ADR 0076 records 659 step registrations and 624 distinct matcher
-strings at the completed Daemon migration revision. It starts with CLI
-restart and Store append examples, then uses measured reuse and repeated
-Rust operations to choose the next families for consolidation.
+The two ADR 0076 passes reduced the original scope from 659 step
+registrations to 638 and distinct matcher strings from 624 to 607.
+The inventory provides authored usage counts for later migrations.
 [Composable behaviour test steps](adr/0076-composable-behaviour-test-steps.md)
 
 ### Integration behaviour tests
@@ -176,7 +184,7 @@ on `airc/2`.
 | Hybrid peer key exchange | Done. Hybrid-only passed across isolated Docker bridges. The paced relay trial measured setup time and traffic |
 | Suite `0x0003` | Done: CFRG -04 and RFC 10073 vectors, low-S signing, non-contributory X25519 refused |
 | Peer authentication | Done: `airc/2` proofs, pins, `--require-peer-auth`, rotation |
-| Compact post-quantum key sharing | Compact hybrid invitations, fingerprint pins, and contact resolution are implemented. [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md#verification) records verification coverage and remaining checks |
+| Compact post-quantum key sharing | Done. Compact hybrid invitations, fingerprint pins, and contact resolution passed recovery and client tests. [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md#verification) records the route policy tests and traffic measurements |
 | Network test of peer authentication | Older-build compatibility and refusal passed on loopback and through the Debian relay. A fresh relay connection refused an old pin after rotation and authenticated with the replacement |
 | Peer authentication key for the mailbox | Done through mailbox restart on loopback and through the Debian relay with a hybrid-suite group |
 | Independent low-S signature verification | Done: 256 signatures verified with CIRCL, Go, OpenSSL, and pyca/cryptography. See [row 33](#architecture-decision-review) for component coverage |

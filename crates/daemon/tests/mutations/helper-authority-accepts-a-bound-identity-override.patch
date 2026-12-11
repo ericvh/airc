@@ -1,0 +1,15 @@
+--- a/crates/daemon/src/server/connection.rs
++++ b/crates/daemon/src/server/connection.rs
+@@ -346,12 +346,6 @@
+             }
+             let mut busy = None;
+             let outcome = match call {
+-                Ok(Call {
+-                    acting: Some(_), ..
+-                }) => Err(api::Error::new(
+-                    "invalid_request",
+-                    "a helper connection cannot override its identity",
+-                )),
+                 Ok(Call {
+                     request:
+                         Request::MessageRead {

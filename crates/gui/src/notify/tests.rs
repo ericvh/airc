@@ -77,6 +77,7 @@ fn page(items: Vec<ActivityItem>) -> ActivityPage {
         unread: items.len(),
         items,
         next: None,
+        notification_mutes: None,
     }
 }
 

@@ -101,11 +101,16 @@ requests! {
     ChannelCreate => [Daemon] handle_channel;
     ChannelInvite { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelJoin => [Daemon, local] handle_join.await;
+    ChannelJoinStage => [Daemon] handle_join_approval;
+    ChannelJoinApproved => [Daemon, local] handle_join_approval;
     ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
     ContactIssue => [Daemon, local] handle_compact.await;
     ContactResolve => [Daemon, local] handle_compact.await;
+    ContactStage => [Daemon, local] handle_compact.await;
+    ContactResolveReference => [Daemon, local] handle_compact.await;
     ContactWithdraw => [Daemon, local] handle_compact.await;
     ChannelJoinResume => [Daemon, local] handle_compact.await;
+    ChannelJoinCancel => [Daemon, local] handle_compact.await;
     ChannelMigrate => [Daemon, local] handle_channel;
     ChannelList => [Identity] handle_channel;
     ChannelDirect => [Daemon, local] handle_channel;
@@ -114,7 +119,7 @@ requests! {
     ChannelChangeMemberRole { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelRevoke { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelRequestKeys { channel } => [Channel(channel)] handle_channel;
-    ChannelLeave { channel } => [Channel(channel)] handle_channel;
+    ChannelLeave { channel } => [Channel(channel), addressed] handle_channel;
     MailboxSet { channel } => [DaemonChannel(channel)] handle_channel;
     MailboxRegister { channel } => [DaemonChannel(channel)] handle_mailboxes;
     MailboxList => [Daemon] handle_mailboxes;
@@ -148,6 +153,8 @@ requests! {
     SubchannelDescribe { channel } => [Channel(channel)] handle_subchannel;
     SubchannelArchive { channel } => [Channel(channel)] handle_subchannel;
     ChannelForge { channel } => [Channel(channel)] handle_subchannel;
+    ChannelGuide { channel } => [Channel(channel)] handle_subchannel;
+    ChannelGuideSet { channel } => [Channel(channel)] handle_subchannel;
     SubchannelSubscribe { channel } => [Channel(channel), local] handle_subchannel;
     SubchannelSubscriptions { channel } => [Channel(channel)] handle_subchannel;
 
@@ -157,6 +164,8 @@ requests! {
     MessageSend { channel } => [Channel(channel)] handle_message.await;
     IgnoreSet => [Identity, local] handle_ignore;
     IgnoreList => [Identity] handle_ignore;
+    MuteSet { channel } => [Channel(channel)] handle_mute;
+    MuteList => [Identity] handle_mute;
     MessageForward { channel, from } => [Forward { channel, from }] handle_message.await;
     MessageDm => [Daemon] handle_message.await;
     MessagePending { channel } => [Channel(channel)] handle_message.await;
@@ -178,6 +187,8 @@ requests! {
     MessageMentions => [Identity] handle_message.await;
     MessageMentionRead { channel } => [Channel(channel), local] handle_message.await;
     MessageWait => [Identity] handle_message.await;
+    InboxRead => [Identity] handle_inbox.await;
+    InboxWait => [Identity] handle_inbox.await;
     MessageAck { channel } => [Channel(channel), local] handle_message.await;
     MessageUnread { channel } => [Channel(channel), local] handle_message.await;
 

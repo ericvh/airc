@@ -1,0 +1,9 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -103,5 +103,5 @@
+             let sending = send(datagram);
+             self.sends.spawn(async move {
+-                let _ = tokio::time::timeout(SEND_TIMEOUT, sending).await;
++                let _ = tokio::time::timeout(SEND_TIMEOUT * 2, sending).await;
+             });
+         }

@@ -7,7 +7,7 @@ use airc_proto::migration::{
     MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
     MigrationVote, MigrationVoter, SuccessorTerms,
 };
-use airc_proto::{ChannelId, HistoryAccess, MsgId, PROTOCOL_VERSION, Role};
+use airc_proto::{ChannelId, HistoryAccess, MAX_ENVELOPE_VERSION, MsgId, Role};
 
 struct Cutover {
     registry: Registry,
@@ -49,7 +49,7 @@ impl Cutover {
             roster: digest(&registry, PostQuantum::ID, b"successor roster"),
             source,
             successor,
-            successor_version: PROTOCOL_VERSION,
+            successor_version: MAX_ENVELOPE_VERSION,
         };
         Self {
             registry,

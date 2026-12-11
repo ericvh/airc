@@ -87,6 +87,11 @@ fn child_run() {
     }
 }
 
+cucumber::step_usage_test!(
+    Count,
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features")
+);
+
 /// The result of one child run.
 struct Child {
     passed: bool,

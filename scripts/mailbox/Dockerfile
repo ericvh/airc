@@ -2,6 +2,7 @@ FROM rust:1.100.1-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
+COPY vendor/iroh/ vendor/iroh/
 RUN cargo build --locked --release -p airc-cli
 
 FROM debian:bookworm-slim

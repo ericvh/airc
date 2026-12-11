@@ -137,7 +137,57 @@ pub fn verify_chain_with(
     channel: Option<&ChannelId>,
     now_ms: u64,
     registry: &Registry,
+    authorize: impl FnMut(&PublicKey) -> Result<()>,
+) -> Result<Principal> {
+    verify_links(chain, subject, channel, registry, authorize, |link| {
+        if now_ms < link.not_before_ms {
+            return Err(Error::Chain("link not yet valid"));
+        }
+        if link.not_after_ms.is_some_and(|end| now_ms >= end) {
+            return Err(Error::Chain("link expired"));
+        }
+        Ok(())
+    })
+}
+
+/// Resolves a delegation committed to by the expected genesis ID. The
+/// links must have shared a validity window when the genesis was created.
+pub(crate) fn verify_historical_chain(
+    chain: &[Signed<Delegation>],
+    subject: &PublicKey,
+    channel: &ChannelId,
+    registry: &Registry,
+) -> Result<Principal> {
+    let mut start = 0;
+    let mut end = None;
+    verify_links(
+        chain,
+        subject,
+        Some(channel),
+        registry,
+        |_| Ok(()),
+        |link| {
+            start = start.max(link.not_before_ms);
+            if let Some(link_end) = link.not_after_ms {
+                end = Some(end.map_or(link_end, |known: u64| known.min(link_end)));
+            }
+            if end.is_some_and(|end| start >= end) {
+                return Err(Error::Chain(
+                    "delegation links have no shared validity window",
+                ));
+            }
+            Ok(())
+        },
+    )
+}
+
+fn verify_links(
+    chain: &[Signed<Delegation>],
+    subject: &PublicKey,
+    channel: Option<&ChannelId>,
+    registry: &Registry,
     mut authorize: impl FnMut(&PublicKey) -> Result<()>,
+    mut check_time: impl FnMut(&Delegation) -> Result<()>,
 ) -> Result<Principal> {
     check_max("delegation chain", limits::MAX_CHAIN_LINKS, chain.len())?;
     let mut owner: Option<PublicKey> = None;
@@ -165,12 +215,7 @@ pub fn verify_chain_with(
         {
             return Err(Error::Chain("an agent's sub-identity is an agent"));
         }
-        if now_ms < link.not_before_ms {
-            return Err(Error::Chain("link not yet valid"));
-        }
-        if link.not_after_ms.is_some_and(|end| now_ms >= end) {
-            return Err(Error::Chain("link expired"));
-        }
+        check_time(&link)?;
         if let (Some(channel), ChannelScope::Only(allowed)) = (channel, &link.channels)
             && !allowed.contains(channel)
         {

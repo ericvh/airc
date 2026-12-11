@@ -46,7 +46,7 @@ impl Shared {
 
     fn direct_peers(&self, requester: EndpointId) -> DirectPeers {
         let addresses = self.addresses.lock().expect("lock");
-        let ordered: BTreeMap<_, _> = addresses.advertised.iter().collect();
+        let ordered: BTreeMap<_, _> = addresses.advertised().iter().collect();
         ordered
             .into_iter()
             .filter(|(id, _)| **id != requester && **id != self.endpoint.id())

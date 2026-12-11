@@ -40,15 +40,22 @@ checked against its signed version after decryption. (stateless)
 |---|---|---|
 | 15 | Bodies before forwards and operators | No; read only |
 | 16 | `Forward` | No; read only |
-| 17 | Every body except `Demote`, `HistoryKeys`, and those versions 20 and 21 added. Added operators and KEM confirmation | Yes |
+| 17 | Every body except `Demote`, `HistoryKeys`, and those reserved to 20 and 21. Added operators and KEM confirmation | Yes |
 | 18 | `Acl(Demote)` | Yes |
 | 19 | `HistoryKeys` | Yes |
-| 20 | `Subchannel` entries that set a forge: `SubOp::Channel` and `SubChange::Forge` | Yes |
+| 20 | `Subchannel` entries that set a forge or publish a channel guide: `SubOp::Channel` and `SubChange::Forge` | Yes |
 | 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
 
 Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
 `BlobChunk` stay readable and valid. This build writes those bodies in
 version 21.
+
+Protocol revision 22 adds the encrypted `ChannelChange::Guide` body.
+The signed envelope stays at version 20 and uses the control key. Builds
+that predate the guide can retain and forward the signed envelope and
+track its log position. A guide reader decodes the inner change after
+decrypting it. The highest supported envelope version remains 21, and
+the sync encoding is unchanged.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)
@@ -762,6 +769,58 @@ precedes a canonical version 1 postcard payload with the variants
 family during channel sync. Frame contents, limits, and pacing are in
 [Succession](succession.md#distribution).
 [Frame codec](../crates/proto/src/migration/exchange.rs)
+
+### Channel lifecycle statements
+
+A detached channel lifecycle statement begins with version 1 followed
+by canonical postcard fields for the group ID and the transition.
+An archive includes the commitment of the ordered author heads used
+by cutover history. A deletion includes the group ID and its transition
+tag. The group suite hashes the versioned statement under
+`airc/channel-lifecycle-statement/v1`. A signed approval under
+`airc/channel-lifecycle-approval/v1` binds that digest, the claimed
+approver and authority head, and the signer. The statement is at most
+1 KiB and each signed approval payload is at most 8 KiB.
+
+A genesis observer approval must be signed by the original seat key
+and name a deletion. A successor observer key uses the same suite and
+cites a seat transfer.
+
+A detached seat transfer is bounded to 32 KiB. The former and successor
+keys sign the versioned group ID, original seat, rotation ID, preceding
+transfer commitment, and both keys under
+`airc/channel-lifecycle-seat-transfer/v1`. The first transfer starts at
+the seat in the genesis. Each continuation follows the preceding
+commitment and names its successor as the former key. The transfer's
+commitment hashes the signed statement in the group's suite.
+
+### Portable channel lifecycle proofs
+
+A portable proof begins with version 1. In order it carries the detached
+statement, the canonical group genesis, optional detached archive heads,
+signed approvals, detached seat transfers, and detached owner records.
+The genesis contains public group terms and keys. The epoch wraps from
+the original Create envelope stay in the channel log. The total proof
+limit is 34 MiB. The decoder also bounds the genesis and each evidence
+list before decoding its entries.
+
+The expected group ID authenticates the genesis by its hash. Creator
+delegation links must verify and share a historical validity window.
+The proof includes one approval from the creating owner and, for
+deletion, one from every genesis observer seat. Approvals are ordered by
+authority with the owner first. Seat transfers are ordered by seat and
+preceding digest, starting with the genesis position. Each successor
+key and accepted rotation ID occurs at most once across these paths.
+Owner records follow predecessor order from enrollment and include the
+creating owner's genesis key on the verified path.
+
+The node compares a received proof for a tracked group with its pinned
+owner paths and held seat evidence. It can check authority before the
+genesis envelope arrives. For archive history it verifies the committed
+heads against the held author logs. Lifecycle exchange, durable
+application, and purge remain open.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Proof codec](../crates/proto/src/lifecycle/proof.rs)
 
 ### Name advertisement frames
 

@@ -213,12 +213,17 @@ impl Party {
         options: &[&str],
         environment: &[(&str, &str)],
     ) {
-        assert!(self.daemon.is_none(), "fixture daemon already started");
         let mut args = vec!["daemon", "run"];
         args.extend_from_slice(options);
-        let log = File::create(self.daemon_log_path()).unwrap();
         let mut command = self.command_using(executable, &args);
         command.envs(environment.iter().copied());
+        self.start_daemon_command(command);
+    }
+
+    /// Starts a fixture process that serves this party's local daemon API.
+    pub fn start_daemon_command(&mut self, mut command: Command) {
+        assert!(self.daemon.is_none(), "fixture daemon already started");
+        let log = File::create(self.daemon_log_path()).unwrap();
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())

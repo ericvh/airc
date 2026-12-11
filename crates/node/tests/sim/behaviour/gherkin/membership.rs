@@ -1,5 +1,20 @@
 use super::*;
 
+#[given(regex = r"^(\w+) admits (\w+) as (?:an? )?(reader|writer|operator|admin)$")]
+fn admit_known(s: &mut Scenario, issuer: String, participant: String, role: String) {
+    let c = s.channel();
+    let (peer, admin) = &c.participants[&issuer];
+    let subject = &c.participants[&participant].1;
+    c.world.grant(
+        peer,
+        admin,
+        &c.id,
+        subject,
+        member_role(&role),
+        HistoryAccess::Full,
+    );
+}
+
 #[when(regex = r"^(\w+) gives (\w+) (the writer role with )?access to the full history$")]
 fn full_history(s: &mut Scenario, admin: String, reader: String, writer_role: String) {
     let c = s.channel();
@@ -106,23 +121,33 @@ fn helper_grants(
     }
 }
 
-#[given(regex = r"^(\w+) creates a channel with (\w+) as a permanent observer$")]
-fn with_observer(s: &mut Scenario, creator: String, observer: String) {
+#[given(
+    regex = r"^(\w+) creates a channel with (\w+ as a permanent observer|\w+(?:, \w+)* and \w+ as permanent observers)$"
+)]
+fn with_observer(s: &mut Scenario, creator: String, clause: String) {
     assert!(s.channel.is_none(), "channel already created");
     let mut world = World::new(11);
     let admin = world.add(&creator);
-    let (peer, identity) = world.add(&observer);
-    let observers = [Observer {
-        identity: identity.clone(),
-        kem_key: world.kems[&identity].clone(),
-    }];
-    let node = world.node(&admin.0);
-    let id = node
+    let (readers, _) = clause.split_once(" as ").unwrap();
+    let mut participants = Vec::new();
+    let mut observers = Vec::new();
+    for name in names(readers) {
+        let (peer, identity) = world.add(name);
+        observers.push(Observer {
+            identity: identity.clone(),
+            kem_key: world.kems[&identity].clone(),
+        });
+        participants.push((name.to_owned(), (peer, identity)));
+    }
+    let id = world
+        .node(&admin.0)
         .create_channel(&admin.1, "ops", &observers, idem(1), NOW)
         .unwrap();
-    world.node(&peer).join(&id);
+    for (_, (peer, _)) in &participants {
+        world.node(peer).join(&id);
+    }
     let mut channel = Channel::from_created(world, id, &creator, admin);
-    channel.participants.insert(observer, (peer, identity));
+    channel.participants.extend(participants);
     s.channel = Some(channel);
 }
 
@@ -156,17 +181,41 @@ fn leave(s: &mut Scenario, member: String) {
         .unwrap();
 }
 
-#[then(regex = r"^the replica for (\w+) shows (.+) as (a member|members|removed)$")]
-fn membership(s: &mut Scenario, reader: String, participants: String, status: String) {
+#[then(
+    regex = r"^the (?:replica for (\w+) shows|replicas for (\w+(?:, \w+)* and \w+) show) (\w+(?:(?:, | and )\w+)*) as (a member|members|removed|a permanent reader)$"
+)]
+fn membership(
+    s: &mut Scenario,
+    reader: String,
+    readers: String,
+    participants: String,
+    status: String,
+) {
+    let readers = if reader.is_empty() { &readers } else { &reader };
     let c = s.channel();
-    let (peer, _) = &c.participants[&reader];
-    let members = c.world.node(peer).members(&c.id).unwrap();
-    for participant in names(&participants) {
-        assert_eq!(
-            members.contains_key(&c.participants[participant].1),
-            status != "removed",
-            "{reader}: membership for {participant}"
-        );
+    let participants = names(&participants);
+    for reader in names(readers) {
+        let (peer, _) = &c.participants[reader];
+        let members = c.world.node(peer).members(&c.id).unwrap();
+        for participant in &participants {
+            let member = members.get(&c.participants[*participant].1);
+            match status.as_str() {
+                "a member" | "members" => {
+                    assert!(member.is_some(), "{reader}: {participant} is absent")
+                }
+                "removed" => assert!(
+                    member.is_none(),
+                    "{reader}: {participant} is still a member"
+                ),
+                "a permanent reader" => {
+                    let member =
+                        member.unwrap_or_else(|| panic!("{reader}: {participant} is absent"));
+                    assert!(member.permanent, "{reader}: {participant} is not permanent");
+                    assert_eq!(member.role, Role::Reader, "{reader}: role of {participant}");
+                }
+                _ => unreachable!("the status matches the step"),
+            }
+        }
     }
 }
 
@@ -177,19 +226,6 @@ fn same_entries(s: &mut Scenario, first: String, second: String) {
         c.world.valid(&c.participants[&first].0, &c.id),
         c.world.valid(&c.participants[&second].0, &c.id)
     );
-}
-
-#[then(regex = r"^the replicas for (\w+) and (\w+) show (\w+) as a permanent reader$")]
-fn permanent_reader(s: &mut Scenario, first: String, second: String, observer: String) {
-    let c = s.channel();
-    let (_, observer) = &c.participants[&observer];
-    for replica in [first, second] {
-        let (peer, _) = &c.participants[&replica];
-        let members = c.world.node(peer).members(&c.id).unwrap();
-        let member = &members[observer];
-        assert!(member.permanent, "{replica}");
-        assert_eq!(member.role, Role::Reader, "{replica}");
-    }
 }
 
 #[then("the node rejects the send request because there is no usable key")]

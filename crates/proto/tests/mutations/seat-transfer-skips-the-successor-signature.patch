@@ -1,0 +1,8 @@
+--- a/crates/proto/src/lifecycle/transfer.rs
++++ b/crates/proto/src/lifecycle/transfer.rs
+@@ -90,5 +90,4 @@
+         let signed = signing_input(DOMAIN, &bytes);
+         suite.verify(&statement.former, &signed, &former)?;
+-        suite.verify(&statement.successor, &signed, &successor)?;
+         let transfer = Self {
+             statement,

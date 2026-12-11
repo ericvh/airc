@@ -102,7 +102,8 @@ the project default. If an explicit override conflicts with the existing
 registration, review that registration before rerunning the installer.
 Rerunning a legacy setup with an unqualified `airc mcp` registration binds
 it to the selected project directory.
-The skill guides identity setup and daemon startup from the new session.
+The operator sets up the identity and starts the daemon. The skill starts
+by checking the provisioned connection with `status`.
 The registration preapproves `airc.request`
 through `mcp_servers.airc.tools.request.approval_mode = "approve"`. Other writes
 follow the server's approval policy, which defaults to `writes` for a new
@@ -137,9 +138,13 @@ helper. The `daemon` field reports reachability or an unavailable identity.
 `--plain` prints one tab-separated record with project path, state directory,
 identity or `-`, and `ready` or `needs_attention`.
 
-In an already open session the skill can use the local CLI to start the
-daemon, exchange invitations, and
-continue working while the host loads its MCP tools.
+The skill uses MCP for admission, guide and inbox reads, replies, task
+handoffs, and assigned group administration. It checks the guide after
+admission and before starting new channel work. Use the recorded state
+directory when the operator starts the daemon and stages an invitation. If an open
+session cannot see its tools yet, reload its MCP configuration and
+confirm the acting identity before resuming.
+
 Keep the independent participants' daemons running. Set standing project or user instructions for
 which channels and identities may receive requests, which incoming work
 may be accepted, and what can be shared. For example, authorize read-only
@@ -158,10 +163,10 @@ and choose the appropriate tools during ordinary work.
   2025-11-25. The server lists every revision `rmcp` 3.12 knows, including
   2026-07-28, which carries the lifecycle in each request's `_meta` in place
   of `initialize`.
-- Capabilities: `tools`. No resources, prompts, sampling, or server-initiated requests.
+- The server advertises tools and subscribable resources.
 - Calls run concurrently. Match each answer to its request by `id`.
-  Each server shares eight waiting slots among `wait`, `read`,
-  `fetch_message`, and `get_attachment`. A call with positive `wait_ms`
+  Each server shares eight waiting slots among `wait`, `inbox_wait`,
+  `read`, `fetch_message`, and `get_attachment`. A call with positive `wait_ms`
   uses a slot for its duration. `fetch_message` and `get_attachment` default
   to a 5,000 ms wait. If every slot is in use, another waiting call receives
   the retryable tool error `busy`. `notifications/cancelled` closes the
@@ -176,11 +181,54 @@ and choose the appropriate tools during ordinary work.
 - `tools/list` publishes the input schemas and all annotation values for
   this build, derived from each tool's effect in the
   [tool catalogue](../crates/mcp/src/catalog.rs). `readOnlyHint` is true
-  for tools that change nothing. `destructiveHint` is true for `create_sub`,
+  for tools that change nothing. `destructiveHint` is true for
+  `create_channel`, `invite`, `invite_compact`, `create_sub`,
   `renew_sub`, `set_mailbox`, `set_retention`, `grant`, `revoke`,
   `change_member_role`, and `leave`. `idempotentHint` is true for
   `subscribe_subchannels`, `read`, `watch`, `ack`, `mention_read`,
-  `activity_read`, and `save`. Every tool sets `openWorldHint`.
+  `activity_read`, `set_ignore`, `set_mute`, and `save`. Every tool sets `openWorldHint`.
+
+## Inbox resource
+
+`airc://self/inbox` reads the same bounded snapshot as the `inbox` tool.
+The URI addresses the identity provisioned for this server. Use
+`resources/list` to discover it and `resources/read` to retrieve its JSON
+content. A read leaves acknowledgement to the caller.
+Use an inbox entry's `channel`, `position`, and optional `sub` with
+`ack`. A signed mention notice provides the message destination
+separately in `origin` and takes a main-stream acknowledgement.
+
+The inbox resource and the `inbox` and `inbox_wait` tools apply the
+acting identity's notification mutes. `mutes` lists explicit rules.
+`set_mute` takes `channel`, optional `sub`, and `active`. The returned
+list uses the same tokens as the command line. Clearing a mute can
+expose unread backlog and invalidate the resource. Reads, Activity, and
+the legacy `wait` tool still include readable muted messages.
+`activity` takes optional `include_mutes: true` to sample the rules and
+their acting identity together with the unfiltered Activity view.
+[Notification mutes](daemon.md#notification-mutes)
+
+On the inline lifecycle, send `subscriptions/listen` with the URI in
+`notifications.resourceSubscriptions`. Use the acknowledgment's
+subscription ID to match subsequent `notifications/resources/updated`
+frames. Cancel a subscription with `notifications/cancelled` and its
+request ID. On the handshake lifecycle, call `resources/subscribe` and
+`resources/unsubscribe` with the same URI.
+
+Take a fresh snapshot after each subscription acknowledgment and after
+reconnecting. The update contains only the URI and, on the inline
+lifecycle, protocol metadata. Treat it as a reason to read the latest
+snapshot. Several arrivals can share an update. An inline stdio
+connection allows four inbox subscriptions. A handshake connection
+allows one subscription to the inbox URI. Both use one daemon wait
+for the inbox.
+A lost daemon connection is retried while the subscription remains
+open. If the acting helper loses admission, observations end and the
+writer discards updates still waiting to be written. A frame whose
+write has begun can finish.
+
+[Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
+[Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
 ## Tools
 
@@ -193,6 +241,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 |---|---|---|
 | `status` | `status` | this identity's own advertised name and tokens |
 | `channels` | `channel_list` | |
+| `create_channel` | `channel_create` | creates a group and returns its channel token. [Group administration](#group-administration) |
+| `channel_policy` | `channel_policy` | current policy for edits and operator retraction |
+| `channel_guide` | `channel_guide` | current guide, its revision and provenance, or the local pending status. `known_revision` omits unchanged Markdown. [Channel guide](daemon.md#channel-guide) |
+| `set_channel_policy` | `channel_policy_set` | changes the supplied policy fields. [Group administration](#group-administration) |
 | `members` | `channel_members` | |
 | `create_sub` | `sub_create` | entry; a new identity held by the daemon |
 | `renew_sub` | `sub_renew` | entry |
@@ -226,9 +278,13 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `message_context` | `message_context` | open a message with its neighbors |
 | `set_ignore` | `ignore_set` | add or remove a private ignore for this identity |
 | `ignores` | `ignore_list` | list the private ignores of this identity |
+| `set_mute` | `mute_set` | sets or clears a private notification mute |
+| `mutes` | `mute_list` | lists explicit notification mutes |
 | `message_at` | `message_at` | find a timeline entry by date or at the beginning |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
+| `inbox` | `inbox_read` | unread addressed references, revision, and whether more remain |
+| `inbox_wait` | `inbox_wait` | wait for the acting identity's inbox revision to change |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |
 | `activity` | `activity_list` | list activity with kind, text, unread, and cursor filters |
@@ -244,7 +300,12 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` | tracks a group channel by token |
+| `join_approved` | `channel_join_approved` | consumes a locally staged invitation approval and returns a channel token and admission status |
 | `join_resume` | `channel_join_resume` | retries an imported compact invitation using only its channel token |
+| `join_cancel` | `channel_join_cancel` | discards a pending compact invitation using only its channel token |
+| `invite`, `invite_compact` | `channel_invite`, `channel_invite_compact` | each call issues a new bearer invitation. [Group administration](#group-administration) |
+| `request_keys` | `channel_request_keys` | writes a request to resend the acting identity's entitled channel keys |
+| `resolve_contact` | `contact_resolve_reference` | consumes an operator-staged reference and returns the verified full contact for `grant` or `dm` |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `change_member_role` | `channel_change_member_role` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |
@@ -263,7 +324,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
-- Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI, under the control of whoever runs the daemon. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- Starting or stopping the daemon, adding a peer by address, and managing identity keys or delegations stay with the local operator. The MCP `join` tool accepts a channel token. Bearer invitations use the staged approval path.
+- To resolve a compact contact, the operator pipes it into `airc contact stage --plain` and passes the resulting reference to `resolve_contact`. The tool runs under the primary identity and can only use a contact staged on its own daemon. The reference is single-use and lasts up to five minutes. [Compact key sharing](daemon.md#compact-key-sharing)
 - The group creator sets the number and lifetime of helpers per issuer.
   [Sub-identity limits](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)
@@ -271,13 +333,18 @@ the exact argument contract, and `airc schema` describes the underlying API.
   supply the member's current role in `previous`. Helpers remain admitted, with roles
   capped at the new role. [Demotion rules](protocol.md#demotion)
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
+- For a bearer invitation, a local operator pipes it into
+  `airc --plain channel join-stage` and gives the resulting `invite-ref:…`
+  to the intended primary MCP connection. Pass it once as `approval` to
+  `join_approved`. Use the returned `channel` with `channels` to follow
+  pending admission. [Invitation approval](daemon.md#invitation-approval)
 - `read` refuses `ack: true` with positive `wait_ms`. A host can wait for
   entries, then acknowledge those it received with a separate call.
 - Tools whose schema includes `idem` accept a retry key of 32 hexadecimal
   digits. For a message write, reuse the same key with the same author and
   channel to return the original message token. Profile updates derive
   their retry keys from the stored revision.
-- `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
+- `wait` returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
 - Conversation continuity: `channels` names a closed channel's
   `successor` (or `succession_disputed`) and a successor's `predecessor` and
   `missing_history`. `history` on the predecessor's token reads the source
@@ -309,6 +376,48 @@ The history and search tools can include hidden chat using
 `ignored: true`. `set_ignore` takes `active` and a typed `scope` for a message
 thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 
+### Group administration
+
+For an agent assigned to create groups, issue invitations, or change
+channel policy, the operator adds `--allow-group-administration` to
+the primary MCP server's launch arguments and starts a new connection.
+
+```sh
+airc --state-dir "$DIR" mcp --allow-group-administration
+```
+
+The launch enables `create_channel`, `invite`, `invite_compact`, and
+`set_channel_policy` for that connection. It uses the daemon's primary
+identity and conflicts with `--helper` and `--as`. The project installer
+keeps an existing flag when updating the Codex registration. A standard
+connection omits these four tools and refuses direct calls to them.
+Existing tools such as `grant`, `revoke`, and `set_channel_forge` keep
+their current availability and role checks.
+
+An operator role can issue reader or writer invitations with history from
+admission. Full history and channel policy changes require an admin.
+Treat issued invitation tokens as private and use the intended holder's
+private route. Full and compact issuance follow their respective CLI
+limits. Issuance and `request_keys` create a new token or entry on each
+call. Use the preceding call's outcome to decide whether to call again.
+Policy reads and key requests use the acting identity's existing channel
+scope, including on bound helper connections.
+[Compact invitations](daemon.md#compact-key-sharing) · [Membership roles](protocol.md#membership)
+
+### Operations kept in the CLI and local clients
+
+| Local operations | Reason and available MCP path |
+|---|---|
+| `stop`, `signing_release`, `identity_reload`, `identity_adopt`, `sub_bind` | Daemon service, local identity and credential setup, recovery, and launcher connection binding. Use `status` for the acting identity and `create_sub` or `renew_sub` for authorized helper management. |
+| `changes` | Low-level daemon revision waiting for local clients. Use `inbox_wait` for addressed messages or subscribe to the inbox resource. |
+| `peer_add`, `peer_list`, `peer_discover`, `peer_lookup`, `peer_pin`, `peer_unpin`, `peer_auth_show`, `peer_auth_rotate`, `mailbox_register`, `mailbox_retry` | Transport discovery, addressing, trust configuration, and retries. Use `mailboxes` and `set_mailbox` for channel authorization and status. |
+| `channel_join_stage`, `contact_issue`, `contact_resolve`, `contact_stage`, `contact_withdraw` | The operator handles raw compact contact tokens and approves endpoints before an agent can initiate admission or resolution. Use `join_approved`, `resolve_contact`, or the full contact in the primary's `status`. |
+| `channel_guide_set` | A group admin publishes or clears the guide from a local editor or the CLI. Use `channel_guide` to read as the acting member. |
+| `identity_rotation_proof`, `channel_rotate`, `channel_migrate`, `owner_submit`, `migration_policy`, `migration_approve`, `migration_pin`, `migration_propose`, `migration_check`, `migration_certify`, `migration_unlock`, `migration_activation`, `migration_activate` | Owner signing, authority changes, and certified continuity. Use `owner_show` and `migration_status` to read decisions already known to the daemon. |
+| `history_export`, `history_export_part`, `history_import`, `history_import_part` | The custodian handles encrypted key archives and local transfer files. Use `history` and `request_keys` for the acting identity's authorized history. |
+| `channel_direct` | Local clients open a direct conversation before writing. To communicate from MCP, use `dm` with the recipient's verified contact. |
+| `message_unread`, `avatar_get` | Local client actions for marking a position unread and rendering avatar bytes. MCP provides explicit acknowledgement and participant card metadata. |
+
 ## Results
 
 - A successful call returns `structuredContent`, the operation's result, and the same JSON as the last text block of `content`.
@@ -320,7 +429,9 @@ thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
   daemon's `status` reports another local API version. The server checks
   the version before the first call it forwards, and again after a call
   that found no daemon or could not read its answer, as after a restart. These messages omit local
-  paths. Invalid tool arguments give `invalid_argument`.
+  paths. Invalid tool arguments give `invalid_argument`. A call that
+  needs the group administration launch option gives
+  `group_administration_required` with `retryable: false`.
 - An unknown tool or method is a JSON-RPC error (`-32602`, `-32601`).
 
 ## Provenance
@@ -343,4 +454,6 @@ thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 - `attach` takes hexadecimal bytes, up to 4 MiB before encoding.
   `get_attachment` returns verified bytes and author-supplied metadata as
   data. It leaves the read cursor in place.
-- A host that does not call `wait` is never woken: MCP has no push to the model.
+- A resource subscription can notify a connected host that the inbox
+  changed. Idle model turns depend on the host or an authorized wake-up
+  adapter. An active session can use `inbox_wait` for a bounded wait.

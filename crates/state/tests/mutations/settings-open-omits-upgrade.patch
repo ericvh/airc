@@ -1,0 +1,10 @@
+--- a/crates/state/src/settings.rs
++++ b/crates/state/src/settings.rs
+@@ -241,7 +241,4 @@
+     let settings = decode(path, file.as_ref(), version, upgrades)?;
+     validate(&settings).map_err(|reason| refused(path, reason))?;
+-    if file.as_ref().is_some_and(|file| file.version < version) {
+-        write(path, version, file, &encode(path, &settings)?)?;
+-    }
+     Ok(settings)
+ }

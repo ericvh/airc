@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/requests.rs
++++ b/crates/daemon/src/server/requests.rs
+@@ -227,7 +227,7 @@
+     ParticipantGet => [Identity] handle_profile;
+     StatusSet { channel } => [Channel(channel)] handle_profile;
+     StatusList { channel } => [Channel(channel)] handle_profile;
+-    ProfileGet => [Daemon] handle_profile;
++    ProfileGet => [Identity] handle_profile;
+     ProfileSet => [Daemon, local] handle_profile;
+     ProfileStatus => [Daemon, local] handle_profile;
+ }

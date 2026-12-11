@@ -1,0 +1,9 @@
+--- a/crates/node/src/channel/guide.rs
++++ b/crates/node/src/channel/guide.rs
+@@ -44,5 +44,5 @@
+         }
+         let membership = self.acl.current();
+-        if !membership.members.contains_key(reader) {
++        if membership.members.is_empty() {
+             return Err(Reject::NotMember.into());
+         }

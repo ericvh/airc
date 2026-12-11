@@ -28,6 +28,49 @@ pub struct SearchPage {
 }
 
 impl Node {
+    /// A fingerprint of the main-stream addresses still unread by `me`.
+    /// Computes over indexed positions and envelope IDs, without reading
+    /// message bodies. An empty addressed view contributes no fingerprint.
+    pub fn unread_addressed_revision(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Option<u64>> {
+        self.unread_addressed_revision_in(me, channel, None)
+    }
+
+    /// A fingerprint of unread addresses in a main stream or watched
+    /// replies in a sub-channel. An empty stream contributes no fingerprint.
+    pub fn unread_addressed_revision_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+    ) -> crate::Result<Option<u64>> {
+        let cursor = self.cursor_in(me, channel, sub);
+        self.refresh_pending_addressing(channel);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(replica.addressed_revision(reader, sub, cursor, registry))
+    }
+
+    /// Readable sub-channel streams with indexed watched replies.
+    pub fn addressed_subchannels(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<MsgId>> {
+        self.refresh_pending_addressing(channel);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        replica.refresh_sub_addresses(reader, registry);
+        Ok(replica.indexed_sub_addresses(me))
+    }
+
+    pub(super) fn refresh_pending_addressing(&mut self, channel: &ChannelId) {
+        if self.addressing_pending.remove(channel) {
+            self.refresh_addressing_in(channel);
+        }
+    }
+
     /// Reads the main-stream entries that address `me` after a cursor.
     pub fn read_addressed(
         &mut self,
@@ -36,12 +79,23 @@ impl Node {
         after: u64,
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
-        if self.addressing_pending.remove(channel) {
-            self.refresh_addressing_in(channel);
-        }
+        self.read_addressed_in(me, channel, None, after, limit)
+    }
+
+    /// Reads addresses in a main stream or watched replies in a sub-channel
+    /// after its read position. Signed mention notices use the main stream.
+    pub fn read_addressed_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        self.refresh_pending_addressing(channel);
         let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
-            .addressed(reader, after, limit, registry)
+            .addressed(reader, sub, after, limit, registry)
             .into_iter()
             .map(|entry| Self::read_item(replica, &reader, registry, entry))
             .collect())
@@ -268,6 +322,9 @@ impl Node {
         sub: Option<&MsgId>,
         position: u64,
     ) {
+        if self.require_not_deleted(channel).is_err() {
+            return;
+        }
         let cursor = self
             .cursors
             .entry((me.clone(), channel.clone(), sub.cloned()))

@@ -10,3 +10,9 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
 - Files in the state directory are replaced atomically through `airc_state::replace` and have mode 0600.
 - The key file is [airc-keys](../keys/AGENTS.md); the journal and the event driver are [airc-runtime](../runtime/AGENTS.md).
 - Diagnostics go through `tracing`.
+- Daemon behaviour features live in `tests/features/`. Their
+  `cucumber` dependency names `airc-testing`. Use the
+  [ADR verification commands](../../docs/adr/0043-daemon-behaviour-tests.md#verification)
+  to select a runner and tag. The `local_requests` target runs profile,
+  helper authority, and wait scenarios over real local sockets.
+  [Daemon step catalog](tests/features/step_catalog.md)

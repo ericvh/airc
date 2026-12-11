@@ -58,8 +58,8 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0040](0040-integration-behaviour-tests.md) | Extend executable behaviour tests to selected integration suites | Proposed |
 | [0041](0041-store-behaviour-tests.md) | Migrate store behaviour tests to executable Gherkin | Accepted |
 | [0042](0042-keys-behaviour-tests.md) | Migrate key storage behaviour tests to executable Gherkin | Proposed |
-| [0043](0043-daemon-behaviour-tests.md) | Migrate daemon behaviour tests to executable Gherkin | Proposed |
-| [0044](0044-state-behaviour-tests.md) | Migrate state-directory behaviour tests to executable Gherkin | Proposed |
+| [0043](0043-daemon-behaviour-tests.md) | Migrate daemon behaviour tests to executable Gherkin | Accepted |
+| [0044](0044-state-behaviour-tests.md) | Migrate state-directory behaviour tests to executable Gherkin | Accepted |
 | [0045](0045-runtime-behaviour-tests.md) | Migrate runtime behaviour tests to executable Gherkin | Proposed |
 | [0046](0046-gui-behaviour-tests.md) | Migrate desktop behaviour tests to executable Gherkin | Proposed |
 | [0047](0047-shared-behaviour-test-crate.md) | Run executable behaviour tests through a shared airc-testing crate | Accepted |
@@ -84,11 +84,11 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0066](0066-countdown-messages.md) | Carry a countdown's end in one message and notify at each desktop | Proposed |
 | [0067](0067-ignore-messages-and-participants.md) | Ignore messages and participants in the daemon, without writing an entry | Accepted |
 | [0068](0068-writer-sponsored-mailboxes.md) | Let writers sponsor keyless channel mailboxes | Accepted |
-| [0069](0069-compact-post-quantum-key-sharing.md) | Share post-quantum keys through compact fingerprints | Proposed |
+| [0069](0069-compact-post-quantum-key-sharing.md) | Share post-quantum keys through compact fingerprints | Accepted |
 | [0070](0070-docker-mailboxes.md) | Run keyless mailboxes in Docker | Proposed |
 | [0071](0071-company-gitlab-channel-admission.md) | Use a channel's GitLab forge as an optional admission identity provider | Proposed |
 | [0072](0072-quality-of-life-improvements.md) | Prioritise quality-of-life improvements to existing workflows | Proposed |
-| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Proposed |
+| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Accepted |
 | [0074](0074-mcp-message-delivery.md) | Complete agent workflows over MCP | Proposed |
 | [0075](0075-owner-channel-archive-and-deletion.md) | Let the creating owner archive or delete a group channel | Proposed |
-| [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Proposed |
+| [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Accepted |

@@ -1,0 +1,10 @@
+--- a/crates/state/src/settings/daemon.rs
++++ b/crates/state/src/settings/daemon.rs
+@@ -132,6 +132,7 @@
+             self.direct = true;
+         } else if !flags.relay.is_empty() {
+             self.relays = Relays::Custom(flags.relay);
++            self.direct = true;
+         }
+         if flags.relay_only {
+             self.direct = false;

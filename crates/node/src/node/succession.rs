@@ -278,6 +278,15 @@ impl Node {
     ) -> crate::Result<Vec<Stored>> {
         self.require_migration_authority()?;
         let proposal = certificate.proposal();
+        if let Err(deleted) = self.require_not_deleted(&proposal.source) {
+            if self
+                .verify_migration_certificate(certificate)
+                .is_ok_and(|id| self.cutovers.knows(&proposal.source, &id))
+            {
+                return Ok(Vec::new());
+            }
+            return Err(deleted);
+        }
         let pinned = self.migrations.policy(&proposal.source).cloned();
         let mut records = Vec::new();
         if let Some(bootstrap) = bootstrap {
@@ -341,6 +350,7 @@ impl Node {
     ) -> crate::Result<MigrationId> {
         self.require_migration_authority()?;
         let proposal = certificate.proposal();
+        self.require_not_deleted(&proposal.source)?;
         let id = match self.migrations.policy(&proposal.source) {
             Ok(policy) => self.verify_certificate_under(certificate, policy)?,
             Err(unpinned) => {
@@ -380,6 +390,13 @@ impl Node {
             .map(|head| (head.author.clone(), head.seq))
             .collect();
         if let Some(replica) = self.channels.get_mut(&source) {
+            replica.close(heads);
+            if replica.is_archived() {
+                self.invalidate_archive_streams(&source);
+            } else {
+                self.addressing_pending.insert(source.clone());
+            }
+        } else if let Some(replica) = self.retired_channels.get_mut(&source) {
             replica.close(heads);
         }
         self.cutovers.applied.insert(
@@ -521,6 +538,9 @@ impl Node {
         {
             return Err(self.closed_channel(&proposal.source));
         }
+        if !self.cutovers.knows(&proposal.source, &migration) {
+            self.require_not_deleted(&proposal.source)?;
+        }
         let (successor, written) = self
             .start_successor(me, &migration, roster, now_ms)?
             .ok_or(airc_proto::Error::Invalid(
@@ -562,6 +582,7 @@ impl Node {
             .ok_or(airc_proto::Error::Invalid(
                 "no undisputed applied cutover names this successor",
             ))?;
+        self.require_lifecycle_writable(&successor)?;
         check_activation(&activation, &roster, &self.registry)?;
         self.join(&successor);
         let before = self.held(&successor);

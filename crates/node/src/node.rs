@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use airc_crypto::{Entropy, KemPublicKey, KeyFingerprint, PublicKey, Registry};
-use airc_net::{Datagram, PeerId};
+use airc_net::{Datagram, DatagramPermit, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
     ParticipantKind, Signed, TransportKind, Wire, limits,
@@ -37,6 +37,7 @@ mod history_keys;
 mod identities;
 mod ingest;
 mod leases;
+mod lifecycle;
 mod mailboxes;
 mod membership;
 mod migration;
@@ -62,6 +63,7 @@ pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
+pub use lifecycle::PreparedLifecycleReceipt;
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
@@ -162,6 +164,12 @@ pub struct Node {
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
+    lifecycle: lifecycle::LifecycleReceipts,
+    /// Deleted replicas awaiting purge. Accessible only to checkpointing and
+    /// lifecycle authority verification, with their opened state discarded.
+    retired_channels: BTreeMap<ChannelId, Channel>,
+    /// Sources with a committed tombstone later in the journal tail.
+    replay_deletions: BTreeSet<ChannelId>,
     /// Imports of multi-part history archives, by manifest ID.
     archive_imports: history_archive::ArchiveImports,
     /// Moderation notices that wait for their direct channel.
@@ -200,11 +208,13 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
     readable_streams: BTreeSet<ReadableStream>,
     invalidated_streams: BTreeSet<ChannelId>,
     addressed_changes: BTreeSet<PublicKey>,
+    sub_addressed_changes: BTreeSet<PublicKey>,
     addressing_pending: BTreeSet<ChannelId>,
     /// Join requests received since the last [`Node::take_join_requests`].
     joins: Vec<JoinRequest>,
@@ -246,6 +256,9 @@ impl Node {
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
+            lifecycle: lifecycle::LifecycleReceipts::default(),
+            retired_channels: BTreeMap::new(),
+            replay_deletions: BTreeSet::new(),
             archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),
             clear_notices: false,
@@ -270,10 +283,12 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
             readable_streams: BTreeSet::new(),
             invalidated_streams: BTreeSet::new(),
             addressed_changes: BTreeSet::new(),
+            sub_addressed_changes: BTreeSet::new(),
             addressing_pending: BTreeSet::new(),
             joins: Vec::new(),
             quota: Some(Quota::default()),
@@ -383,6 +398,9 @@ impl Node {
     /// decide; it admits the requester with [`Node::grant`].
     pub fn take_join_requests(&mut self) -> Vec<JoinRequest> {
         std::mem::take(&mut self.joins)
+            .into_iter()
+            .filter(|request| self.require_lifecycle_writable(&request.channel).is_ok())
+            .collect()
     }
 
     /// Whether `identity` was a member of `channel` and has been removed.
@@ -409,7 +427,15 @@ impl Node {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Channels this node holds a replica of.
+    /// Revokes queued frames, including any the transport has taken.
+    /// The next sync round regenerates frames from the live replicas.
+    pub fn invalidate_outbound(&mut self) {
+        self.outbound_permit.revoke();
+        self.outbound_permit = DatagramPermit::default();
+        self.outbox.clear();
+    }
+
+    /// Channels this node holds a live replica of.
     pub fn channels(&self) -> impl Iterator<Item = &ChannelId> {
         self.channels.keys()
     }
@@ -452,6 +478,7 @@ impl Node {
                 .is_some_and(|entry| matches!(entry.envelope.body, Body::Acl(AclOp::Create(..))))
         });
         if let Some((id, _)) = made {
+            self.require_not_deleted(id)?;
             return Ok(id.clone());
         }
         let mut observers = observers.to_vec();
@@ -476,6 +503,7 @@ impl Node {
             max_subs: terms.max_subs,
         };
         let id = genesis.channel_id(&self.registry)?;
+        self.require_lifecycle_writable(&id)?;
         self.authorize_new_genesis(&genesis, &id, now_ms)?;
         if !self.channels.contains_key(&id) {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
@@ -523,6 +551,11 @@ impl Node {
         Ok(())
     }
 
+    /// Records queued for the driver, in the order they must be journaled.
+    pub fn pending_records(&self) -> &[Stored] {
+        &self.stored
+    }
+
     /// Records applied since the last call: envelopes, fork proofs, owner
     /// histories, and local policies. Migration locks are not among them;
     /// see [`Stored`]. A driver that appends them to durable storage
@@ -547,10 +580,20 @@ impl Node {
 
     /// Identities whose addressed entries changed since the last call.
     pub fn take_addressed_changes(&mut self) -> BTreeSet<PublicKey> {
+        self.refresh_pending_addresses();
+        std::mem::take(&mut self.addressed_changes)
+    }
+
+    /// Identities whose addressed replies in sub-channels changed.
+    pub fn take_subchannel_addressed_changes(&mut self) -> BTreeSet<PublicKey> {
+        self.refresh_pending_addresses();
+        std::mem::take(&mut self.sub_addressed_changes)
+    }
+
+    fn refresh_pending_addresses(&mut self) {
         for channel in std::mem::take(&mut self.addressing_pending) {
             self.refresh_addressing_in(&channel);
         }
-        std::mem::take(&mut self.addressed_changes)
     }
 
     fn record_readable_streams(
@@ -576,6 +619,9 @@ impl Node {
                 if replica.refresh_addressed(local.reader(reader), &self.registry) {
                     self.addressed_changes.insert(reader.clone());
                 }
+                if replica.refresh_sub_addresses(local.reader(reader), &self.registry) {
+                    self.sub_addressed_changes.insert(reader.clone());
+                }
             }
         }
     }
@@ -587,6 +633,7 @@ impl Node {
             replica.take_stream_invalidation();
             for (reader, local) in &self.locals {
                 replica.refresh_addressed(local.reader(reader), &self.registry);
+                replica.refresh_sub_addresses(local.reader(reader), &self.registry);
             }
         }
     }
@@ -612,7 +659,7 @@ impl Node {
     /// with its first key operation: that names both parties, whose keys
     /// derive the channel.
     pub fn join(&mut self, channel: &ChannelId) {
-        if self.channels.contains_key(channel) {
+        if self.channels.contains_key(channel) || self.require_not_deleted(channel).is_err() {
             return;
         }
         if channel.is_direct() {
@@ -631,6 +678,7 @@ impl Node {
         since_ms: Option<u64>,
         idem: IdemKey,
     ) -> crate::Result<Retention> {
+        self.require_not_deleted(channel)?;
         if let Some(existing) = self.retention_retries.get(&(channel.clone(), idem)) {
             return Ok(*existing);
         }
@@ -749,6 +797,7 @@ impl Node {
     }
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
+        self.require_not_deleted(channel)?;
         self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
     }
 
@@ -759,6 +808,7 @@ impl Node {
         me: &'a PublicKey,
         channel: &ChannelId,
     ) -> crate::Result<(Reader<'a>, &'a mut Channel, &'a Registry)> {
+        self.require_not_deleted(channel)?;
         let reader = self
             .locals
             .get(me)
@@ -773,14 +823,26 @@ impl Node {
 
     /// Current members of a group channel.
     pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
-        Ok(self.replica(channel)?.members())
+        let replica = self.replica(channel)?;
+        let mut members = replica.members();
+        members.retain(|identity, member| {
+            if !replica.permits_archive_member(identity) {
+                return false;
+            }
+            if let Some(archived) = replica.archive_member(identity) {
+                member.role = member.role.min(archived.role);
+                member.history = member.history.min(archived.history);
+            }
+            true
+        });
+        Ok(members)
     }
 
     /// Whether this replica currently admits `identity` in `channel`.
     pub fn has_member(&mut self, channel: &ChannelId, identity: &PublicKey) -> bool {
-        self.channels
-            .get_mut(channel)
-            .is_some_and(|replica| replica.has_member(identity))
+        self.channels.get_mut(channel).is_some_and(|replica| {
+            replica.has_member(identity) && replica.permits_archive_member(identity)
+        })
     }
 
     /// Grant ID and end of this helper's current admission under `issuer`.
@@ -802,7 +864,7 @@ impl Node {
 
     /// A held entry as signed, sealed body included.
     pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
-        self.channels.get(channel)?.entry(id)?.signed.clone()
+        self.channels.get(channel)?.archive_transfer(id)
     }
 
     /// Number of entries held for `channel`, valid or not.
@@ -812,7 +874,11 @@ impl Node {
 
     /// Number of entries held in every channel, valid or not.
     pub fn held_entries(&self) -> usize {
-        self.channels.values().map(Channel::len).sum()
+        self.channels
+            .values()
+            .chain(self.retired_channels.values())
+            .map(Channel::len)
+            .sum()
     }
 
     /// Authors whose log in `channel` is proven forked.
@@ -846,4 +912,12 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    permit: DatagramPermit,
+}
+
+impl OutboundDatagram {
+    /// Permission to send the queued frame, which the node can revoke.
+    pub fn permit(&self) -> &DatagramPermit {
+        &self.permit
+    }
 }

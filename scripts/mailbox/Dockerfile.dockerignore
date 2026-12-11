@@ -4,3 +4,6 @@
 !crates/
 !crates/**
 crates/**/target/
+!vendor/
+!vendor/iroh/
+!vendor/iroh/**

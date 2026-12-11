@@ -8,6 +8,7 @@ use egui::{
     Align, Context, CornerRadius, FontId, Frame, Id, Layout, Margin, Modal, Rect, RichText,
     ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
+use std::time::{Duration, Instant};
 
 use crate::daemon::{Group, Stream};
 use crate::dialog::Content;
@@ -20,6 +21,7 @@ use crate::theme::{self, BORDER, ERROR, MUTED, SIDEBAR, TEXT, caption, literal, 
 use crate::widgets;
 
 mod forms;
+mod guide;
 #[cfg(test)]
 mod inspector;
 
@@ -45,6 +47,8 @@ pub(crate) enum Pane {
     Helpers,
     /// The channel policy.
     Policy,
+    /// The group's guide.
+    Guide,
     /// The sub-channels, and a new one.
     Subchannels,
     /// The forge links of the conversation.
@@ -56,7 +60,10 @@ impl Pane {
     const GROUPS: [(&'static str, &'static [Self]); 3] = [
         ("You", &[Self::Notifications, Self::Following, Self::Keys]),
         ("People", &[Self::Invitations, Self::Grant, Self::Helpers]),
-        ("Channel", &[Self::Policy, Self::Subchannels, Self::Forge]),
+        (
+            "Channel",
+            &[Self::Guide, Self::Policy, Self::Subchannels, Self::Forge],
+        ),
     ];
 
     fn label(self) -> &'static str {
@@ -68,6 +75,7 @@ impl Pane {
             Self::Grant => "Grant access",
             Self::Helpers => "Helpers",
             Self::Policy => "Policy",
+            Self::Guide => "Guide",
             Self::Subchannels => "Sub-channels",
             Self::Forge => "Forge",
         }
@@ -82,6 +90,7 @@ impl Pane {
             Self::Grant => Glyph::Grant,
             Self::Helpers => Glyph::Helpers,
             Self::Policy => Glyph::Policy,
+            Self::Guide => Glyph::Guide,
             Self::Subchannels => Glyph::SubChannels,
             Self::Forge => Glyph::Forge,
         }
@@ -119,6 +128,11 @@ pub(crate) enum Write {
     /// A change the pane shows once the group view is read again; the text
     /// is the notice shown when it is written.
     Saved(&'static str),
+    /// A publication or clear, followed by a fresh guide read.
+    Guide {
+        channel: String,
+        notice: &'static str,
+    },
     /// An invitation, shown in its own dialog; true to copy it too.
     Invite(bool),
     /// A sub-channel of the channel, which is opened once it exists.
@@ -129,6 +143,8 @@ pub(crate) enum Write {
 pub(crate) enum ChannelAction {
     /// Close the window.
     Close,
+    /// Discard the displayed guide and read the current revision.
+    ReloadGuide,
     /// Send a request.
     Write(Request, Write),
     /// Mute the conversation, or unmute it.
@@ -148,6 +164,7 @@ pub(crate) struct ChannelWindow {
     grant: GrantForm,
     helpers: HelperForm,
     policy: PolicyForm,
+    guide: guide::Guide,
     subchannel: SubchannelForm,
     forge: ForgeForm,
     error: Option<String>,
@@ -172,6 +189,7 @@ impl ChannelWindow {
             grant: GrantForm::new(channel.clone(), admin),
             helpers: HelperForm::new(channel, group),
             policy: PolicyForm::new(group.policy.as_ref()),
+            guide: guide::Guide::default(),
             subchannel: SubchannelForm::default(),
             forge: ForgeForm::new(forge, stream.sub.is_some()),
             stream,
@@ -189,6 +207,9 @@ impl ChannelWindow {
 
     /// Turns to `pane`.
     pub(crate) fn show_pane(&mut self, pane: Pane) {
+        if self.pane == Pane::Guide && pane != Pane::Guide {
+            self.reset_guide();
+        }
         self.pane = pane;
         self.error = None;
         self.notice = None;
@@ -204,9 +225,44 @@ impl ChannelWindow {
             Pane::Grant => self.grant.saved(),
             Pane::Helpers => self.helpers.saved(),
             Pane::Policy => self.policy.saved(),
+            Pane::Guide => {}
             Pane::Subchannels => self.subchannel = SubchannelForm::default(),
             Pane::Forge => self.forge.saved(),
             Pane::Notifications | Pane::Keys | Pane::Invitations => {}
+        }
+    }
+
+    /// Whether the open pane needs the guide and has no read in flight.
+    pub(crate) fn needs_guide(&self, now: Instant) -> bool {
+        self.shows_guide() && self.guide.needs_read(now)
+    }
+
+    /// Whether the guide pane is selected.
+    pub(crate) fn shows_guide(&self) -> bool {
+        self.pane == Pane::Guide
+    }
+
+    /// Records the read whose result belongs to this view.
+    pub(crate) const fn reading_guide(&mut self, serial: u64) {
+        self.guide.reading = Some(serial);
+    }
+
+    /// Applies an answer if it belongs to this view.
+    pub(crate) fn read_guide(
+        &mut self,
+        serial: u64,
+        result: Result<airc_api::api::ChannelGuide, String>,
+        now: Instant,
+    ) -> Option<Duration> {
+        self.guide.complete(serial, result, now)
+    }
+
+    /// Discards the old guide, draft and any in-flight read.
+    pub(crate) fn reset_guide(&mut self) {
+        self.guide = guide::Guide::default();
+        if self.pane == Pane::Guide {
+            self.error = None;
+            self.notice = None;
         }
     }
 
@@ -417,7 +473,7 @@ impl ChannelWindow {
     /// Whether the pane shown keeps buttons in a bar under its rows.
     fn has_footer(&self, actor: &Member) -> bool {
         match self.pane {
-            Pane::Following | Pane::Invitations | Pane::Grant | Pane::Helpers => true,
+            Pane::Following | Pane::Invitations | Pane::Grant | Pane::Helpers | Pane::Guide => true,
             Pane::Policy | Pane::Forge => actor.role == Role::Admin,
             Pane::Subchannels => actor.role.manages_channel(),
             Pane::Notifications | Pane::Keys => false,
@@ -434,6 +490,16 @@ impl ChannelWindow {
                 .flatten()
         };
         match self.pane {
+            Pane::Guide => match self
+                .guide
+                .footer(ui, &self.stream.channel, actor.role, enabled)
+            {
+                Ok(action) => action,
+                Err(error) => {
+                    self.failed(error);
+                    None
+                }
+            },
             Pane::Following => save(
                 self.following.request(),
                 "Save following",
@@ -542,6 +608,7 @@ impl ChannelWindow {
             Pane::Policy => self
                 .policy
                 .rows(ui, actor.role == Role::Admin, group.policy.is_some()),
+            Pane::Guide => self.guide.rows(ui, actor.role),
             Pane::Subchannels => {
                 if let Some(action) = self.subchannel.rows(
                     ui,

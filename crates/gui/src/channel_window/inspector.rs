@@ -108,6 +108,22 @@ fn channel_inspector() {
             Some(&forge),
             pane,
         ));
+        if pane == Pane::Guide {
+            let mut window = window.borrow_mut();
+            window.reading_guide(1);
+            window.read_guide(
+                1,
+                Ok(airc_api::api::ChannelGuide {
+                    channel: "ch:0123456789abcd".into(),
+                    status: airc_api::api::ChannelGuideStatus::Available,
+                    revision: Some("msg:8f31746d34b1e607829c2250d1f1892e5dcc1012d119acae70e3b8aab82b9e14".into()),
+                    author: Some("a1".repeat(32)),
+                    owner: Some("a1".repeat(32)),
+                    markdown: Some("# Engineering\n\nPost review requests in #build. Include the checks you ran.".into()),
+                }),
+                std::time::Instant::now(),
+            );
+        }
         let frame = crate::icons::inspector::render(FRAME, None, |ui| {
             let ctx = ui.ctx().clone();
             ctx.all_styles_mut(|style| style.animation_time = 0.0);

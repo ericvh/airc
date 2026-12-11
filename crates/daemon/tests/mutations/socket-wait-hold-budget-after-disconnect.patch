@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/connection.rs
++++ b/crates/daemon/src/server/connection.rs
+@@ -490,7 +490,7 @@
+                     Ok(actor) => {
+                         let dispatching = self.dispatching(&call.request, admitted);
+                         let stopping = matches!(call.request, Request::Stop);
+-                        let inbox_wait = matches!(call.request, Request::InboxWait { wait_ms, .. } if wait_ms > 0);
++                        let inbox_wait = false;
+                         let outcome = tokio::select! {
+                             biased;
+                             outcome = actor.dispatch(call.request) => outcome,

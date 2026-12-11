@@ -1,6 +1,6 @@
 //! Validate signed cutover boundaries against the normal replica log.
 
-use airc_proto::PROTOCOL_VERSION;
+use airc_proto::MAX_ENVELOPE_VERSION;
 use airc_proto::migration::{
     MigrationCertificate, MigrationHead, MigrationHistory, MigrationOwner, MigrationPolicy,
     MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
@@ -71,7 +71,7 @@ fn proposal(
         acl,
         history: history.commitment(&world.registry).unwrap(),
         successor,
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"successor roster"]),
     }
 }
@@ -1385,6 +1385,9 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
         .unwrap();
     let certificate = MigrationCertificate::new(drafted.proposal.clone(), vec![vote]).unwrap();
     for peer in [a.clone(), b.clone()] {
+        let node = world.node(&peer);
+        node.take_addressed_changes();
+        node.take_stream_invalidations();
         apply(
             &mut world,
             &peer,
@@ -1393,6 +1396,9 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
             &drafted.roster,
             None,
         );
+        let node = world.node(&peer);
+        node.take_addressed_changes();
+        assert_eq!(node.take_stream_invalidations(), [source.clone()].into());
     }
     assert!(
         world
@@ -1431,7 +1437,7 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
 pub(super) struct DraftedCutover {
     author: PeerId,
     policy: MigrationPolicy,
-    draft: airc_node::MigrationDraft,
+    pub(super) draft: airc_node::MigrationDraft,
 }
 
 impl DraftedCutover {
@@ -1465,14 +1471,26 @@ impl DraftedCutover {
         }
     }
 
+    pub(super) fn certificate(
+        &self,
+        signer: &SecretKey,
+        registry: &Registry,
+    ) -> MigrationCertificate {
+        common::certify(
+            self.draft.proposal.clone(),
+            &self.policy,
+            [signer],
+            registry,
+        )
+    }
+
     pub(super) fn apply(
         self,
         world: &mut World,
         signer: &SecretKey,
         peers: &[&PeerId],
     ) -> ChannelId {
-        let certificate =
-            common::certify(self.draft.proposal, &self.policy, [signer], &world.registry);
+        let certificate = self.certificate(signer, &world.registry);
         for peer in peers {
             if **peer != self.author {
                 pin(world, peer, &self.policy);
@@ -2696,7 +2714,7 @@ fn an_unlock_refuses_to_abandon_a_proposal_that_reached_its_threshold() {
         acl: vec![MsgId(suite.hash(&[b"acl"]))],
         history: suite.hash(&[label]),
         successor: ChannelId::Group(suite.hash(&[b"successor", label])),
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"roster", label]),
     };
     let (first, second) = (candidate(b"first"), candidate(b"second"));

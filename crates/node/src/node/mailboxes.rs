@@ -114,6 +114,7 @@ impl Node {
         endpoint: &PeerId,
         address: Option<MailboxAddress>,
     ) -> crate::Result<()> {
+        self.require_lifecycle_writable(channel)?;
         self.check_signing_hold(me, channel)?;
         if !self.contacts.accepts_signing_key(me) {
             return Err(Error::UnavailableSigner);
@@ -306,19 +307,30 @@ impl Node {
     ) -> crate::Result<bool> {
         let opened = signed.open(&self.registry)?;
         if opened.value.transport != self.transport
-            || (!replay && !self.contacts.accepts_signing_key(&opened.value.sponsor))
+            || (!replay
+                && (self
+                    .require_lifecycle_writable(&opened.value.channel)
+                    .is_err()
+                    || !self.contacts.accepts_signing_key(&opened.value.sponsor)))
         {
             return Ok(false);
         }
-        Ok(self
-            .channels
-            .get_mut(&opened.value.channel)
+        let channel = &opened.value.channel;
+        let replica = self.channels.get_mut(channel).or_else(|| {
+            if replay {
+                self.retired_channels.get_mut(channel)
+            } else {
+                None
+            }
+        });
+        Ok(replica
             .is_some_and(|replica| replica.store_mailbox_registration(signed, opened, replay)))
     }
 
     pub(super) fn saved_mailbox_registrations(&self) -> Vec<&Signed<MailboxRegistration>> {
         self.channels
             .values()
+            .chain(self.retired_channels.values())
             .flat_map(|replica| {
                 replica
                     .mailbox_registrations
@@ -346,6 +358,7 @@ impl Node {
                     replica
                         .mailbox_registrations
                         .values()
+                        .filter(|record| replica.archive_allows_registration(&record.value))
                         .map(|record| (record, access.required_proof())),
                 );
             } else {
@@ -355,7 +368,10 @@ impl Node {
                     replica
                         .mailbox_registrations
                         .values()
-                        .filter(|record| record.value.endpoint == to.0)
+                        .filter(|record| {
+                            record.value.endpoint == to.0
+                                && replica.archive_allows_registration(&record.value)
+                        })
                         .filter_map(|record| match &record.value.address {
                             None => Some((record, None)),
                             Some(_) if self.transport == airc_proto::TransportKind::InMemory => {

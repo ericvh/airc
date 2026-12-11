@@ -73,12 +73,7 @@ pub(super) fn prepare_core(
             node.join(&id);
         }
     }
-    if let Some(checkpoint) = contents.checkpoint {
-        node.restore_checkpoint(&checkpoint)?;
-    }
-    for record in contents.records {
-        node.restore(record)?;
-    }
+    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
     node.restored();
     channels::restore_history_archives(paths, &mut node);
     held.retain(|identity, helper| {
@@ -96,9 +91,17 @@ pub(super) fn prepare_core(
         .install(&mut node, transport)
         .map_err(Error::OwnerContacts)?;
     let owner_pins = pairings.peer_auth_pins();
-    let saved = state::finish_upgrades(paths, saved, &mut store, |identity| {
+    let mut saved = state::finish_upgrades(paths, saved, &mut store, |identity| {
         held.contains_key(identity)
     })?;
+    let previous_mutes = saved.mutes.len();
+    saved.mutes.retain(|token, _| {
+        text::parse_identity(token)
+            .is_some_and(|identity| identity == me || held.contains_key(&identity))
+    });
+    if saved.mutes.len() != previous_mutes {
+        saved.store(paths)?;
+    }
     restore_thread_watches(&mut node, &saved.thread_watches);
     restore_reads(&mut node, &me, &saved.cursors, &saved.sub_cursors);
     for (identity, reads) in &saved.subs {
@@ -143,6 +146,8 @@ pub(super) fn prepare_core(
             journal,
             join_observations,
             compact,
+            contact_references: Default::default(),
+            invitation_approvals: Default::default(),
             compact_running: Default::default(),
             compact_retry_cursor: None,
             journal_failed: false,

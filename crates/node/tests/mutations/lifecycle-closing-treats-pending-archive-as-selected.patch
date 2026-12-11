@@ -1,0 +1,12 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -381,7 +381,8 @@
+
+ impl Node {
+     fn lifecycle_action(&self, channel: &ChannelId) -> Option<&LifecycleAction> {
+-        Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
++        let group = self.lifecycle.group(channel)?;
++        Some(&group.decision.as_ref().or(group.pending_archive.as_ref())?.action)
+     }
+
+     /// Revision of the local archive view, for discarding staged transfers

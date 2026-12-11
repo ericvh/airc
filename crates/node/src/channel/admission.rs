@@ -177,6 +177,11 @@ impl Channel {
         {
             return Outcome::Rejected(Reject::OutsideRetention);
         }
+        if matches!(incoming.source, EntrySource::Peer(_))
+            && !self.expects_archive_entry(id, envelope)
+        {
+            return Outcome::Rejected(Reject::OutsideArchive);
+        }
         if let Some(entry) = self.entries.get(id) {
             // A copy brings back a pruned entry, or the body of one held as
             // a header alone, unless a retraction removed it.
@@ -296,6 +301,7 @@ impl Channel {
         // sync goes on with peers that have not learned the cutover. It
         // changes no membership and delivers no keys.
         let outside = self.outside_boundary(author, envelope.seq);
+        let archive_excludes = !self.archived_position(author, envelope.seq);
         let mut before = None;
         if let Some(entry) = acl_entry.filter(|_| !outside) {
             before = Some(self.acl.current());
@@ -304,8 +310,15 @@ impl Channel {
             self.invalidate_addressing();
         }
         if let Some(keys) = op.and_then(AclOp::keys).filter(|_| !outside) {
-            self.absorb(id, envelope, keys, locals, registry);
-            if !keys.fresh {
+            let no_keys = Locals::new();
+            self.absorb(
+                id,
+                envelope,
+                keys,
+                if archive_excludes { &no_keys } else { locals },
+                registry,
+            );
+            if !keys.fresh && !archive_excludes {
                 // A delivery of earlier keys answers its recipients' requests.
                 let served: BTreeSet<&PublicKey> = keys.recipients().collect();
                 self.requests.retain(|_, author| !served.contains(author));
@@ -580,6 +593,7 @@ impl Channel {
         // operations made, stop counting.
         self.revisions.mark_recheck();
         self.forks.insert(author, Fork { seq, first, second });
+        self.refresh_archive_access();
         self.summary_changed();
         if self.retention.since_ms.is_some() {
             self.refresh_retention();

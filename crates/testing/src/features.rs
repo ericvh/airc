@@ -136,7 +136,7 @@ const PLATFORMS: [(&str, bool); 4] = [
 ];
 
 /// Whether the host is every platform the scenario's tags name.
-fn runs_here(
+pub(crate) fn runs_here(
     feature: &gherkin::Feature,
     rule: Option<&gherkin::Rule>,
     scenario: &gherkin::Scenario,

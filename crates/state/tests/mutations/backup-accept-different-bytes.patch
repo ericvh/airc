@@ -1,0 +1,11 @@
+--- a/crates/state/src/upgrade.rs
++++ b/crates/state/src/upgrade.rs
+@@ -72,7 +72,7 @@
+
+ fn check_backup(path: &Path, original: &[u8]) -> Result<(), Error> {
+     if crate::files::private_file(path).map_err(io_at(path))?
+-        && Zeroizing::new(fs::read(path).map_err(io_at(path))?).as_slice() == original
++        && Zeroizing::new(fs::read(path).map_err(io_at(path))?).as_slice().len() == original.len()
+     {
+         return Ok(());
+     }

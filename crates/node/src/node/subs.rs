@@ -315,7 +315,7 @@ impl Node {
     /// [`SUB_REMOVAL_GRACE_MS`] later, so that an absent issuer does not
     /// keep a sub-identity in the channel.
     pub(super) fn expire_subs(&mut self, now_ms: u64) {
-        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        let channels: Vec<ChannelId> = self.lifecycle_open_channels().cloned().collect();
         let locals: Vec<PublicKey> = self.locals.keys().cloned().collect();
         for channel in channels {
             let Ok(members) = self.members(&channel) else {

@@ -294,7 +294,7 @@ impl Node {
     pub(super) fn coordinate_quorums(&mut self, now_ms: u64) {
         let registry = self.registry.clone();
         let locals: Vec<_> = self.locals.keys().cloned().collect();
-        let channels: Vec<_> = self.channels.keys().cloned().collect();
+        let channels: Vec<_> = self.lifecycle_open_channels().cloned().collect();
         for channel in &channels {
             for me in &locals {
                 let Ok(replica) = self.replica(channel) else {

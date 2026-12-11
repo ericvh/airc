@@ -140,4 +140,15 @@ impl Node {
         let (reader, replica, registry) = self.reading(me, channel)?;
         replica.attachment(reader, message, hash, registry)
     }
+    /// Recovers the bytes of a locally authored message excluded by an archive.
+    pub fn archive_excluded_attachment(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+        hash: &airc_crypto::Digest,
+    ) -> crate::Result<crate::Attachment> {
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        replica.excluded_attachment(reader.identity, message, hash, registry)
+    }
 }

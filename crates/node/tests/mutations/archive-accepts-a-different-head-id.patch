@@ -1,0 +1,11 @@
+--- a/crates/node/src/channel/migration.rs
++++ b/crates/node/src/channel/migration.rs
+@@ -267,7 +267,7 @@
+                         "migration history has a missing log position",
+                     ));
+                 }
+-                if expected != Some(id) {
++                if matches!(cut, HistoryCut::Migration) && expected != Some(id) {
+                     return Err(HistoryError::Invalid(
+                         "migration history does not match the author log",
+                     ));

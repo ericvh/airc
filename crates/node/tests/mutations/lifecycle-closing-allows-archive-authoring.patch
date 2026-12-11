@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -344,7 +344,7 @@
+     /// Checks whether a selected lifecycle receipt forbids new channel writes.
+     pub fn require_lifecycle_writable(&self, channel: &ChannelId) -> Result<()> {
+         match self.lifecycle_action(channel) {
+-            Some(LifecycleAction::Archive { .. }) => Err(crate::Error::ArchivedChannel),
++            Some(LifecycleAction::Archive { .. }) => Ok(()),
+             Some(LifecycleAction::Delete) => Err(crate::Error::DeletedChannel),
+             None => Ok(()),
+         }

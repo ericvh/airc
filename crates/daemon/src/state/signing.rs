@@ -274,4 +274,4 @@ pub(crate) fn record(paths: &Paths, node: &Node, last: &mut Option<Vec<u8>>) -> 
 }
 
 #[cfg(test)]
-mod tests;
+mod behaviour;

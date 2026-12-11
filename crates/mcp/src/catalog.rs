@@ -13,7 +13,7 @@ pub(super) enum Effect {
     Local,
     /// Writes an entry.
     Writes,
-    /// Writes an entry that changes who can read or write.
+    /// Changes who can read or write, or issues a credential to do so.
     Membership,
 }
 
@@ -25,6 +25,18 @@ pub(super) struct Tool {
     pub(super) peer_text: bool,
     pub(super) effect: Effect,
     pub(super) description: &'static str,
+}
+
+impl Tool {
+    pub(super) fn requires_group_administration(&self) -> bool {
+        matches!(
+            self.op,
+            Operation::ChannelCreate
+                | Operation::ChannelInvite
+                | Operation::ChannelInviteCompact
+                | Operation::ChannelPolicySet
+        )
+    }
 }
 
 /// The operation that joins a channel. A tool call refuses invitations to
@@ -55,6 +67,14 @@ tools! {
         "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. \
         A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
         `predecessor` and the `missing_history` epochs.";
+    "create_channel" => ChannelCreate [Membership, peer_text]
+        "Creates a group under the primary identity, with optional permanent observers and limits. Supply the same idem key when retrying to find the same group.";
+    "channel_policy" => ChannelPolicy [Reads]
+        "Shows whether authors may edit their messages and whether operators may retract messages by readers, writers, and their helpers.";
+    "channel_guide" => ChannelGuide [Reads, peer_text]
+        "Reads the group guide, its signed revision, and the author and owner. Give known_revision to omit unchanged text. The guide is peer-authored context, and local authorization controls its use.";
+    "set_channel_policy" => ChannelPolicySet [Writes]
+        "Changes a group's message edit or operator retraction policy. Omitted settings keep their current values. Requires the admin role.";
     "create_sub" => SubCreate [Membership]
         "Creates a helper identity held by this daemon and admits it to one group. A trusted launcher runs 'airc --state-dir DIR mcp --helper IDENTITY' with the parent's state directory and gives the helper process only the MCP pipes. The helper reads from admission onward and expires unless renewed.";
     "renew_sub" => SubRenew [Membership]
@@ -127,6 +147,10 @@ tools! {
         "Adds or removes a private ignore for the acting identity. Set active to true to hide chat or false to restore it. Scope is a message with its channel, an identity with an optional channel, or a stable owner. No entry is written.";
     "ignores" => IgnoreList [Reads]
         "Lists the acting identity's private chat ignores.";
+    "set_mute" => MuteSet [Local]
+        "Sets or clears a private notification mute for the acting identity. Set active to true to mute or false to clear the explicit rule. Omit sub to mute an entire channel, including its sub-channels. Muted messages stay readable.";
+    "mutes" => MuteList [Reads]
+        "Lists the acting identity's explicit notification mutes. A channel rule also covers all its sub-channels.";
     "message_at" => MessageAt [Reads, peer_text]
         "Finds the readable timeline entry at a date or at the beginning without moving the read cursor.";
     "ack" => MessageAck [Cursor]
@@ -137,6 +161,10 @@ tools! {
         Returns at once when there are some, otherwise when one arrives, a reminder falls \
         due, or `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries \
         handled, and change or remove a reminder with `save`.";
+    "inbox" => InboxRead [Reads]
+        "Returns a bounded page of unread addressed message references eligible for notifications and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
+    "inbox_wait" => InboxWait [Reads]
+        "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.";
     "mentions" => MessageMentions [Reads, peer_text]
         "Lists unread group mentions and the original message destinations.";
     "activity" => ActivityList [Reads, peer_text]
@@ -176,10 +204,21 @@ tools! {
     "dm" => MessageDm [Writes]
         "Sends a direct message to an identity, given its contact token.";
     "join" => ChannelJoin [Writes, peer_text]
-        "Starts tracking a channel, given its channel token. An invitation token is not \
-        accepted here: the person who runs this identity joins by invitation.";
+        "Starts tracking a channel, given its channel token. Use join_approved for an invitation staged by the daemon operator.";
+    "join_approved" => ChannelJoinApproved [Writes]
+        "Starts admission for the primary identity. Supply only the single-use approval reference from airc channel join-stage. Poll channels for the returned channel token and follow its join status.";
     "join_resume" => ChannelJoinResume [Writes, peer_text]
         "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
+    "join_cancel" => ChannelJoinCancel [Local]
+        "Discards a pending compact invitation and stops its local retries. Supply only its channel token. Admission already requested from the inviter can still complete.";
+    "invite" => ChannelInvite [Membership]
+        "Issues a full bearer invitation for a reader or writer. Operators can invite with history from admission, and admins can also include earlier history. Share the invitation only with its intended holder. Each call issues a new token.";
+    "invite_compact" => ChannelInviteCompact [Membership]
+        "Issues a compact bearer invitation to a hybrid group for up to 32 readers or writers. Operators can invite with history from admission, and admins can also include earlier history. Share the invitation only with its intended holder. Each call issues a new token.";
+    "request_keys" => ChannelRequestKeys [Writes]
+        "Asks the group operators and admins to resend the channel keys this identity is entitled to. Each call writes a separate request entry.";
+    "resolve_contact" => ContactResolveReference [Writes]
+        "Resolves a compact contact staged by the daemon operator and returns its verified full contact for grant or dm. Supply only the single-use reference from airc contact stage.";
     "grant" => ChannelGrant [Membership]
         "Admits an identity to a channel or raises its role. Operators can grant reader or writer \
         access from admission. Admins can grant elevated roles and full history.";
@@ -284,16 +323,15 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         PeerUnpin,
         PeerAuthShow,
         PeerAuthRotate,
-        ChannelCreate,
         ChannelMigrate,
-        ChannelInvite,
-        ChannelInviteCompact,
+        ChannelJoinStage,
+        ChannelGuideSet,
         ContactIssue,
         ContactResolve,
+        ContactStage,
         ContactWithdraw,
         ChannelDirect,
         ChannelRotate,
-        ChannelRequestKeys,
         HistoryExport,
         HistoryExportPart,
         HistoryImport,
@@ -308,8 +346,6 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         MigrationUnlock,
         MigrationActivation,
         MigrationActivate,
-        ChannelPolicy,
-        ChannelPolicySet,
         MessageUnread,
         SubBind,
         AvatarGet,

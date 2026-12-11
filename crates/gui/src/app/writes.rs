@@ -25,7 +25,12 @@ pub(super) enum PendingWrite {
     Later,
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
+    Mutes {
+        serial: u64,
+        import: bool,
+    },
     Dialog,
+    CancelJoin,
     Direct(String),
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
@@ -173,12 +178,13 @@ impl Chat {
                 | PendingWrite::Unread
                 | PendingWrite::Later
                 | PendingWrite::Resend
+                | PendingWrite::CancelJoin
         ) {
             match result {
                 Ok(_) => {
                     self.page_poll.invalidate();
                     self.thread_poll.invalidate();
-                    if matches!(target, PendingWrite::Unread) {
+                    if matches!(target, PendingWrite::Unread | PendingWrite::CancelJoin) {
                         self.workspace_poll.invalidate();
                     }
                     if matches!(target, PendingWrite::Later) {
@@ -292,9 +298,24 @@ impl Chat {
         result: Result<WriteResult, airc_api::client::Error>,
     ) {
         use crate::channel_window::Write;
+        if let Write::Guide { channel, .. } = &write
+            && self
+                .app
+                .channel_window
+                .as_ref()
+                .is_none_or(|window| &window.stream().channel != channel)
+        {
+            return;
+        }
         let result = match result {
             Ok(result) => result,
             Err(error) => {
+                if matches!(write, Write::Guide { .. })
+                    && matches!(&error, airc_api::client::Error::Api(error) if error.code == "unknown_identity")
+                    && let Some(window) = &mut self.app.channel_window
+                {
+                    window.reset_guide();
+                }
                 let error = error_text(&error);
                 match &mut self.app.channel_window {
                     Some(window) => window.failed(error),
@@ -326,6 +347,12 @@ impl Chat {
             }
             (Write::Saved(notice), _) => {
                 if let Some(window) = &mut self.app.channel_window {
+                    window.saved(Some(notice));
+                }
+            }
+            (Write::Guide { notice, .. }, _) => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.reset_guide();
                     window.saved(Some(notice));
                 }
             }

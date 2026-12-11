@@ -156,7 +156,10 @@ impl Channel {
                         let view = self.views.entry(local.clone()).or_default();
                         view.seen.insert(id.clone());
                         match sub {
-                            Some(sub) => view.tagged.entry(sub).or_default().push(id),
+                            Some(sub) => {
+                                view.sub_addressed.queue(&sub, false);
+                                view.tagged.entry(sub).or_default().push(id);
+                            }
                             None => view.order.push(id),
                         }
                     }
@@ -177,7 +180,11 @@ impl Channel {
                             view.feed = None;
                         }
                         view.social.remove(sub);
-                        view.addressed.dirty |= sub.is_none();
+                        if let Some(sub) = sub {
+                            view.sub_addressed.queue(sub, true);
+                        } else {
+                            view.addressed.dirty = true;
+                        }
                         continue;
                     }
                     let view = self.views.entry(local.clone()).or_default();
@@ -201,6 +208,7 @@ impl Channel {
                             .and_then(|entry| entry.envelope.sub.clone())
                     {
                         readable.insert((local.clone(), Some(tagged.clone())));
+                        view.sub_addressed.queue(&tagged, false);
                         view.tagged.entry(tagged).or_default().push(id.clone());
                     }
                     match body {
@@ -214,6 +222,7 @@ impl Channel {
                         _ => {}
                     }
                     if let Some(sub) = sub {
+                        view.sub_addressed.queue(sub, false);
                         view.tagged.entry(sub.clone()).or_default().push(id);
                     } else {
                         view.order.push(id);
@@ -239,6 +248,19 @@ impl Channel {
 
     /// [`Channel::body_for`] without edits applied.
     pub(super) fn raw_body(
+        &mut self,
+        reader: &PublicKey,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> Option<Body> {
+        if !self.archive_allows(id) {
+            return None;
+        }
+        self.held_body(reader, id, registry)
+    }
+
+    /// Decodes an already authorized local recovery item.
+    pub(super) fn held_body(
         &mut self,
         reader: &PublicKey,
         id: &MsgId,
@@ -439,9 +461,17 @@ impl Channel {
 
     /// The number of positions in a stream of `reader`.
     pub(crate) fn stream_len(&self, reader: &PublicKey, sub: Option<&MsgId>) -> u64 {
-        self.views
-            .get(reader)
-            .map_or(0, |view| view.stream(sub).len() as u64)
+        let Some(view) = self.views.get(reader) else {
+            return 0;
+        };
+        let stream = view.stream(sub);
+        if self.is_archived() {
+            return stream
+                .iter()
+                .rposition(|id| self.archive_allows(id))
+                .map_or(0, |position| position as u64 + 1);
+        }
+        stream.len() as u64
     }
 
     /// The entries that edits and retractions at positions after `after`
@@ -522,7 +552,7 @@ impl Channel {
         target: &MsgId,
     ) -> Option<(Option<MsgId>, u64)> {
         let view = self.views.get(reader)?;
-        if !view.seen.contains(target) {
+        if !view.seen.contains(target) || !self.archive_allows(target) {
             return None;
         }
         let sub = &self.entries.get(target)?.envelope.sub;

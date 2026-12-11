@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -238,7 +238,7 @@
+     }
+     let mut heads = read(paths)?.map_or_else(Heads::new, |(_, heads)| heads);
+     let current = node_heads(node);
+-    for key in released {
++    for key in released.iter().take(0) {
+         match current.get(key) {
+             Some(seq) => heads.insert(key.clone(), *seq),
+             None => heads.remove(key),

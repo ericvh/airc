@@ -242,12 +242,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         TransportKind::Iroh,
         Box::new(OsEntropy),
     );
-    if let Some(checkpoint) = contents.checkpoint {
-        node.restore_checkpoint(&checkpoint)?;
-    }
-    for record in contents.records {
-        node.restore(record)?;
-    }
+    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
     node.restored();
     node.set_mailbox_key(peer_auth_key.clone());
     if options.channels.is_empty() {
@@ -274,9 +269,14 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
     let send = |outbound: OutboundDatagram| {
         let transport = Arc::clone(&transport);
         async move {
-            let datagram = outbound.datagram;
+            let datagram = &outbound.datagram;
             let _ = transport
-                .send_with_peer_proof(&datagram.to, &datagram.bytes, outbound.required_proof)
+                .send_with_peer_proof_if(
+                    &datagram.to,
+                    &datagram.bytes,
+                    outbound.required_proof,
+                    Some(outbound.permit()),
+                )
                 .await;
         }
     };

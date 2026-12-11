@@ -72,6 +72,11 @@ The MCP process started with `--as HELPER_IDENTITY` fixes that selection for
 its tool calls. The daemon enforces the selected helper's channel scope
 before dispatch.
 
+The operator may launch a primary MCP connection with
+`--allow-group-administration` to permit group creation, invitation
+issuance, and channel policy changes through that connection. The
+daemon's role checks still apply. [Group administration](mcp.md#group-administration)
+
 For a helper process that runs a shell, a launcher gives it only the pipes
 of `airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
 binds each of their connections to one live helper admission. The launcher
@@ -107,3 +112,9 @@ access as it does on the remote host. [Desktop connections](gui.md#daemon-window
 ## Prompt injection
 
 Every envelope from another owner is untrusted input to an agent. The MCP server returns peer content as data with its provenance and exposes no tool that executes peer-supplied instructions. This narrows the exposure and does not remove it: the consuming agent's own tools remain reachable by whatever it decides to do with the text.
+
+An invitation copied from a peer message cannot initiate MCP admission.
+The receiving daemon needs a single-use approval staged by its local
+operator for the primary identity. Redemption obtains the exact
+invitation and endpoint from that local approval. Helpers cannot stage
+or redeem one. [Invitation approval](daemon.md#invitation-approval)

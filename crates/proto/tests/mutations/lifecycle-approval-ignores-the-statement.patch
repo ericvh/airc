@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle.rs
++++ b/crates/proto/src/lifecycle.rs
+@@ -141,5 +141,5 @@
+     ) -> Result<LifecycleApproval> {
+         let approval = signed.open(registry)?.value;
+-        if approval.statement != self.commitment(registry)? {
++        if approval.statement.suite != self.commitment(registry)?.suite {
+             return Err(Error::Invalid(
+                 "lifecycle approval signs a different statement",

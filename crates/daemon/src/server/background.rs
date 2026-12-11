@@ -136,7 +136,12 @@ impl Shared {
     pub(super) fn tend_successions(&self, core: &mut Core) {
         let at = now();
         for (source, succession) in core.node.successions() {
-            if succession.disputed {
+            if succession.disputed
+                || core
+                    .node
+                    .require_lifecycle_writable(&succession.successor)
+                    .is_err()
+            {
                 continue;
             }
             core.node.join(&succession.successor);
@@ -252,7 +257,13 @@ impl Shared {
                 .node
                 .members(&invite.channel)
                 .is_ok_and(|members| members.contains_key(&me));
-            if member || invite.expires_ms <= now() {
+            if member
+                || invite.expires_ms <= now()
+                || core
+                    .node
+                    .require_lifecycle_writable(&invite.channel)
+                    .is_err()
+            {
                 continue;
             }
             let _ = core.node.request_join(

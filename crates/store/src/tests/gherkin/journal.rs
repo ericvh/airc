@@ -103,16 +103,27 @@ fn private_state(s: &mut Journal, value: String) {
 
 #[given("the database refuses updates to private state")]
 fn refuse_private_update(s: &mut Journal) {
-    s.log()
-        .connection
-        .execute_batch(
+    let connection = &s.log().connection;
+    let prior_records: i64 = connection
+        .query_row("SELECT count(*) FROM records", [], |row| row.get(0))
+        .unwrap();
+    connection
+        .execute_batch(&format!(
             "CREATE TEMP TRIGGER refuse_private BEFORE UPDATE ON private_state
-         WHEN NEW.key = CAST('private' AS BLOB)
-           AND EXISTS (SELECT 1 FROM private_state
-                       WHERE key = CAST('progress' AS BLOB)
-                         AND value = CAST('awaiting grant' AS BLOB))
-         BEGIN SELECT RAISE(ABORT, 'private state write refused'); END",
-        )
+             WHEN NEW.key = CAST('private' AS BLOB)
+             BEGIN
+                 SELECT CASE WHEN
+                     (SELECT count(*) FROM records) > {prior_records}
+                     AND EXISTS (
+                         SELECT 1 FROM private_state
+                         WHERE key = CAST('progress' AS BLOB)
+                         AND value = CAST('awaiting grant' AS BLOB)
+                     )
+                     THEN RAISE(ABORT, 'private state write refused')
+                     ELSE RAISE(ABORT, 'the append has not staged the record and progress')
+                 END;
+             END",
+        ))
         .unwrap();
 }
 
@@ -128,22 +139,27 @@ fn append_private(s: &mut Journal, record: String, value: String) {
     s.outcome = Some(Outcome::Appended(result));
 }
 
-#[then("the append succeeds")]
-fn append_succeeds(s: &mut Journal) {
-    assert!(
-        matches!(s.outcome, Some(Outcome::Appended(Ok(())))),
-        "expected a successful append, got {:?}",
-        s.outcome
-    );
-}
-
-#[then("the database refuses the second private update")]
-fn private_update_refused(s: &mut Journal) {
-    let Some(Outcome::Appended(Err(Error::Sqlite { path, source }))) = &s.outcome else {
-        panic!("expected SQLite to refuse the append, got {:?}", s.outcome);
+#[then(regex = r"^the append (succeeds|is refused by the second private update)$")]
+fn private_append_result(s: &mut Journal, expected: String) {
+    let Some(Outcome::Appended(result)) = &s.outcome else {
+        panic!("the caller must append records and private state first");
     };
-    assert_eq!(path, &s.path);
-    assert_eq!(source.to_string(), "private state write refused");
+    if expected == "succeeds" {
+        result.as_ref().unwrap();
+    } else {
+        let error = result.as_ref().unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::Sqlite {
+                    path,
+                    source: rusqlite::Error::SqliteFailure(code, Some(message)),
+                } if *path == s.path && code.code == rusqlite::ErrorCode::ConstraintViolation
+                    && message == "private state write refused"
+            ),
+            "{error:?}"
+        );
+    }
 }
 
 #[then(regex = r#"^the log gives the private state "([^"]+)"$"#)]
@@ -154,17 +170,18 @@ fn check_private_state(s: &mut Journal, expected: String) {
     );
 }
 
-#[then("the log gives the join progress")]
-fn check_progress(s: &mut Journal) {
+#[then(regex = r#"^the log gives (?:join progress "([^"]+)"|no join progress)$"#)]
+fn check_progress(s: &mut Journal, value: String) {
+    let expected = (!value.is_empty()).then_some(value.as_bytes());
     assert_eq!(
-        s.log().private(b"progress").unwrap().as_deref(),
-        Some(b"awaiting grant".as_slice()),
+        s.log
+            .as_ref()
+            .unwrap()
+            .private(b"progress")
+            .unwrap()
+            .as_deref(),
+        expected,
     );
-}
-
-#[then("the log gives no join progress")]
-fn no_progress(s: &mut Journal) {
-    assert!(s.log().private(b"progress").unwrap().is_none());
 }
 
 /// Keeps `body` for the erasure observation, after a check that the files

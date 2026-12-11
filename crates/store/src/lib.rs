@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -326,6 +326,9 @@ fn step(
         30 => Ok(()),
         // 32 adds local state that can be committed with node records.
         31 => transaction.execute_batch(PRIVATE_TABLE).map_err(sqlite),
+        // 33 adds lifecycle receipt records and checkpoint version 15.
+        // The database layout and all records of version 32 stay readable.
+        32 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

@@ -11,8 +11,8 @@ use airc_crypto::{
 use airc_proto::{
     AclOp, AuthorLog, AvatarFormat, BareLog, Body, Chain, ChannelId, ChannelScope, Content,
     Delegation, Envelope, EpochKeys, Error, FORWARD_VERSION, Genesis, Grant, HistoryAccess,
-    IdemKey, KeyBundle, KeyUpdate, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer,
-    PROTOCOL_VERSION, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span, Summary,
+    IdemKey, KeyBundle, KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget,
+    MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span, Summary,
     TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
     signing_input, verify_chain,
 };
@@ -1585,7 +1585,7 @@ fn forwards_keep_their_version_and_chat_moves_to_version_21() {
     envelope.opened(&forward).unwrap();
 
     // Future versions are refused before interpreting their payload.
-    envelope.version = PROTOCOL_VERSION + 1;
+    envelope.version = MAX_ENVELOPE_VERSION + 1;
     assert_eq!(
         invalid(envelope.seal(&secret, &registry)),
         "unsupported envelope version"

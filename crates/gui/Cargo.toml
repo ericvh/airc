@@ -71,6 +71,7 @@ futures-channel = { version = "0.3", optional = true }
 futures-timer = { version = "3", optional = true }
 
 [dev-dependencies]
+airc-crypto.workspace = true
 airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
 tempfile = "3"
