@@ -63,6 +63,17 @@ private to the exchange. A route learned from a token enters the address
 book or peer discovery only after verification and authorization under
 the corresponding local policy.
 
+Dial a tentative route as a fixed path on the existing iroh endpoint.
+That dial leaves the ordinary path map untouched and disables QUIC
+multipath and server handshake migration. When several hints are
+approved, try at most two paths concurrently, within the exchange
+deadline. If the token has no hints, seed candidates from the configured
+relay set. Configured lookup services can supply up to 16 additional
+approved candidates. Keep an existing address-book route if an operator or
+another authorized operation installs it while the exchange runs.
+Otherwise a successful join can save only the path it authenticated.
+[iroh source override](../../vendor/iroh/AIRC.md)
+
 Refuse oversized or noncanonical compact tokens before key verification.
 The target is at most 320 characters for either form with the default
 route and no explicit hints. The compact format has a 1,024-character
@@ -369,11 +380,15 @@ invitation. Pin replacement persists the new form before deleting the
 other form. If a restart interrupts cleanup, the journaled fingerprint
 takes precedence while both forms are present.
 
-Tentative routing still needs isolation from regular dials. In iroh
-1.6, `Endpoint::connect` passes explicit hints to the endpoint's common
-remote map. The private-route test observes only the AiRC address book
-and discovery eligibility. A second endpoint with the same endpoint
-ID on the same relay would replace the active relay registration.
+The transport tests check that a failed proof leaves no ordinary route,
+and that cancelling a compact dial leaves an ordinary connection to
+the same endpoint usable without learning the alternate path. A
+hintless compact exchange through a configured relay likewise leaves
+the holder's ordinary path map empty. The relay packet-address table
+keeps its address translations for the lifetime of the iroh endpoint.
+Ordinary resolution does not consult that table for
+routes. The CLI tests restart the holder and check that only the path
+used to authenticate admission was saved.
 
 The remaining acceptance checks cover the transport, node, and CLI
 boundaries.

@@ -3,19 +3,20 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::{Arc, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use ::iroh::EndpointId;
 use ::iroh::endpoint::{Connection, SendStream};
+use ::iroh::{EndpointAddr, EndpointId, TransportAddr};
 use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_proto::compact::{ExchangeReply, ExchangeRequest};
 use airc_proto::limits::MAX_COMPACT_EXCHANGE_BYTES;
 use airc_proto::{decode_strict, encode};
+use n0_future::{StreamExt, stream};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::rate::RateBudget;
@@ -31,6 +32,9 @@ const PROOFS_PER_ENDPOINT_PER_SECOND: usize = 4;
 const REQUESTS_PER_SECOND: [usize; 2] = [24, 12];
 const REQUESTS_PER_ENDPOINT_PER_SECOND: usize = 3;
 const READY: u8 = 1;
+const PARALLEL_PATHS: usize = 2;
+const ALTERNATE_PATH_TIMEOUT: Duration = Duration::from_secs(4);
+const MAX_DISCOVERED_PATHS: usize = 16;
 
 type PinSet = HashMap<EndpointId, BTreeSet<KeyFingerprint>>;
 
@@ -270,6 +274,14 @@ pub struct IncomingCompact {
     reply: oneshot::Sender<ExchangeReply>,
 }
 
+/// A reply verified on its compact exchange connection.
+pub struct CompactResponse {
+    /// The issuer's response.
+    pub reply: ExchangeReply,
+    /// The successful tentative path, if the exchange needed one.
+    pub route: Option<PeerAddr>,
+}
+
 impl IncomingCompact {
     /// Whether the connection holding this request can still accept a reply.
     pub fn is_open(&self) -> bool {
@@ -434,12 +446,13 @@ impl Transport {
         expires_ms: u64,
         request: ExchangeRequest,
     ) -> impl Future<Output = Result<ExchangeReply, Error>> + use<'transport> {
-        self.prepare_compact_exchange(addr, expected, expires_ms, request)
-            .1
+        let (_, exchange) = self.prepare_compact_exchange(addr, expected, expires_ms, request);
+        async move { exchange.await.map(|response| response.reply) }
     }
 
     /// Prepares an exchange and returns a handle to close its exact gate.
     /// A refused preparation has no gate and returns the refusal when polled.
+    /// A successful exchange also returns the tentative path it authenticated, if any.
     pub fn prepare_compact_exchange<'transport>(
         &'transport self,
         addr: &PeerAddr,
@@ -448,35 +461,43 @@ impl Transport {
         request: ExchangeRequest,
     ) -> (
         Option<CompactCancellation>,
-        impl Future<Output = Result<ExchangeReply, Error>> + use<'transport>,
+        impl Future<Output = Result<CompactResponse, Error>> + use<'transport>,
     ) {
         let pending = (|| {
             if expired(expires_ms) {
                 return Err(Error::CompactExchange);
             }
-            let route = self.compact_route(addr)?;
+            let (route, configured) = self.compact_route(addr)?;
             let session = Session::begin(&self.shared, route.id, None)?;
-            Ok((route, session))
+            Ok((route, configured, session))
         })();
         let cancellation = pending
             .as_ref()
             .ok()
-            .map(|(_, session)| session.cancellation());
+            .map(|(_, _, session)| session.cancellation());
         let exchange = async move {
-            let (route, session) = pending?;
+            let (route, configured, session) = pending?;
             if expired(expires_ms) {
                 return Err(Error::CompactExchange);
             }
             let run = tokio::time::timeout(TIMEOUT, async {
-                let connection = self
-                    .shared
-                    .endpoint
-                    .connect(route, ALPN)
-                    .await
-                    .map_err(|_| Error::CompactExchange)?;
+                let (connection, path) = if configured {
+                    let connection = self
+                        .shared
+                        .endpoint
+                        .connect(route, ALPN)
+                        .await
+                        .map_err(|_| Error::CompactExchange)?;
+                    (connection, None)
+                } else {
+                    let (connection, path) = self.connect_tentative(route).await?;
+                    (connection, Some(path))
+                };
                 session.attach(&connection)?;
-                self.exchange_on(&session, &connection, expected, expires_ms, request)
-                    .await
+                let reply = self
+                    .exchange_on(&session, &connection, expected, expires_ms, request)
+                    .await?;
+                Ok(CompactResponse { reply, route: path })
             });
             tokio::select! {
                 biased;
@@ -487,11 +508,11 @@ impl Transport {
         (cancellation, exchange)
     }
 
-    fn compact_route(&self, addr: &PeerAddr) -> Result<::iroh::EndpointAddr, Error> {
+    fn compact_route(&self, addr: &PeerAddr) -> Result<(EndpointAddr, bool), Error> {
         addr.validate()?;
         let endpoint = endpoint_id(&addr.peer)?;
         if let Some(known) = self.shared.addresses.lock().expect("lock").route(&endpoint) {
-            return Ok(known);
+            return Ok((known, true));
         }
         if addr
             .relays
@@ -500,11 +521,86 @@ impl Transport {
             || addr
                 .direct
                 .iter()
-                .any(|socket| !(self.loopback && socket.ip().is_loopback()))
+                .any(|socket| !(self.direct && self.loopback && socket.ip().is_loopback()))
         {
             return Err(Error::CompactRoute);
         }
-        addr.to_iroh()
+        Ok((addr.to_iroh()?, false))
+    }
+
+    async fn connect_tentative(
+        &self,
+        mut route: EndpointAddr,
+    ) -> Result<(Connection, PeerAddr), Error> {
+        if route.addrs.is_empty() {
+            route.addrs.extend(
+                self.relay_map
+                    .urls::<Vec<_>>()
+                    .into_iter()
+                    .map(TransportAddr::Relay),
+            );
+        }
+        let lookup = self.lookup_addresses(route.id);
+        let mut looking = lookup.is_some();
+        let mut lookup = pin!(stream::iter(lookup).flatten());
+        let mut discovery_left = MAX_DISCOVERED_PATHS;
+        let mut candidates: VecDeque<_> = route.addrs.iter().cloned().collect();
+        let timeout = if looking || candidates.len() > 1 {
+            ALTERNATE_PATH_TIMEOUT
+        } else {
+            TIMEOUT
+        };
+        let mut dials = tokio::task::JoinSet::new();
+        loop {
+            while dials.len() < PARALLEL_PATHS {
+                let Some(candidate) = candidates.pop_front() else {
+                    break;
+                };
+                let endpoint = self.shared.endpoint.clone();
+                let peer = route.id;
+                dials.spawn(async move {
+                    let connection = tokio::time::timeout(
+                        timeout,
+                        endpoint.connect_fixed_path(peer, candidate.clone(), ALPN),
+                    )
+                    .await
+                    .ok()?
+                    .ok()?;
+                    let path = PeerAddr::from_iroh(&EndpointAddr::from_parts(peer, [candidate]));
+                    Some((connection, path))
+                });
+            }
+            tokio::select! {
+                result = lookup.next(), if looking => {
+                    if let Some(discovered) = result {
+                        let before = candidates.len();
+                        candidates.extend(discovered.addrs.into_iter().filter(|candidate| {
+                            self.allows_discovered_path(candidate) && route.addrs.insert(candidate.clone())
+                        }).take(discovery_left));
+                        discovery_left -= candidates.len() - before;
+                        looking = discovery_left > 0;
+                    } else {
+                        looking = false;
+                    }
+                }
+                result = dials.join_next(), if !dials.is_empty() => {
+                    if let Some(Ok(Some(connected))) = result {
+                        return Ok(connected);
+                    }
+                }
+                else => return Err(Error::CompactExchange),
+            }
+        }
+    }
+
+    fn allows_discovered_path(&self, addr: &TransportAddr) -> bool {
+        match addr {
+            TransportAddr::Relay(url) => self.relay_map.contains(url),
+            TransportAddr::Ip(addr) => {
+                self.direct && (!self.loopback || addr.ip().is_loopback()) && super::usable(addr)
+            }
+            _ => false,
+        }
     }
 
     async fn exchange_on(

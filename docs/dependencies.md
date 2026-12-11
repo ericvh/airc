@@ -57,7 +57,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node`, `airc-gui`, and `airc-testing` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-api`, `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-api` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
-| `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays | — |
+| `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays. The [local source override](../vendor/iroh/AIRC.md) adds fixed-path dialing for tentative compact routes | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated key exchange group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
 | `serde`, `serde_json`, `thiserror` | several | Serialization and error types | — |

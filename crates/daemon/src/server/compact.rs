@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
-use airc_net::{PeerId, iroh::IncomingCompact};
+use airc_net::{
+    PeerId,
+    iroh::{CompactResponse, IncomingCompact},
+};
 use airc_proto::compact::{CompactJoin, ContactBundle, ExchangeReply, ExchangeRequest};
 use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
@@ -539,7 +542,7 @@ impl Shared {
                 .expect("reserved compact join") = cancellation;
             (address, capability.expires_ms, exchange)
         };
-        let reply = match exchange.await {
+        let CompactResponse { reply, route } = match exchange.await {
             Ok(reply) => reply,
             Err(error) => {
                 let mut core = self.core();
@@ -573,19 +576,18 @@ impl Shared {
             self.commit_compact_observation(&mut core, state, observation)?;
             return Err(refused());
         }
-        let remember_route = !self.transport.has_address(&address.peer)
-            && (!address.relays.is_empty() || !address.direct.is_empty());
+        let route = route.filter(|route| !self.transport.has_address(&route.peer));
         core.update_saved(&self.paths, |saved| {
             let token = text::channel(&id);
             if !saved.channels.contains(&token) {
                 saved.channels.push(token);
             }
-            if remember_route {
-                saved.remember_peer(&address.peer, text::peer_addr(&address), now());
+            if let Some(route) = &route {
+                saved.remember_peer(&route.peer, text::peer_addr(route), now());
             }
         })?;
-        if remember_route {
-            self.transport.add_peer(&address).map_err(exchange_error)?;
+        if let Some(route) = route {
+            self.transport.add_peer(&route).map_err(exchange_error)?;
         }
         core.node.join(&id);
         let observation =

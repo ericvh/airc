@@ -23,6 +23,7 @@ pub(super) struct Exchange {
     before_pin_replacement: Option<Vec<u8>>,
     before_failed_redemption: Option<(i64, Vec<u8>)>,
     first_message: Option<String>,
+    unused_route: Option<std::net::UdpSocket>,
 }
 
 #[given("Alice, Bob and Carol run hybrid daemons")]
@@ -183,6 +184,32 @@ fn disallow_route(s: &mut Scenario) {
     let mut invitation = airc_api::text::compact::parse_invitation(&s.compact.invitation).unwrap();
     invitation.capability.direct = vec!["192.0.2.1:40352".parse().unwrap()];
     s.compact.invitation = airc_api::text::compact::invitation(&invitation).unwrap();
+}
+
+#[when("the compact invitation also names an unused local route")]
+fn add_unused_route(s: &mut Scenario) {
+    use airc_api::text::compact;
+
+    let unused = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut invitation = compact::parse_invitation(&s.compact.invitation).unwrap();
+    invitation
+        .capability
+        .direct
+        .push(unused.local_addr().unwrap());
+    s.compact.invitation = compact::invitation(&invitation).unwrap();
+    s.compact.unused_route = Some(unused);
+}
+
+#[then("Bob saves only Alice's authenticated route")]
+fn saved_route(s: &mut Scenario) {
+    use airc_daemon::state::Saved;
+
+    let address = text(
+        &s.compact.parties["Alice"].json(&["daemon", "status"]),
+        "addr",
+    );
+    let paths = Paths::at(&s.compact.parties["Bob"].dir);
+    assert_eq!(Saved::load(&paths).unwrap().peers, [address]);
 }
 
 #[when("the invitation expires in five seconds")]

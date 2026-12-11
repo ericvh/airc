@@ -55,7 +55,7 @@ mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
-pub use compact::{CompactCancellation, IncomingCompact};
+pub use compact::{CompactCancellation, CompactResponse, IncomingCompact};
 use dialing::Dial;
 use handshake::Handshakes;
 use ingress::Ingress;

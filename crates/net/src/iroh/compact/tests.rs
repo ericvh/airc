@@ -18,6 +18,219 @@ fn lookup() -> ExchangeRequest {
 }
 
 #[tokio::test]
+async fn a_failed_peer_proof_does_not_give_ordinary_dials_a_route() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let mut incoming = issuer.compact_requests();
+    let wrong = KeyFingerprint::peer_auth(&holder.peer_auth_key());
+    let address = issuer.addr();
+    let failed = holder.compact_exchange(&address, wrong, now_ms() + 30_000, lookup());
+    tokio::select! {
+        result = failed => assert!(matches!(result, Err(Error::PeerAuthUnpinned))),
+        _ = incoming.recv() => panic!("a request passed a wrong issuer fingerprint"),
+    }
+
+    assert!(!holder.has_address(&address.peer));
+    assert!(
+        holder
+            .shared
+            .endpoint
+            .remote_info(issuer.shared.endpoint.id())
+            .await
+            .is_none()
+    );
+    assert!(
+        holder
+            .send(&address.peer, b"ordinary message")
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn an_existing_ordinary_dial_does_not_learn_the_alternate_compact_path() {
+    let config = Config {
+        secret: Some([41; 32]),
+        relays: Relays::Disabled,
+        loopback: true,
+        ..Config::default()
+    };
+    let (holder, ordinary, alternate) = tokio::join!(
+        endpoint(),
+        Transport::bind(config.clone()),
+        Transport::bind(config)
+    );
+    let (ordinary, alternate) = (ordinary.unwrap(), alternate.unwrap());
+    assert_eq!(ordinary.peer_id(), alternate.peer_id());
+    let (ordinary_addr, alternate_addr) = (ordinary.addr(), alternate.addr());
+    assert_ne!(ordinary_addr.direct, alternate_addr.direct);
+    ordinary.add_peer(&holder.addr()).unwrap();
+    ordinary
+        .send(&holder.peer_id(), b"ordinary path")
+        .await
+        .unwrap();
+    assert_eq!(holder.recv().await.unwrap().bytes, b"ordinary path");
+    assert!(!holder.has_address(&ordinary.peer_id()));
+
+    let mut incoming = alternate.compact_requests();
+    let expected = KeyFingerprint::peer_auth(&alternate.peer_auth_key());
+    let (cancel, exchange) =
+        holder.prepare_compact_exchange(&alternate_addr, expected, now_ms() + 30_000, lookup());
+    let done = async {
+        let exchange = incoming.recv().await.unwrap();
+        cancel.unwrap().cancel();
+        exchange.reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, done) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Err(Error::PeerAuthUnpinned)));
+    let remote = holder
+        .shared
+        .endpoint
+        .remote_info(ordinary.shared.endpoint.id())
+        .await
+        .unwrap();
+    assert!(remote.addrs().any(|addr| matches!(addr.addr(), TransportAddr::Ip(socket) if ordinary_addr.direct.contains(socket))));
+    assert!(!remote.addrs().any(|addr| matches!(addr.addr(), TransportAddr::Ip(socket) if alternate_addr.direct.contains(socket))));
+    holder
+        .send(&ordinary.peer_id(), b"ordinary still works")
+        .await
+        .unwrap();
+    assert_eq!(
+        ordinary.recv().await.unwrap().bytes,
+        b"ordinary still works"
+    );
+}
+
+#[tokio::test]
+async fn a_successful_exchange_returns_only_the_authenticated_path() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let mut incoming = issuer.compact_requests();
+    let mut address = issuer.addr();
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    address.direct.push(silent.local_addr().unwrap());
+    let expected = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let (_, exchange) =
+        holder.prepare_compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    let reply = async {
+        incoming.recv().await.unwrap().reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, reply) })
+        .await
+        .unwrap();
+    let path = result.unwrap().route;
+    assert_eq!(path.unwrap(), issuer.addr());
+    assert!(!holder.has_address(&address.peer));
+}
+
+#[cfg(feature = "test-utils")]
+#[tokio::test]
+async fn an_empty_hint_uses_the_configured_relay_without_registering_a_route() {
+    let relay = super::super::testing::Relay::spawn().await;
+    let config = Config {
+        relays: Relays::Custom(vec![relay.url.clone()]),
+        direct: false,
+        insecure_relay_certificates: true,
+        ..Config::default()
+    };
+    let (holder, issuer) = tokio::join!(Transport::bind(config.clone()), Transport::bind(config));
+    let (holder, issuer) = (holder.unwrap(), issuer.unwrap());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(holder.online(), issuer.online());
+    })
+    .await
+    .unwrap();
+    let address = PeerAddr {
+        peer: issuer.peer_id(),
+        relays: Vec::new(),
+        direct: Vec::new(),
+    };
+    let mut incoming = issuer.compact_requests();
+    let expected = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let (_, exchange) =
+        holder.prepare_compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    let reply = async {
+        incoming.recv().await.unwrap().reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, reply) })
+        .await
+        .unwrap();
+    let path = result.unwrap().route;
+    assert_eq!(path.unwrap(), issuer.addr());
+    assert!(
+        holder
+            .shared
+            .endpoint
+            .remote_info(issuer.shared.endpoint.id())
+            .await
+            .is_none()
+    );
+    assert!(
+        holder
+            .send(&address.peer, b"ordinary message")
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn discovery_can_supply_a_usable_path_after_a_filtered_answer() {
+    use ::iroh::address_lookup::{AddressLookup, Error as LookupError, Item};
+
+    #[derive(Debug)]
+    struct Answers([EndpointAddr; 2]);
+
+    impl AddressLookup for Answers {
+        fn resolve(
+            &self,
+            _: EndpointId,
+        ) -> Option<n0_future::boxed::BoxStream<Result<Item, LookupError>>> {
+            Some(
+                stream::iter(self.0.clone())
+                    .map(|addr| Ok(Item::new(addr.into(), "compact test", None)))
+                    .boxed(),
+            )
+        }
+    }
+
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let issuer_id = issuer.shared.endpoint.id();
+    let address = PeerAddr {
+        peer: issuer.peer_id(),
+        relays: Vec::new(),
+        direct: Vec::new(),
+    };
+    holder
+        .shared
+        .endpoint
+        .address_lookup()
+        .unwrap()
+        .add(Answers([
+            EndpointAddr::new(issuer_id).with_ip_addr("192.0.2.1:40352".parse().unwrap()),
+            issuer.addr().to_iroh().unwrap(),
+        ]));
+    let mut incoming = issuer.compact_requests();
+    let expected = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let (_, exchange) =
+        holder.prepare_compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    let reply = async {
+        incoming.recv().await.unwrap().reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, reply) })
+        .await
+        .unwrap();
+    assert_eq!(result.unwrap().route.unwrap(), issuer.addr());
+    assert!(
+        holder
+            .shared
+            .endpoint
+            .remote_info(issuer_id)
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn removing_a_pin_invalidates_an_exchange_queued_before_connecting() {
     let (holder, issuer) = tokio::join!(endpoint(), endpoint());
     let mut incoming = issuer.compact_requests();

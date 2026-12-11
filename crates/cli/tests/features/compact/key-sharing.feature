@@ -22,6 +22,16 @@ Feature: Compact hybrid key sharing through the command line
       When Carol presents the same compact invitation
       Then the issuer refuses compact redemption
 
+    Scenario: A holder saves only the route used to authenticate admission
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And the compact invitation also names an unused local route
+      And Bob redeems the compact invitation
+      Then Bob becomes a member
+      And Bob saves only Alice's authenticated route
+      When Bob restarts his hybrid daemon
+      Then Bob saves only Alice's authenticated route
+
     Scenario: A one-use invitation admits just one of two concurrent holders
       Given Alice creates a hybrid group
       When Alice issues a one-use compact invitation

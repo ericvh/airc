@@ -71,13 +71,16 @@ impl Shared {
             Request::PeerAdd { addr } => {
                 let parsed =
                     text::parse_peer_addr(&addr).ok_or_else(|| api::Error::argument("address"))?;
-                self.transport
-                    .add_peer(&parsed)
+                parsed
+                    .validate()
                     .map_err(|_| api::Error::argument("address"))?;
                 let mut core = self.core();
                 core.update_saved(&self.paths, |saved| {
                     saved.remember_peer(&parsed.peer, addr.clone(), now());
                 })?;
+                self.transport
+                    .add_peer(&parsed)
+                    .map_err(|_| api::Error::argument("address"))?;
                 core.node
                     .sync(&parsed.peer, now())
                     .map_err(super::node_error)?;
