@@ -645,7 +645,7 @@ impl Node {
             acl,
             history: history.commitment(&self.registry)?,
             successor: roster.successor().clone(),
-            successor_version: airc_proto::PROTOCOL_VERSION,
+            successor_version: airc_proto::MAX_ENVELOPE_VERSION,
             roster: roster.commitment(&self.registry)?,
         };
         self.validate_migration_source(&proposal, &history)?;

@@ -1,0 +1,15 @@
+--- a/crates/daemon/src/server/profile.rs
++++ b/crates/daemon/src/server/profile.rs
+@@ -427,11 +427,7 @@
+         }
+         api::ProfileState {
+             card: core.profile.card.clone(),
+-            status: core
+-                .profile
+-                .status
+-                .clone()
+-                .filter(|status| current(status, at)),
++            status: core.profile.status.clone(),
+             published,
+             pending,
+         }

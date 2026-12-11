@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -181,7 +181,7 @@
+     if let Some((recorded_location, recorded)) = marker {
+         let moved = recorded_location
+             .zip(here)
+-            .is_some_and(|(recorded, here)| recorded.inode != here.inode);
++            .is_some_and(|(recorded, here)| recorded != here);
+         let older = scope == Scope::Full
+             && recorded.iter().any(|((identity, channel), seq)| {
+                 node.tracks(channel)

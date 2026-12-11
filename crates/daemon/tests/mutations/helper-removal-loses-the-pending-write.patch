@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/subs.rs
++++ b/crates/daemon/src/state/subs.rs
+@@ -110,7 +110,7 @@
+             subs: self.records.clone(),
+         };
+         let json = serde_json::to_vec_pretty(&file).expect("sub-identities serialize");
++        self.removals_pending = false;
+         replace(&paths.subs(), &json)?;
+-        self.removals_pending = false;
+         Ok(())
+     }

@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{AvatarInfo, SearchHit};
+use super::{AvatarInfo, Mutes, SearchHit};
 
 /// Category of an activity row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -110,6 +110,18 @@ pub struct ActivityPage {
     pub next: Option<ActivityCursor>,
     /// Total unread activity, including events outside this page's filter.
     pub unread: usize,
+    /// Mutes sampled with the activity, when requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_mutes: Option<ActivityMutes>,
+}
+
+/// The private notification policy of the acting identity at an Activity read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ActivityMutes {
+    /// Identity token whose policy and Activity were read.
+    pub identity: String,
+    /// Explicit notification mutes sampled with the page.
+    pub mutes: Mutes,
 }
 
 /// Result of marking activity seen.

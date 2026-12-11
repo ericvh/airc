@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -460,7 +460,7 @@
+         if &policy.id(&self.registry)? != expected {
+             return Err(ProtocolError::Invalid("untrusted channel migration policy").into());
+         }
+-        let pinned = self.migrations.policies.durable(policy.source()) == Some(policy);
++        let pinned = self.migrations.policies.durable(policy.source()).is_some();
+         let evidence = bootstrap.filter(|_| self.migrations.evidence(policy.source()).is_none());
+         if pinned && evidence.is_none() {
+             return Ok(None);

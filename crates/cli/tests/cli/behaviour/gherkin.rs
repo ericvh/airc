@@ -108,20 +108,31 @@ fn watch_result(
 
 #[when(regex = r"^(\w+) restarts the daemon$")]
 fn restart(s: &mut Scenario, participant: String) {
-    s.channel().restart(&participant);
+    let channel = s
+        .channel
+        .as_mut()
+        .and_then(|channel| channel.parties.get_mut(&participant));
+    let compact = s.compact.parties.get_mut(&participant);
+    let party = match (channel, compact) {
+        (Some(party), None) | (None, Some(party)) => party,
+        (Some(_), Some(_)) => panic!("more than one daemon for {participant}"),
+        (None, None) => panic!("no daemon for {participant}"),
+    };
+    party.stop();
+    party.start();
 }
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Scenario>::new(
-        "AIRC_CLI_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-    )
-    .after(|world, passed| {
-        if passed && let Some(channel) = world.channel.take() {
-            channel.stop();
-        }
-        Box::pin(async {})
-    })
-    .run_blocking();
+    cucumber::Features::<Scenario>::new("AIRC_CLI_SCENARIO", FEATURES)
+        .after(|world, passed| {
+            if passed && let Some(channel) = world.channel.take() {
+                channel.stop();
+            }
+            Box::pin(async {})
+        })
+        .run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
+cucumber::step_usage_test!(Scenario, FEATURES);

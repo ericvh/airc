@@ -6,7 +6,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "mcp/channel_guides.rs"]
+mod channel_guides;
 mod common;
+#[path = "mcp/group_administration.rs"]
+mod group_administration;
+#[path = "mcp/inbox_resources.rs"]
+mod inbox_resources;
+#[path = "mcp/invitation_approvals.rs"]
+mod invitation_approvals;
 use common::process::LineProcess;
 use common::*;
 
@@ -15,6 +23,7 @@ struct Mcp {
     process: LineProcess,
     next: u64,
     aside: Vec<Value>,
+    inline_version: Option<&'static str>,
 }
 
 impl Mcp {
@@ -36,13 +45,7 @@ impl Mcp {
     }
 
     fn launch(party: &Party, args: &[&str], scoped: bool) -> Self {
-        let mut command = party.command(args);
-        command.stdin(Stdio::piped());
-        let mut mcp = Self {
-            process: LineProcess::spawn(command),
-            next: 0,
-            aside: Vec::new(),
-        };
+        let mut mcp = Self::spawn(party, args, None);
         let hello = mcp.request(
             "initialize",
             json!({
@@ -65,6 +68,17 @@ impl Mcp {
         mcp
     }
 
+    fn spawn(party: &Party, args: &[&str], inline_version: Option<&'static str>) -> Self {
+        let mut command = party.command(args);
+        command.stdin(Stdio::piped());
+        Self {
+            process: LineProcess::spawn(command),
+            next: 0,
+            aside: Vec::new(),
+            inline_version,
+        }
+    }
+
     fn write(&mut self, message: &Value) {
         self.write_bytes(format!("{message}\n").as_bytes());
     }
@@ -83,17 +97,28 @@ impl Mcp {
     }
 
     fn answer_before(&mut self, id: u64, deadline: Instant) -> Value {
-        if let Some(at) = self.aside.iter().position(|held| held["id"] == id) {
+        self.frame_before(deadline, &format!("response {id}"), |frame| {
+            frame["id"] == id
+        })
+    }
+
+    fn frame_before(
+        &mut self,
+        deadline: Instant,
+        what: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Value {
+        if let Some(at) = self.aside.iter().position(&matches) {
             return self.aside.remove(at);
         }
         loop {
             let line = self
                 .process
                 .read_before(deadline)
-                .unwrap_or_else(|error| panic!("waiting for MCP response {id}: {error}"));
+                .unwrap_or_else(|error| panic!("waiting for MCP {what}: {error}"));
             let message: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(message["jsonrpc"], "2.0");
-            if message["id"] == id {
+            if matches(&message) {
                 return message;
             }
             self.aside.push(message);
@@ -101,9 +126,16 @@ impl Mcp {
     }
 
     /// Sends a request without reading its answer; returns its ID.
-    fn send(&mut self, method: &str, params: Value) -> u64 {
+    fn send(&mut self, method: &str, mut params: Value) -> u64 {
         self.next += 1;
         let id = self.next;
+        if let Some(version) = self.inline_version {
+            params["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "0"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            });
+        }
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         id
     }
@@ -156,6 +188,488 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_refusals_do_not_echo_compact_bearers() {
+    let party = Party::new("compact-mcp-input");
+    let mut mcp = Mcp::start(&party);
+    let token = "invite:v4.synthetic_bearer";
+    for arguments in [json!({"channel": token}), json!({(token): true})] {
+        let result = mcp.request(
+            "tools/call",
+            json!({"name": "join", "arguments": arguments}),
+        );
+        assert!(!result.to_string().contains("synthetic_bearer"));
+        assert_eq!(
+            result["result"]["structuredContent"]["code"],
+            "invalid_argument"
+        );
+    }
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn mcp_cancels_a_pending_join_by_channel_token() {
+    use airc_api::text::compact;
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("compact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("compact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let channel = text(
+        &issuer.json(&["channel", "create", "Field notes"]),
+        "channel",
+    );
+    let invite = issuer.json(&["channel", "invite", &channel, "--compact"]);
+    let mut token = compact::parse_invitation(&text(&invite, "invite")).unwrap();
+    token.capability.direct = vec!["192.0.2.1:443".parse().unwrap()];
+    let pending = compact::invitation(&token).unwrap();
+    let (out, err, status) = holder.plain(&["--json", "channel", "join", "-"], Some(&pending));
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(!out.contains(&pending));
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap()["error"]["code"],
+        "compact_route"
+    );
+
+    let mut mcp = Mcp::start(&holder);
+    let channel = json!({"channel": channel});
+    assert_eq!(
+        mcp.call("join_cancel", channel.clone()),
+        json!({"cancelled": true})
+    );
+    assert_eq!(mcp.fails("join_resume", channel.clone()), "compact_refused");
+    assert_eq!(
+        mcp.call("join_cancel", channel),
+        json!({"cancelled": false})
+    );
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn an_operator_can_stage_a_compact_contact_for_mcp() {
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("contact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("contact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let contact = issuer.json(&["contact", "issue"]);
+    let bearer = text(&contact, "contact");
+    let stage = |holder: &Party| {
+        let (out, err, status) = holder.plain(&["--json", "contact", "stage"], Some(&bearer));
+        assert_eq!(status, 0);
+        assert!(err.is_empty());
+        assert!(!out.contains(&bearer));
+        let answer: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(answer["ok"], true);
+        let staged = &answer["result"];
+        let reference = text(staged, "reference");
+        assert!(reference.starts_with("contact-ref:"));
+        assert!(staged["expires_ms"].as_u64().unwrap() <= contact["expires_ms"].as_u64().unwrap());
+        reference
+    };
+
+    let reference = stage(&holder);
+    let (plain, err, status) = holder.plain(&["--plain", "contact", "stage"], Some(&bearer));
+    assert_eq!(
+        (plain, err, status),
+        (format!("{reference}\n"), String::new(), 0)
+    );
+    let mut mcp = Mcp::start(&holder);
+    assert_eq!(
+        mcp.fails(
+            "resolve_contact",
+            json!({"reference": "contact-ref:unknown"})
+        ),
+        "compact_refused"
+    );
+    let raw = mcp.raw("resolve_contact", json!({"token": bearer}));
+    assert_eq!(raw["structuredContent"]["code"], "invalid_argument");
+    assert!(!raw.to_string().contains(&bearer));
+    let mut other = Mcp::start(&issuer);
+    assert_eq!(
+        other.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+    let issuer_identity = other.call("status", json!({}))["identity"].clone();
+    assert_eq!(other.close(), 0);
+
+    let malformed = mcp.raw("resolve_contact", json!({(reference.as_str()): true}));
+    assert_eq!(malformed["structuredContent"]["code"], "invalid_argument");
+    assert!(!malformed.to_string().contains(&reference));
+    let group = holder.json(&["channel", "create", "Contact reference authorization"]);
+    let helper = mcp.call("create_sub", json!({"channel": group["channel"]}));
+    let helper = text(&helper, "identity");
+    let mut scoped = Mcp::start_helper(&holder, &helper);
+    assert_eq!(
+        scoped.fails("resolve_contact", json!({"reference": reference})),
+        "sub_identity"
+    );
+    assert_eq!(scoped.close(), 0);
+    let mut acting = Mcp::start_as(&holder, Some(&helper));
+    assert_eq!(
+        acting.fails("resolve_contact", json!({"reference": reference})),
+        "sub_identity"
+    );
+    assert_eq!(acting.close(), 0);
+
+    let verified = mcp.call("resolve_contact", json!({"reference": reference}));
+    assert_eq!(verified["identity"], issuer_identity);
+    assert!(!verified.to_string().contains(&bearer));
+    assert_eq!(
+        mcp.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+    let reference = stage(&holder);
+    let (out, err, status) = holder.plain(
+        &["--json", "contact", "resolve", "--reference", &reference],
+        None,
+    );
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({"ok": true, "result": verified})
+    );
+
+    let reference = stage(&holder);
+    let competing = mcp.send(
+        "tools/call",
+        json!({"name": "resolve_contact", "arguments": {"reference": reference}}),
+    );
+    let (out, err, status) = holder.plain(
+        &["--json", "contact", "resolve", "--reference", &reference],
+        None,
+    );
+    assert!(err.is_empty());
+    let cli: Value = serde_json::from_str(&out).unwrap();
+    let mcp_result = &mcp.answer(competing)["result"];
+    if status == 0 {
+        assert_eq!(cli, json!({"ok": true, "result": verified}));
+        assert_eq!(mcp_result["isError"], true);
+        assert_eq!(mcp_result["structuredContent"]["code"], "compact_refused");
+    } else {
+        assert_eq!(status, 1);
+        assert_eq!(cli["error"]["code"], "compact_refused");
+        assert_eq!(mcp_result["isError"], false);
+        assert_eq!(mcp_result["structuredContent"], verified);
+    }
+
+    let reference = stage(&holder);
+    assert_eq!(mcp.close(), 0);
+    holder.stop();
+    holder.start();
+    let mut mcp = Mcp::start(&holder);
+    assert_eq!(
+        mcp.fails("resolve_contact", json!({"reference": reference})),
+        "compact_refused"
+    );
+
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn cli_and_mcp_refuse_a_withdrawn_compact_contact_without_disclosing_it() {
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("withdrawn-contact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("withdrawn-contact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let contact = issuer.json(&["contact", "issue"]);
+    let bearer = text(&contact, "contact");
+    let (out, err, status) = holder.plain(&["--plain", "contact", "stage"], Some(&bearer));
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    let reference = out.trim();
+    let (out, err, status) = holder.plain(&["--json", "contact", "resolve"], Some(&bearer));
+    assert_eq!(status, 0);
+    assert!(err.is_empty());
+    assert!(serde_json::from_str::<Value>(&out).unwrap()["result"]["contact"].is_string());
+
+    issuer.json(&["contact", "withdraw", &text(&contact, "reference")]);
+    let mut mcp = Mcp::start(&holder);
+    let refused = mcp.raw("resolve_contact", json!({"reference": reference}));
+    let (out, err, status) = holder.plain(&["--json", "contact", "resolve"], Some(&bearer));
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(!out.contains(&bearer));
+    let result: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"], result["error"]);
+    assert_eq!(result["error"]["code"], "compact_refused");
+    assert!(refused["structuredContent"].get("contact").is_none());
+    assert!(!refused.to_string().contains(&bearer));
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
+    let (mut sender, mut receiver, channel) = pair(("inbox-sender", "inbox-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let mut mcp = Mcp::start(&receiver);
+    let empty = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["more"], false);
+    assert_eq!(empty, receiver.json(&["message", "inbox", "--limit", "1"]));
+    receiver
+        .assert(&["--plain", "message", "inbox"], None)
+        .success()
+        .stdout("")
+        .stderr("");
+    assert_eq!(
+        receiver.error(&["message", "inbox", "--limit", "101"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        mcp.fails("inbox_wait", json!({"revision": "malformed"})),
+        "invalid_argument"
+    );
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": empty["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    let first = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "first addressed text",
+        "--mention",
+        &identity,
+    ]);
+    let first_change =
+        &mcp.answer_before(pending, Instant::now() + Duration::from_secs(4))["result"];
+    assert_eq!(first_change["isError"], false);
+    assert_eq!(first_change["structuredContent"]["changed"], true);
+
+    let page = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(
+        page["revision"],
+        first_change["structuredContent"]["revision"]
+    );
+    assert_eq!(page["items"][0]["message"], first["id"]);
+    assert_eq!(page["more"], false);
+    assert!(!page.to_string().contains("first addressed text"));
+    let activity = mcp.call("activity", json!({"unread_only": true}));
+    assert_eq!(mcp.call("inbox", json!({"limit": 1})), page);
+    assert_eq!(mcp.call("activity", json!({"unread_only": true})), activity);
+    assert_eq!(
+        mcp.call("wait", json!({}))["items"][0]["message"]["id"],
+        first["id"]
+    );
+
+    let ordinary = sender.json(&["message", "send", &channel, "ordinary traffic"]);
+    receiver.sees(&channel, &["first addressed text", "ordinary traffic"]);
+    assert_eq!(
+        mcp.call(
+            "inbox_wait",
+            json!({"revision": page["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": page["revision"], "changed": false})
+    );
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": page["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    let second = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "second addressed text",
+        "--mention",
+        &identity,
+    ]);
+    let second_change =
+        &mcp.answer_before(pending, Instant::now() + Duration::from_secs(4))["result"];
+    assert_eq!(second_change["isError"], false);
+    assert_eq!(second_change["structuredContent"]["changed"], true);
+    let second_page = mcp.call("inbox", json!({"limit": 1}));
+    assert_eq!(second_page["items"], page["items"]);
+    assert_eq!(second_page["more"], true);
+    assert_eq!(
+        second_page["revision"],
+        second_change["structuredContent"]["revision"]
+    );
+    let cli = receiver.json(&["message", "inbox"]);
+    assert_eq!(cli["revision"], second_page["revision"]);
+    assert_eq!(cli["items"][1]["message"], second["id"]);
+
+    let pending = mcp.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": second_page["revision"], "wait_ms": 10_000}}),
+    );
+    assert_eq!(mcp.call("status", json!({}))["identity"], identity);
+    assert!(!mcp.aside.iter().any(|answer| answer["id"] == pending));
+    mcp.call(
+        "ack",
+        json!({"channel": channel, "position": second_page["items"][0]["position"]}),
+    );
+    let ack_change = mcp.answer_before(pending, Instant::now() + Duration::from_secs(4));
+    assert_eq!(ack_change["result"]["structuredContent"]["changed"], true);
+    let remaining = mcp.call("inbox", json!({}));
+    assert_eq!(items(&remaining, "items").len(), 1);
+    assert_eq!(remaining["items"][0]["message"], second["id"]);
+    assert_eq!(remaining["more"], false);
+    let history = receiver.json(&["message", "read", &channel, "--after", "0"]);
+    let position = items(&history, "items")
+        .into_iter()
+        .find(|item| item["id"] == ordinary["id"])
+        .unwrap()["position"]
+        .clone();
+    mcp.call("ack", json!({"channel": channel, "position": position}));
+    assert_eq!(mcp.call("inbox", json!({})), remaining);
+    let revision = text(&remaining, "revision");
+    receiver
+        .assert(&["--plain", "message", "inbox-wait", &revision], None)
+        .success()
+        .stdout(format!("{revision}\tfalse\n"))
+        .stderr("");
+
+    let sender_id = text(&sender.json(&["identity", "show"]), "identity");
+    receiver.json(&["ignore", "add", &sender_id]);
+    let ignored = mcp.call("inbox", json!({}));
+    assert_eq!(ignored["items"], json!([]));
+    let third = sender.json(&[
+        "message",
+        "send",
+        &channel,
+        "ignored addressed text",
+        "--mention",
+        &identity,
+    ]);
+    receiver.until_rpc(
+        &airc_api::api::Request::MessageRead {
+            channel,
+            sub: None,
+            after: None,
+            limit: None,
+            wait_ms: 0,
+            ack: false,
+            max_bytes: None,
+            include_ignored: true,
+        },
+        |result| {
+            items(result, "items")
+                .iter()
+                .any(|item| item["id"] == third["id"])
+        },
+    );
+    assert_eq!(
+        mcp.call(
+            "inbox_wait",
+            json!({"revision": ignored["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": ignored["revision"], "changed": false})
+    );
+    receiver.json(&["ignore", "remove", &sender_id]);
+    let visible = mcp.call("inbox", json!({}));
+    assert_eq!(items(&visible, "items").len(), 2);
+    assert_ne!(visible["revision"], ignored["revision"]);
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn the_inbox_distinguishes_an_unfollowed_mention_from_its_acknowledgement_position() {
+    let (mut sender, mut receiver, channel) = pair(("notice-sender", "notice-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let sub = text(
+        &sender.json(&["subchannel", "create", &channel, "unfollowed"]),
+        "id",
+    );
+    let message = text(
+        &sender.json(&[
+            "message",
+            "send",
+            &channel,
+            "--sub",
+            &sub,
+            "sub-channel text",
+            "--mention",
+            &identity,
+        ]),
+        "id",
+    );
+    let snapshot = receiver.until(&["message", "inbox"], |value| {
+        value["items"][0]["origin"]["message"] == message
+    });
+    let notice = &snapshot["items"][0];
+    assert_ne!(notice["message"], message);
+    assert_eq!(notice["origin"]["sub"], sub);
+    let mut mcp = Mcp::start(&receiver);
+    let old = mcp.call("wait", json!({}));
+    assert_eq!(notice["message"], old["items"][0]["message"]["id"]);
+    assert_eq!(notice["position"], old["items"][0]["message"]["position"]);
+    assert_eq!(mcp.call("inbox", json!({})), snapshot);
+    mcp.call(
+        "ack",
+        json!({"channel": channel, "position": notice["position"]}),
+    );
+    assert_eq!(mcp.call("inbox", json!({}))["items"], json!([]));
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
+fn the_inbox_and_legacy_wait_agree_on_direct_messages_and_watched_replies() {
+    let (mut sender, mut receiver, channel) = pair(("watch-sender", "watch-receiver"));
+    let root = text(
+        &receiver.json(&["message", "send", &channel, "watched root"]),
+        "id",
+    );
+    sender.sees(&channel, &["watched root"]);
+    let reply = text(
+        &sender.json(&[
+            "message",
+            "send",
+            &channel,
+            "watched reply",
+            "--reply-to",
+            &root,
+        ]),
+        "id",
+    );
+    let contact = text(&receiver.json(&["identity", "show"]), "contact");
+    let direct = text(
+        &sender.json(&["message", "dm", &contact, "direct text"]),
+        "id",
+    );
+    let ready = receiver.until(&["message", "inbox"], |value| {
+        items(value, "items").len() == 2
+    });
+    let mut mcp = Mcp::start(&receiver);
+    let old = mcp.call("wait", json!({}));
+    let mut expected = [direct, reply];
+    expected.sort();
+    let mut legacy: Vec<_> = items(&old, "items")
+        .iter()
+        .map(|item| text(&item["message"], "id"))
+        .collect();
+    legacy.sort();
+    let mut current: Vec<_> = items(&ready, "items")
+        .iter()
+        .map(|item| text(item, "message"))
+        .collect();
+    current.sort();
+    assert_eq!(legacy, expected);
+    assert_eq!(current, expected);
+    assert!(!ready.to_string().contains("direct text"));
+    assert!(!ready.to_string().contains("watched reply"));
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
 fn the_server_follows_the_protocol() {
     let party = Party::new("mcp-proto");
     let mut mcp = Mcp::start(&party);
@@ -182,6 +696,8 @@ fn the_server_follows_the_protocol() {
         [
             "status",
             "channels",
+            "channel_policy",
+            "channel_guide",
             "create_sub",
             "renew_sub",
             "subs",
@@ -215,9 +731,13 @@ fn the_server_follows_the_protocol() {
             "message_context",
             "set_ignore",
             "ignores",
+            "set_mute",
+            "mutes",
             "message_at",
             "ack",
             "wait",
+            "inbox",
+            "inbox_wait",
             "mentions",
             "activity",
             "activity_read",
@@ -233,7 +753,11 @@ fn the_server_follows_the_protocol() {
             "attach",
             "dm",
             "join",
+            "join_approved",
             "join_resume",
+            "join_cancel",
+            "request_keys",
+            "resolve_contact",
             "grant",
             "revoke",
             "change_member_role",
@@ -283,8 +807,8 @@ fn the_server_follows_the_protocol() {
 
     // Errors of the protocol, and of a tool.
     assert_eq!(
-        mcp.request("resources/list", json!({}))["error"]["code"],
-        -32601
+        mcp.request("resources/list", json!({}))["result"]["resources"],
+        json!([])
     );
     let unknown = mcp.request("tools/call", json!({ "name": "stop", "arguments": {} }));
     assert_eq!(unknown["error"]["code"], -32602);
@@ -1027,9 +1551,40 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     let addressed = sub.call("wait", json!({}));
     assert_eq!(items(&addressed, "items").len(), 1);
     assert_eq!(addressed["items"][0]["message"]["id"], inside_message);
+    let inbox = sub.call("inbox", json!({}));
+    assert_eq!(items(&inbox, "items").len(), 1);
+    assert_eq!(inbox["items"][0]["message"], inside_message);
+    assert_eq!(inbox["items"][0]["channel"], channel);
+    assert_eq!(
+        sub.call(
+            "inbox_wait",
+            json!({"revision": inbox["revision"], "wait_ms": 30})
+        ),
+        json!({"revision": inbox["revision"], "changed": false})
+    );
     let activity = sub.call("activity", json!({}));
     assert_eq!(items(&activity, "items").len(), 1);
     assert_eq!(activity["items"][0]["target"]["channel"], channel);
+    assert_eq!(
+        sub.fails("set_mute", json!({"channel": outside, "active": true})),
+        "unknown_channel"
+    );
+    assert_eq!(
+        sub.call("set_mute", json!({"channel": channel, "active": true})),
+        json!({"items":[{"channel": channel}]})
+    );
+    assert_eq!(parent.call("mutes", json!({})), json!({"items":[]}));
+    assert_eq!(
+        party.json(&["--as", &helper, "mute", "list"]),
+        sub.call("mutes", json!({})),
+    );
+    assert_eq!(sub.call("inbox", json!({}))["items"], json!([]));
+    assert_eq!(sub.call("activity", json!({})), activity);
+    assert_eq!(
+        sub.call("set_mute", json!({"channel": channel, "active": false})),
+        json!({"items":[]})
+    );
+    assert_eq!(sub.call("inbox", json!({})), inbox);
     assert_eq!(
         sub.fails("activity_read", json!({ "event": outside_message })),
         "not_found"
@@ -1068,8 +1623,20 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
         "tools/call",
         json!({"name": "read", "arguments": {"channel": channel, "after": 100_000, "wait_ms": 60_000}}),
     );
+    let inbox_waiting = sub.send(
+        "tools/call",
+        json!({"name": "inbox_wait", "arguments": {"revision": inbox["revision"], "wait_ms": 60_000}}),
+    );
+    parent.call(
+        "send",
+        json!({"channel": outside, "text": "outside inbox change", "mentions": [helper]}),
+    );
     assert_eq!(sub.call("status", json!({}))["identity"], helper);
-    assert!(!sub.aside.iter().any(|answer| answer["id"] == waiting));
+    assert!(
+        !sub.aside
+            .iter()
+            .any(|answer| answer["id"] == waiting || answer["id"] == inbox_waiting)
+    );
     assert_eq!(
         sub.process
             .read_before(Instant::now() + Duration::from_millis(250))
@@ -1081,6 +1648,12 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     let ended = sub.answer_before(waiting, Instant::now() + Duration::from_secs(3));
     assert_eq!(ended["result"]["isError"], true);
     assert_eq!(ended["result"]["structuredContent"]["code"], "io");
+    let inbox_ended = sub.answer_before(inbox_waiting, Instant::now() + Duration::from_secs(3));
+    assert_eq!(inbox_ended["result"]["isError"], true);
+    assert!(matches!(
+        inbox_ended["result"]["structuredContent"]["code"].as_str(),
+        Some("io" | "unknown_identity")
+    ));
     assert_eq!(sub.fails("status", json!({})), "unknown_identity");
     assert_eq!(other.call("status", json!({}))["identity"], other_identity);
     assert_eq!(

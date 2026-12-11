@@ -1,0 +1,12 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -186,9 +186,6 @@
+         .ok_or_else(|| format!("--version printed {:?}, not a version", stdout.trim()))?;
+     match release::compare(version, running) {
+         None => Err(format!("the running version {running:?} is not a version")),
+-        Some(Ordering::Less) => Err(format!(
+-            "its version {version} is earlier than the running {running}"
+-        )),
+         Some(_) => Ok(version.to_owned()),
+     }
+ }

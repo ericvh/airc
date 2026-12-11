@@ -27,7 +27,7 @@ the file when a preference changes in the
 [settings window](#settings-window).
 
 ```yaml
-version: 12
+version: 13
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -54,10 +54,19 @@ ssh_connections:      # saved SSH daemons; omitted when empty
     host: me@build.example.org   # OpenSSH host alias or user@host
     socket: /home/me/.local/state/airc/daemon.sock
     identity: "0001:PUBLIC_KEY"  # pinned primary identity of the remote daemon
-muted:                # conversations that raise no notification; omitted when empty
+muted:                # legacy desktop mute fallback; omitted when empty
   - channel: ch:CHANNEL          # a channel and its sub-channels
   - channel: ch:CHANNEL
     sub: SUBCHANNEL              # one sub-channel, by announcement token
+mute_imports:         # legacy rules handled for a selected daemon and identity
+  - target:
+      location:
+        kind: ssh
+        host: me@build.example.org
+        socket: /home/me/.local/state/airc/daemon.sock
+      identity: "0001:PUBLIC_KEY"
+    handled:
+      - channel: ch:CHANNEL
 update_checked_ms: 1785000000000  # when the update check last answered; omitted before
 countdowns:           # local daemon's running countdowns; omitted when empty
   - at_ms: 1797000000000         # when it ends, Unix milliseconds
@@ -99,6 +108,9 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 13 remembers handled legacy notification mutes by daemon location
+  and identity. Version 12 keeps its original `muted` rules as local fallback
+  and is backed up as `gui.yaml.v12`. The upgrade itself sends no rules.
 - Version 12 added `remote_countdowns` by pinned SSH daemon identity.
   Version 11 kept no daemon identity with its countdowns. The upgrade
   preserves those records in the local list and keeps the original file
@@ -619,10 +631,10 @@ and identity keys.
 
 ## Notifications
 
-The client shows a desktop notification for each new unread Activity row
-that addresses this identity: a direct message, a mention, or a reply in a
-watched thread. These are what `message wait` returns; task updates and
-reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
+The client shows desktop notifications for new unread direct messages,
+mentions, and watched-thread replies from Activity. It reads the acting
+identity's daemon mutes together with unread Activity, including while
+hidden. [ADR 0034](adr/0034-desktop-notifications.md) · [ADR 0074](adr/0074-mcp-message-delivery.md)
 
 - Rows unread when the client connects raise nothing. A row raises one
   notification, when it is first read. Of more than three new rows read at
@@ -637,8 +649,16 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   click), or in **Channel actions**, mutes it; **Unmute notifications**
   takes it back. Muting a channel mutes its sub-channels, which then offer
   no choice of their own. A muted conversation is listed in grey and still
-  counts as unread. Mutes are kept in `gui.yaml` and are not published or
-  shared with other clients of the identity.
+  counts as unread. The daemon keeps mutes private to this identity. The
+  same rules apply to the command-line and MCP inboxes.
+- Existing `gui.yaml` mutes still suppress notifications on this desktop.
+  In **Settings > Notifications**, **Import legacy mutes** merges them
+  with the displayed daemon's rules for the displayed identity. The
+  result lists any unmapped streams. Repeat the action to retry rules
+  that could not be imported. A rule successfully imported or explicitly
+  cleared uses the daemon policy thereafter for that location and identity.
+  Other daemon targets retain the original fallback. Older daemons
+  continue to use desktop rules.
 - **Show author and text in notifications** under **Privacy** chooses what
   a notification passes to the system. On (`notification_content: full`,
   the default): the title names the author and the conversation, the body
@@ -838,7 +858,7 @@ name.
 open conversation: a navigation on the left, as in the settings window, and
 the rows of the chosen pane on the right. Its panes are in three groups.
 
-![The channel window once per pane, for an admin of a sample channel: Notifications, Following, Keys, Invitations, Grant access, Helpers, Policy, Sub-channels, and Forge](images/channel.png)
+![The channel window once per pane, for an admin of a sample channel](images/channel.png)
 
 | Group | Pane | Content |
 |---|---|---|
@@ -848,13 +868,19 @@ the rows of the chosen pane on the right. Its panes are in three groups.
 | People | **Invitations** | The role, history access, expiry, and uses of a bearer ticket, and whether it is compact. **Generate invitation** shows it in a dialog; **Generate and copy** also copies it. |
 | | **Grant access** | Admission by contact token, named as **Join a channel** names an inviter. Admins grant any role and full history; operators grant Reader and Writer access from admission. |
 | | **Helpers** | The helpers this identity issued, each with **Renew…**, **Copy identity**, and **Remove…**, and a new helper's role, lifetime in minutes, and sub-channels to follow. |
-| Channel | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
+| Channel | **Guide** | The group's peer-authored Markdown, shared with its sub-channels. The pane shows the current revision, signer, and owner. Admins can publish or clear the guide. |
+| | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
 | | **Sub-channels** | The sub-channels, each with **Rename…**, **Edit description…**, and **Archive…** or **Reopen…** for operators and admins, and a new sub-channel. Creating one opens it. |
 | | **Forge** | The forge provider, URL, and repository of the conversation. Clearing a sub-channel's forge makes it inherit its nearest parent setting. Only admins change it. |
 
 - **Invitations** and **Grant access** are open to operators and admins,
   **Helpers** to members that are not helpers themselves. A pane the
   member cannot use is dimmed in the navigation.
+- **Channel actions → Channel guide…** opens the guide directly. The pane
+  displays Markdown as text with inert links. A conflicting publication or
+  clear asks the editor to reload. **Discard and reload** drops the draft
+  and fetches the current revision. The pane retries while the guide syncs
+  and reads again after reconnect.
 - A pane that sends a change keeps its button in a bar under its rows. The
   result shows at the top of the pane. A form without an edit of its own
   takes what the daemon reports once the change arrives.
@@ -872,6 +898,10 @@ the rows of the chosen pane on the right. Its panes are in three groups.
 ## Settings window
 
 ![The settings window once per pane, with a sample identity, sample mailbox registrations, and no daemon](images/settings.png)
+
+**Cancel join** appears in the conversation while the daemon holds a
+pending compact invitation. It removes the local retry credential.
+A request already sent can still result in admission.
 
 The Identity pane offers **Create compact contact** for hybrid identities.
 The generated token can be copied or withdrawn from its dialog. Paste a

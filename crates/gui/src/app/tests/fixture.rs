@@ -217,6 +217,7 @@ impl FixtureApi<'_> {
         loop {
             let page: api::ActivityPage = self
                 .call_as(&Request::ActivityList {
+                    include_mutes: false,
                     kind: Some(api::ActivityKind::Mention),
                     unread_only: true,
                     query: None,

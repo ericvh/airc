@@ -98,14 +98,15 @@ pub(super) struct McpArguments {
 
 pub(super) fn mcp_arguments<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<McpArguments> {
     let cli = Cli::try_parse_from(std::iter::once("airc").chain(args)).ok()?;
-    let Command::Mcp { helper } = cli.command else {
+    if cli.mcp_acting_conflict().is_some() {
+        return None;
+    }
+    let Command::Mcp { helper, .. } = cli.command else {
         return None;
     };
-    let identity = match (cli.acting, helper) {
-        (None, None) => McpIdentity::Primary,
-        (Some(token), None) => McpIdentity::Acting(token),
-        (None, Some(token)) => McpIdentity::Helper(token),
-        (Some(_), Some(_)) => return None,
+    let identity = match helper {
+        Some(token) => McpIdentity::Helper(token),
+        None => cli.acting.map_or(McpIdentity::Primary, McpIdentity::Acting),
     };
     Some(McpArguments {
         state_dir: cli.state_dir,

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/profile.rs
++++ b/crates/daemon/src/server/profile.rs
+@@ -78,7 +78,7 @@
+ }
+
+ fn current(status: &api::StatusText, at: u64) -> bool {
+-    !status.is_clear() && status.until_ms.is_none_or(|until| until > at)
++    !status.is_clear() && status.until_ms.is_none_or(|until| until >= at)
+ }
+
+ /// Retry key of one profile revision: the profile's nonce, a tag that

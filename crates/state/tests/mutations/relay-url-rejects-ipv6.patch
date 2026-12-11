@@ -1,0 +1,15 @@
+--- a/crates/state/src/settings/daemon.rs
++++ b/crates/state/src/settings/daemon.rs
+@@ -23,7 +23,11 @@
+ /// Whether `url` names a relay: an absolute `http` or `https` URL with a
+ /// host.
+ pub fn is_relay_url(url: &str) -> bool {
+-    url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.has_host())
++    url::Url::parse(url).is_ok_and(|url| {
++        matches!(url.scheme(), "https" | "http")
++            && url.has_host()
++            && !matches!(url.host(), Some(url::Host::Ipv6(_)))
++    })
+ }
+
+ /// The settings of `daemon.yaml`: how the daemon reaches peers and whether

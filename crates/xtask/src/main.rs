@@ -4,6 +4,7 @@
 //!   targets, and all tests, in that order, up to the first that fails.
 //! - `scenario <target> [tag]`: the executable features of one test
 //!   target, or the scenarios of one tag.
+//! - `step-usage [target]`: step definitions and authored usages.
 //! - `mutate <package> <patch>...`: for each patch, applies it, runs the
 //!   tests of the package, and restores the files. A patch whose tests
 //!   pass shows a behaviour that no test states.
@@ -17,54 +18,130 @@ usage: cargo xtask <task>
 
   check                          format check, clippy, build, and tests
   scenario <target> [tag]        features of a target, or of one tag
+  step-usage [target]            definitions and authored uses of steps in TSV
   mutate <package> <patch>...    tests of the package under each patch";
+
+const STEP_USAGE_ENV: &str = "AIRC_STEP_USAGE";
 
 /// The features of one test target: the scenario selector and the
 /// arguments of `cargo test` that run its runner alone.
 struct Features {
     name: &'static str,
     selector: &'static str,
+    package: &'static str,
     test: &'static [&'static str],
+}
+
+const fn daemon(name: &'static str, test: &'static [&'static str]) -> Features {
+    Features {
+        name,
+        selector: "AIRC_DAEMON_SCENARIO",
+        package: "airc-daemon",
+        test,
+    }
 }
 
 const FEATURES: &[Features] = &[
     Features {
         name: "store",
         selector: "AIRC_STORE_SCENARIO",
-        test: &["-p", "airc-store", "--lib", "tests::gherkin::scenarios"],
+        package: "airc-store",
+        test: &["--lib", "tests::gherkin::scenarios"],
     },
     Features {
         name: "proto",
         selector: "AIRC_PROTO_SCENARIO",
-        test: &["-p", "airc-proto", "--test", "behaviour", "scenarios"],
+        package: "airc-proto",
+        test: &["--test", "behaviour", "scenarios"],
     },
     Features {
         name: "node",
         selector: "AIRC_NODE_SCENARIO",
-        test: &[
-            "-p",
-            "airc-node",
-            "--test",
-            "sim",
-            "behaviour::gherkin::scenarios",
-        ],
+        package: "airc-node",
+        test: &["--test", "sim", "behaviour::gherkin::scenarios"],
     },
     Features {
         name: "relay",
         selector: "AIRC_NODE_RELAY_SCENARIO",
-        test: &["-p", "airc-node", "--test", "iroh", "scenarios"],
+        package: "airc-node",
+        test: &["--test", "iroh", "scenarios"],
     },
     Features {
         name: "cli",
         selector: "AIRC_CLI_SCENARIO",
-        test: &[
-            "-p",
-            "airc-cli",
-            "--test",
-            "cli",
-            "cases::behaviour::gherkin::scenarios",
-        ],
+        package: "airc-cli",
+        test: &["--test", "cli", "cases::behaviour::gherkin::scenarios"],
     },
+    Features {
+        name: "state-backups",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "backups::scenarios"],
+    },
+    Features {
+        name: "state-file-creation",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "creation::scenarios"],
+    },
+    Features {
+        name: "state-relocation",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--lib", "paths::behaviour::scenarios"],
+    },
+    Features {
+        name: "state-settings",
+        selector: "AIRC_STATE_SCENARIO",
+        package: "airc-state",
+        test: &["--test", "behaviour", "settings::scenarios"],
+    },
+    daemon("daemon-migration", &["--test", "migration", "scenarios"]),
+    daemon(
+        "daemon-signing",
+        &["--lib", "state::signing::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-program",
+        &["--lib", "program::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-saved-state",
+        &["--lib", "state::saved::behaviour::scenarios"],
+    ),
+    daemon("daemon-backup", &["--test", "backup", "scenarios"]),
+    daemon(
+        "daemon-helper-keys",
+        &["--lib", "state::subs::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-profile-clock",
+        &["--lib", "server::profile::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-profile",
+        &["--test", "local_requests", "profile::scenarios"],
+    ),
+    daemon(
+        "daemon-helper-authority",
+        &["--test", "local_requests", "authority::scenarios"],
+    ),
+    daemon(
+        "daemon-wait",
+        &["--test", "local_requests", "wait::scenarios"],
+    ),
+    daemon(
+        "daemon-contact-settings",
+        &["--lib", "owner_contacts::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-contact-history",
+        &["--test", "owner_contacts", "behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-adoption",
+        &["--test", "owner_contacts", "adoption::scenarios"],
+    ),
 ];
 
 fn usage() -> String {
@@ -79,6 +156,17 @@ fn main() -> ExitCode {
         ["check"] => in_workspace(|root, _| check(root)),
         ["scenario", target] => in_workspace(|root, _| scenario(root, target, None)),
         ["scenario", target, tag] => in_workspace(|root, _| scenario(root, target, Some(tag))),
+        ["step-usage"] => in_workspace(|root, _| {
+            for target in FEATURES
+                .iter()
+                .map(|features| features.name)
+                .chain(["testing"])
+            {
+                step_usage(root, target)?;
+            }
+            Ok(())
+        }),
+        ["step-usage", target] => in_workspace(|root, _| step_usage(root, target)),
         ["mutate", package, patches @ ..] if !patches.is_empty() => {
             in_workspace(|root, directory| mutate(root, directory, package, patches))
         }
@@ -128,7 +216,10 @@ fn workspace_root(directory: &Path) -> Result<PathBuf, String> {
 /// `cargo` with `arguments`, run in the workspace root without inherited selectors.
 fn cargo(root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO"));
-    command.args(arguments).current_dir(root);
+    command
+        .args(arguments)
+        .current_dir(root)
+        .env_remove(STEP_USAGE_ENV);
     for features in FEATURES {
         command.env_remove(features.selector);
     }
@@ -158,16 +249,26 @@ fn check(root: &Path) -> Result<(), String> {
     steps.iter().try_for_each(|step| run(cargo(root, step)))
 }
 
-fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
-    let features = FEATURES
+fn features_for(target: &str) -> Result<&'static Features, String> {
+    FEATURES
         .iter()
         .find(|features| features.name == target)
-        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
+        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))
+}
+
+fn scenario_command(root: &Path, features: &Features) -> Command {
     let mut command = cargo(root, &["test", "--locked"]);
     command
+        .args(["-p", features.package])
         .args(features.test)
         .args(["--", "--exact", "--color", "never"])
         .stderr(Stdio::inherit());
+    command
+}
+
+fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
+    let features = features_for(target)?;
+    let mut command = scenario_command(root, features);
     if let Some(tag) = tag {
         command.env(features.selector, tag);
     }
@@ -184,6 +285,51 @@ fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> 
     } else {
         Ok(())
     }
+}
+
+fn step_usage(root: &Path, target: &str) -> Result<(), String> {
+    let mut command = cargo(root, &["test", "--locked"]);
+    if target == "testing" {
+        command.args(["-p", "airc-testing", "--test", "runner", "step_usage"]);
+    } else {
+        let features = features_for(target)?;
+        let (scenario, args) = features.test.split_last().unwrap();
+        let prefix = scenario.rfind("::").map_or("", |end| &scenario[..end + 2]);
+        command
+            .args(["-p", features.package])
+            .args(args)
+            .arg(format!("{prefix}step_usage"));
+    }
+    command
+        .args(["--", "--exact", "--ignored", "--color", "never"])
+        .stderr(Stdio::inherit());
+    let output = command
+        .arg("--show-output")
+        .env(STEP_USAGE_ENV, target)
+        .output()
+        .map_err(|error| format!("cargo test: {error}"))?;
+    if !output.status.success() || !one_scenario_runner_passed(&output.stdout) {
+        return Err(format!(
+            "step usage for {target}: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+
+    let rows = output
+        .stdout
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|row| row.starts_with(b"AIRC_STEP\t"));
+    let mut stdout = std::io::stdout().lock();
+    let mut count = 0;
+    for row in rows {
+        stdout.write_all(row).map_err(|error| error.to_string())?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!("{target} reported no step usage"));
+    }
+    Ok(())
 }
 
 fn one_scenario_runner_passed(stdout: &[u8]) -> bool {
@@ -334,6 +480,10 @@ mod tests {
     #[test]
     fn cargo_commands_clear_every_scenario_selector() {
         let command = cargo(Path::new("."), &["test"]);
+        assert_eq!(
+            command.get_envs().find(|(name, _)| *name == STEP_USAGE_ENV),
+            Some((STEP_USAGE_ENV.as_ref(), None)),
+        );
         for features in FEATURES {
             assert_eq!(
                 command

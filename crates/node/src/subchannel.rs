@@ -83,10 +83,8 @@ pub struct ChannelSettings {
 }
 
 impl ChannelSettings {
-    pub(crate) fn revision(&self, change: &ChannelChange) -> Option<&MsgId> {
-        match change {
-            ChannelChange::Forge(_) => self.forge_revision.as_ref(),
-        }
+    pub(crate) fn forge_revision(&self) -> Option<&MsgId> {
+        self.forge_revision.as_ref()
     }
 }
 
@@ -125,6 +123,19 @@ fn latest<'a, T>(root: Option<&'a MsgId>, edits: &Revisions<'a, T>) -> Option<(&
     best.map(|(_, id, change)| (id, change))
 }
 
+pub(crate) fn latest_guide(
+    changes: &[(MsgId, Option<MsgId>, Option<String>)],
+) -> Option<(&MsgId, &Option<String>)> {
+    let mut guides: Revisions<'_, Option<String>> = BTreeMap::new();
+    for (id, previous, markdown) in changes {
+        guides
+            .entry(previous.as_ref())
+            .or_default()
+            .push((id, markdown));
+    }
+    latest(None, &guides)
+}
+
 pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> Resolved {
     let mut children: BTreeMap<Option<MsgId>, BTreeSet<&MsgId>> = BTreeMap::new();
     let mut declarations = BTreeMap::new();
@@ -155,6 +166,7 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> Resolved {
                     .entry(previous.as_ref())
                     .or_default()
                     .push((id, change)),
+                ChannelChange::Guide(_) => {}
             },
         }
     }
@@ -254,6 +266,24 @@ mod tests {
     use crate::testing::id;
 
     #[test]
+    fn guide_revisions_resolve_by_depth_and_id_independent_of_arrival_order() {
+        let mut changes = [
+            (id(1), None, Some("first branch".to_owned())),
+            (id(2), None, Some("second branch".to_owned())),
+            (id(3), Some(id(1)), None),
+            (id(4), Some(id(2)), Some("later guide".to_owned())),
+        ];
+        for _ in 0..changes.len() {
+            assert_eq!(latest_guide(&changes), Some((&id(3), &None)));
+            changes.rotate_left(1);
+        }
+        assert_eq!(
+            latest_guide(&changes[1..]),
+            Some((&id(4), &Some("later guide".to_owned())))
+        );
+    }
+
+    #[test]
     fn paths_and_field_revisions_converge_in_different_arrival_orders() {
         let create = |name: &str, parent| SubOp::Create {
             parent,
@@ -301,10 +331,7 @@ mod tests {
         assert_eq!(subs[&id(3)].forge, Some(forge("team/web")));
         assert_eq!(subs[&id(1)].forge, None);
         assert_eq!(settings.forge, Some(forge("team/three")));
-        assert_eq!(
-            settings.revision(&ChannelChange::Forge(None)),
-            Some(&id(11))
-        );
+        assert_eq!(settings.forge_revision(), Some(&id(11)));
     }
 
     fn forge(repository: &str) -> ForgeLink {

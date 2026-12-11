@@ -1,0 +1,10 @@
+--- a/crates/state/src/upgrade.rs
++++ b/crates/state/src/upgrade.rs
+@@ -63,6 +63,7 @@
+         Ok(_) => {}
+         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+             check_backup(backup, original)?;
++            replace(backup, original)?;
+         }
+         Err(error) => return Err(io_at(backup)(error.error)),
+     }

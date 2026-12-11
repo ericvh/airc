@@ -225,6 +225,8 @@ pub fn describe(body: &Body) -> Presentation {
                     let text = match change {
                         ChannelChange::Forge(Some(_)) => "set the channel forge",
                         ChannelChange::Forge(None) => "cleared the channel forge",
+                        ChannelChange::Guide(Some(_)) => "published the channel guide",
+                        ChannelChange::Guide(None) => "cleared the channel guide",
                     };
                     (text.to_owned(), None)
                 }

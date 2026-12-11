@@ -1,0 +1,12 @@
+--- a/crates/state/src/settings.rs
++++ b/crates/state/src/settings.rs
+@@ -278,5 +278,8 @@
+ ) -> Result<(), Error> {
+     let _lock = write_lock(path)?;
+-    let file = read(path, version, upgrades)?;
++    let file = match read(path, version, upgrades) {
++        Err(Error::NewerVersion { .. }) => None,
++        result => result?,
++    };
+     write(path, version, file, &encode(path, settings)?)
+ }

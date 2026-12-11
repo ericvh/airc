@@ -13,11 +13,13 @@ mod recovery;
 mod runtime;
 
 pub(crate) use activity::{ActivityArgs, ActivityCommand};
-pub(crate) use channels::{ChannelCommand, ContactCommand, HistoryCommand, SubchannelCommand};
+pub(crate) use channels::{
+    ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand, SubchannelCommand,
+};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
-    AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, TaskCommand,
-    TaskStateArg,
+    AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, MuteCommand,
+    TaskCommand, TaskStateArg,
 };
 pub(crate) use coordination::{
     BallotArg, ContractCommand, ElectorateArgs, LeaseAction, LeaseCommand, QuorumCommand,
@@ -137,6 +139,22 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
+impl Cli {
+    pub(crate) fn mcp_acting_conflict(&self) -> Option<&'static str> {
+        self.acting.as_ref()?;
+        match self.command {
+            Command::Mcp {
+                helper: Some(_), ..
+            } => Some("--helper"),
+            Command::Mcp {
+                allow_group_administration: true,
+                ..
+            } => Some("--allow-group-administration"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create the state directory and new keys.
@@ -184,7 +202,7 @@ pub(crate) enum Command {
     /// Create channels and control their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
-    /// Issue, resolve, and withdraw compact contact tokens.
+    /// Issue, stage, resolve, and withdraw compact contact tokens.
     #[command(subcommand)]
     Contact(ContactCommand),
     /// Run or allow mailboxes: keyless store-and-forward peers.
@@ -199,6 +217,9 @@ pub(crate) enum Command {
     /// Manage ignored chat for the acting identity.
     #[command(subcommand)]
     Ignore(IgnoreCommand),
+    /// Manage notification mutes for the acting identity.
+    #[command(subcommand)]
+    Mute(MuteCommand),
     /// List activity for the acting identity, and mark it as seen.
     ///
     /// Activity is direct messages, mentions, thread replies, tasks, and
@@ -259,6 +280,10 @@ pub(crate) enum Command {
         /// MCP pipes. Do not use --as with this option.
         #[arg(long, value_name = "IDENTITY")]
         helper: Option<String>,
+        /// Allow this primary identity to create groups, issue invitations,
+        /// and change channel policy through MCP, subject to its channel role.
+        #[arg(long, conflicts_with = "helper")]
+        allow_group_administration: bool,
     },
 }
 

@@ -339,6 +339,9 @@ pub fn is_invite(text: &str) -> bool {
 /// The prefix of an invitation token.
 const INVITE: &str = "invite";
 
+/// Largest full or compact invitation accepted by the local approval path.
+pub const MAX_STAGED_INVITATION_BYTES: usize = 64 * 1024;
+
 /// The fields of an invitation token of version 1.
 type InviteV1 = (ChannelId, PublicKey, AddrWire, [u8; 16], u64);
 

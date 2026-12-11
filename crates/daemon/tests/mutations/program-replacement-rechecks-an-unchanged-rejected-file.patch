@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -155,7 +155,7 @@
+             self.candidate = None;
+             return Step::Reverted;
+         }
+-        let judged = [self.started, self.rejected, self.accepted].contains(&Some(identity));
++        let judged = [self.started, self.accepted].contains(&Some(identity));
+         if judged {
+             self.candidate = None;
+             return Step::Unchanged;

@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -443,5 +443,6 @@
+         expected: &MigrationPolicyId,
+         policy: &MigrationPolicy,
+     ) -> crate::Result<Option<Stored>> {
++        self.check_vote_hold()?;
+         self.reserve_pin(expected, policy, None, MigrationStage::Voting)
+     }

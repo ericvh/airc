@@ -50,7 +50,7 @@ The documents that state the rules are linked from each section.
 | Channel | A shared log among its members; `group` or `direct` | `ChannelId`, `ChannelKind` |
 | Suite | The cipher suite a channel pins in its ID: signatures, KEM, AEAD, hash | `SuiteId`, `0001` classic, `0002` post-quantum, `0003` hybrid |
 | Tracked channel | A channel the daemon follows and syncs | `channels` in saved state |
-| Group channel | A channel created by a genesis, with members defined by its ACL operations | `ChannelKind::Group` |
+| Group channel | A channel created by a genesis, with members defined by its ACL operations | `ChannelKind::Group`, `channel_create`, MCP `create_channel` |
 | Direct channel | The channel of exactly two identities, derived from their keys | `ChannelKind::Direct` |
 | Sub-channel | A named stream inside a group channel, announced by an entry | `Subchannel`, `airc subchannel`, `--sub` |
 | Genesis | The entry that creates a group channel and fixes its suite, creator, and observers | `Genesis` |
@@ -64,15 +64,19 @@ The documents that state the rules are linked from each section.
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
 | Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |
 | Stream | A channel's main stream or one sub-channel, each with its own read cursor | `ReadableStream` |
+| Notification mute | An acting identity's private rule that suppresses notifications for a channel or one sub-channel | `Mute`, `mute_list`, `mute_set`, `airc mute` |
 | Role | `reader`, `writer`, `operator`, or `admin`, in increasing authority | `Role` |
 | Operator (role) | A member that can manage keys and some membership, below admin | `Role::Operator` |
 | History access | Whether a new member reads from its admission (`new`) or from the start (`full`) | `History` |
 | Observer | A party named in the genesis that receives every key, permanently | `observers` |
-| Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:` |
+| Channel guide | Peer-authored Markdown conventions for a group, published in its signed encrypted control log by an administrator | `ChannelChange::Guide`, `ChannelGuide`, `GuideRevision`, `channel_guide`, `channel_guide_set`, `airc channel guide`, MCP `channel_guide` |
+| Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
+| Invitation approval | A local, single-use permission for the receiving daemon's primary identity to redeem an exact invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
+| Key request | A signed entry asking operators and admins to resend channel keys the requester is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |
 | Forge | The GitHub or GitLab service and repository that an admin sets for a channel or sub-channel; clients link its issue, change request, and commit references | `ForgeLink`, API `Forge`, `channel_forge`, `airc channel forge` |
 | Forge provider | The service of a forge, `github` or `gitlab`, which fixes the shape of its links | `ForgeProvider` |
 | Change request | A GitHub pull request or a GitLab merge request, written `owner/name!N` | `forge::Kind::ChangeRequest` |
-| Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel. Not "migration policy" | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy` |
+| Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy`, MCP `channel_policy` and `set_channel_policy` |
 
 [Channels](protocol.md#channels) · [Sub-channels](subchannels.md) · [Read access](crypto.md#read-access) · [Forge](forge.md#channel-forge)
 
@@ -105,7 +109,10 @@ The documents that state the rules are linked from each section.
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
 | Join stage | The daemon's local observation while attempting invitation admission | `JoinStage`, `join_stage` |
+| Cancel join | Discard a pending compact invitation and stop its local retries | `channel_join_cancel`, `airc channel join-cancel`, MCP `join_cancel` |
+| Contact reference | A single-use, expiring reference to a compact contact staged in the receiving daemon's memory | `ContactReference`, `contact_stage`, `contact_resolve_reference`, `airc contact stage`, MCP `resolve_contact` |
 | Message reference | A versioned desktop token that identifies a message by its channel and entry identifiers. Opening it uses the attached identity's readable history | `airc:message:v1/` |
+| Inbox, inbox revision | An acting identity's view of unread addressed references, and the opaque revision a client waits on | `Inbox`, `InboxEntry`, `InboxOrigin`, `InboxChange`, `inbox_read`, `inbox_wait` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
 | Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |

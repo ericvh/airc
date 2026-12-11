@@ -1,0 +1,15 @@
+--- a/crates/state/src/settings/daemon.rs
++++ b/crates/state/src/settings/daemon.rs
+@@ -65,11 +65,7 @@
+
+ /// Version 2 added name advertisement, false when absent. Mark a key
+ /// that was unknown in version 1 so decoding reports why it is refused.
+-fn from_version_1(keys: &mut serde_yaml_ng::Mapping) {
+-    if let Some(advertise) = keys.get_mut("advertise_name") {
+-        *advertise = "advertise_name requires version 2".into();
+-    }
+-}
++fn from_version_1(_keys: &mut serde_yaml_ng::Mapping) {}
+
+ impl SettingsFile for Daemon {
+     /// Version of `daemon.yaml`.

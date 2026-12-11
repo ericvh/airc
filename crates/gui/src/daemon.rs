@@ -14,6 +14,9 @@ use airc_api::{
 
 use crate::{activity::Filter, attachment, participant, people, previews};
 
+mod mutes;
+pub(crate) use mutes::MuteChanges;
+
 pub(crate) const PAGE_SIZE: usize = 80;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -121,7 +124,7 @@ pub(crate) enum Watch {
     Activity(Filter),
     /// The unread Activity that notifications are raised from. Read while
     /// the window is hidden too.
-    Alerts,
+    Alerts(String),
     /// The messages saved for later.
     Later,
     Ignores,
@@ -166,11 +169,19 @@ pub(crate) enum Query {
     /// watches are not read.
     Visible(bool),
     Write(Request),
+    WriteChannelGuide(Request, String),
+    ChangeMutes {
+        serial: u64,
+        target: crate::settings::MuteTarget,
+        edits: Vec<(api::Mute, bool)>,
+    },
     LoadAttachment(attachment::Destination, PathBuf, attachment::Mode),
     SaveAttachment(String, String, api::AttachmentRef, PathBuf),
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String, bool),
+    /// Reads a guide for the identity shown in channel settings.
+    ChannelGuide(u64, String, String),
     IgnoreOwners,
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
@@ -206,6 +217,7 @@ pub(crate) enum WriteResult {
 }
 
 pub(crate) enum Event {
+    DaemonConnectionChanged,
     Workspace(Box<Result<Workspace, Error>>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
@@ -216,6 +228,7 @@ pub(crate) enum Event {
     AttachmentSaved(Result<PathBuf, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
+    ChannelGuide(u64, Result<api::ChannelGuide, Error>),
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
@@ -228,7 +241,8 @@ pub(crate) enum Event {
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
-    Alerts(Result<api::ActivityPage, Error>),
+    Alerts(String, Result<api::ActivityPage, Error>),
+    MutesChanged(u64, crate::settings::MuteTarget, Result<MuteChanges, Error>),
     Later(Result<api::LaterList, Error>),
     Participant(String, Result<Box<participant::Participant>, Error>),
     MembershipRevocationPlan(String, Result<api::MembershipRevocationPlan, Error>),
@@ -291,9 +305,10 @@ impl Worker {
             let daemon = daemon.clone();
             let workers = [worker.commands.clone(), worker.lookups.clone()];
             let stopped = worker.stopped.clone();
+            let (ctx, results) = (ctx.clone(), results.clone());
             std::thread::Builder::new()
                 .name("airc-gui changes".into())
-                .spawn(move || watch_changes(daemon, &workers, &stopped))?;
+                .spawn(move || watch_changes(daemon, &workers, &stopped, &results, &ctx))?;
         }
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
@@ -323,7 +338,13 @@ const CHANGES_WAIT: Duration = Duration::from_secs(25);
 /// Waits on the daemon's change counter and tells the workers to read
 /// their watches when it moves, and when the daemon goes away or comes
 /// back. Ends when the workers are gone.
-fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped: &AtomicBool) {
+fn watch_changes(
+    daemon: connection::Target,
+    workers: &[Sender<Query>],
+    stopped: &AtomicBool,
+    results: &Sender<Event>,
+    ctx: &egui::Context,
+) {
     let mut client: Option<Client> = None;
     let mut generation = 0;
     let mut reachable = true;
@@ -339,6 +360,7 @@ fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped:
                 client = Some(connected);
                 Ok(changes.generation)
             });
+        let was_reachable = reachable;
         let changed = match answer {
             Ok(next) => {
                 let changed = next != generation || !reachable;
@@ -352,6 +374,12 @@ fn watch_changes(daemon: connection::Target, workers: &[Sender<Query>], stopped:
                 changed
             }
         };
+        if was_reachable != reachable {
+            if results.send(Event::DaemonConnectionChanged).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+        }
         if changed
             && workers
                 .iter()
@@ -399,13 +427,30 @@ impl Watch {
                 }
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
                 Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
-                Self::Alerts => Answer::Alerts(client.call_as(&Request::ActivityList {
-                    kind: None,
-                    unread_only: true,
-                    query: None,
-                    before: None,
-                    limit: Some(crate::notify::PAGE),
-                })?),
+                Self::Alerts(identity) => {
+                    let activity: api::ActivityPage = client.call_as(&Request::ActivityList {
+                        include_mutes: true,
+                        kind: None,
+                        unread_only: true,
+                        query: None,
+                        before: None,
+                        limit: Some(crate::notify::PAGE),
+                    })?;
+                    let same_identity = if let Some(mutes) = &activity.notification_mutes {
+                        mutes.identity == *identity
+                    } else {
+                        let status = client.check_version()?;
+                        status.identity == *identity && status.sub.is_none()
+                    };
+                    if !same_identity {
+                        return Err(api::Error::new(
+                            "unknown_identity",
+                            "the daemon changed identities while reading notifications",
+                        )
+                        .into());
+                    }
+                    Answer::Alerts(activity)
+                }
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
@@ -434,7 +479,7 @@ impl Watch {
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
-            Self::Alerts => Event::Alerts(take!(Alerts)),
+            Self::Alerts(identity) => Event::Alerts(identity.clone(), take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
             Self::Ignores => Event::Ignores(take!(Ignores)),
             Self::Participant(identity) => Event::Participant(identity.clone(), take!(Participant)),
@@ -457,7 +502,7 @@ impl Watched {
     /// Whether the watch is read now: notifications are raised from a
     /// hidden window too, the views it shows are not.
     fn read_while(&self, visible: bool) -> bool {
-        visible || self.watch == Watch::Alerts
+        visible || matches!(self.watch, Watch::Alerts(_))
     }
 }
 
@@ -584,7 +629,12 @@ fn serve(
                 // A write or a read cursor changes what the watches show.
                 let changes = matches!(
                     query,
-                    Query::Write(_) | Query::Upload(_) | Query::Ack(..) | Query::ActivityRead(..)
+                    Query::Write(_)
+                        | Query::WriteChannelGuide(..)
+                        | Query::ChangeMutes { .. }
+                        | Query::Upload(_)
+                        | Query::Ack(..)
+                        | Query::ActivityRead(..)
                 );
                 let event = answer(ctx, &mut connection, query);
                 // A cursor that moved needs no frame of its own: the
@@ -621,6 +671,28 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
+        Query::WriteChannelGuide(request, identity) => Event::Write(connection.call(|client| {
+            check_guide_identity(client, &identity)?;
+            write(client, &request)
+        })),
+        Query::ChannelGuide(serial, channel, identity) => {
+            let result = connection.call(|client| {
+                check_guide_identity(client, &identity)?;
+                client.call_as(&Request::ChannelGuide {
+                    channel,
+                    known_revision: None,
+                })
+            });
+            Event::ChannelGuide(serial, result)
+        }
+        Query::ChangeMutes {
+            serial,
+            target,
+            edits,
+        } => {
+            let result = mutes::change(connection, &target.identity, edits);
+            Event::MutesChanged(serial, target, result)
+        }
         Query::LoadAttachment(destination, path, mode) => {
             Event::AttachmentLoaded(destination, attachment::read(&path, mode))
         }
@@ -785,6 +857,17 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Jump(serial, target, result)
         }
     }
+}
+
+fn check_guide_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
+    if client.check_version()?.identity != identity {
+        return Err(api::Error::new(
+            "unknown_identity",
+            "The daemon changed identities. Reconnect to use the channel guide.",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn first_unread(

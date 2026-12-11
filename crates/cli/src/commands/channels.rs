@@ -5,13 +5,14 @@ use airc_api::text;
 use serde_json::Value;
 
 use super::Session;
-use crate::args::{ChannelCommand, ContactCommand, HistoryCommand};
+use crate::args::{ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
     match command {
+        ChannelCommand::Guide { command } => guide(command, session),
         ChannelCommand::Rotate {
             channel,
             rotation,
@@ -128,7 +129,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
         }
         ChannelCommand::Join { channel } => {
             let channel = if channel == "-" {
-                crate::output::token_from_stdin()?
+                crate::output::token_from_stdin(text::MAX_STAGED_INVITATION_BYTES)?
             } else if channel.starts_with("invite:v") {
                 return Err(crate::output::usage(
                     "use 'airc channel join -' and pipe the compact invitation through stdin",
@@ -173,6 +174,42 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                         .join_stage
                         .map_or_else(String::new, |stage| format!("\n{}", stage.message()))
                 ),
+            ))
+        }
+        ChannelCommand::JoinStage => {
+            let value = session.call(Request::ChannelJoinStage {
+                token: crate::output::token_from_stdin(text::MAX_STAGED_INVITATION_BYTES)?,
+            })?;
+            let approval: api::InvitationApproval = typed(&value)?;
+            let notice = format!(
+                "Approved admission to {}\n{}",
+                approval.channel, approval.approval
+            );
+            Ok(Output::single(value, approval.approval, notice))
+        }
+        ChannelCommand::JoinApproved => {
+            let value = session.call(Request::ChannelJoinApproved {
+                approval: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
+            })?;
+            let join: api::ApprovedJoin = typed(&value)?;
+            let notice = join.join_stage.map_or_else(
+                || format!("Tracking channel {}", join.channel),
+                |stage| format!("Tracking channel {}\n{}", join.channel, stage.message()),
+            );
+            Ok(Output::single(value, join.channel, notice))
+        }
+        ChannelCommand::JoinCancel { channel } => {
+            let value = session.call(Request::ChannelJoinCancel { channel })?;
+            let cancelled: bool = typed(&value["cancelled"])?;
+            let notice = if cancelled {
+                "Cancelled the pending compact invitation."
+            } else {
+                "No pending compact invitation."
+            };
+            Ok(Output::single(
+                value,
+                yes(cancelled).to_owned(),
+                notice.to_owned(),
             ))
         }
         ChannelCommand::Migrate {
@@ -378,13 +415,106 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
     }
 }
 
+fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Failure> {
+    match command {
+        ChannelGuideCommand::Show {
+            channel,
+            known_revision,
+        } => {
+            let value = session.call(Request::ChannelGuide {
+                channel,
+                known_revision,
+            })?;
+            let guide: api::ChannelGuide = typed(&value)?;
+            let body = match &guide.markdown {
+                Some(markdown) => printable(markdown),
+                None => match guide.status {
+                    api::ChannelGuideStatus::Pending => "Channel guide pending.".to_owned(),
+                    api::ChannelGuideStatus::NoGuide => "No channel guide.".to_owned(),
+                    api::ChannelGuideStatus::Available => {
+                        "Channel guide revision unchanged.".to_owned()
+                    }
+                    api::ChannelGuideStatus::Unknown => {
+                        "Channel guide status unavailable.".to_owned()
+                    }
+                },
+            };
+            let text = match (&guide.revision, &guide.author, &guide.owner) {
+                (Some(revision), Some(author), Some(owner)) => {
+                    format!("Guide {revision} by {author}\nOwner {owner}\n\n{body}")
+                }
+                _ => body,
+            };
+            let plain = records([vec![
+                value["status"].as_str().unwrap_or("unknown").to_owned(),
+                optional(guide.revision.as_deref()),
+                optional(guide.author.as_deref()),
+                optional(guide.owner.as_deref()),
+                optional(guide.markdown.as_deref()),
+            ]]);
+            Ok(Output { value, text, plain })
+        }
+        ChannelGuideCommand::Set {
+            channel,
+            file,
+            expected_revision,
+            expected_unset,
+            idem,
+        } => {
+            let bytes = crate::files::read_limited(
+                &file,
+                airc_api::limits::MAX_CHANNEL_GUIDE_BYTES,
+                "channel guide",
+            )?;
+            let markdown = String::from_utf8(bytes).map_err(|_| {
+                crate::output::failure("invalid_argument", "channel guide must be UTF-8")
+            })?;
+            written(
+                "Published with",
+                session.call(Request::ChannelGuideSet {
+                    channel,
+                    markdown: Some(markdown),
+                    expected_revision: expected_unset
+                        .then(|| api::UNSET_CHANNEL_GUIDE_REVISION.to_owned())
+                        .or(expected_revision),
+                    idem: idem.idem,
+                })?,
+            )
+        }
+        ChannelGuideCommand::Clear {
+            channel,
+            expected_revision,
+            idem,
+        } => written(
+            "Cleared with",
+            session.call(Request::ChannelGuideSet {
+                channel,
+                markdown: None,
+                expected_revision,
+                idem: idem.idem,
+            })?,
+        ),
+    }
+}
+
 pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Output, Failure> {
     let value = match command {
         ContactCommand::Issue { ttl } => session.call(Request::ContactIssue {
             ttl_ms: ttl.saturating_mul(1000),
         })?,
-        ContactCommand::Resolve => session.call(Request::ContactResolve {
-            token: crate::output::token_from_stdin()?,
+        ContactCommand::Stage => {
+            let value = session.call(Request::ContactStage {
+                token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
+            })?;
+            let reference: String = typed(&value["reference"])?;
+            let text = format!("Staged contact {reference}");
+            return Ok(Output::single(value, reference, text));
+        }
+        ContactCommand::Resolve { reference } => session.call(match reference {
+            Some(reference) => Request::ContactResolveReference { reference },
+            None => Request::ContactResolve {
+                token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
+            },
         })?,
         ContactCommand::Withdraw { reference } => {
             let value = session.call(Request::ContactWithdraw { reference })?;

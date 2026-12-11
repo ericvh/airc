@@ -109,6 +109,15 @@ while a person types requires exercising that client's input.
 
 ## Share steps by meaning
 
+The crate-local step catalogs group registered steps by their purpose
+and link each matcher to its binding.
+[CLI](../crates/cli/tests/features/step_catalog.md) ·
+[Daemon](../crates/daemon/tests/features/step_catalog.md) ·
+[Node](../crates/node/tests/features/step_catalog.md) ·
+[Protocol](../crates/proto/tests/features/step_catalog.md) ·
+[Store](../crates/store/tests/features/step_catalog.md) ·
+[Feature runner](../crates/testing/tests/features/step_catalog.md)
+
 Look for an existing feature that performs the same operation at the same
 boundary. Reuse its wording if the preconditions, side effects, and observation
 match. Extract the underlying operation into a typed Rust fixture method when

@@ -206,7 +206,13 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
         "endpoint": keys["secrets"]["endpoint"],
     });
     let mut legacy_saved = read_json(&saved_path);
-    legacy_saved.as_object_mut().unwrap().remove("version");
+    let saved_version = legacy_saved
+        .as_object_mut()
+        .unwrap()
+        .remove("version")
+        .unwrap()
+        .as_u64()
+        .unwrap();
     assert_eq!(legacy_saved["cursors"][&channel], position);
     let files = [
         (
@@ -218,7 +224,7 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
         (
             &saved_path,
             "state.json.v1",
-            6,
+            saved_version,
             serde_json::to_vec_pretty(&legacy_saved).unwrap(),
         ),
     ];

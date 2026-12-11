@@ -81,6 +81,9 @@ impl Node {
             if replica.refresh_addressed(local.reader(me), &self.registry) {
                 self.addressed_changes.insert(me.clone());
             }
+            if replica.refresh_sub_addresses(local.reader(me), &self.registry) {
+                self.sub_addressed_changes.insert(me.clone());
+            }
         }
         Ok(())
     }

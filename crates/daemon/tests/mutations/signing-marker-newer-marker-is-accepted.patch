@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -100,7 +100,7 @@
+         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+         Err(error) => return Err(io_at(&path)(error)),
+     };
+-    version_of_json(&path, &bytes, VERSION)?;
++    let _ = version_of_json(&path, &bytes, VERSION);
+     let file: File = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
+     let heads = file
+         .heads

@@ -45,16 +45,19 @@ mod admission;
 mod compact;
 mod dialing;
 mod discovery;
+mod handshake;
 mod ingress;
 mod lookup;
 mod pacing;
 mod peer_auth;
+mod rate;
 mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
-pub use compact::IncomingCompact;
+pub use compact::{CompactCancellation, CompactResponse, IncomingCompact};
 use dialing::Dial;
+use handshake::Handshakes;
 use ingress::Ingress;
 use pacing::ReadPacer;
 
@@ -244,6 +247,7 @@ struct Shared {
     addresses: Mutex<AddressBook>,
     /// Datagrams read and not yet taken by [`Transport::recv`].
     ingress: Arc<Ingress>,
+    handshakes: Arc<Handshakes>,
     limits: Limits,
     share_known_peers: bool,
     live: Mutex<Live>,
@@ -601,7 +605,7 @@ pub struct PeerConnection {
 /// An iroh endpoint that sends and receives [`Datagram`]s.
 pub struct Transport {
     shared: Arc<Shared>,
-    relayed: bool,
+    relays: Relays,
     direct: bool,
     loopback: bool,
     relay_map: RelayMap,
@@ -644,6 +648,7 @@ impl Transport {
         let mut builder = Endpoint::builder(presets::Empty)
             .crypto_provider(tls::provider())
             .alpns(alpns)
+            .early_data(false)
             .relay_mode(relay_mode);
         if config.direct && config.discover_lan {
             builder = builder.address_lookup(
@@ -677,7 +682,7 @@ impl Transport {
             .map_err(|e| Error::Bind(e.to_string()))?;
 
         let shared = Arc::new(Shared {
-            endpoint: endpoint.clone(),
+            endpoint,
             require_hybrid: config.require_hybrid,
             require_peer_auth: config.require_peer_auth && !v1_only,
             v1_only,
@@ -690,41 +695,17 @@ impl Transport {
             dialing: Mutex::default(),
             addresses: Mutex::default(),
             ingress: Ingress::new(config.limits),
+            handshakes: Arc::new(Handshakes::new(&config.limits)),
             limits: config.limits,
             share_known_peers: config.share_known_peers,
             live: Mutex::default(),
             contacts: Mutex::default(),
             compact: Mutex::default(),
         });
-        tokio::spawn({
-            let shared = Arc::clone(&shared);
-            let handshakes = Arc::new(tokio::sync::Semaphore::new(
-                config.limits.max_connections.max(32),
-            ));
-            async move {
-                while let Some(incoming) = endpoint.accept().await {
-                    let Ok(permit) = Arc::clone(&handshakes).try_acquire_owned() else {
-                        drop(incoming);
-                        continue;
-                    };
-                    let shared = Arc::clone(&shared);
-                    tokio::spawn(async move {
-                        let connected = tokio::time::timeout(CONNECT_TIMEOUT, incoming).await;
-                        drop(permit);
-                        if let Ok(Ok(connection)) = connected {
-                            if connection.alpn() == compact::ALPN {
-                                shared.serve_compact(connection).await;
-                            } else {
-                                let _ = shared.adopt(connection, false).await;
-                            }
-                        }
-                    });
-                }
-            }
-        });
+        tokio::spawn(Arc::clone(&shared).accept());
         Ok(Self {
             shared,
-            relayed: config.relays != Relays::Disabled,
+            relays: config.relays,
             direct: config.direct,
             loopback: config.loopback,
             relay_map,
@@ -740,7 +721,7 @@ impl Transport {
     /// [`Transport::addr`] names that relay. Returns at once when relays are
     /// disabled. Does not return while no configured relay is reachable.
     pub async fn online(&self) {
-        if self.relayed {
+        if self.relays != Relays::Disabled {
             self.shared.endpoint.online().await;
         }
     }
@@ -759,8 +740,7 @@ impl Transport {
             .addresses
             .lock()
             .expect("lock")
-            .advertised
-            .insert(addr.id, addr);
+            .add_advertised(addr);
         Ok(())
     }
 
@@ -784,8 +764,7 @@ impl Transport {
             .addresses
             .lock()
             .expect("lock")
-            .private
-            .insert(addr.id, addr);
+            .add_private(addr);
         Ok(())
     }
 
@@ -803,7 +782,7 @@ impl Transport {
                 .addresses
                 .lock()
                 .expect("lock")
-                .advertised
+                .advertised()
                 .contains_key(&id)
         })
     }
@@ -976,7 +955,11 @@ impl Transport {
             pins.entry(id).or_default().insert(key);
         }
         let peers = pins.keys().map(peer_id).collect();
-        self.shared.addresses.lock().expect("lock").sponsored = routes;
+        self.shared
+            .addresses
+            .lock()
+            .expect("lock")
+            .set_sponsored(routes);
         let mut previous = self.shared.mailbox_pins.lock().expect("lock");
         if *previous != pins {
             *previous = pins;

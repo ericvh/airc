@@ -156,7 +156,10 @@ impl Channel {
                         let view = self.views.entry(local.clone()).or_default();
                         view.seen.insert(id.clone());
                         match sub {
-                            Some(sub) => view.tagged.entry(sub).or_default().push(id),
+                            Some(sub) => {
+                                view.sub_addressed.queue(&sub, false);
+                                view.tagged.entry(sub).or_default().push(id);
+                            }
                             None => view.order.push(id),
                         }
                     }
@@ -177,7 +180,11 @@ impl Channel {
                             view.feed = None;
                         }
                         view.social.remove(sub);
-                        view.addressed.dirty |= sub.is_none();
+                        if let Some(sub) = sub {
+                            view.sub_addressed.queue(sub, true);
+                        } else {
+                            view.addressed.dirty = true;
+                        }
                         continue;
                     }
                     let view = self.views.entry(local.clone()).or_default();
@@ -201,6 +208,7 @@ impl Channel {
                             .and_then(|entry| entry.envelope.sub.clone())
                     {
                         readable.insert((local.clone(), Some(tagged.clone())));
+                        view.sub_addressed.queue(&tagged, false);
                         view.tagged.entry(tagged).or_default().push(id.clone());
                     }
                     match body {
@@ -214,6 +222,7 @@ impl Channel {
                         _ => {}
                     }
                     if let Some(sub) = sub {
+                        view.sub_addressed.queue(sub, false);
                         view.tagged.entry(sub.clone()).or_default().push(id);
                     } else {
                         view.order.push(id);

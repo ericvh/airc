@@ -49,6 +49,10 @@ before a replica learned of an archive.
   a tagged message addresses an identity. The addressee can see the notice in
   `message wait`, including while unsubscribed. The notice carries no message
   text. Its position belongs to the main channel.
+- The inbox lists readable replies to watched threads in their sub-channel
+  positions. An explicit mention in a watched reply uses its signed
+  main-channel notice as the inbox reference. The notice retains its own
+  acknowledgement position even when the original reply is held.
 
 ## Wire and storage
 

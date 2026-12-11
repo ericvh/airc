@@ -58,6 +58,7 @@ The desktop client's part is to install its bundled command.
     than `--version`. A check killed at its limit leaves its copy of the
     journal, which the daemon then removes, as each check and each daemon
     start remove copies no running check holds.
+  Both commands must exit successfully.
   A rejected candidate is logged once with the reason and checked again
   only after the file changes again. A missing file is logged and never
   accepted.
@@ -136,11 +137,14 @@ Alternatives:
 
 Implemented and tested:
 
-- Unit tests in `crates/daemon/src/program.rs` of the candidate rules: an
-  unchanged identity, a change still being written, a rejected file
-  checked again only after it changes, a missing file reported once and
-  never validated, an earlier version, and a failed `daemon check`. Unit
-  tests in `crates/api/src/release.rs` of the version order.
+- Daemon scenarios cover an unchanged identity, a file still being
+  written, a rejected file rechecked after replacement, a missing file,
+  version order, and journal compatibility. The process scenarios
+  observe the version and compatibility limits, subprocess exit and
+  rehearsal cleanup, a file replaced during either check, and clearing
+  the restart notice when the starting file returns.
+  [Program replacement](../../crates/daemon/tests/features/program/replacement.feature)
+- Unit tests in `crates/api/src/release.rs` cover version order.
 - Process tests in `crates/cli/tests/cli/program.rs`. A daemon runs from a
   copy of the built binary in a temporary directory; a script that reports
   a higher `--version` and runs the built binary replaces the copy by
@@ -158,19 +162,13 @@ Implemented and tested:
   used. Test builds take the check interval from
   `AIRC_TEST_PROGRAM_CHECK_MS` and the limit for requests in progress from
   `AIRC_TEST_PROGRAM_DRAIN_MS`; release builds ignore both.
-- An asynchronous unit test of the check with shell scripts as program
-  files: a file replaced while its `--version` runs is not accepted, its
-  replacement is validated and accepted, and a return to the starting
-  build clears `restart_needed`.
 - Desktop: unit tests in `crates/gui/src/service/command.rs` of the
   install decision (the service's program is the installed path, the
   bytes differ, and the bundled version is not older; an older bundled
   build is refused), of concurrent installs leaving one whole file, of an
   older install decided before a newer one not replacing it under the
   install lock, of partial files of an interrupted install being removed,
-  and of the time limit on `--version`. A unit test in
-  `crates/daemon/src/program.rs` runs a `daemon check` that outlives its
-  limit and leaves a journal copy: it is killed and the copy removed. A display-free test in
+  and of the time limit on `--version`. A display-free test in
   `crates/gui/src/app/tests/revisions.rs` shows a `restart_needed` value
   set in the test's status in the daemon window.
 

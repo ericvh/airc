@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -143,7 +143,6 @@
+     /// Records what a check found and says what to do.
+     pub(crate) fn observe(&mut self, seen: io::Result<FileIdentity>) -> Step {
+         let Ok(identity) = seen else {
+-            self.candidate = None;
+             if self.missing {
+                 return Step::Unchanged;
+             }

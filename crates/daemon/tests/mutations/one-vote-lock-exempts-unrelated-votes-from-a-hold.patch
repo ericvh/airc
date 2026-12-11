@@ -1,0 +1,13 @@
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -711,7 +711,9 @@
+         let (_, slot, id) = self.migration_vote_context(proposal, secret)?;
+         // A restored lock store may lack a lock this authority wrote later.
+         // A lock that replaces one an unlock released is new as well.
+-        if self.migrations.locks.durable(&slot) != Some(&id) {
++        if self.migrations.locks.saved.is_empty()
++            && self.migrations.locks.durable(&slot) != Some(&id)
++        {
+             self.check_vote_hold()?;
+         }
+         Ok(self

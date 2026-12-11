@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -192,7 +192,7 @@
+             });
+         restored = moved || older;
+         if node.signing_hold().is_none() && restored {
+-            let reason = if moved {
++            let reason = if moved && !older {
+                 HoldReason::Moved
+             } else {
+                 HoldReason::OlderJournal

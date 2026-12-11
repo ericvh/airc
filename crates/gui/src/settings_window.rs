@@ -204,6 +204,8 @@ pub(crate) enum WindowAction {
     ReadIgnores,
     /// Add or remove an ignore.
     SetIgnore(IgnoreScope, bool),
+    /// Move legacy notification rules into the selected daemon's policy.
+    ImportMutes,
     /// A connection pane.
     Daemon(PaneAction),
 }
@@ -223,9 +225,18 @@ pub(crate) struct Shown<'a> {
     pub ignores: Option<&'a Result<Ignores, IgnoreListError>>,
     /// Owner key histories available to the acting identity.
     pub ignore_owners: Option<&'a Result<Vec<OwnerHistory>, String>>,
+    pub mute_import: Option<MuteImport<'a>>,
     /// Escaped display names read from participant cards.
     pub known_names: &'a HashMap<String, String>,
     pub choices: Choices<'a>,
+}
+
+pub(crate) struct MuteImport<'a> {
+    pub target: &'a crate::settings::MuteTarget,
+    pub remaining: usize,
+    pub ready: bool,
+    pub legacy_daemon: bool,
+    pub report: &'a [String],
 }
 
 /// The settings window.
@@ -621,6 +632,16 @@ impl SettingsWindow {
                     _ => device::keyboard(ui, current.send),
                 }
                 ui.label(caption("These preferences apply to this device only."));
+                if device == Pane::Notifications
+                    && let Some(import) = &shown.mute_import
+                    && device::import_mutes(
+                        ui,
+                        import,
+                        shown.online && !shown.pending && !shown.choices.connecting,
+                    )
+                {
+                    actions.push(WindowAction::ImportMutes);
+                }
             }
         }
         if next != *current {

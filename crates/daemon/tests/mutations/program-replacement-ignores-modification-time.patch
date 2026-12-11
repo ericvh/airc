@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -99,7 +99,7 @@
+             device,
+             inode,
+             size: metadata.len(),
+-            modified: metadata.modified().ok(),
++            modified: None,
+         })
+     }
+ }

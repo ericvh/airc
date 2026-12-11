@@ -163,19 +163,4 @@ impl Chat {
     pub(super) fn muted(&self, stream: &Stream) -> bool {
         self.app.muted.mutes(stream)
     }
-
-    /// Mutes or unmutes `stream` and keeps the choice in `gui.yaml`.
-    pub(super) fn set_muted(&mut self, stream: &Stream, muted: bool) {
-        self.app.muted.set(stream, muted);
-        let saved = crate::settings::Settings::update(&self.paths, |settings| {
-            settings.muted.set(stream, muted);
-        });
-        if let Err(error) = saved {
-            self.app.note = Some((
-                literal(&format!("Could not save the mute: {error}"), false),
-                true,
-            ));
-        }
-        self.app.rebuild_sidebar();
-    }
 }

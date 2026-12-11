@@ -9,6 +9,10 @@ Delivery and clicks are verified by hand in `AiRC.app` on macOS; Linux and
 Windows builds are compile-checked. The generic mode is not checked by
 hand.
 
+[ADR 0074](0074-mcp-message-delivery.md#keep-follow-watch-mute-and-ignore-distinct)
+supersedes the client-local mute decision below. The desktop uses the
+daemon's notification mutes and keeps unimported legacy rules as fallback.
+
 ## Context
 
 The desktop client showed unread counts and the Activity pane, and nothing

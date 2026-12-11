@@ -1,0 +1,12 @@
+--- a/crates/daemon/src/state/migration.rs
++++ b/crates/daemon/src/state/migration.rs
+@@ -38,8 +38,7 @@
+             |record| {
+                 matches!(
+                     record,
+-                    Stored::OwnerHistory { .. }
+-                        | Stored::MigrationPolicy { .. }
++                    Stored::MigrationPolicy { .. }
+                         | Stored::MigrationBootstrapPin { .. }
+                         | Stored::MigrationVoteLock { .. }
+                         | Stored::MigrationBootstrapLock { .. }

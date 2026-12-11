@@ -20,6 +20,8 @@ use std::time::Duration;
 /// What the last operation on a file gave.
 #[derive(Debug)]
 enum Outcome {
+    /// The result of appending journal records and private updates together.
+    Appended(Result<(), Error>),
     /// [`Log::open`] or [`Log::open_upgrading`].
     Opened(Result<Contents, Error>),
     /// [`inspect`].
@@ -264,9 +266,8 @@ fn records(list: &str) -> Vec<Vec<u8>> {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Journal>::new(
-        "AIRC_STORE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-    )
-    .run_blocking();
+    cucumber::Features::<Journal>::new("AIRC_STORE_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
+cucumber::step_usage_test!(Journal, FEATURES);

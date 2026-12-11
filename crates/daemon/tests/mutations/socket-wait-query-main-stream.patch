@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/server/reading.rs
++++ b/crates/daemon/src/server/reading.rs
+@@ -39,6 +39,7 @@
+         if limit == Some(0) {
+             return Err(api::Error::argument("limit"));
+         }
++        let sub = if wait_ms > 0 { None } else { sub };
+         let deadline = waiting::deadline(wait_ms);
+         let changes = if wait_ms == 0 {
+             self.changed.subscribe()

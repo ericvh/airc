@@ -115,6 +115,13 @@ impl Node {
         channel: Option<&ChannelId>,
         now_ms: u64,
     ) -> crate::Result<Vec<ActivityEntry>> {
+        if let Some(channel) = channel {
+            self.refresh_pending_addressing(channel);
+        } else {
+            for channel in std::mem::take(&mut self.addressing_pending) {
+                self.refresh_addressing_in(&channel);
+            }
+        }
         let reader = self
             .locals
             .get(me)

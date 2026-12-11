@@ -38,9 +38,13 @@ impl<Key: Ord> Watches<Key> {
 
     pub(super) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
         for key in keys {
-            if let Some(sender) = self.0.get(&key) {
-                sender.send_modify(|revision| *revision = revision.wrapping_add(1));
-            }
+            self.publish_ref(&key);
+        }
+    }
+
+    pub(super) fn publish_ref(&self, key: &Key) {
+        if let Some(sender) = self.0.get(key) {
+            sender.send_modify(|revision| *revision = revision.wrapping_add(1));
         }
     }
 

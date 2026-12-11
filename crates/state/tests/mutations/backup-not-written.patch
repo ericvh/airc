@@ -1,0 +1,11 @@
+--- a/crates/state/src/upgrade.rs
++++ b/crates/state/src/upgrade.rs
+@@ -60,7 +60,7 @@
+     backup.push(format!(".v{version}"));
+     let backup = Path::new(&backup);
+     match stage(backup, original)?.persist_noclobber(backup) {
+-        Ok(_) => {}
++        Ok(_) => fs::remove_file(backup).map_err(io_at(backup))?,
+         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+             check_backup(backup, original)?;
+         }
