@@ -29,14 +29,26 @@ class PagesTests(unittest.TestCase):
         sources = {
             "site/index.html": b'<img src="images/desktop.jpg">',
             "site/style.css": b"current CSS",
+            "site/get-started.html": b'<img src="images/setup-invite.jpg">',
             "docs/images/desktop.jpg": b"current screenshot",
+            "docs/images/setup-invite.jpg": b"invitation screenshot",
         }
-        routes = {"": "site/index.html", "style.css": "site/style.css",
-                  "images/desktop.jpg": "docs/images/desktop.jpg"}
+        routes = {
+            "": "site/index.html",
+            "style.css": "site/style.css",
+            "get-started.html": "site/get-started.html",
+            "images/desktop.jpg": "docs/images/desktop.jpg",
+            "images/setup-invite.jpg": "docs/images/setup-invite.jpg",
+        }
         attempts = Counter()
 
-        def read_source(program, command, source, *, capture):
-            self.assertEqual((program, command, capture), ("git", "show", True))
+        def read_source(program, command, *args, capture):
+            self.assertEqual((program, capture), ("git", True))
+            if command == "ls-tree":
+                self.assertEqual(args, ("-rz", "--name-only", REVISION, "--", "site/"))
+                return b"site/get-started.html\0site/index.html\0site/style.css\0"
+            self.assertEqual(command, "show")
+            (source,) = args
             self.assertTrue(source.startswith(f"{REVISION}:"))
             return sources[source.removeprefix(f"{REVISION}:")]
 
@@ -46,6 +58,9 @@ class PagesTests(unittest.TestCase):
             if attempts[name] == 1:
                 if name == "style.css":
                     destination.write_bytes(b"previous CSS")
+                    return
+                if name == "get-started.html":
+                    destination.write_bytes(b"previous guide")
                     return
                 if name == "images/desktop.jpg":
                     raise subprocess.CalledProcessError(22, ["curl", url])

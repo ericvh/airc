@@ -358,13 +358,19 @@ def check_pages_trigger(master, revision):
 
 
 def pages_assets(revision):
-    index = run("git", "show", f"{revision}:site/index.html", capture=True)
-    screenshots = re.findall(r'<img src="(images/[^"/]+\.jpg)"', index.decode())
-    sources = {"style.css": "site/style.css"}
-    sources.update((path, f"docs/{path}") for path in screenshots)
-    expected = {"": index}
-    for name, path in sources.items():
-        expected[name] = run("git", "show", f"{revision}:{path}", capture=True)
+    paths = run("git", "ls-tree", "-rz", "--name-only", revision, "--", "site/", capture=True)
+    expected = {}
+    screenshots = set()
+    for source in filter(None, paths.decode().split("\0")):
+        route = source.removeprefix("site/")
+        content = run("git", "show", f"{revision}:{source}", capture=True)
+        expected["" if route == "index.html" else route] = content
+        if route.endswith(".html"):
+            screenshots.update(re.findall(r'<img src="(images/[^"/]+\.jpg)"', content.decode()))
+    require("" in expected, f"Missing site/index.html at {revision}.")
+    for route in sorted(screenshots):
+        if route not in expected:
+            expected[route] = run("git", "show", f"{revision}:docs/{route}", capture=True)
     return expected
 
 
