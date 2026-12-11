@@ -20,10 +20,29 @@ pub(crate) struct Finder {
     search: Option<Search>,
 }
 
+const REFERENCE: &str = "airc:message:v1/";
+
+pub(crate) fn reference(channel: &str, message: &str) -> String {
+    format!("{REFERENCE}{channel}/{message}")
+}
+
+fn parse_reference(text: &str) -> Option<Target> {
+    let (channel, message) = text.strip_prefix(REFERENCE)?.split_once('/')?;
+    let channel = airc_api::text::channel(&airc_api::text::parse_channel(channel)?);
+    let message = airc_api::text::message(&airc_api::text::parse_message(message)?);
+    Some(Target {
+        channel,
+        message,
+        fetch: false,
+        activity: None,
+    })
+}
+
 pub(crate) enum FinderAction {
     Close,
     Search(String),
     RevealIgnored(String),
+    InvalidReference,
     Open(Target),
 }
 
@@ -141,7 +160,7 @@ impl Finder {
                     TextEdit::singleline(&mut self.text)
                         .id(Id::unique("global-search-query"))
                         .desired_width((ui.available_width() - 76.0).max(120.0))
-                        .hint_text("Search across conversations…"),
+                        .hint_text("Search across conversations or paste a reference…"),
                 );
                 if !ui.is_sizing_pass() && std::mem::take(&mut self.focus) {
                     field.request_focus();
@@ -152,12 +171,22 @@ impl Finder {
                 let pending = self.search.as_ref().is_some_and(|search| {
                     search.query == text && matches!(search.outcome, SearchOutcome::Pending(_))
                 });
-                let enabled = !text.is_empty() && !pending;
-                ui.add_enabled(enabled, theme::primary("Search")).clicked() || (enabled && pressed)
+                let enabled = !text.is_empty() && !pending && !jumping;
+                let label = if text.starts_with(REFERENCE) {
+                    "Open"
+                } else {
+                    "Search"
+                };
+                ui.add_enabled(enabled, theme::primary(label)).clicked() || (enabled && pressed)
             })
             .inner;
         if submit {
-            return Some(FinderAction::Search(self.text.trim().to_owned()));
+            let text = self.text.trim();
+            return Some(if text.starts_with(REFERENCE) {
+                parse_reference(text).map_or(FinderAction::InvalidReference, FinderAction::Open)
+            } else {
+                FinderAction::Search(text.to_owned())
+            });
         }
         self.jump_status(ui, jumping);
         let search = self

@@ -69,6 +69,7 @@ impl Chat {
             Command::Follow | Command::Leave => {
                 self.app.online && !overlay && self.app.is_group() && self.app.group.is_some()
             }
+            Command::FirstUnread => self.app.online && !overlay && self.app.stream.is_some(),
             Command::MarkRead => self.app.online && !overlay && self.last_position().is_some(),
             Command::CopyChannel => self.app.stream.is_some() && !overlay,
             Command::Search
@@ -220,6 +221,7 @@ impl Chat {
                 }
                 return;
             }
+            Command::FirstUnread => Action::FirstUnread,
             Command::CopyChannel => {
                 if let Some(stream) = &self.app.stream {
                     self.ctx.copy_text(stream.channel.clone());

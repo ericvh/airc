@@ -1167,6 +1167,82 @@ fn an_eligible_owner_casts_a_ballot_from_the_desktop() {
 }
 
 #[test]
+fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("reader");
+    let api = fixture.start(&paths);
+    let channel = api.create("Unread history");
+    let baseline = api.send(&channel, "Last read message", &[]);
+    let first = api.send(&channel, "First unread message", &[]);
+    for index in 0..=crate::daemon::PAGE_SIZE {
+        api.send(&channel, &format!("Later message {index}"), &[]);
+    }
+    let read = Request::MessageRead {
+        include_ignored: false,
+        channel: channel.clone(),
+        sub: None,
+        after: None,
+        limit: Some(1),
+        wait_ms: 0,
+        ack: false,
+        max_bytes: None,
+    };
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Unread history");
+    screen.chat.history(Anchor::Around(baseline.clone()));
+    api.call(&Request::MessageUnread {
+        channel: channel.clone(),
+        message: first.clone(),
+    })
+    .unwrap();
+    let cursor = api.call(&read).unwrap()["cursor"].clone();
+    screen
+        .chat
+        .invoke_command(crate::commands::Command::FirstUnread);
+    screen.wait_for(
+        "jumped to the first unread message outside the latest page",
+        |screen| (screen.chat.app.anchor == Anchor::Around(first.clone())).then_some(()),
+    );
+    assert_eq!(api.call(&read).unwrap()["cursor"], cursor);
+
+    screen.chat.act(super::actions::Action::Message(
+        crate::message::Action::CopyReference(baseline.clone()),
+    ));
+    screen.paint(Vec::new());
+    let reference = screen.copied_text.take().unwrap();
+    screen.chat.invoke_command(crate::commands::Command::Search);
+    screen.until("Search across conversations");
+    screen.input(&reference);
+    screen.click("Open");
+    screen.wait_for("opened the copied reference", |screen| {
+        (screen.chat.app.anchor == Anchor::Around(baseline.clone())).then_some(())
+    });
+    assert_eq!(api.call(&read).unwrap()["cursor"], cursor);
+
+    let remote = fixture.state("other");
+    let other = fixture.start(&remote);
+    let private = other.create("Private reference");
+    let secret = other.send(&private, "Text the reader cannot see", &[]);
+    screen.chat.invoke_command(crate::commands::Command::Search);
+    screen
+        .chat
+        .app
+        .finder
+        .set_text(&crate::finder::reference(&private, &secret));
+    screen.click("Open");
+    screen.wait_for("unavailable reference is reported", |screen| {
+        screen.chat.app.finder.jump_error.as_ref().map(|_| ())
+    });
+    assert_eq!(screen.chat.app.anchor, Anchor::Around(baseline));
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Text the reader cannot see"))
+    );
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

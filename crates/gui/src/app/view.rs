@@ -918,6 +918,13 @@ impl Chat {
                                     // an accessibility client.
                                     true,
                                     |ui| {
+                                        if Icon::Unread
+                                            .menu_item(ui, "Jump to first unread")
+                                            .clicked()
+                                        {
+                                            actions.push(Action::FirstUnread);
+                                            ui.close();
+                                        }
                                         if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
                                             actions.push(Action::OpenIgnores);
                                             ui.close();

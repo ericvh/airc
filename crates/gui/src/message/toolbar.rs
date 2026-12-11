@@ -372,6 +372,9 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
             ui.ctx().copy_text(message.text.clone());
             ui.close();
         }
+        if Icon::Copy.menu_item(ui, "Copy message reference").clicked() {
+            choose(ui, Action::CopyReference(message.id.clone()));
+        }
         ui.separator();
     }
     if offer.unread

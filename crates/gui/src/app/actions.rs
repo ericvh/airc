@@ -45,6 +45,7 @@ pub(super) enum Action {
     Finder(FinderAction),
     Later(LaterAction),
     Earlier,
+    FirstUnread,
     Newer,
     Latest,
     Composer(Destination, composer::Action),
@@ -340,6 +341,18 @@ impl Chat {
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
             }
+            Action::FirstUnread => {
+                if let Some(stream) = self.app.stream.clone() {
+                    self.lookup_serial += 1;
+                    let serial = self.lookup_serial;
+                    if self.lookup(Query::JumpUnread(serial, stream, self.app.include_ignored)) {
+                        self.app.pending_jump = Some(super::PendingJump {
+                            serial,
+                            source: super::JumpSource::Conversation,
+                        });
+                    }
+                }
+            }
             Action::Earlier => {
                 if let Some(position) = self
                     .app
@@ -419,6 +432,13 @@ impl Chat {
                             source: super::JumpSource::Conversation,
                         });
                     }
+                }
+            }
+            Action::Message(message::Action::CopyReference(message)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.ctx
+                        .copy_text(crate::finder::reference(&stream.channel, &message));
+                    self.app.note = Some(("Message reference copied.".into(), false));
                 }
             }
             Action::Message(message::Action::Inspect(id)) => {
@@ -654,6 +674,10 @@ impl Chat {
                 self.app.finder.open = false;
             }
             Action::Finder(FinderAction::Open(target)) => self.jump(target),
+            Action::Finder(FinderAction::InvalidReference) => {
+                self.app.cancel_jump(super::JumpSource::Search);
+                self.app.finder.jump_error = Some("Invalid message reference.".into());
+            }
             Action::Finder(FinderAction::Search(query)) => {
                 self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;

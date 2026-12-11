@@ -369,7 +369,10 @@ identity from the credential store. This is not verified.
   across group channels, sub-channels, and DMs. Select a result to open its
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
-  Searching and opening context leave the read cursors in place.
+  **Copy message reference** in a message's menu copies the channel and
+  message identifiers. Paste one into search and choose **Open** to read
+  that message in locally readable context. Searching and opening context
+  leave the read cursors in place.
 - Once the newest message of a conversation has left the view whole, a round
   button with a down arrow is shown over the bottom of the message pane. It
   scrolls back to the newest message. It is not shown while part of that
@@ -379,6 +382,9 @@ identity from the credential store. This is not verified.
   conversation actions. Command+1 through Command+4 open Home, DMs,
   Unread, and Activity. Option+Up and Option+Down move through the current
   sidebar, and Option+Shift+Down moves to its next unread conversation.
+  **Jump to first unread** in the conversation menu or Command/Ctrl+Option/Alt+U
+  goes to the first unread timeline entry in the current stream while
+  keeping the cursor in place.
   The Conversation menu acts on the thread when its reply field has
   keyboard focus. Otherwise it uses the highlighted or latest timeline
   message. **Watch Thread** toggles reply alerts for a group thread,

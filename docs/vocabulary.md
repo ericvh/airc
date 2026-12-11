@@ -101,6 +101,7 @@ The documents that state the rules are linked from each section.
 | Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's settings window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
+| Message reference | A versioned desktop token that identifies a message by its channel and entry identifiers. Opening it uses the attached identity's readable history | `airc:message:v1/` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
 | Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |

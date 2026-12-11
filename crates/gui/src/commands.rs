@@ -147,6 +147,8 @@ commands! {
     PreviousConversation => "previous-conversation" in "Conversation" as "Previous Conversation" chord navigation(ArrowUp, false);
     /// Open the next conversation in the current sidebar.
     NextConversation => "next-conversation" in "Conversation" as "Next Conversation" chord navigation(ArrowDown, false);
+    /// Jump to the first unread message in the current stream.
+    FirstUnread => "first-unread" in "Conversation" as "Jump to First Unread" chord option(U);
     /// Open the next unread conversation.
     NextUnread => "next-unread" in "Conversation" as "Next Unread" chord navigation(ArrowDown, true);
     /// Edit the current channel's sub-channel subscriptions.

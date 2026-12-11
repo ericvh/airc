@@ -172,6 +172,7 @@ pub(crate) enum Query {
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
+    JumpUnread(u64, Stream, bool),
     Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
     /// Reads the message a forward names from local history.
@@ -215,7 +216,7 @@ pub(crate) enum Event {
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
-    Date(u64, Stream, Result<Option<String>, Error>),
+    TimelineAnchor(u64, Stream, Result<Option<String>, Error>, &'static str),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
@@ -760,12 +761,65 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })?;
                 Ok(found.anchor.map(|anchor| anchor.message))
             });
-            Event::Date(serial, stream, result)
+            Event::TimelineAnchor(
+                serial,
+                stream,
+                result,
+                "No readable messages in this stream.",
+            )
+        }
+        Query::JumpUnread(serial, stream, include_ignored) => {
+            let result = connection.call(|client| first_unread(client, &stream, include_ignored));
+            Event::TimelineAnchor(serial, stream, result, "No unread messages in this stream.")
         }
         Query::Jump(serial, target, include_ignored) => {
             let result = connection.call(|c| jump(c, &target, include_ignored));
             Event::Jump(serial, target, result)
         }
+    }
+}
+
+fn first_unread(
+    client: &mut Client,
+    stream: &Stream,
+    include_ignored: bool,
+) -> Result<Option<String>, Error> {
+    let mut timeline = |after, limit| {
+        client.call_as::<api::TimelinePage>(&Request::MessageTimeline {
+            include_ignored: true,
+            channel: stream.channel.clone(),
+            sub: stream.sub.clone(),
+            before: None,
+            after,
+            limit: Some(limit),
+        })
+    };
+    let start = timeline(None, 1)?;
+    let mut after = start.page.cursor;
+    loop {
+        let page = timeline(Some(after), PAGE_SIZE)?;
+        if page.page.cursor > after {
+            after = page.page.cursor;
+            continue;
+        }
+        if let Some(first) = page
+            .page
+            .items
+            .iter()
+            .find(|item| include_ignored || !item.ignored)
+        {
+            return Ok(Some(first.id.clone()));
+        }
+        if !page.newer {
+            return Ok(None);
+        }
+        after = page
+            .page
+            .items
+            .last()
+            .map(|item| item.position)
+            .filter(|&position| position > after)
+            .ok_or(Error::Protocol)?;
     }
 }
 
