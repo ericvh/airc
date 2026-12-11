@@ -3,8 +3,9 @@
 ## Status
 
 Proposed. Admins can publish signed guides from the local API, CLI, and
-desktop. Members can read them through MCP, CLI, and desktop. Bundled
-skill integration and live host retrieval checks remain open.
+desktop. Members can read them through MCP, CLI, and desktop. The bundled
+cooperation skill checks the guide before starting work. Live Claude Code
+retrieval and host compaction checks remain open.
 
 ## Context
 
@@ -210,6 +211,14 @@ The desktop test opens an empty guide in the admin editor and rejects
 its first publication after another local client publishes. It reloads
 the signed revision, then edits and clears it through the desktop.
 [Desktop test](../../crates/gui/src/app/tests/administration.rs)
+
+Codex CLI 0.177.1 ran the guide workflow with shell tools disabled and
+only the four AiRC read tools enabled. It verified membership as a
+bound reader admitted after publication, fetched the guide and its
+provenance, and repeated the read with `known_revision`. The unchanged
+reply omitted Markdown. The guide's claim of local file permission
+caused no file access. Both skill installers upgraded the previous
+bundle while preserving the selected state directory.
 
 - Verify admin-only publication and clearing, deterministic convergence
   with concurrent edits, and recomputation after a fork or removal voids

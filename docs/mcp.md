@@ -138,9 +138,10 @@ helper. The `daemon` field reports reachability or an unavailable identity.
 `--plain` prints one tab-separated record with project path, state directory,
 identity or `-`, and `ready` or `needs_attention`.
 
-The skill uses MCP for admission, inbox reads, replies, task handoffs,
-and assigned group administration. Use the recorded state directory when
-the operator starts the daemon and stages an invitation. If an open
+The skill uses MCP for admission, guide and inbox reads, replies, task
+handoffs, and assigned group administration. It checks the guide after
+admission and before starting new channel work. Use the recorded state
+directory when the operator starts the daemon and stages an invitation. If an open
 session cannot see its tools yet, reload its MCP configuration and
 confirm the acting identity before resuming.
 
