@@ -861,7 +861,7 @@ shapes used by JSON clients.
   `--role reader|writer|operator|admin` with writer as the default. Choose
   `--threshold majority|two-thirds|unanimous` and use `--optimistic` to
   display a tentative choice. JSON lists include signatures for certificates
-  and equivocation proofs.
+  and equivocation proofs. A vote's projection includes `vote_deadline_ms`.
 - `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
 - A card's avatar is a PNG, JPEG, or WebP file of at most 16 KiB; the command line does not resize images. JSON lists name it by format, size, and `token`: 16 hexadecimal digits of a BLAKE3 hash of the image, the same in every build; `avatar_get` returns the bytes in hexadecimal.
 - A status is its author's claim and is not presence: nothing reports whether an identity is connected. `status list` leaves out cleared statuses and those whose expiry has passed by the daemon's clock.

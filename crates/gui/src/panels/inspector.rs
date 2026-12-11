@@ -10,7 +10,7 @@ use egui::{
 
 use crate::daemon::{Detail, Details, Group};
 use crate::dialog::LeaseRelease;
-use crate::dialog::TaskOperation;
+use crate::dialog::{TaskOperation, Vote};
 use crate::icons::Icon;
 use crate::theme::{self, WARNING, caption, literal, short};
 
@@ -50,6 +50,7 @@ enum Administration {
     ChangeRole { member: Member, actor: api::Role },
     ReleaseLeases(Vec<LeaseRelease>),
     Task(String, bool, bool),
+    Vote(Vote),
 }
 
 impl Default for Inspector {
@@ -79,6 +80,7 @@ pub(crate) enum InfoAction {
         name: String,
     },
     Inspect(String, String),
+    ReviewVote(Vote, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
     /// Open the profile of an identity.
@@ -145,7 +147,7 @@ impl Inspector {
                 Some(Details::Leases { contracts, quorums }) => contracts
                     .iter()
                     .flat_map(|c| lease_rows(c, names, actor))
-                    .chain(quorums.iter().flat_map(quorum_rows))
+                    .chain(quorums.iter().flat_map(|q| quorum_rows(q, actor)))
                     .collect(),
                 _ => Vec::new(),
             },
@@ -289,7 +291,13 @@ impl Inspector {
                                 Some(identity) => {
                                     InfoAction::Direct(identity.clone(), row.title.clone())
                                 }
-                                None => inspect(),
+                                None => match &row.administration {
+                                    Administration::Vote(vote) if online => InfoAction::ReviewVote(
+                                        vote.clone(),
+                                        format!("{}\n\n{}", row.title, row.full),
+                                    ),
+                                    _ => inspect(),
+                                },
                             });
                         }
                         if row.direct.is_some() {
@@ -428,7 +436,7 @@ fn may_remove_member(actor: &Member, member: &Member, members: &[Member]) -> boo
     }
 }
 
-fn may_change_role(actor: &Member, member: &Member) -> bool {
+pub(crate) fn may_change_role(actor: &Member, member: &Member) -> bool {
     !member.me
         && member.issuer.is_none()
         && match actor.role {
@@ -624,7 +632,7 @@ fn lease_rows(
     rows
 }
 
-fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
+fn quorum_rows(quorum: &api::Quorum, actor: Option<&Member>) -> Vec<InfoRow> {
     let state = if !quorum.conflicting.is_empty() {
         "Conflicting certificates"
     } else if quorum.reconfiguring {
@@ -658,7 +666,14 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         summary: state.to_owned(),
         full,
         copy: None,
-        administration: Administration::None,
+        administration: if quorum.kind == api::QuorumKind::Vote {
+            Administration::Vote(Vote::new(
+                quorum,
+                actor.map(|actor| actor.identity.as_str()),
+            ))
+        } else {
+            Administration::None
+        },
         participant: None,
         direct: None,
         remove: None,

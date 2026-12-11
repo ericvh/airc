@@ -328,6 +328,15 @@ impl Chat {
             Action::Participant(ParticipantAction::Channel(channel)) => {
                 self.select(Stream::main(channel))
             }
+            Action::Info(InfoAction::ReviewVote(vote, detail)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Vote(crate::dialog::VoteForm::new(
+                        stream.channel.clone(),
+                        vote,
+                        detail,
+                    )));
+                }
+            }
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
             }

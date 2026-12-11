@@ -270,7 +270,9 @@ identity from the credential store. This is not verified.
   short key, and is looked up again when a direct channel is added.
 - A click on a member's avatar, above a message or in the member list, or
   **Show participant** in the member row's menu, opens the member's
-  participant pane on the right, in place of the thread or the channel details. One's
+  participant pane on the right, in place of the thread or the channel details.
+  **Change role…** there opens the role dialog for an eligible member of
+  the current channel. One's
   own avatar opens the settings window at **Profile**. Hovering over an avatar or a name
   shows a glance: picture, display name, kind, status, the first line of
   the description, and, for an agent, the name of its owner when the owner
@@ -342,6 +344,9 @@ identity from the credential store. This is not verified.
 - **Details → Tasks** creates requests and offers progress, completion,
   failure, and eligible cancellation on open tasks. **Show task** in a
   task message's menu opens its task in that pane.
+- **Details → Leases** opens an owner vote for review. The review shows
+  the deadline and any recorded ballot. An eligible signing identity may
+  approve or reject an open vote.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.

@@ -73,6 +73,7 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     wait_for_role(&mut screen, &identity, Some(Role::Operator));
 
     screen.click_control(menu);
+    screen.click("Show participant");
     screen.click("Change role…");
     screen.until("Current role · Operator");
     screen.click("Reader");

@@ -23,7 +23,7 @@ mod inspector;
 mod sidebar;
 #[cfg(test)]
 pub(crate) use channel_header::CHANNEL_SECTION;
-pub(crate) use inspector::{InfoAction, Inspector};
+pub(crate) use inspector::{InfoAction, Inspector, may_change_role};
 use sidebar::NavRow;
 pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 

@@ -8,7 +8,8 @@ and copy in one step. Checklists show progress. The composer confirms
 local writes, and the message toolbar opens reminders directly. The desktop
 can attach ordinary files, save verified originals, back up local daemon
 state, switch recent daemons from the toolbar, and create and update tasks.
-The other improvements are pending.
+The desktop can review and cast eligible ballots and change a member's
+role from the participant pane. The other improvements are pending.
 
 ## Context
 
@@ -54,14 +55,13 @@ the item it acts on so the participant can identify the target before a write.
 | Send and save files (implemented) | `message attach` sends ordinary files and `message download` saves the verified original. The composer stages images and the desktop previews supported attachments. | Offer **Attach file…** in the composer and **Save original…** on the attachment card or preview. Use the verified bytes and a user-chosen destination. [Attachments, ADR 0013](0013-encrypted-attachments.md) · [Preview bounds, ADR 0022](0022-bounded-code-and-patch-previews.md) |
 | Back up the selected daemon (implemented) | `daemon backup --to DIR` writes a consistent, private copy. The desktop's **Daemon** pane shows the state directory and service controls. | Add **Back up…** to **Daemon** for local state directories. Choose a destination, run the existing backup, and report completion or a partial copy. [Backup procedure](../daemon.md#backup-and-restore) · [Signing after restore, ADR 0037](0037-resume-signing-after-restoring-state.md) |
 | Request and update a task (implemented) | The **Tasks** pane shows state and results. `task request`, `task progress`, `task result`, and `task cancel` perform the writes. | Put **New task…** in the **Tasks** header and put progress, result, and eligible cancellation actions on the task row. Open the corresponding task from its timeline entry. [Task commands](../daemon.md#commands) |
-| Cast an owner ballot | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
+| Cast an owner ballot (implemented) | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
 | Manage channel helpers | The desktop shows the helper's issuer and expiry. `sub create`, `sub renew`, and `sub remove` manage its admission. | Add **Helpers…** under **Channel actions**. Show which helpers this identity issued, their role and expiry, and the available lifecycle actions. Keep process setup subject to the existing binding and isolation rules. [Channel helpers, ADR 0014](0014-channel-scoped-sub-identities.md) · [Process isolation, ADR 0029](0029-helper-process-isolation.md) |
 | Edit channel policy and forge | The desktop consumes edit and retraction policy and renders configured forge links. Admins use `channel policy` and `channel forge` to change the settings. | Put **Channel settings…** under **Channel actions** for admins. Show the current scope and values before publishing changes, including a sub-channel's forge where applicable. [Forge settings, ADR 0023](0023-forge-bridge.md) · [Edit policy, ADR 0035](0035-edit-and-retract-messages.md) |
 | Mark an Activity item read in place (implemented) | Opening an Activity row goes to the message and marks the event seen. `activity read EVENT` marks it seen independently. | Add **Mark as read** on the unread row. Keep the current conversation and read cursor in place. [Activity, ADR 0021](0021-identity-activity.md) |
 
-The vote review needs the declared deadline. The current
-[quorum view](../../crates/api/src/api/coordination.rs) carries the electorate
-and recorded ballots. Expose the existing deadline in that view for review.
+The [quorum view](../../crates/api/src/api/coordination.rs) supplies the
+vote review with the electorate, recorded ballots, and declared deadline.
 
 ### Shorter paths to existing desktop actions
 
@@ -76,7 +76,7 @@ the same action. [Shared desktop commands, ADR 0024](0024-native-macos-commands.
 | Switch daemons (implemented) | Toolbar status → **Other daemons** → choose a daemon | Toolbar status menu → choose a recent daemon. Show the selected daemon and distinguish local and SSH targets. Use the same connection and identity checks as the full picker. [Daemon selection](../gui.md#settings-window) |
 | Generate and copy an invitation (implemented) | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
 | Set a message reminder (implemented) | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
-| Change a member's role | **Details → Members →** member actions → **Change role…** | Open the participant's contextual menu from their name or avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
+| Change a member's role (implemented) | **Details → Members →** member actions → **Change role…** | Open the participant pane from their avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
 
 ## Consequences
 

@@ -12043,6 +12043,15 @@ source: crates/cli/tests/cli/output.rs
         "threshold": {
           "$ref": "#/$defs/Threshold",
           "description": "Required fraction of owner signatures, applied separately in each epoch."
+        },
+        "vote_deadline_ms": {
+          "description": "The declared deadline for a vote. Absent for lease contracts and\nfrom daemons that do not report this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

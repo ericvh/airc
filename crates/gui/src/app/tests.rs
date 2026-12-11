@@ -1133,6 +1133,40 @@ fn tasks_can_be_requested_reported_and_cancelled_from_the_inspector() {
 }
 
 #[test]
+fn an_eligible_owner_casts_a_ballot_from_the_desktop() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Votes");
+    let _: Written = api
+        .call_as(&Request::VoteDeclare {
+            channel: channel.clone(),
+            name: "Approve the fixture proposal".into(),
+            deadline_ms: airc_api::text::now_ms() + 60_000,
+            options: api::QuorumOptions::default(),
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Votes");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Leases");
+    screen.click("Approve the fixture proposal");
+    screen.until("Ballot for owner");
+    screen.click("Approve");
+    screen.click("Cast ballot");
+    let status: Status = api.call_as(&Request::Status).unwrap();
+    screen.wait_for("daemon records an owner ballot", |_| {
+        let listed = api
+            .call(&Request::VoteList {
+                channel: channel.clone(),
+            })
+            .unwrap();
+        (listed["quorums"][0]["ballots"][&status.owner] == true).then_some(())
+    });
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

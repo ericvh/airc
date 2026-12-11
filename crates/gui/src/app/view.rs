@@ -351,6 +351,28 @@ impl Chat {
             .and_then(|card| card.avatar.as_ref())
             .filter(|_| self.preferences.pictures)
             .and_then(|avatar| self.app.faces.get(&avatar.token));
+        if self.app.online
+            && let Some(group) = &self.app.group
+            && let Some(actor) = group.members.iter().find(|member| member.me)
+            && let Some(member) = group
+                .members
+                .iter()
+                .find(|member| member.identity == view.identity)
+            && panels::may_change_role(actor, member)
+            && ui.button("Change role…").clicked()
+        {
+            let name = self
+                .app
+                .known
+                .get(&view.identity)
+                .cloned()
+                .unwrap_or_else(|| crate::theme::short(&view.identity).to_owned());
+            actions.push(Action::Info(panels::InfoAction::ChangeRole {
+                member: member.clone(),
+                actor: actor.role,
+                name,
+            }));
+        }
         if let Some(action) = participant::pane(ui, view, face) {
             actions.push(Action::Participant(action));
         }

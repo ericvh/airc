@@ -91,6 +91,10 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
         author_kind: kind_out(state.author_kind),
         name: state.declaration.name,
         kind,
+        vote_deadline_ms: match state.declaration.kind {
+            QuorumKind::Vote { deadline_ms } => Some(deadline_ms),
+            QuorumKind::Leases { .. } => None,
+        },
         epoch: text::message(&state.position.epoch),
         parent: text::message(&state.position.parent),
         owners: state.owners.iter().map(text::identity).collect(),
