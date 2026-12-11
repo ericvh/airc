@@ -15,6 +15,7 @@ mod envelope;
 mod error;
 mod ids;
 mod keys;
+pub mod lifecycle;
 pub mod limits;
 mod mailbox;
 pub mod migration;

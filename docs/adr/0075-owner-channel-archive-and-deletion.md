@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. No implementation.
+Proposed. The detached statement and approval checks are implemented in
+Protocol. Replica authority, transitions, distribution, and purge remain open.
 
 ## Context
 
@@ -249,6 +250,33 @@ owner can see which known peers have acknowledged applying the decision
 if acknowledgements are available. Such a receipt is a signed claim of
 application with no proof of erasure. [Local API](0003-cli-first-daemon-contract.md) ·
 [MCP adapter](0004-mcp-adapter.md)
+
+## First implementation milestone
+
+A detached statement commits to a group, a transition, and the archive
+boundary when present. The statement digest remains stable across new
+approvals. Archive reuses the cutover history representation, with
+ordered author heads and exact envelope IDs. Its signature covers the
+statement digest, approver, authority head, and signer.
+
+The protocol checks bounded canonical encoding, signatures, and the
+exact statement and boundary commitments. A genesis observer approval
+must come from the named seat key. Observer successors must use the
+channel suite and claim a detached seat transfer. Replica verification
+must still establish the head and the signer's authority from the
+genesis and the latest trusted evidence. It must verify that the
+archive includes the genesis and has contiguous, causally closed
+history.
+[Encoding](../protocol.md#channel-lifecycle-statements) ·
+[Protocol scenarios](../../crates/proto/tests/features/lifecycle/statement.feature)
+
+The focused feature passed 18 scenarios and 58 steps. The full
+Protocol suite and strict Clippy also passed. Temporarily ignoring the
+signed statement allowed the three mismatched approvals and failed
+their refusal checks. Ignoring the body of the archive commitment or
+accepting another signer as the genesis observer each failed its
+specific refusal check.
+[Mutation patches](../../crates/proto/tests/mutations)
 
 ## Consequences
 

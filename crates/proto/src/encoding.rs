@@ -101,6 +101,19 @@ pub(crate) fn domain_hash(
         .hash(&[&[len], domain.as_bytes(), payload]))
 }
 
+/// Checks that a digest has the fixed output length of its suite.
+pub(crate) fn validate_digest(
+    digest: &airc_crypto::Digest,
+    registry: &airc_crypto::Registry,
+    invalid: &'static str,
+) -> Result<()> {
+    let len = registry.get(digest.suite)?.hash(&[]).bytes.len();
+    if digest.bytes.len() != len {
+        return Err(Error::Invalid(invalid));
+    }
+    Ok(())
+}
+
 /// Checks a name that must not be empty and fits [`limits::MAX_NAME_BYTES`]:
 /// `empty` is the error for an empty one.
 pub(crate) fn check_name(what: &'static str, empty: &'static str, name: &str) -> Result<()> {

@@ -36,6 +36,10 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum encoded size of a detached channel lifecycle statement.
+pub const MAX_LIFECYCLE_STATEMENT_BYTES: usize = 1024;
+/// Maximum signed payload size of one lifecycle approval.
+pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
 /// Maximum byte length of a migration policy file.
 pub const MAX_MIGRATION_POLICY_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of a migration approvals file.

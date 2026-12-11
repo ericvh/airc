@@ -7,6 +7,7 @@
 //! position in the author's log.
 
 mod body;
+mod lifecycle;
 
 use airc_proto::Error;
 use cucumber::{World, given, then, when};
@@ -16,6 +17,7 @@ use cucumber::{World, given, then, when};
 #[derive(Debug, Default, World)]
 struct Protocol {
     case: Option<body::Case>,
+    lifecycle: Option<lifecycle::Case>,
     outcome: Option<Result<(), Error>>,
 }
 

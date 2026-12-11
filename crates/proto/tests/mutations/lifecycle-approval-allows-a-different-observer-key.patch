@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle.rs
++++ b/crates/proto/src/lifecycle.rs
+@@ -240,5 +240,5 @@
+             }
+             match &self.head {
+-                LifecycleAuthorityHead::Genesis if &self.signer != seat => {
++                LifecycleAuthorityHead::Genesis if self.signer.suite != seat.suite => {
+                     return Err(Error::Invalid(
+                         "genesis observer approval must be signed by its seat",

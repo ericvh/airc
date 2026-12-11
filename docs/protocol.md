@@ -770,6 +770,26 @@ family during channel sync. Frame contents, limits, and pacing are in
 [Succession](succession.md#distribution).
 [Frame codec](../crates/proto/src/migration/exchange.rs)
 
+### Channel lifecycle statements
+
+A detached channel lifecycle statement begins with version 1 followed
+by canonical postcard fields for the group ID and the transition.
+An archive includes the commitment of the ordered author heads used
+by cutover history. A deletion includes the group ID and its transition
+tag. The group suite hashes the versioned statement under
+`airc/channel-lifecycle-statement/v1`. A signed approval under
+`airc/channel-lifecycle-approval/v1` binds that digest, the claimed
+approver and authority head, and the signer. The statement is at most
+1 KiB and each signed approval payload is at most 8 KiB.
+
+A genesis observer approval must be signed by the original seat key
+and name a deletion. A successor observer key uses the same suite and
+cites a seat transfer. The node will authenticate the genesis, seat
+continuity, and current authority before applying a decision. Lifecycle
+exchange and application are pending.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Codec](../crates/proto/src/lifecycle.rs)
+
 ### Name advertisement frames
 
 A daemon with `advertise_name` sends its primary identity's

@@ -59,6 +59,8 @@ The documents that state the rules are linked from each section.
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
 | Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive` (proposed) |
 | Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed) |
+| Channel lifecycle statement | Detached commitment to a group, its archive or deletion decision, and the archive boundary if present | `LifecycleStatement`, `LifecycleAction` |
+| Lifecycle approval | The signature of a claimed creating owner or permanent observer over a statement and the authority head it recognizes | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead` |
 | Tombstone | Durable signed deletion evidence retained to keep a deleted group channel from being restored by sync or import. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | — |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
