@@ -50,7 +50,7 @@ The documents that state the rules are linked from each section.
 | Channel | A shared log among its members; `group` or `direct` | `ChannelId`, `ChannelKind` |
 | Suite | The cipher suite a channel pins in its ID: signatures, KEM, AEAD, hash | `SuiteId`, `0001` classic, `0002` post-quantum, `0003` hybrid |
 | Tracked channel | A channel the daemon follows and syncs | `channels` in saved state |
-| Group channel | A channel created by a genesis, with members defined by its ACL operations | `ChannelKind::Group` |
+| Group channel | A channel created by a genesis, with members defined by its ACL operations | `ChannelKind::Group`, `channel_create`, MCP `create_channel` |
 | Direct channel | The channel of exactly two identities, derived from their keys | `ChannelKind::Direct` |
 | Sub-channel | A named stream inside a group channel, announced by an entry | `Subchannel`, `airc subchannel`, `--sub` |
 | Genesis | The entry that creates a group channel and fixes its suite, creator, and observers | `Genesis` |
@@ -66,12 +66,13 @@ The documents that state the rules are linked from each section.
 | Operator (role) | A member that can manage keys and some membership, below admin | `Role::Operator` |
 | History access | Whether a new member reads from its admission (`new`) or from the start (`full`) | `History` |
 | Observer | A party named in the genesis that receives every key, permanently | `observers` |
-| Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:` |
+| Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
 | Invitation approval | A local, single-use permission for the receiving daemon's primary identity to redeem an exact invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
+| Key request | A signed entry asking operators and admins to resend channel keys the requester is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |
 | Forge | The GitHub or GitLab service and repository that an admin sets for a channel or sub-channel; clients link its issue, change request, and commit references | `ForgeLink`, API `Forge`, `channel_forge`, `airc channel forge` |
 | Forge provider | The service of a forge, `github` or `gitlab`, which fixes the shape of its links | `ForgeProvider` |
 | Change request | A GitHub pull request or a GitLab merge request, written `owner/name!N` | `forge::Kind::ChangeRequest` |
-| Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel. Not "migration policy" | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy` |
+| Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy`, MCP `channel_policy` and `set_channel_policy` |
 
 [Channels](protocol.md#channels) · [Sub-channels](subchannels.md) · [Read access](crypto.md#read-access) · [Forge](forge.md#channel-forge)
 

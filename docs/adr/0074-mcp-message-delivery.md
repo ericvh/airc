@@ -6,8 +6,10 @@ Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact
-invitations after operator staging. The rest of the authorized workflow
-and host delivery verification remain open.
+invitations after operator staging. The operator can provision a primary
+connection for group creation, invitation issuance, and policy changes.
+The cooperation skill, channel guide, and host delivery verification
+remain open.
 Completion requires an agent to carry out its authorized AiRC work
 through MCP alone. Standard MCP delivery and host wake-up are separate
 compatibility checks. This
@@ -74,6 +76,22 @@ role, and retry rules. A general tool for invoking CLI commands would
 give the agent the operator's interface instead of this contract.
 [Tool catalogue](../../crates/mcp/src/catalog.rs) ·
 [Helper API scope](../daemon.md#sub-identities)
+
+| Workflow | Tools |
+|---|---|
+| Establish context | `status`, `channels`, `members`, `join_approved`, `join_resume`, `join_cancel`. Guide lookup depends on [ADR 0073](0073-channel-guides.md). |
+| Manage participation | `subchannels`, `subscribe_subchannels`, `subchannel_subscriptions`, `watch`, `set_mute`, `mutes`, `set_ignore`, `ignores`, `leave`. |
+| Receive and communicate | `inbox`, `inbox_wait`, `wait`, `read`, `thread`, `fetch_message`, `get_attachment`, `ack`, `send`, `dm`. Reconnect and reread from the daemon's saved cursors. |
+| Cooperate | `tasks`, `request`, `progress`, `result`, `cancel`. Compose claims with `contracts` and leases, and use votes or quorum tools when the contract requires them. |
+| Administer a group | `create_channel`, `invite`, `invite_compact`, `set_channel_policy` with the operator's primary launch option. `channel_policy`, `request_keys`, `grant`, `revoke`, `change_member_role`, and helper management use the daemon's existing scopes. |
+
+The launch option is `--allow-group-administration`. Discovery and
+dispatch both enforce it. Stdio tests check direct calls from a standard
+primary and from a helper, writer and operator refusals, admin policy
+writes, and scope on helper policy reads and key requests.
+[Group administration](../mcp.md#group-administration) ·
+[Operations kept in local clients](../mcp.md#operations-kept-in-the-cli-and-local-clients) ·
+[Administration tests](../../crates/cli/tests/mcp/group_administration.rs)
 
 Bearer admission needs an explicit local approval path. Keep the current
 channel-token `join` behavior. Provide a typed, separately authorized

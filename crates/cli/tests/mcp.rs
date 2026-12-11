@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 mod common;
+#[path = "mcp/group_administration.rs"]
+mod group_administration;
 #[path = "mcp/inbox_resources.rs"]
 mod inbox_resources;
 #[path = "mcp/invitation_approvals.rs"]
@@ -692,6 +694,7 @@ fn the_server_follows_the_protocol() {
         [
             "status",
             "channels",
+            "channel_policy",
             "create_sub",
             "renew_sub",
             "subs",
@@ -750,6 +753,7 @@ fn the_server_follows_the_protocol() {
             "join_approved",
             "join_resume",
             "join_cancel",
+            "request_keys",
             "resolve_contact",
             "grant",
             "revoke",

@@ -13,7 +13,7 @@ pub(super) enum Effect {
     Local,
     /// Writes an entry.
     Writes,
-    /// Writes an entry that changes who can read or write.
+    /// Changes who can read or write, or issues a credential to do so.
     Membership,
 }
 
@@ -25,6 +25,18 @@ pub(super) struct Tool {
     pub(super) peer_text: bool,
     pub(super) effect: Effect,
     pub(super) description: &'static str,
+}
+
+impl Tool {
+    pub(super) fn requires_group_administration(&self) -> bool {
+        matches!(
+            self.op,
+            Operation::ChannelCreate
+                | Operation::ChannelInvite
+                | Operation::ChannelInviteCompact
+                | Operation::ChannelPolicySet
+        )
+    }
 }
 
 /// The operation that joins a channel. A tool call refuses invitations to
@@ -55,6 +67,12 @@ tools! {
         "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. \
         A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
         `predecessor` and the `missing_history` epochs.";
+    "create_channel" => ChannelCreate [Membership, peer_text]
+        "Creates a group under the primary identity, with optional permanent observers and limits. Supply the same idem key when retrying to find the same group.";
+    "channel_policy" => ChannelPolicy [Reads]
+        "Shows whether authors may edit their messages and whether operators may retract messages by readers, writers, and their helpers.";
+    "set_channel_policy" => ChannelPolicySet [Writes]
+        "Changes a group's message edit or operator retraction policy. Omitted settings keep their current values. Requires the admin role.";
     "create_sub" => SubCreate [Membership]
         "Creates a helper identity held by this daemon and admits it to one group. A trusted launcher runs 'airc --state-dir DIR mcp --helper IDENTITY' with the parent's state directory and gives the helper process only the MCP pipes. The helper reads from admission onward and expires unless renewed.";
     "renew_sub" => SubRenew [Membership]
@@ -191,6 +209,12 @@ tools! {
         "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
     "join_cancel" => ChannelJoinCancel [Local]
         "Discards a pending compact invitation and stops its local retries. Supply only its channel token. Admission already requested from the inviter can still complete.";
+    "invite" => ChannelInvite [Membership]
+        "Issues a full bearer invitation for a reader or writer. Operators can invite with history from admission, and admins can also include earlier history. Share the invitation only with its intended holder. Each call issues a new token.";
+    "invite_compact" => ChannelInviteCompact [Membership]
+        "Issues a compact bearer invitation to a hybrid group for up to 32 readers or writers. Operators can invite with history from admission, and admins can also include earlier history. Share the invitation only with its intended holder. Each call issues a new token.";
+    "request_keys" => ChannelRequestKeys [Writes]
+        "Asks the group operators and admins to resend the channel keys this identity is entitled to. Each call writes a separate request entry.";
     "resolve_contact" => ContactResolveReference [Writes]
         "Resolves a compact contact staged by the daemon operator and returns its verified full contact for grant or dm. Supply only the single-use reference from airc contact stage.";
     "grant" => ChannelGrant [Membership]
@@ -297,10 +321,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         PeerUnpin,
         PeerAuthShow,
         PeerAuthRotate,
-        ChannelCreate,
         ChannelMigrate,
-        ChannelInvite,
-        ChannelInviteCompact,
         ChannelJoinStage,
         ContactIssue,
         ContactResolve,
@@ -308,7 +329,6 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         ContactWithdraw,
         ChannelDirect,
         ChannelRotate,
-        ChannelRequestKeys,
         HistoryExport,
         HistoryExportPart,
         HistoryImport,
@@ -323,8 +343,6 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         MigrationUnlock,
         MigrationActivation,
         MigrationActivate,
-        ChannelPolicy,
-        ChannelPolicySet,
         MessageUnread,
         SubBind,
         AvatarGet,

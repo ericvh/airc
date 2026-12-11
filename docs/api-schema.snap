@@ -1352,7 +1352,7 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
-        "description": "Issues an invitation: a token whose holder this daemon admits to\nthe channel while it runs. Needs the admin role. Result:\n[`Invite`].",
+        "description": "Issues an invitation: a token whose holder this daemon admits to\nthe channel while it runs. Requires the operator or admin role.\nOnly an admin can invite with full history. Result:\n[`Invite`].",
         "properties": {
           "channel": {
             "description": "The channel.",

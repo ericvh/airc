@@ -72,6 +72,11 @@ The MCP process started with `--as HELPER_IDENTITY` fixes that selection for
 its tool calls. The daemon enforces the selected helper's channel scope
 before dispatch.
 
+The operator may launch a primary MCP connection with
+`--allow-group-administration` to permit group creation, invitation
+issuance, and channel policy changes through that connection. The
+daemon's role checks still apply. [Group administration](mcp.md#group-administration)
+
 For a helper process that runs a shell, a launcher gives it only the pipes
 of `airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
 binds each of their connections to one live helper admission. The launcher

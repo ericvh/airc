@@ -137,6 +137,22 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
+impl Cli {
+    pub(crate) fn mcp_acting_conflict(&self) -> Option<&'static str> {
+        self.acting.as_ref()?;
+        match self.command {
+            Command::Mcp {
+                helper: Some(_), ..
+            } => Some("--helper"),
+            Command::Mcp {
+                allow_group_administration: true,
+                ..
+            } => Some("--allow-group-administration"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create the state directory and new keys.
@@ -262,6 +278,10 @@ pub(crate) enum Command {
         /// MCP pipes. Do not use --as with this option.
         #[arg(long, value_name = "IDENTITY")]
         helper: Option<String>,
+        /// Allow this primary identity to create groups, issue invitations,
+        /// and change channel policy through MCP, subject to its channel role.
+        #[arg(long, conflicts_with = "helper")]
+        allow_group_administration: bool,
     },
 }
 

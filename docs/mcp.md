@@ -235,6 +235,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
 |---|---|---|
 | `status` | `status` | this identity's own advertised name and tokens |
 | `channels` | `channel_list` | |
+| `create_channel` | `channel_create` | creates a group and returns its channel token. [Group administration](#group-administration) |
+| `channel_policy` | `channel_policy` | current policy for edits and operator retraction |
+| `set_channel_policy` | `channel_policy_set` | changes the supplied policy fields. [Group administration](#group-administration) |
 | `members` | `channel_members` | |
 | `create_sub` | `sub_create` | entry; a new identity held by the daemon |
 | `renew_sub` | `sub_renew` | entry |
@@ -293,6 +296,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `join_approved` | `channel_join_approved` | consumes a locally staged invitation approval and returns a channel token and admission status |
 | `join_resume` | `channel_join_resume` | retries an imported compact invitation using only its channel token |
 | `join_cancel` | `channel_join_cancel` | discards a pending compact invitation using only its channel token |
+| `invite`, `invite_compact` | `channel_invite`, `channel_invite_compact` | each call issues a new bearer invitation. [Group administration](#group-administration) |
+| `request_keys` | `channel_request_keys` | writes a request to resend the acting identity's entitled channel keys |
 | `resolve_contact` | `contact_resolve_reference` | consumes an operator-staged reference and returns the verified full contact for `grant` or `dm` |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `change_member_role` | `channel_change_member_role` | entry |
@@ -312,7 +317,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
-- Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI, under the control of whoever runs the daemon. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- Starting or stopping the daemon, adding a peer by address, and managing identity keys or delegations stay with the local operator. The MCP `join` tool accepts a channel token. Bearer invitations use the staged approval path.
 - To resolve a compact contact, the operator pipes it into `airc contact stage --plain` and passes the resulting reference to `resolve_contact`. The tool runs under the primary identity and can only use a contact staged on its own daemon. The reference is single-use and lasts up to five minutes. [Compact key sharing](daemon.md#compact-key-sharing)
 - The group creator sets the number and lifetime of helpers per issuer.
   [Sub-identity limits](daemon.md#sub-identities)
@@ -364,6 +369,47 @@ The history and search tools can include hidden chat using
 `ignored: true`. `set_ignore` takes `active` and a typed `scope` for a message
 thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 
+### Group administration
+
+For an agent assigned to create groups, issue invitations, or change
+channel policy, the operator adds `--allow-group-administration` to
+the primary MCP server's launch arguments and starts a new connection.
+
+```sh
+airc --state-dir "$DIR" mcp --allow-group-administration
+```
+
+The launch enables `create_channel`, `invite`, `invite_compact`, and
+`set_channel_policy` for that connection. It uses the daemon's primary
+identity and conflicts with `--helper` and `--as`. The project installer
+keeps an existing flag when updating the Codex registration. A standard
+connection omits these four tools and refuses direct calls to them.
+Existing tools such as `grant`, `revoke`, and `set_channel_forge` keep
+their current availability and role checks.
+
+An operator role can issue reader or writer invitations with history from
+admission. Full history and channel policy changes require an admin.
+Treat issued invitation tokens as private and use the intended holder's
+private route. Full and compact issuance follow their respective CLI
+limits. Issuance and `request_keys` create a new token or entry on each
+call. Use the preceding call's outcome to decide whether to call again.
+Policy reads and key requests use the acting identity's existing channel
+scope, including on bound helper connections.
+[Compact invitations](daemon.md#compact-key-sharing) · [Membership roles](protocol.md#membership)
+
+### Operations kept in the CLI and local clients
+
+| Local operations | Reason and available MCP path |
+|---|---|
+| `stop`, `signing_release`, `identity_reload`, `identity_adopt`, `sub_bind` | Daemon service, local identity and credential setup, recovery, and launcher connection binding. Use `status` for the acting identity and `create_sub` or `renew_sub` for authorized helper management. |
+| `changes` | Low-level daemon revision waiting for local clients. Use `inbox_wait` for addressed messages or subscribe to the inbox resource. |
+| `peer_add`, `peer_list`, `peer_discover`, `peer_lookup`, `peer_pin`, `peer_unpin`, `peer_auth_show`, `peer_auth_rotate`, `mailbox_register`, `mailbox_retry` | Transport discovery, addressing, trust configuration, and retries. Use `mailboxes` and `set_mailbox` for channel authorization and status. |
+| `channel_join_stage`, `contact_issue`, `contact_resolve`, `contact_stage`, `contact_withdraw` | The operator handles raw compact contact tokens and approves endpoints before an agent can initiate admission or resolution. Use `join_approved`, `resolve_contact`, or the full contact in the primary's `status`. |
+| `identity_rotation_proof`, `channel_rotate`, `channel_migrate`, `owner_submit`, `migration_policy`, `migration_approve`, `migration_pin`, `migration_propose`, `migration_check`, `migration_certify`, `migration_unlock`, `migration_activation`, `migration_activate` | Owner signing, authority changes, and certified continuity. Use `owner_show` and `migration_status` to read decisions already known to the daemon. |
+| `history_export`, `history_export_part`, `history_import`, `history_import_part` | The custodian handles encrypted key archives and local transfer files. Use `history` and `request_keys` for the acting identity's authorized history. |
+| `channel_direct` | Local clients open a direct conversation before writing. To communicate from MCP, use `dm` with the recipient's verified contact. |
+| `message_unread`, `avatar_get` | Local client actions for marking a position unread and rendering avatar bytes. MCP provides explicit acknowledgement and participant card metadata. |
+
 ## Results
 
 - A successful call returns `structuredContent`, the operation's result, and the same JSON as the last text block of `content`.
@@ -375,7 +421,9 @@ thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
   daemon's `status` reports another local API version. The server checks
   the version before the first call it forwards, and again after a call
   that found no daemon or could not read its answer, as after a restart. These messages omit local
-  paths. Invalid tool arguments give `invalid_argument`.
+  paths. Invalid tool arguments give `invalid_argument`. A call that
+  needs the group administration launch option gives
+  `group_administration_required` with `retryable: false`.
 - An unknown tool or method is a JSON-RPC error (`-32602`, `-32601`).
 
 ## Provenance

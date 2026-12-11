@@ -372,7 +372,8 @@ pub enum Request {
         channel: String,
     },
     /// Issues an invitation: a token whose holder this daemon admits to
-    /// the channel while it runs. Needs the admin role. Result:
+    /// the channel while it runs. Requires the operator or admin role.
+    /// Only an admin can invite with full history. Result:
     /// [`Invite`].
     ChannelInvite {
         /// The channel.
