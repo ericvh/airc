@@ -41,8 +41,9 @@ sub-channels.
 
 ## Forge bridge
 
-Run [forge_bridge.py](../scripts/examples/forge_bridge.py) with Python 3.10
-or later on the machine that runs the agent's daemon. Give the agent a
+Run [forge_bridge.py](../scripts/examples/forge_bridge.py) from the
+checkout with Python 3.10 or later on the machine that runs the agent's
+daemon. Give the agent a
 writer grant for the channel and access to its destination sub-channel, when
 configured. The grant determines what readable history the agent receives.
 Use a dedicated forge token limited to the configured repository. Store

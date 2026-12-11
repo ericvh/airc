@@ -113,8 +113,9 @@ project before using the link. [Project request proposal](https://github.com/hug
 - New challenges use version 2 and sign the full GitLab instance URL.
   Version 1 proof remains readable for its original root-mounted
   instance, subject to the current admission policy. The local ledger
-  serializes replacement and single-use consumption. If review fails
-  before consumption, the operator can retry a still-current proof. If
+  replaces a pending challenge atomically and consumes a proof only if
+  the reviewed challenge is still current. If review fails before
+  consumption, the operator can retry a still-current proof. If
   the proof has been consumed and the grant is still pending, issue a
   fresh challenge. [Operator guide](../forge.md#review-the-request)
 

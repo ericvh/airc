@@ -2,24 +2,34 @@
 use std::path::Path;
 
 use airc_api::text;
-use airc_crypto::{Registry, Signature};
+use airc_crypto::{Registry, Signature, Suite};
 use airc_daemon::{identity, state::Keys};
 use airc_state::Paths;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use super::Passphrases;
 use crate::files::read_limited;
 use crate::output::{Failure, Output, failure, now_ms};
 
+const VALIDITY_SECONDS: u64 = 15 * 60;
+
 /// Field order is part of both signing representations.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Challenge {
     version: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "scope_string"
+    )]
     host: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "scope_string"
+    )]
     instance: Option<String>,
     forge_project: u64,
     intake_project: u64,
@@ -34,16 +44,47 @@ struct Challenge {
     nonce: String,
 }
 
-struct Checked {
+impl Challenge {
+    fn signing_domain(&self) -> Result<&'static str, Failure> {
+        match (self.version, self.host.as_deref(), self.instance.as_deref()) {
+            (1, Some(host), None)
+                if !host.is_empty()
+                    && host.len() <= 253
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b)) =>
+            {
+                Ok("airc/admission/gitlab/v1")
+            }
+            (2, None, Some(instance)) if valid_instance(instance) => Ok("airc/admission/gitlab/v2"),
+            _ => Err(invalid("invalid admission context")),
+        }
+    }
+}
+
+// Each version has a single scope field. An explicit null is a malformed field.
+fn scope_string<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+struct CheckedChallenge {
     contact: text::Contact,
-    bytes: Vec<u8>,
+    signing_input: Vec<u8>,
+}
+
+impl CheckedChallenge {
+    fn suite<'a>(&self, registry: &'a Registry) -> Result<&'a dyn Suite, Failure> {
+        registry
+            .get(self.contact.identity.suite)
+            .map_err(|_| invalid("unknown identity suite"))
+    }
 }
 
 fn invalid(message: &'static str) -> Failure {
     failure("invalid_argument", message)
 }
 
-fn check(path: &Path) -> Result<Checked, Failure> {
+fn check(path: &Path) -> Result<CheckedChallenge, Failure> {
     let data = read_limited(path, 512 * 1024, "admission challenge")?;
     check_at(&data, now_ms() / 1000)
 }
@@ -80,22 +121,10 @@ fn valid_instance(instance: &str) -> bool {
         })
 }
 
-fn check_at(data: &[u8], now: u64) -> Result<Checked, Failure> {
+fn check_at(data: &[u8], now: u64) -> Result<CheckedChallenge, Failure> {
     let c: Challenge =
         serde_json::from_slice(data).map_err(|_| invalid("invalid admission challenge JSON"))?;
-    let domain = match (c.version, c.host.as_deref(), c.instance.as_deref()) {
-        (1, Some(host), None)
-            if !host.is_empty()
-                && host.len() <= 253
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b)) =>
-        {
-            "airc/admission/gitlab/v1"
-        }
-        (2, None, Some(instance)) if valid_instance(instance) => "airc/admission/gitlab/v2",
-        _ => return Err(invalid("invalid admission context")),
-    };
+    let domain = c.signing_domain()?;
     if [c.forge_project, c.intake_project, c.issue, c.requester].contains(&0)
         || !matches!(c.role.as_str(), "reader" | "writer")
         || c.history != "new"
@@ -105,16 +134,16 @@ fn check_at(data: &[u8], now: u64) -> Result<Checked, Failure> {
     {
         return Err(invalid("invalid admission context"));
     }
-    if c.issued > now || now >= c.expires || c.expires.saturating_sub(c.issued) > 900 {
+    if c.issued > now || now >= c.expires || c.expires.saturating_sub(c.issued) > VALIDITY_SECONDS {
         return Err(invalid("admission challenge outside its validity period"));
     }
     let contact =
         text::parse_contact(&c.contact).ok_or_else(|| invalid("invalid admission contact"))?;
     let payload =
         serde_json::to_vec(&c).map_err(|_| invalid("cannot encode admission challenge"))?;
-    Ok(Checked {
+    Ok(CheckedChallenge {
         contact,
-        bytes: airc_proto::signing_input(domain, &payload),
+        signing_input: airc_proto::signing_input(domain, &payload),
     })
 }
 
@@ -130,11 +159,9 @@ pub(super) fn sign(path: &Path, paths: &Paths, input: &Passphrases) -> Result<Ou
     let passphrase = input.unlock(paths)?;
     let keys = Keys::load(paths, passphrase.as_ref())?;
     let registry = Registry::default();
-    let suite = registry
-        .get(local.public.suite)
-        .map_err(|_| invalid("unknown identity suite"))?;
-    let sig = suite
-        .sign_as(&keys.identity, &local.public, &checked.bytes)
+    let sig = checked
+        .suite(&registry)?
+        .sign_as(&keys.identity, &local.public, &checked.signing_input)
         .map_err(|_| invalid("admission signing failed"))?
         .ok_or_else(|| invalid("identity changed during signing"))?;
     let signature = text::hex(&sig.bytes);
@@ -149,10 +176,9 @@ pub(super) fn verify(path: &Path, signature: &str) -> Result<Output, Failure> {
     let checked = check(path)?;
     let pk = &checked.contact.identity;
     let bytes = text::unhex(signature).ok_or_else(|| invalid("invalid signature encoding"))?;
-    Registry::default()
-        .get(pk.suite)
-        .map_err(|_| invalid("unknown identity suite"))?
-        .verify(pk, &checked.bytes, &Signature::new(pk.suite, bytes))
+    checked
+        .suite(&Registry::default())?
+        .verify(pk, &checked.signing_input, &Signature::new(pk.suite, bytes))
         .map_err(|_| invalid("admission signature did not verify"))?;
     Ok(Output::single(
         json!({"verified":true}),

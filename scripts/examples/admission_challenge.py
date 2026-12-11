@@ -7,22 +7,26 @@ import re
 import secrets
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
-from request_channel_access import (
-    CONTACT_FIELD, ISSUE_TITLE, LABEL, gitlab, instance_url, private_project, project_location,
-)
+import gitlab_admission as gitlab
+from admission_config import AdmissionPolicy, IntakeConfig
 
-CHALLENGE = "AiRC admission challenge v1"
+
+CHALLENGE_V1 = "AiRC admission challenge v1"
 CHALLENGE_V2 = "AiRC admission challenge v2"
-VALIDITY_SECONDS = 15 * 60
 RESPONSE = "AiRC admission response v1"
+NOTE_OPEN = "\n\n```json\n"
+NOTE_CLOSE = "\n```"
+CONTACT_TOKEN = r"contact:[0-9a-fA-F]+"
+VALIDITY_SECONDS = 15 * 60
+NO_PENDING_CHALLENGE = "No pending challenge. It was consumed, not issued here, or replaced."
 
 
 def require(condition, message):
@@ -44,24 +48,26 @@ def airc(*args):
 def signed_fields(description):
     # These are the fields of the existing request form. Refuse ambiguous edits.
     description = description.replace("\r\n", "\n")
-    contacts = re.findall(r"(?m)^" + re.escape(CONTACT_FIELD) + r"[ \t]*\n(?:[ \t]*\n)*[ \t]*(contact:[0-9a-fA-F]+)[ \t]*$", description)
-    roles = re.findall(r"(?m)^Requested role \(reader or writer\):[ \t]*(reader|writer)[ \t]*$", description)
-    all_contacts = re.findall(r"(?m)^[ \t]*(contact:[0-9a-fA-F]+)[ \t]*$", description)
+    label = re.escape(gitlab.CONTACT_FIELD)
+    role = re.escape(gitlab.ROLE_FIELD)
+    contacts = re.findall(rf"^{label}[ \t]*\n(?:[ \t]*\n)*[ \t]*({CONTACT_TOKEN})[ \t]*$", description, re.M)
+    roles = re.findall(rf"^{role}[ \t]*(reader|writer)[ \t]*$", description, re.M)
+    all_contacts = re.findall(rf"^[ \t]*({CONTACT_TOKEN})[ \t]*$", description, re.M)
     require(len(contacts) == len(roles) == 1 and contacts == all_contacts,
             "Expected one contact in the contact field and one requested role.")
     return {"contact": contacts[0], "role": roles[0], "history": "new"}
 
 
 def note_body(label, payload):
-    return f"{label}\n\n```json\n{json.dumps(payload, separators=(',', ':'))}\n```"
+    return label + NOTE_OPEN + json.dumps(payload, separators=(",", ":")) + NOTE_CLOSE
 
 
 def note_data(note, label):
     require(note["created_at"] == note["updated_at"], "Use a newly posted, unedited admission note.")
-    prefix = label + "\n\n```json\n"
+    prefix = label + NOTE_OPEN
     body = note["body"]
-    require(body.startswith(prefix) and body.endswith("\n```"), "Unexpected admission note format.")
-    payload = json.loads(body[len(prefix):-4])
+    require(body.startswith(prefix) and body.endswith(NOTE_CLOSE), "Unexpected admission note format.")
+    payload = json.loads(body.removeprefix(prefix).removesuffix(NOTE_CLOSE))
     require(isinstance(payload, dict), "Invalid admission note.")
     return payload
 
@@ -73,77 +79,56 @@ def run_proof(operation, challenge, *args):
         return airc("identity", operation, str(path), *args)
 
 
-def numeric_id(value):
-    require(type(value) is int and 0 < value < 2**64, "Invalid GitLab ID.")
-    return value
+@dataclass(frozen=True)
+class AdmissionRequest:
+    instance: str
+    intake_project: int
+    issue: int
+    requester: int
+    channel: str
+    contact: str
+    role: str
+    history: str
+
+    @property
+    def ledger_key(self):
+        # Preserve the ledger key for root-mounted version 1 challenges.
+        base = urlsplit(self.instance)
+        key = self.instance if base.path else base.netloc
+        return json.dumps([key, self.intake_project, self.issue, self.channel])
+
+    def issue_api(self, suffix="", body=None):
+        return gitlab.call(self.instance, f"projects/{self.intake_project}/issues/{self.issue}{suffix}", body)
+
+    def post_note(self, label, payload):
+        note = self.issue_api("/notes", {"body": note_body(label, payload)})
+        return gitlab.numeric_id(note["id"])
 
 
-def unique_fields(pairs):
-    values = {}
-    for key, value in pairs:
-        require(key not in values, "Duplicate field in intake configuration.")
-        values[key] = value
-    return values
+@dataclass(frozen=True)
+class Review:
+    request: AdmissionRequest
+    policy: AdmissionPolicy
+    operator: int
 
 
-def load_queue(path):
-    queue = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
-    require(isinstance(queue, dict) and set(queue) == {"version", "instance", "intake_project", "reviewers", "channels"}
-            and type(queue["version"]) is int and queue["version"] == 1,
-            "Expected a version 1 intake configuration.")
-    queue["instance"] = instance_url(queue["instance"])
-    numeric_id(queue["intake_project"])
-    reviewers = queue["reviewers"]
-    require(isinstance(reviewers, list) and reviewers, "Configure at least one GitLab reviewer.")
-    queue["reviewers"] = frozenset(numeric_id(reviewer) for reviewer in reviewers)
-    channels = queue["channels"]
-    require(isinstance(channels, dict) and channels, "Configure at least one channel for the intake project.")
-    tokens = set()
-    for label, policy in channels.items():
-        require(re.fullmatch(LABEL, label) and isinstance(policy, dict)
-                and set(policy) <= {"channel", "group", "proof", "independent_confirmation"},
-                "Invalid channel label or admission policy.")
-        token = policy["channel"]
-        require(re.fullmatch(r"ch:(?:[0-9a-f]{2})+", token) and token not in tokens,
-                "Each label needs a distinct, full AiRC channel token.")
-        tokens.add(token)
-        require(type(policy.get("proof", True)) is bool
-                and type(policy.get("independent_confirmation", False)) is bool,
-                "Proof and independent confirmation policy values must be boolean.")
-        if "group" in policy:
-            group = policy["group"]
-            require(isinstance(group, dict) and set(group) == {"id", "membership"}
-                    and group["membership"] in ("direct", "effective"),
-                    "Choose direct or effective membership for the configured company group.")
-            numeric_id(group["id"])
-    return queue
-
-
-def scope(project_url, issue_iid, channel, instance=None, queue=None):
-    instance, path = project_location(project_url, instance)
-    project = gitlab(instance, "projects/" + quote(path, safe=""))
-    private_project(project)
-    project_id = numeric_id(project["id"])
-    require(project_location(project["web_url"], instance) == (instance, path),
-            "The intake lookup returned a different GitLab project.")
-    if queue is not None:
-        require(project_id == queue["intake_project"], "Use the intake project in the operator configuration.")
-    route = f"projects/{project_id}/issues/{issue_iid}"
-    issue = gitlab(instance, route)
-    require(issue["iid"] == issue_iid and issue["state"] == "opened" and issue["confidential"] is True,
+def read_request(args, instance, intake_id=None):
+    location = gitlab.ProjectLocation.from_url(args.project, instance)
+    project = gitlab.read_project(location, private=True)
+    if intake_id is not None:
+        require(project.id == intake_id, "Use the intake project in the operator configuration.")
+    issue = gitlab.call(location.instance, f"projects/{project.id}/issues/{args.issue}")
+    require(issue["iid"] == args.issue and issue["state"] == "opened" and issue["confidential"] is True,
             "The request must be open and confidential.")
     title = issue["title"]
-    label = title.removeprefix(ISSUE_TITLE)
-    require(title == ISSUE_TITLE + label and re.fullmatch(LABEL, label),
+    label = title.removeprefix(gitlab.TITLE_PREFIX)
+    require(label != title and gitlab.LABEL.fullmatch(label),
             "The issue title must name a published admission label.")
-    policy = queue["channels"].get(label) if queue is not None else None
-    if queue is not None:
-        require(policy is not None and policy["channel"] == channel,
-                "The issue label does not map to the selected AiRC channel.")
-    context = dict(instance=instance, intake_project=project_id, issue=issue_iid,
-                   requester=numeric_id(issue["author"]["id"]), channel=channel,
-                   **signed_fields(issue["description"]))
-    return context, route, policy
+    return AdmissionRequest(
+        instance=location.instance, intake_project=project.id, issue=args.issue,
+        requester=gitlab.numeric_id(issue["author"]["id"]), channel=args.channel,
+        **signed_fields(issue["description"]),
+    ), label
 
 
 def active_member(member, requester):
@@ -153,49 +138,49 @@ def active_member(member, requester):
             and member.get("access_level", 0) >= 10 and (expires is None or today < date.fromisoformat(expires)))
 
 
-def configured_project(context, policy):
+def configured_project(review):
+    request = review.request
     channels = airc("channel", "list")["channels"]
-    current = next((c for c in channels if c["channel"] == context["channel"]
+    current = next((c for c in channels if c["channel"] == request.channel
                     and c["kind"] == "group" and c["member"]), {})
     forge = current.get("forge") or {}
     require(forge.get("provider") == "gitlab" and forge.get("repository"), "Channel needs a configured GitLab project.")
-    instance = instance_url(forge["base_url"])
-    require(instance == context["instance"], "Intake and configured forge must use the same GitLab instance.")
-    _, path = project_location(instance + "/" + forge["repository"], instance)
-    project = gitlab(instance, "projects/" + quote(path, safe=""))
-    require(project_location(project["web_url"], instance) == (instance, path),
-            "The forge lookup returned a different GitLab project.")
-    project_id = numeric_id(project["id"])
-    requester = context["requester"]
-    member = gitlab(instance, f"projects/{project_id}/members/all/{requester}")
-    require(active_member(member, requester), "Requester lacks current access to the channel's configured project.")
-    if group := policy.get("group"):
-        members = "members" if group["membership"] == "direct" else "members/all"
-        membership = gitlab(instance, f"groups/{group['id']}/{members}/{requester}")
-        require(active_member(membership, requester), "Requester lacks the required company group membership.")
-    return project_id
+    instance = gitlab.instance_url(forge["base_url"])
+    require(instance == request.instance, "Intake and configured forge must use the same GitLab instance.")
+    location = gitlab.ProjectLocation.from_url(instance + "/" + forge["repository"], instance)
+    project = gitlab.read_project(location)
+    membership = gitlab.call(instance, f"projects/{project.id}/members/all/{request.requester}")
+    require(active_member(membership, request.requester), "Requester lacks current access to the channel's configured project.")
+    if group := review.policy.group:
+        membership = gitlab.call(instance, f"{group.members_route}/{request.requester}")
+        require(active_member(membership, request.requester), "Requester lacks the required company group membership.")
+    return project.id
 
 
 def challenge_matches(challenge, context):
     if challenge.get("version") == 1:
         instance = urlsplit(context["instance"])
-        return (not instance.path and challenge.get("host") == instance.netloc
-                and all(challenge.get(k) == v for k, v in context.items() if k != "instance"))
-    return challenge.get("version") == 2 and all(challenge.get(k) == v for k, v in context.items())
+        if instance.path:
+            return False
+        context = {key: value for key, value in context.items() if key != "instance"}
+        context["host"] = instance.netloc
+    elif challenge.get("version") != 2:
+        return False
+    return all(challenge.get(key) == value for key, value in context.items())
 
 
 def challenge_data(note):
-    label = CHALLENGE_V2 if note["body"].startswith(CHALLENGE_V2 + "\n") else CHALLENGE
+    label = CHALLENGE_V2 if note["body"].startswith(CHALLENGE_V2 + "\n") else CHALLENGE_V1
     challenge = note_data(note, label)
     require(challenge.get("version") == (2 if label == CHALLENGE_V2 else 1),
             "Challenge note and format versions differ.")
     return challenge
 
 
-def unchanged_since(instance, route, note_id):
+def unchanged_since(request, note_id):
     # GitLab makes a system note when the description is edited, including an edit later undone.
     for page in range(1, 101):
-        notes = gitlab(instance, f"{route}/notes?sort=desc&order_by=created_at&per_page=100&page={page}")
+        notes = request.issue_api(f"/notes?sort=desc&order_by=created_at&per_page=100&page={page}")
         for note in notes:
             if note["id"] == note_id:
                 return
@@ -205,97 +190,121 @@ def unchanged_since(instance, route, note_id):
     raise ValueError("Too many issue notes to confirm the challenge. Issue a fresh challenge.")
 
 
-def operator_scope(args):
-    queue = load_queue(args.config)
-    user = numeric_id(gitlab(queue["instance"], "user")["id"])
-    require(user in queue["reviewers"], "Use an authorized reviewer account.")
-    context, route, policy = scope(args.project, args.issue, args.channel, queue["instance"], queue)
-    require(context["requester"] != user, "Use a reviewer account distinct from the issue author.")
-    return context, route, policy, user
+def account_id(instance):
+    return gitlab.numeric_id(gitlab.call(instance, "user")["id"])
 
 
-def review_again(args, context, policy, operator):
-    current, _, current_policy, current_operator = operator_scope(args)
-    require(current_operator == operator and current_policy == policy
-            and all(context.get(key) == value for key, value in current.items()),
-            "Request or admission policy changed during review. Review it again.")
-    require(configured_project(current, current_policy) == context["forge_project"],
+def read_review(args):
+    queue = IntakeConfig.load(args.config)
+    operator = account_id(queue.instance)
+    require(operator in queue.reviewers, "Use an authorized reviewer account.")
+    request, label = read_request(args, queue.instance, queue.project)
+    require(request.requester != operator, "Use a reviewer account distinct from the issue author.")
+    policy = queue.channels.get(label)
+    require(policy is not None and policy.channel == request.channel,
+            "The issue label does not map to the selected AiRC channel.")
+    return Review(request, policy, operator)
+
+
+def review_again(args, review, forge_project):
+    current = read_review(args)
+    require(current == review, "Request or admission policy changed during review. Review it again.")
+    require(configured_project(current) == forge_project,
             "The configured project changed during review. Review it again.")
 
 
-def challenge_ledger(args, context, route, policy, user):
-    instance = context["instance"]
-    # Root-mounted instance keys retain the pilot's ledger key. Version 2
-    # challenges use the full GitLab base in their signed context.
-    parts = urlsplit(instance)
-    ledger_scope = instance if parts.path else parts.netloc
-    key = json.dumps([ledger_scope, context["intake_project"], args.issue, args.channel])
-    # One operator ledger per queue. The transaction serializes replacement and consumption.
-    with closing(sqlite3.connect(args.ledger, timeout=15)) as db, db:
+@contextmanager
+def ledger(path):
+    require(path is not None, "Use the operator's persistent challenge ledger.")
+    with closing(sqlite3.connect(path, timeout=15)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS pending (request TEXT PRIMARY KEY, note INTEGER, challenge TEXT, operator INTEGER)")
-        db.execute("BEGIN IMMEDIATE")
-        if args.action == "issue":
-            now = int(time.time())
-            challenge = dict(version=2, **context, issued=now, expires=now+VALIDITY_SECONDS,
-                             nonce=secrets.token_hex(32))
-            note = gitlab(instance, route + "/notes", {"body": note_body(CHALLENGE_V2, challenge)})
-            db.execute("INSERT OR REPLACE INTO pending VALUES (?, ?, ?, ?)",
-                       (key, numeric_id(note["id"]), json.dumps(challenge), user))
-            return {"challenge_note": note["id"], "operator": user}
+        yield db
 
-        row = db.execute("SELECT note,challenge,operator FROM pending WHERE request=?", (key,)).fetchone()
-        require(row is not None, "No pending challenge. It was consumed, not issued here, or replaced.")
-        note_id, data, operator = row
-        challenge = json.loads(data)
-        require(operator == user and challenge_matches(challenge, context),
-                "Operator, configured project or request changed. Issue a fresh challenge.")
-        source = gitlab(instance, f"{route}/notes/{note_id}")
-        require(source["author"]["id"] == operator and challenge_data(source) == challenge,
-                "Challenge note changed.")
-        reply = gitlab(instance, f"{route}/notes/{args.response_note}")
-        require(reply["author"]["id"] == context["requester"], "Response must come from the original GitLab author.")
-        proof = note_data(reply, RESPONSE)
-        require(proof.get("challenge_note") == note_id, "Response refers to another challenge.")
-        unchanged_since(instance, route, note_id)
-        signature = proof["signature"]
-        require(isinstance(signature, str) and len(signature) <= 32768
-                and re.fullmatch(r"(?:[0-9a-fA-F]{2})+", signature), "Invalid admission signature.")
-        result = run_proof("verify-admission", challenge, signature)
-        require(result.get("verified") is True, "Signature verification failed.")
-        review_again(args, context, policy, user)
+
+def issue(args, review, forge_project):
+    request = review.request
+    with ledger(args.ledger) as db:
+        # Serialize challenge postings so the ledger records the last successful issuance.
+        db.execute("BEGIN IMMEDIATE")
+        now = int(time.time())
+        challenge = dict(version=2, **asdict(request), forge_project=forge_project,
+                         issued=now, expires=now + VALIDITY_SECONDS, nonce=secrets.token_hex(32))
+        note_id = request.post_note(CHALLENGE_V2, challenge)
+        db.execute("INSERT OR REPLACE INTO pending VALUES (?, ?, ?, ?)",
+                   (request.ledger_key, note_id, json.dumps(challenge), review.operator))
+        return {"challenge_note": note_id, "operator": review.operator}
+
+
+def respond(args):
+    request, _ = read_request(args, args.instance)
+    user = account_id(request.instance)
+    require(request.requester == user, "Sign in as the issue author.")
+    source = request.issue_api(f"/notes/{args.challenge_note}")
+    require(source["author"]["id"] == args.operator and args.operator != user, "Unexpected challenge author.")
+    challenge = challenge_data(source)
+    require(challenge_matches(challenge, asdict(request)), "Challenge differs from the selected request.")
+    unchanged_since(request, args.challenge_note)
+    signature = run_proof("sign-admission", challenge)["signature"]
+    note_id = request.post_note(RESPONSE, {"challenge_note": args.challenge_note, "signature": signature})
+    return {"response_note": note_id}
+
+
+def verify_response(request, note_id, response_id, challenge):
+    reply = request.issue_api(f"/notes/{response_id}")
+    require(reply["author"]["id"] == request.requester, "Response must come from the original GitLab author.")
+    proof = note_data(reply, RESPONSE)
+    require(proof.get("challenge_note") == note_id, "Response refers to another challenge.")
+    unchanged_since(request, note_id)
+    signature = proof["signature"]
+    require(isinstance(signature, str) and len(signature) <= 32768
+            and re.fullmatch(r"(?:[0-9a-fA-F]{2})+", signature), "Invalid admission signature.")
+    result = run_proof("verify-admission", challenge, signature)
+    require(result.get("verified") is True, "Signature verification failed.")
+
+
+def verify(args, review, forge_project):
+    request = review.request
+    if review.policy.independent_confirmation:
+        require(args.confirmed_contact == request.contact,
+                "Confirm the exact contact through the independently trusted route first.")
+    context = dict(**asdict(request), forge_project=forge_project)
+    if args.response_note is None:
+        require(not review.policy.proof, "This admission policy requires a signed response.")
+        review_again(args, review, forge_project)
+        return dict(ready=True, verified=False, **context)
+
+    key = request.ledger_key
+    with ledger(args.ledger) as db:
+        row = db.execute("SELECT note, challenge, operator FROM pending WHERE request = ?", (key,)).fetchone()
+    require(row is not None, NO_PENDING_CHALLENGE)
+    note_id, data, operator = row
+    challenge = json.loads(data)
+    require(operator == review.operator and challenge_matches(challenge, context),
+            "Operator, configured project or request changed. Issue a fresh challenge.")
+    source = request.issue_api(f"/notes/{note_id}")
+    require(source["author"]["id"] == operator and challenge_data(source) == challenge,
+            "Challenge note changed.")
+    verify_response(request, note_id, args.response_note, challenge)
+    review_again(args, review, forge_project)
+    with ledger(args.ledger) as db:
+        # Network and signature checks can run without a write lock. Consume only the row reviewed.
+        changed = db.execute(
+            "DELETE FROM pending WHERE request = ? AND note = ? AND challenge = ? AND operator = ?",
+            (key, note_id, data, operator),
+        ).rowcount
+        require(changed == 1, NO_PENDING_CHALLENGE)
+        # Check expiry after acquiring the write lock. Raising here rolls the deletion back.
         require(int(time.time()) < challenge["expires"], "Challenge expired during review. Issue a fresh challenge.")
-        db.execute("DELETE FROM pending WHERE request=?", (key,))
-        return dict(ready=True, verified=True, expires=challenge["expires"],
-                    challenge_note=note_id, response_note=args.response_note, **context)
+    return dict(ready=True, verified=True, expires=challenge["expires"],
+                challenge_note=note_id, response_note=args.response_note, **context)
 
 
 def run(args):
     if args.action == "respond":
-        context, route, _ = scope(args.project, args.issue, args.channel, args.instance)
-        instance = context["instance"]
-        user = numeric_id(gitlab(instance, "user")["id"])
-        require(context["requester"] == user, "Sign in as the issue author.")
-        source = gitlab(instance, f"{route}/notes/{args.challenge_note}")
-        require(source["author"]["id"] == args.operator and args.operator != user, "Unexpected challenge author.")
-        challenge = challenge_data(source)
-        require(challenge_matches(challenge, context), "Challenge differs from the selected request.")
-        unchanged_since(instance, route, args.challenge_note)
-        sig = run_proof("sign-admission", challenge)["signature"]
-        reply = {"challenge_note": args.challenge_note, "signature": sig}
-        return {"response_note": gitlab(instance, route + "/notes", {"body": note_body(RESPONSE, reply)})["id"]}
-
-    context, route, policy, user = operator_scope(args)
-    context["forge_project"] = configured_project(context, policy)
-    if args.action == "verify":
-        if policy.get("independent_confirmation", False):
-            require(args.confirmed_contact == context["contact"],
-                    "Confirm the exact contact through the independently trusted route first.")
-        if args.response_note is None:
-            require(not policy.get("proof", True), "This admission policy requires a signed response.")
-            review_again(args, context, policy, user)
-            return dict(ready=True, verified=False, **context)
-    require(args.ledger is not None, "Use the operator's persistent challenge ledger.")
-    return challenge_ledger(args, context, route, policy, user)
+        return respond(args)
+    review = read_review(args)
+    project = configured_project(review)
+    return issue(args, review, project) if args.action == "issue" else verify(args, review, project)
 
 
 def positive(text):

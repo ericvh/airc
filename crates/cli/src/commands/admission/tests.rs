@@ -58,7 +58,7 @@ fn v1_signs_canonical_json_in_the_admission_domain() {
         let checked = check_at(encoding.as_bytes(), ISSUED)
             .ok()
             .expect("valid admission challenge");
-        assert_eq!(checked.bytes, expected);
+        assert_eq!(checked.signing_input, expected);
     }
 }
 
@@ -127,7 +127,7 @@ fn v2_pins_the_instance_path_in_its_own_signing_domain() {
         .ok()
         .expect("valid version 2 challenge");
     assert_eq!(
-        checked.bytes,
+        checked.signing_input,
         signing_input("airc/admission/gitlab/v2", expected.as_bytes())
     );
     for bad in [
@@ -145,4 +145,23 @@ fn v2_pins_the_instance_path_in_its_own_signing_domain() {
             "invalid admission context",
         );
     }
+}
+
+#[test]
+fn an_extra_scope_field_cannot_be_smuggled_in_as_null() {
+    let mut value = challenge();
+    value["instance"] = Value::Null;
+    check_failure(
+        value.to_string().as_bytes(),
+        ISSUED,
+        "invalid admission challenge JSON",
+    );
+    value["version"] = json!(2);
+    value["instance"] = json!("https://git.example/gitlab");
+    value["host"] = Value::Null;
+    check_failure(
+        value.to_string().as_bytes(),
+        ISSUED,
+        "invalid admission challenge JSON",
+    );
 }

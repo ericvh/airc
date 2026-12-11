@@ -5,13 +5,16 @@ import subprocess
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import admission_challenge as admission
+import gitlab_admission as gitlab
 
 
 REAL_AIRC = admission.airc
@@ -44,22 +47,22 @@ class AdmissionReviewTest(unittest.TestCase):
         self.issue = {
             "iid": 2, "state": "opened", "confidential": True, "title": "AiRC access request for design",
             "author": {"id": 20},
-            "description": f"Requested role (reader or writer): reader\n\n{admission.CONTACT_FIELD}\n{self.contact}",
+            "description": f"Requested role (reader or writer): reader\n\n{gitlab.CONTACT_FIELD}\n{self.contact}",
         }
         self.forge = {"provider": "gitlab", "base_url": self.instance, "repository": "group/design"}
         self.user = 10
         self.notes = []
         self.routes = []
         self.before_verify = lambda: None
-        self.start("gitlab", self.gitlab)
-        self.start("airc", self.airc)
-        self.start("run_proof", self.run_proof)
+        self.start(gitlab, "call", self.gitlab)
+        self.start(admission, "airc", self.airc)
+        self.start(admission, "run_proof", self.run_proof)
 
     def write_queue(self):
         self.args.config.write_text(json.dumps(self.queue))
 
-    def start(self, name, replacement):
-        mocked = patch.object(admission, name, replacement)
+    def start(self, module, name, replacement):
+        mocked = patch.object(module, name, replacement)
         mocked.start()
         self.addCleanup(mocked.stop)
 
@@ -99,11 +102,12 @@ class AdmissionReviewTest(unittest.TestCase):
         self.assertTrue(route.startswith("projects/1/issues/2/notes/"), route)
         return self.notes[int(route.rsplit("/", 1)[1]) - 1]
 
-    def answer(self, issued):
+    def answer(self, issued, requester_env=None):
         self.args.challenge_note, self.args.operator = issued["challenge_note"], issued["operator"]
         self.user = 20
         self.args.action = "respond"
-        self.args.response_note = admission.run(self.args)["response_note"]
+        with patch.dict(os.environ, requester_env or {}):
+            self.args.response_note = admission.run(self.args)["response_note"]
         self.user = 10
         self.args.action = "verify"
 
@@ -130,6 +134,41 @@ class AdmissionReviewTest(unittest.TestCase):
         self.assertEqual(verdict["instance"], self.instance)
         with self.assertRaisesRegex(ValueError, "No pending"):
             admission.run(self.args)
+
+    def test_concurrent_verifiers_consume_a_response_once(self):
+        self.respond()
+        start = Barrier(2)
+
+        def verify():
+            start.wait(timeout=5)
+            try:
+                return admission.run(self.args)["verified"]
+            except ValueError as error:
+                self.assertIn("No pending", str(error))
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(verify)
+            second = workers.submit(verify)
+            self.assertCountEqual([first.result(timeout=20), second.result(timeout=20)], [True, False])
+
+    def test_reissuing_during_review_keeps_the_new_challenge_pending(self):
+        self.respond()
+        replacement = None
+
+        def reissue():
+            nonlocal replacement
+            args = SimpleNamespace(**vars(self.args))
+            args.action = "issue"
+            replacement = admission.run(args)
+
+        self.before_verify = reissue
+        with self.assertRaisesRegex(ValueError, "No pending challenge"):
+            admission.run(self.args)
+        self.assertIsNotNone(replacement)
+        self.before_verify = lambda: None
+        self.answer(replacement)
+        self.assertTrue(admission.run(self.args)["verified"])
 
     def test_edit_and_reissue_retire_first_response(self):
         self.respond()
@@ -260,7 +299,7 @@ class AdmissionReviewTest(unittest.TestCase):
         challenge = admission.challenge_data(self.notes[0])
         challenge.pop("instance")
         challenge.update(version=1, host=urlsplit(self.instance).netloc)
-        self.notes[0]["body"] = admission.note_body(admission.CHALLENGE, challenge)
+        self.notes[0]["body"] = admission.note_body(admission.CHALLENGE_V1, challenge)
         with closing(sqlite3.connect(self.args.ledger)) as db, db:
             db.execute("UPDATE pending SET challenge=?", [json.dumps(challenge)])
         self.answer(issued)
@@ -316,12 +355,7 @@ class AdmissionReviewTest(unittest.TestCase):
                 self.contact = identity["contact"]
             self.issue["description"] = self.issue["description"].replace("contact:aa", self.contact)
 
-            issued = admission.run(self.args)
-            with patch.dict(os.environ, {"AIRC_STATE_DIR": str(requester)}):
-                self.user, self.args.action = 20, "respond"
-                self.args.challenge_note, self.args.operator = issued["challenge_note"], issued["operator"]
-                self.args.response_note = admission.run(self.args)["response_note"]
-            self.user, self.args.action = 10, "verify"
+            self.answer(admission.run(self.args), {"AIRC_STATE_DIR": str(requester)})
             verdict = admission.run(self.args)
             self.assertTrue(verdict["ready"] and verdict["verified"])
 

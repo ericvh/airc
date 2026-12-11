@@ -16,20 +16,16 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
+
+from forge_http import NoRedirect, ResponseTooLarge, response_json, unique_object
 
 
 class BridgeError(Exception):
     pass
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *_args, **_kwargs):
-        return None
-
-
 ACTIONS = {"comment", "label", "rerun", "merge"}
-MAX_RESPONSE = 8 * 1024 * 1024
 
 
 def identity_token(value):
@@ -43,15 +39,6 @@ def array(value):
 def normalized_api(value):
     base = urlsplit(value)
     return f"{base.scheme}://{base.netloc.lower()}{base.path.rstrip('/')}"
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON object key")
-        result[key] = value
-    return result
 
 
 def retry_key(*values):
@@ -140,10 +127,7 @@ class ForgeClient:
         request = Request(self.base + path, data=body, headers=headers, method=method)
         try:
             with self.opener.open(request, timeout=25) as response:
-                payload = response.read(MAX_RESPONSE + 1)
-                if len(payload) > MAX_RESPONSE:
-                    raise BridgeError(f"{self.name} response exceeded the local limit")
-                result = json.loads(payload) if payload else None
+                result = response_json(response, allow_empty=True)
                 self.observe_headers(response.headers)
                 return result, response.headers.get("ETag")
         except HTTPError as error:
@@ -162,6 +146,8 @@ class ForgeClient:
                         wait = 60
                 self.blocked_until = time.monotonic() + max(1, wait)
             raise BridgeError(f"{self.name} returned HTTP {error.code}") from None
+        except ResponseTooLarge:
+            raise BridgeError(f"{self.name} response exceeded the local limit") from None
         except (URLError, OSError, ValueError) as error:
             raise BridgeError(f"{self.name} request did not complete with a readable response") from error
 
