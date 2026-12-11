@@ -56,6 +56,16 @@ Feature: Compact hybrid key sharing through the command line
       When Carol presents the same compact invitation
       Then the issuer refuses compact redemption
 
+    @compact-issuer-expiry
+    Scenario: The issuer enforces its original invitation expiry
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation lasting 2 seconds
+      And Bob presents the compact invitation with a later advertised expiry
+      Then the issuer refuses compact redemption
+      When Alice issues a one-use compact invitation
+      And Bob redeems the compact invitation
+      Then Bob becomes a member
+
     Scenario: A conflicting explicit pin leaves the invitation available
       Given Alice creates a hybrid group
       When Alice issues a one-use compact invitation
@@ -190,6 +200,15 @@ Feature: Compact hybrid key sharing through the command line
       Then Alice sees Bob as a member
       When Alice sends a direct message using the resolved contact
       Then Alice can read the direct message
+
+    @compact-issuer-expiry
+    Scenario: The issuer enforces its original contact expiry
+      When Bob issues a compact contact lasting 2 seconds
+      And Alice presents the compact contact with a later advertised expiry
+      Then Alice's daemon refuses to resolve the contact
+      When Bob issues a compact contact
+      And Alice resolves the compact contact
+      Then the resolved contact identifies Bob
 
     Scenario Outline: A contact fingerprint must match both public keys
       When Bob issues a compact contact

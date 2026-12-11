@@ -62,6 +62,12 @@ enum Authority {
     Contact(ContactBundle),
 }
 
+impl Issued {
+    fn redeemable(&self, at: u64, peer_auth: &PublicKey) -> bool {
+        self.expires_ms > at && self.peer_auth == KeyFingerprint::peer_auth(peer_auth)
+    }
+}
+
 impl State {
     pub(super) fn load(journal: &Journal, paths: &Paths) -> Result<Self, state::Error> {
         journal.private(KEY)?.map_or_else(
@@ -334,11 +340,7 @@ impl Shared {
                     .compact
                     .issued
                     .get(&secret.contact_verifier())
-                    .filter(|issued| {
-                        issued.expires_ms > now()
-                            && issued.peer_auth
-                                == KeyFingerprint::peer_auth(&self.transport.peer_auth_key())
-                    })
+                    .filter(|issued| issued.redeemable(now(), &self.transport.peer_auth_key()))
                     .and_then(|issued| match &issued.authority {
                         Authority::Contact(bundle) if bundle == &contact_bundle(&core) => {
                             Some(bundle.clone())
@@ -366,18 +368,14 @@ impl Shared {
             return Err(refused());
         }
         let verifier = secret.invitation_verifier();
+        let at = now();
         let mut issued = core
             .compact
             .issued
             .get(&verifier)
+            .filter(|issued| issued.redeemable(at, &self.transport.peer_auth_key()))
             .cloned()
             .ok_or_else(refused)?;
-        let at = now();
-        if issued.expires_ms <= at
-            || issued.peer_auth != KeyFingerprint::peer_auth(&self.transport.peer_auth_key())
-        {
-            return Err(refused());
-        }
         let Authority::Invite {
             channel: issued_channel,
             writer,
@@ -811,5 +809,34 @@ fn exchange_stage(error: &airc_net::iroh::Error) -> CompactStage {
             CompactStage::ISSUER_AUTHENTICATION_FAILED
         }
         _ => CompactStage::EXCHANGE_INCOMPLETE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::{SeededEntropy, Suite};
+
+    use super::*;
+
+    #[test]
+    fn an_issued_capability_requires_the_current_key_before_its_deadline() {
+        let mut entropy = SeededEntropy::new(b"issued compact capability");
+        let (_, issuing_key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let (_, current_key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let issued = Issued {
+            expires_ms: 1_000,
+            peer_auth: KeyFingerprint::peer_auth(&issuing_key),
+            authority: Authority::Invite {
+                channel: ChannelId::Group(Hybrid.hash(&[b"group"])),
+                writer: false,
+                full_history: false,
+                remaining: 1,
+                redeemed: BTreeMap::new(),
+            },
+        };
+
+        assert!(issued.redeemable(999, &issuing_key));
+        assert!(!issued.redeemable(999, &current_key));
+        assert!(!issued.redeemable(1_000, &issuing_key));
     }
 }

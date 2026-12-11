@@ -292,11 +292,15 @@ These tests exercise compact admission after the QUIC handshake.
 The CLI compares from-admission and full-history grants against the
 same messages and requests the exact pre-admission entry after new
 content has synced. Contact lookups refuse an expected fingerprint
-with either public key changed. The retry fixture checks that
-cancellation and expiry remove the secret from the live compact
-record. A backup made while a join is pending retains that secret,
-and the live and backup journals use mode 0600 on Unix. Expiry
-can discard a local attempt after the issuer has committed its
+with either public key changed. Issuers refuse expired invitations and
+contacts when the presented token advertises a later deadline. Fresh
+tokens succeed via the same daemons and routes. A unit test verifies
+that an issuance still in memory is redeemable only with its original
+peer authentication key and strictly before its deadline. The retry
+fixture checks that cancellation and expiry remove the secret from
+the live compact record. A backup made while a join is pending retains
+that secret. The live and backup journals use mode 0600 on Unix.
+Expiry can discard a local attempt after the issuer has committed its
 grant, as can cancellation.
 
 The local API omits bearer payloads from debug output. The CLI and
@@ -306,10 +310,10 @@ the contact token used in the test.
 
 The recorded upgrade test used the macOS 0.2.5 archive
 (`a8b048970951`). It issued a full hybrid invitation before
-restarting the issuer with the current build. The daemon retains its identity and
-endpoint and keeps the older journal copy. The holder redeems the
-original invitation and reads messages from before and after the
-upgrade.
+restarting the issuer with the current build. The daemon retains its
+identity and endpoint and keeps the older journal copy. The holder
+redeems the original invitation and reads messages from before and
+after the upgrade.
 [CLI feature](../../crates/cli/tests/features/compact/key-sharing.feature) ·
 [Transport tests](../../crates/net/src/iroh/compact/tests.rs) ·
 [Private state transactions](../../crates/store/tests/features/journal/private-state.feature) ·
@@ -320,11 +324,14 @@ invitation. Pin replacement persists the new form before deleting the
 other form. If a restart interrupts cleanup, the journaled fingerprint
 takes precedence while both forms are present.
 
-The acceptance checks cover the transport, node, and CLI boundaries.
-The current build still needs to demonstrate that failed tentative
-routes cannot be reused through iroh's internal address cache. The
-private-route test observes the AiRC address book and discovery
-eligibility.
+Tentative routing still needs isolation from regular dials. In iroh
+1.6, `Endpoint::connect` passes explicit hints to the endpoint's common
+remote map. The private-route test observes only the AiRC address book
+and discovery eligibility. A second endpoint with the same endpoint
+ID on the same relay would replace the active relay registration.
+
+The remaining acceptance checks cover the transport, node, and CLI
+boundaries.
 
 - Fix encoding and fingerprint test vectors. Check cross-purpose
   separation, exact key and suite matching, both size limits, legacy
@@ -336,19 +343,18 @@ eligibility.
   a classical-only peer, and an `airc/2` peer without compact support.
   Verify both sides' required pin checks and that a matching hybrid
   exchange succeeds. Change and remove pins during a queued operation.
-- Repeat compact redemption across the self-hosted relay. Verify the
-  issuer-side expiry. Stop the issuer immediately before commit and
-  again after commit but before sending the reply. Retry and verify a
-  single committed grant and debit.
+- Repeat compact redemption across the self-hosted relay. Stop the
+  issuer immediately before commit and again after commit but before
+  sending the reply. Retry and verify a single committed grant and
+  debit.
 - Measure token length and connection traffic for default, direct-only,
   and custom relay routes. Refuse an unapproved route before dialing
   and confirm that a failed exchange leaves the address book and
   discovery state intact. Verify progress of configured peers while
   the earlier QUIC handshake admission limit is saturated.
 - Resolve a contact, verify its grant and direct-message paths, and
-  reuse it after its issuer goes offline. Verify issuer-side contact
-  expiry, refusal of unsolicited disclosure, and error parity in the
-  CLI, MCP, and desktop.
+  reuse it after its issuer goes offline. Verify refusal of unsolicited
+  disclosure and error parity in the CLI, MCP, and desktop.
 
 [Executable behaviour guide](../bdd-best-practices.md) ·
 [Network rehearsal](../network-test.md)

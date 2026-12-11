@@ -40,11 +40,14 @@ fn group(s: &mut Scenario) {
     );
 }
 
-#[when(regex = r"^Alice issues a (one-use compact|full) invitation$")]
-fn invitation(s: &mut Scenario, form: String) {
+#[when(regex = r"^Alice issues a (one-use compact|full) invitation(?: lasting ([0-9]+) seconds)?$")]
+fn invitation(s: &mut Scenario, form: String, ttl: String) {
     let mut args = vec!["channel", "invite", &s.compact.channel, "--uses", "1"];
     if form == "one-use compact" {
         args.push("--compact");
+    }
+    if !ttl.is_empty() {
+        args.extend(["--ttl", &ttl]);
     }
     let result = s.compact.parties["Alice"].json(&args);
     s.compact.invitation = text(&result, "invite");
@@ -192,6 +195,27 @@ fn shorten_expiry(s: &mut Scenario) {
         token.expires_ms = expires_ms;
         airc_api::text::invite(&token)
     };
+}
+
+#[when("Bob presents the compact invitation with a later advertised expiry")]
+fn extend_invitation_expiry(s: &mut Scenario) {
+    use airc_api::text::compact;
+
+    let mut token = compact::parse_invitation(&s.compact.invitation).unwrap();
+    token.capability.expires_ms = extend_expiry(token.capability.expires_ms);
+    s.compact.invitation = compact::invitation(&token).unwrap();
+    other_holder(s, "Bob".to_owned());
+}
+
+fn extend_expiry(issued_expiry: u64) -> u64 {
+    use airc_api::text::now_ms;
+
+    eventually(
+        "the issuer's original capability expiry has passed",
+        || now_ms() >= issued_expiry,
+        || format!("the expiry is {issued_expiry}"),
+    );
+    now_ms() + 60_000
 }
 
 #[then(regex = r"^Bob's channel list reports ([a-z_]+(?: or [a-z_]+)?) without the invitation$")]
@@ -480,9 +504,28 @@ fn restart_after_failed_append(s: &mut Scenario) {
     s.compact.parties.get_mut("Alice").unwrap().start();
 }
 
-#[when("Bob issues a compact contact")]
-fn contact(s: &mut Scenario) {
-    s.compact.contact = Some(s.compact.parties["Bob"].json(&["contact", "issue"]));
+#[when(regex = r"^Bob issues a compact contact(?: lasting ([0-9]+) seconds)?$")]
+fn contact(s: &mut Scenario, ttl: String) {
+    let mut args = vec!["contact", "issue"];
+    if !ttl.is_empty() {
+        args.extend(["--ttl", &ttl]);
+    }
+    s.compact.contact = Some(s.compact.parties["Bob"].json(&args));
+}
+
+#[when("Alice presents the compact contact with a later advertised expiry")]
+fn extend_contact_expiry(s: &mut Scenario) {
+    use airc_api::text::compact;
+
+    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
+    let mut contact = compact::parse_contact(&token).unwrap();
+    contact.capability.expires_ms = extend_expiry(contact.capability.expires_ms);
+    let extended = compact::contact(&contact).unwrap();
+    s.compact.response = Some(private_call(
+        &s.compact.parties["Alice"],
+        &["contact", "resolve"],
+        &extended,
+    ));
 }
 
 #[when("Alice resolves the compact contact")]
