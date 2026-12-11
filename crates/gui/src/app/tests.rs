@@ -1191,7 +1191,7 @@ fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
     screen.until("Message #Unread history");
     screen.chat.history(Anchor::Around(baseline.clone()));
     api.call(&Request::MessageUnread {
-        channel: channel.clone(),
+        channel,
         message: first.clone(),
     })
     .unwrap();

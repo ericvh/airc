@@ -2,18 +2,9 @@
 
 ## Status
 
-Proposed. Activity rows can be marked read in place. The avatar can copy
-the attached identity's contact token, and the invitation form can generate
-and copy in one step. Checklists show progress. The composer confirms
-local writes, and the message toolbar opens reminders directly. The desktop
-can attach ordinary files, save verified originals, back up local daemon
-state, switch recent daemons from the toolbar, and create and update tasks.
-The desktop can review and cast eligible ballots and change a member's
-role from the participant pane. Channel actions expose settings and
-helper management. Readers can open copied message references and jump to
-the first unread entry. Join shows invitation progress and recovery hints.
-The CLI can check an agent's project binding, local daemon, and on-disk
-MCP registration.
+Proposed. All listed improvements are implemented. Agent setup checks
+inspect the daemon and on-disk configuration. The running host session
+confirms its own MCP tool availability.
 
 ## Context
 
@@ -84,10 +75,9 @@ the same action. [Shared desktop commands, ADR 0024](0024-native-macos-commands.
 
 ## Consequences
 
-Checklist progress can proceed under its existing decision. Join
-diagnostics address the setup case where the participant cannot proceed
-without knowing the next action. The [roadmap](../roadmap.md) owns delivery
-order and verification priorities.
+The checklist renderer follows [ADR 0058](0058-checklist-progress.md).
+Join diagnostics provide the observed state and the next action where
+known. The [roadmap](../roadmap.md) tracks outstanding verification.
 
 New evidence of delivery or a change to who may join or read requires its
 own decision. The candidates here use existing membership, key access,
@@ -95,7 +85,20 @@ and replication rules. [Signed logs and key access, ADR 0001](0001-signed-channe
 
 ## Verification
 
-Verify each improvement through its normal entry point.
+`cargo xtask check` passed formatting, strict Clippy, the workspace
+build, and the test suite with 893 passed and 39 ignored. The desktop
+library also builds without the native feature.
+
+The desktop tests drive loopback daemons to check invitation admission,
+message navigation and cursor preservation, attachments, Activity, daemon
+switching, tasks, ballots, role changes, policy, forge settings, and helper
+admission. CLI process tests cover stopped daemons, a mismatched host
+registration, and a matching running identity. The API schema fixtures
+cover the join stage and vote deadline.
+[Desktop tests](../../crates/gui/src/app/tests.rs) · [Agent setup tests](../../crates/cli/tests/skills.rs) · [API schema](../api-schema.snap)
+
+The following cases define the verification scope. Native chooser and
+menu interactions also need a packaged desktop session.
 
 - Exercise a successful join, an expired invitation, and an unreachable
   issuer. Confirm the pending state while a grant is outstanding and check
