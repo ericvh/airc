@@ -32,6 +32,8 @@ pub(super) enum PendingWrite {
     Direct(String),
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
+    MailboxRegistration,
+    MailboxRetry,
     Profile,
     /// A pending entry written again in the successor.
     Resend,
@@ -97,6 +99,15 @@ impl Chat {
                 }
             } else if let Err(error) = result {
                 self.app.note = Some((error_text(&error), true));
+            }
+            return;
+        }
+        if matches!(target, PendingWrite::MailboxRetry) {
+            let result = result.map(|_| ()).map_err(|error| error_text(&error));
+            if let Some(window) = &mut self.app.settings {
+                window.daemon().mailbox_retried(result);
+            } else if let Err(error) = result {
+                self.app.note = Some((error, true));
             }
             return;
         }
@@ -200,6 +211,11 @@ impl Chat {
             }
         };
         self.app.modal = None;
+        if matches!(target, PendingWrite::MailboxRegistration)
+            && let Some(window) = &mut self.app.settings
+        {
+            window.daemon().refresh_mailboxes();
+        }
         if matches!(target, PendingWrite::Revise) {
             self.thread_poll.invalidate();
             self.activity_poll.invalidate();

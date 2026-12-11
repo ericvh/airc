@@ -1,91 +1,28 @@
 //! The Peers pane: the selected daemon's saved and connected peers, and
 //! the exchange of pairing addresses.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
-
 use airc_api::text::{ago, now_ms, span};
-use airc_api::{api, text};
+use airc_api::{api, client, text};
 use airc_net::PeerAddr;
-use egui::{Context, Id, RichText, TextEdit, Ui};
+use egui::{Id, RichText, TextEdit, Ui};
 use serde::Deserialize;
 
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
-use airc_api::connection::Target;
 
 use super::{Choices, DaemonPane, Failure, PaneAction};
 use crate::settings_window::rows::{group, rule};
 use crate::widgets::{self, Health};
 
-const REFRESH: Duration = Duration::from_secs(2);
-
-struct PeerList {
-    peers: Vec<api::Peer>,
-    mailboxes: Vec<api::MailboxRegistration>,
-}
-
-#[derive(Default)]
-pub(super) struct Inventory {
-    waiting: Option<Receiver<Result<PeerList, String>>>,
-    result: Option<Result<PeerList, String>>,
-    next: Option<Instant>,
-}
-
-impl Inventory {
-    pub(super) fn refresh(&mut self, ctx: &Context, daemon: &Target) {
-        if let Some(waiting) = &self.waiting {
-            match waiting.try_recv() {
-                Ok(result) => self.result = Some(result),
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => {
-                    self.result = Some(Err("The peer query ended early.".into()));
-                }
-            }
-            self.waiting = None;
-        }
-        let now = Instant::now();
-        if let Some(next) = self.next
-            && next > now
-        {
-            ctx.request_repaint_after(next - now);
-            return;
-        }
-        let (sender, receiver) = mpsc::channel();
-        let daemon = daemon.clone();
-        let ctx = ctx.clone();
-        self.waiting = Some(receiver);
-        self.next = Some(now + REFRESH);
-        std::thread::spawn(move || {
-            let result = daemon
-                .connect(REFRESH)
-                .and_then(|mut client| {
-                    #[derive(Deserialize)]
-                    struct Peers {
-                        peers: Vec<api::Peer>,
-                    }
-                    let peers: Peers = client.call_as(&api::Request::PeerList)?;
-                    let mailboxes = client
-                        .call_as::<api::MailboxRegistrations>(&api::Request::MailboxList)
-                        .map_or_else(|_| Vec::new(), |list| list.registrations);
-                    Ok(PeerList {
-                        peers: peers.peers,
-                        mailboxes,
-                    })
-                })
-                .map_err(|error| error.to_string());
-            let _ = sender.send(result);
-            ctx.request_repaint();
-        });
+pub(super) fn list(client: &mut client::Client) -> Result<Vec<api::Peer>, String> {
+    #[derive(Deserialize)]
+    struct Peers {
+        peers: Vec<api::Peer>,
     }
-
-    /// How many peers the daemon keeps, once it has said.
-    pub(super) fn saved(&self) -> Option<usize> {
-        match &self.result {
-            Some(Ok(list)) => Some(list.peers.len()),
-            _ => None,
-        }
-    }
+    client
+        .call_as::<Peers>(&api::Request::PeerList)
+        .map(|list| list.peers)
+        .map_err(|error| error.to_string())
 }
 
 /// A pairing address reduced to its direct routes, or why it is none.
@@ -125,11 +62,11 @@ impl DaemonPane {
                     self.error = None;
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if let Some(Ok(list)) = &self.peers.result {
-                        let connected = list.peers.iter().filter(|peer| peer.connected).count();
+                    if let Some(Ok(peers)) = self.peers.result() {
+                        let connected = peers.iter().filter(|peer| peer.connected).count();
                         ui.label(caption(format!(
                             "{} saved · {connected} connected",
-                            list.peers.len()
+                            peers.len()
                         )));
                     }
                 });
@@ -140,100 +77,6 @@ impl DaemonPane {
             "Peers stay saved while offline. Sync resumes when both daemons are reachable.",
         ));
         retry
-    }
-
-    /// The Mailboxes pane: the mailboxes registered in the daemon's
-    /// channels, and the setup of another.
-    pub(super) fn mailboxes(
-        &mut self,
-        ui: &mut Ui,
-        status: Option<&api::Status>,
-        choices: &Choices<'_>,
-    ) -> Option<PaneAction> {
-        let editable = !choices.pending_write && !choices.connecting && self.busy.is_none();
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if cfg!(unix)
-                    && ui
-                        .add_enabled(
-                            editable && status.is_some(),
-                            egui::Button::new("Set up mailbox…"),
-                        )
-                        .clicked()
-                {
-                    self.sheet = Some(super::Sheet::Mailbox(super::mailbox::MailboxSheet::new(
-                        ui.ctx(),
-                        choices.target.clone(),
-                    )));
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if let Some(Ok(list)) = &self.peers.result {
-                        let connected = list
-                            .mailboxes
-                            .iter()
-                            .filter(|mailbox| mailbox.connected)
-                            .count();
-                        ui.label(caption(format!(
-                            "{} registered · {connected} connected",
-                            list.mailboxes.len()
-                        )));
-                    }
-                });
-            });
-        });
-        let action = self.mailbox_inventory(ui, status, editable);
-        ui.label(caption(
-            "A mailbox keeps the channel's encrypted envelopes for members who are offline. \
-             It holds no keys and cannot read them.",
-        ));
-        action
-    }
-
-    pub(super) fn refresh_mailboxes(&mut self) {
-        self.peers.next = None;
-    }
-
-    fn mailbox_inventory(
-        &self,
-        ui: &mut Ui,
-        status: Option<&api::Status>,
-        editable: bool,
-    ) -> Option<PaneAction> {
-        if status.is_none() {
-            ui.label(caption("Start or reach the daemon to see its mailboxes."));
-            return None;
-        }
-        let Some(Ok(list)) = &self.peers.result else {
-            if let Some(Err(error)) = &self.peers.result {
-                ui.label(caption("Could not read the mailbox list."))
-                    .on_hover_text(literal(error, false));
-            } else {
-                ui.label(caption("Loading mailboxes…"));
-            }
-            return None;
-        };
-        if list.mailboxes.is_empty() {
-            group(ui, |ui| {
-                ui.label(caption(
-                    "No mailboxes yet. Set one up to keep a channel reachable while its members are offline.",
-                ));
-            });
-            return None;
-        }
-        let now = now_ms();
-        group(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let mut action = None;
-            for (index, mailbox) in list.mailboxes.iter().enumerate() {
-                if index > 0 {
-                    rule(ui);
-                }
-                if let Some(chosen) = mailbox_row(ui, mailbox, now, editable) {
-                    action = Some(chosen);
-                }
-            }
-            action
-        })
     }
 
     /// The list of peers. Returns a peer to try again.
@@ -247,8 +90,8 @@ impl DaemonPane {
             ui.label(caption("Start or reach the daemon to see its peers."));
             return None;
         };
-        let Some(Ok(rows)) = &self.peers.result else {
-            if let Some(Err(error)) = &self.peers.result {
+        let Some(Ok(rows)) = self.peers.result() else {
+            if let Some(Err(error)) = self.peers.result() {
                 ui.label(caption("Could not read the peer list."))
                     .on_hover_text(literal(error, false));
             } else {
@@ -257,7 +100,7 @@ impl DaemonPane {
             return None;
         };
         // Older daemons publish update warnings only in status.
-        let mut peers = rows.peers.clone();
+        let mut peers = rows.clone();
         for notice in &status.version_notices {
             match peers.iter_mut().find(|peer| peer.peer == notice.peer) {
                 Some(peer) => {
@@ -459,7 +302,7 @@ impl DaemonPane {
     pub(crate) fn peer_retried(&mut self, result: Result<(), String>) {
         match result {
             Ok(()) => {
-                self.peers.next = None;
+                self.peers.invalidate();
                 self.error = None;
                 self.notice = Some("Trying the peer again.".into());
             }
@@ -474,7 +317,7 @@ impl DaemonPane {
     pub(crate) fn peer_added(&mut self, result: Result<(), String>) {
         match result {
             Ok(()) => {
-                self.peers.next = None;
+                self.peers.invalidate();
                 self.close_pairing();
                 self.notice = Some("Peer added. Sync starts after the first connection.".into());
             }
@@ -572,163 +415,6 @@ fn name_hover(name: &api::PeerName) -> String {
 }
 
 /// A peer of the list. Returns its address when Retry was clicked.
-/// How a mailbox stands, as its row shows it.
-fn mailbox_state(mailbox: &api::MailboxRegistration) -> (Health, &'static str) {
-    let stalled = mailbox
-        .statistics
-        .as_ref()
-        .is_some_and(|stats| stats.stalled);
-    if !mailbox.active {
-        (Health::Off, "Revoked")
-    } else if stalled {
-        (Health::Failed, "Storage full")
-    } else if mailbox.connected {
-        (Health::Good, "Connected")
-    } else {
-        (Health::Off, "Offline")
-    }
-}
-
-/// A byte count in the largest binary unit that keeps it at or above one.
-fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-/// One mailbox registration: its state, its sponsor, and the latest
-/// statistics the sponsor holds. Returns the action chosen in its menu.
-fn mailbox_row(
-    ui: &mut Ui,
-    mailbox: &api::MailboxRegistration,
-    now: u64,
-    editable: bool,
-) -> Option<PaneAction> {
-    let (health, word) = mailbox_state(mailbox);
-    let mut action = None;
-    ui.horizontal(|ui| {
-        widgets::dot(ui, health);
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(theme::channel_label(
-                mailbox.channel_name.as_deref(),
-                &mailbox.channel,
-            ))
-            .color(TEXT),
-        );
-        ui.label(
-            RichText::new(theme::short(&mailbox.endpoint))
-                .monospace()
-                .color(MUTED),
-        )
-        .on_hover_text(literal(&mailbox.endpoint, false));
-        if Icon::Copy
-            .button(
-                ui,
-                Id::unique(("copy-mailbox", &mailbox.channel, &mailbox.endpoint)),
-                "Copy mailbox ID",
-                true,
-                false,
-            )
-            .clicked()
-        {
-            ui.ctx().copy_text(mailbox.endpoint.clone());
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let revoke = mailbox.can_revoke && mailbox.active;
-            if mailbox.can_manage || revoke {
-                ui.add_enabled_ui(editable, |ui| {
-                    let id = Id::unique(("mailbox-options", &mailbox.channel, &mailbox.endpoint));
-                    Icon::More.menu(ui, id, "Mailbox actions", true, |ui| {
-                        let mut choose = |ui: &mut Ui, chosen: PaneAction| {
-                            action = Some(chosen);
-                            ui.close();
-                        };
-                        if mailbox.can_manage {
-                            if Icon::Refresh.menu_item(ui, "Retry sync").clicked() {
-                                choose(ui, PaneAction::RetryMailbox(mailbox.clone()));
-                            }
-                            if Icon::Pencil.menu_item(ui, "Edit registration…").clicked() {
-                                choose(ui, PaneAction::EditMailbox(mailbox.clone()));
-                            }
-                            if Icon::Leave.menu_item(ui, "Withdraw sponsorship…").clicked() {
-                                choose(ui, PaneAction::WithdrawMailbox(mailbox.clone()));
-                            }
-                        }
-                        if revoke && Icon::Trash.menu_item(ui, "Revoke authorization…").clicked()
-                        {
-                            choose(ui, PaneAction::RevokeMailbox(mailbox.clone()));
-                        }
-                    });
-                });
-            }
-            widgets::tag(ui, word, health);
-        });
-    });
-    egui::Frame::new()
-        .inner_margin(egui::Margin {
-            left: 17,
-            ..egui::Margin::ZERO
-        })
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            mailbox_details(ui, mailbox, now);
-        });
-    action
-}
-
-/// The lines under a mailbox: its sponsor, then what its latest report says.
-fn mailbox_details(ui: &mut Ui, mailbox: &api::MailboxRegistration, now: u64) {
-    ui.label(caption(format!(
-        "Sponsored by {}",
-        theme::display_name(mailbox.sponsor_name.as_deref(), &mailbox.sponsor)
-    )));
-    let Some(stats) = &mailbox.statistics else {
-        if mailbox.active {
-            ui.label(caption("No statistics reported yet"));
-        }
-        return;
-    };
-    ui.label(caption(format!(
-        "{} envelopes  ·  {}  ·  {} received, {} offered in the last 2 min",
-        stats.retained_envelopes,
-        size(stats.ciphertext_bytes),
-        stats.received_envelopes,
-        stats.offered_envelopes
-    )));
-    let times = format!(
-        "Reported {}  ·  Last channel sync {}",
-        ago(stats.reported_ms, now),
-        ago(stats.last_sync_ms, now)
-    );
-    if stats.stale {
-        // A row of text only: no taller than the caption lines around it.
-        ui.scope(|ui| {
-            ui.spacing_mut().interact_size.y = 0.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(caption("Stale report").color(theme::WARNING));
-                ui.label(caption(times));
-            });
-        });
-    } else {
-        ui.label(caption(times));
-    }
-    if stats.stalled {
-        ui.label(caption(
-            "The mailbox refuses new envelopes at its storage ceiling.",
-        ));
-    }
-}
-
 fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<String> {
     let state = state(peer);
     let mut retry = None;

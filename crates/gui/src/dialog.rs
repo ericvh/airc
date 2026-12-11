@@ -534,10 +534,16 @@ impl Dialog {
                 ));
                 ui.monospace(&mailbox.endpoint);
                 field(ui, "Mailbox address", address, "peer:…", focus);
-                let endpoint_matches = airc_api::text::parse_peer_addr(address.trim())
+                let parsed = airc_api::text::parse_peer_addr(address.trim());
+                let endpoint_matches = parsed
+                    .as_ref()
                     .is_some_and(|addr| airc_api::text::peer(&addr.peer) == mailbox.endpoint);
                 if !address.trim().is_empty() && !endpoint_matches {
-                    ui.label(caption("This address belongs to another endpoint."));
+                    ui.label(caption(if parsed.is_some() {
+                        "This address belongs to another endpoint."
+                    } else {
+                        "Enter a valid mailbox address."
+                    }));
                 }
                 field(ui, "Peer authentication key", key, "", false);
                 let key_valid = airc_api::text::parse_peer_auth_key(key.trim()).is_some();

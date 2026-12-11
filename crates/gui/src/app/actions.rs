@@ -229,6 +229,9 @@ impl Chat {
                             }),
                     ),
                     Request::ChannelRequestKeys { .. } => PendingWrite::RequestKeys,
+                    Request::MailboxRegister { .. } | Request::MailboxSet { .. } => {
+                        PendingWrite::MailboxRegistration
+                    }
                     Request::MessageEdit { .. } | Request::MessageRetract { .. } => {
                         PendingWrite::Revise
                     }
@@ -719,7 +722,7 @@ impl Chat {
             Action::RetryMailbox { channel, addr } => {
                 self.begin_write(
                     Request::MailboxRetry { channel, addr },
-                    PendingWrite::DirectPeer(true),
+                    PendingWrite::MailboxRetry,
                 );
             }
             Action::CloseSettings => {

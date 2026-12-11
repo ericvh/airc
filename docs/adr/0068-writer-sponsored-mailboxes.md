@@ -69,7 +69,7 @@ content.
 
 ### Visibility and revocation
 
-- **Settings → Peers** identifies mailbox endpoints and lists their group
+- **Settings → Mailboxes** identifies mailbox endpoints and lists their group
   channels, the participant who signed each registration, and whether the
   registration is active or revoked. Show the sponsor's identity and the
   display name from its card when available. Show connection state
@@ -86,7 +86,7 @@ content.
   valid registration or mailbox authorization from an admin. A sponsor can withdraw
   its own registration. [Membership removal](../protocol.md#removal)
 - **Revoke mailbox authorization** is a separate admin action on a mailbox's
-  channel row in **Settings → Peers**. It disables that endpoint for the
+  channel row in **Settings → Mailboxes**. It disables that endpoint for the
   selected group channel even if it has several sponsors, and leaves the
   members and their other registrations in place. Use it when an endpoint is
   compromised or should stop serving while its sponsors remain members.
@@ -96,15 +96,15 @@ content.
 
 ### Sponsor controls and statistics
 
-- In **Settings → Peers** and the CLI, a sponsor can update the peer
+- In **Settings → Mailboxes** and the CLI, a sponsor can update the peer
   addresses in its own mailbox registration, including relay URLs, replace
   the registered peer authentication key through the signed registration
   and proof described above, retry sync, and withdraw the registration.
   Routing still follows the daemon's transport policy. Withdrawing one
   sponsorship leaves any independent authorization in effect.
 - A sponsor with an active registration can see statistics for that mailbox
-  in the registered group channel. Show reachability, the last completed
-  sync for the channel, retained envelope count and ciphertext bytes,
+  in the registered group channel. Show reachability, the last processed
+  sync summary for the channel, retained envelope count and ciphertext bytes,
   recent transfer counts, and whether the mailbox is refusing new entries
   for the channel. Authenticate remote statistics from the registered
   endpoint. The mailbox verifies the requesting sponsor and its current
@@ -204,9 +204,9 @@ and reports partial success with a nonzero exit status.
   that admission's registrations end in one membership update. Check that
   another sponsor can keep a shared endpoint authorized. Revoke that
   endpoint as an admin and verify that its sponsors keep their memberships
-  and their other mailbox registrations. Check that **Settings → Peers**
+  and their other mailbox registrations. Check that **Settings → Mailboxes**
   shows the sponsors and resolved status even while the mailbox is offline.
-- From the CLI and **Settings → Peers**, exercise sponsor updates and sync
+- From the CLI and **Settings → Mailboxes**, exercise sponsor updates and sync
   retries. Check that two sponsors can manage their own registrations and
   that withdrawal ends the former sponsor's access to fresh statistics.
   Verify that the mailbox refuses statistics for a channel the caller does

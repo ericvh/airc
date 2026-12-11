@@ -980,14 +980,14 @@ network settings, and set up a state directory that has no identity.
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
 - **Mailboxes** lists the mailbox registrations of the daemon's channels,
-  one row per channel, in the form of a peer row: a state dot and tag
+  one row per sponsorship, with a state dot and tag
   (**Connected**, **Offline**, **Storage full**, or **Revoked**), the
   channel, and the mailbox ID with a copy button. Under it are the sponsor
-  and, for a sponsor, the latest authenticated statistics: retained
-  envelopes and ciphertext size, envelopes received and offered in the last
-  two minutes, and when the report arrived and the mailbox last synced. A
-  report that is old or whose connection was lost is marked **Stale
-  report**. The row's menu holds **Retry sync**, **Edit registration…**,
+  name and identity and, for the active sponsor, the latest authenticated statistics: retained
+  envelopes and ciphertext size, envelopes received and offered in the
+  current and previous minute, and when the report arrived and the mailbox
+  last processed a sync summary. The daemon marks old reports or reports
+  without a matching live connection **Stale report**. The row's menu holds **Retry sync**, **Edit registration…**,
   and **Withdraw sponsorship…** for a sponsor, and **Revoke
   authorization…** for an admin of the channel.
 - The participant pane previews membership revocation across channels

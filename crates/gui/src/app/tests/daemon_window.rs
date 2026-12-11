@@ -483,26 +483,40 @@ fn mailboxes_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
 }
 
 #[test]
-fn mailboxes_settings_shows_a_sponsor_and_revokes_the_endpoint() {
+fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     let fixture = Fixture::new(3);
     let admin = fixture.state("mailbox-admin");
     let endpoint = fixture.state("mailbox-endpoint");
+    let writer = fixture.state("mailbox-writer");
     let admin_api = fixture.start(&admin);
     let endpoint_api = fixture.start(&endpoint);
+    let writer_api = fixture.start(&writer);
     let mine: Status = admin_api.call_as(&Request::Status).unwrap();
     let remote: Status = endpoint_api.call_as(&Request::Status).unwrap();
+    let writer_status: Status = writer_api.call_as(&Request::Status).unwrap();
     let auth: api::PeerAuthKey = endpoint_api.call_as(&Request::PeerAuthShow).unwrap();
     let mut address = airc_api::text::parse_peer_addr(&remote.addr).unwrap();
     address.direct.clear();
     address.relays.clear();
     let channel = admin_api.create("Mailbox channel");
-    admin_api
-        .call(&Request::MailboxRegister {
-            channel,
-            addr: airc_api::text::peer_addr(&address),
-            key: Some(auth.key),
-        })
-        .unwrap();
+    admin_api.share(&writer_api, &channel);
+    writer_api.send(&channel, "Writer joined", &[]);
+    let register = Request::MailboxRegister {
+        channel,
+        addr: airc_api::text::peer_addr(&address),
+        key: Some(auth.key),
+    };
+    admin_api.call(&register).unwrap();
+    writer_api.call(&register).unwrap();
+    admin_api.until(
+        &Request::MailboxList,
+        "both registrations arrived",
+        |value| {
+            value["registrations"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 2)
+        },
+    );
 
     let mut screen = Screen::new(&admin);
     screen.until("Connected");
@@ -510,19 +524,39 @@ fn mailboxes_settings_shows_a_sponsor_and_revokes_the_endpoint() {
     screen.click_top("Mailboxes");
     screen.until("Sponsored by");
     screen.until(short(&mine.identity));
+    screen.until(short(&writer_status.identity));
     let list: api::MailboxRegistrations = admin_api.call_as(&Request::MailboxList).unwrap();
-    let mailbox = &list.registrations[0];
-    screen.click_control(Id::unique((
-        "mailbox-options",
-        &mailbox.channel,
-        &mailbox.endpoint,
-    )));
+    let menu = |sponsor: &str| {
+        let mailbox = list
+            .registrations
+            .iter()
+            .find(|mailbox| mailbox.sponsor == sponsor)
+            .unwrap();
+        Id::unique((
+            "mailbox-options",
+            (&mailbox.channel, &mailbox.endpoint, &mailbox.sponsor),
+        ))
+    };
+    screen.click_control(menu(&mine.identity));
+    screen.click("Retry sync");
+    screen.until("Mailbox sync retry requested.");
+    screen.click_control(menu(&writer_status.identity));
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label == "Withdraw sponsorship…")
+    );
     screen.click("Revoke authorization…");
     screen.click("Revoke mailbox authorization");
     admin_api.until(
         &Request::MailboxList,
         "mailbox authorization revoked",
-        |value| value["registrations"][0]["active"] == false,
+        |value| {
+            value["registrations"].as_array().is_some_and(|rows| {
+                rows.len() == 2 && rows.iter().all(|row| row["active"] == false)
+            })
+        },
     );
     screen.until("Revoked");
 }

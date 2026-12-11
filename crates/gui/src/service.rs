@@ -22,6 +22,7 @@ use crate::widgets;
 mod backup;
 mod command;
 mod connections;
+mod inventory;
 mod job;
 mod mailbox;
 mod network;
@@ -32,6 +33,7 @@ pub(crate) use connections::Choices;
 
 use command::tool;
 pub(crate) use command::{answer, install_at_launch, update_command};
+use inventory::Inventory;
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 
@@ -126,7 +128,8 @@ pub(crate) struct DaemonPane {
     section: Section,
     peer_address: String,
     adding_peer: bool,
-    peers: peers::Inventory,
+    peers: Inventory<Vec<api::Peer>>,
+    mailboxes: Inventory<Vec<api::MailboxRegistration>>,
     remote: Option<crate::RemoteDaemon>,
     sheet: Option<Sheet>,
     discovery: connections::Discovery,
@@ -179,7 +182,8 @@ impl DaemonPane {
             section: Section::Daemon,
             peer_address: String::new(),
             adding_peer: false,
-            peers: peers::Inventory::default(),
+            peers: Inventory::default(),
+            mailboxes: Inventory::default(),
             remote: remote.cloned(),
             sheet: None,
             discovery: connections::Discovery::new(ctx),
@@ -272,8 +276,8 @@ impl DaemonPane {
         self.leave(Leave::Close)
     }
 
-    /// Takes what finished since the last frame and keeps the peer list
-    /// current while a pane that shows it is open. Returns
+    /// Takes what finished since the last frame and refreshes the visible
+    /// inventory. Returns
     /// [`PaneAction::Reconnect`] when a finished action may have changed
     /// whether the daemon answers. `status` is that of a daemon that
     /// answers.
@@ -292,14 +296,18 @@ impl DaemonPane {
             ));
         }
         if status.is_none() {
-            self.peers = peers::Inventory::default();
-        } else if shown
-            && matches!(
-                self.section,
-                Section::Daemon | Section::Peers | Section::Mailboxes
-            )
-        {
-            self.peers.refresh(ctx, &choices.target);
+            self.peers = Inventory::default();
+            self.mailboxes = Inventory::default();
+        } else if shown {
+            match self.section {
+                Section::Daemon | Section::Peers => {
+                    self.peers.refresh(ctx, &choices.target, peers::list);
+                }
+                Section::Mailboxes => {
+                    self.mailboxes.refresh(ctx, &choices.target, mailbox::list);
+                }
+                Section::Network | Section::Daemons => {}
+            }
         }
         action
     }

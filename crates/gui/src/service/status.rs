@@ -167,7 +167,12 @@ impl DaemonPane {
 
     /// How many peers are connected, of how many saved when that is known.
     fn peer_count(&self, status: &api::Status) -> String {
-        match self.peers.saved() {
+        match self
+            .peers
+            .result()
+            .and_then(|result| result.as_ref().ok())
+            .map(Vec::len)
+        {
             Some(saved) => format!(
                 "{} of {saved} {} connected",
                 status.connected,
