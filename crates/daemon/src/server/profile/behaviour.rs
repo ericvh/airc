@@ -32,9 +32,8 @@ fn is_current(s: &mut Status, expected: String) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Status>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/profile"),
-    )
-    .run_blocking();
+    cucumber::Features::<Status>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/profile");
+cucumber::step_usage_test!(Status, FEATURES);

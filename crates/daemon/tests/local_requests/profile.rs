@@ -166,20 +166,20 @@ async fn absent(s: &mut ProfileSocket) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<ProfileSocket>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/local-requests/profile-status.feature"
-        ),
-    )
-    .after(|state, passed| {
-        Box::pin(async move {
-            if passed && let Some(daemon) = state.daemon.take() {
-                daemon.stop().await;
-            }
+    cucumber::Features::<ProfileSocket>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .after(|state, passed| {
+            Box::pin(async move {
+                if passed && let Some(daemon) = state.daemon.take() {
+                    daemon.stop().await;
+                }
+            })
         })
-    })
-    .run()
-    .await;
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/local-requests/profile-status.feature"
+);
+cucumber::step_usage_test!(ProfileSocket, FEATURES);

@@ -75,9 +75,8 @@ fn link_unchanged(s: &mut Creation) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Creation>::new(
-        "AIRC_STATE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/files"),
-    )
-    .run_blocking();
+    cucumber::Features::<Creation>::new("AIRC_STATE_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/files");
+cucumber::step_usage_test!(Creation, FEATURES);

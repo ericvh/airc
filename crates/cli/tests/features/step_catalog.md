@@ -10,12 +10,11 @@ with a link to the Rust binding for each runner.
 |---|---|---|
 | When | `^(\w+) restarts the daemon$` | [CLI](../cli/behaviour/gherkin.rs#L109) |
 | Given | `Alice, Bob and Carol run hybrid daemons` | [CLI](../cli/behaviour/gherkin/compact.rs#L29) |
-| When | `^(Alice\|Bob) restarts (?:her\|his) hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L170) |
-| When | `^(Alice\|Bob) stops (?:her\|his) hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L177) |
-| When | `Bob restarts before the old full pin is removed` | [CLI](../cli/behaviour/gherkin/compact.rs#L304) |
-| When | `^(Alice\|Bob) backs up the hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L450) |
-| When | `^(Alice\|Bob) restores the backed-up hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L457) |
-| When | `Alice restarts after the failed append` | [CLI](../cli/behaviour/gherkin/compact.rs#L528) |
+| When | `^(Alice\|Bob) stops (?:her\|his) hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L170) |
+| When | `Bob restarts before the old full pin is removed` | [CLI](../cli/behaviour/gherkin/compact.rs#L297) |
+| When | `^(Alice\|Bob) backs up the hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L443) |
+| When | `^(Alice\|Bob) restores the backed-up hybrid daemon$` | [CLI](../cli/behaviour/gherkin/compact.rs#L450) |
+| When | `Alice restarts after the failed append` | [CLI](../cli/behaviour/gherkin/compact.rs#L521) |
 | When | `^(\w+) goes offline$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L243) |
 | When | `^(\w+) restores the daemon from a backup$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L257) |
 
@@ -25,8 +24,8 @@ with a link to the Rust binding for each runner.
 |---|---|---|
 | Given | `^(\w+) and (\w+) share a channel$` | [CLI](../cli/behaviour/gherkin.rs#L30) |
 | Given | `Alice creates a hybrid group` | [CLI](../cli/behaviour/gherkin/compact.rs#L38) |
-| When | `Alice grants Bob membership using the resolved contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L649) |
-| Then | `Alice sees Bob as a member` | [CLI](../cli/behaviour/gherkin/compact.rs#L655) |
+| When | `Alice grants Bob membership using the resolved contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L642) |
+| Then | `Alice sees Bob as a member` | [CLI](../cli/behaviour/gherkin/compact.rs#L648) |
 | Given | `^(\w+) and (\w+) share a second channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L119) |
 | When | `^(\w+) joins through (\w+)$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L248) |
 | When | `^(\w+) admits (\w+) as a writer$` | [CLI](../cli/behaviour/gherkin/owner_ignore.rs#L129) |
@@ -38,8 +37,8 @@ with a link to the Rust binding for each runner.
 | When | `^Alice issues a (one-use compact\|full) invitation(?: lasting ([0-9]+) seconds)?$` | [CLI](../cli/behaviour/gherkin/compact.rs#L46) |
 | When | `^Alice issues a compact invitation with (new\|full) history$` | [CLI](../cli/behaviour/gherkin/compact.rs#L59) |
 | Then | `the compact invitation fits in 320 characters` | [CLI](../cli/behaviour/gherkin/compact.rs#L122) |
-| When | `the invitation expires in five seconds` | [CLI](../cli/behaviour/gherkin/compact.rs#L215) |
-| When | `Bob presents the compact invitation with a later advertised expiry` | [CLI](../cli/behaviour/gherkin/compact.rs#L229) |
+| When | `the invitation expires in five seconds` | [CLI](../cli/behaviour/gherkin/compact.rs#L208) |
+| When | `Bob presents the compact invitation with a later advertised expiry` | [CLI](../cli/behaviour/gherkin/compact.rs#L222) |
 
 ## Redeem invitations and observe admission
 
@@ -48,57 +47,57 @@ with a link to the Rust binding for each runner.
 | Then | `^Alice's roster lists Bob with (new\|full) history$` | [CLI](../cli/behaviour/gherkin/compact.rs#L81) |
 | When | `^(Bob\|Carol) redeems the (?:compact\|full) invitation(?: again)?$` | [CLI](../cli/behaviour/gherkin/compact.rs#L139) |
 | Then | `^(Bob\|Carol) (?:becomes\|remains) a member$` | [CLI](../cli/behaviour/gherkin/compact.rs#L159) |
-| Then | `^Bob's channel list reports ([a-z_]+(?: or [a-z_]+)?) without the invitation$` | [CLI](../cli/behaviour/gherkin/compact.rs#L250) |
-| Then | `Bob discards the expired full invitation` | [CLI](../cli/behaviour/gherkin/compact.rs#L267) |
-| When | `^(Bob\|Carol) presents the (?:same compact\|full) invitation$` | [CLI](../cli/behaviour/gherkin/compact.rs#L328) |
-| When | `Bob and Carol redeem the compact invitation concurrently` | [CLI](../cli/behaviour/gherkin/compact.rs#L333) |
-| Then | `exactly one holder becomes a member` | [CLI](../cli/behaviour/gherkin/compact.rs#L351) |
-| When | `both holders present the compact invitation again` | [CLI](../cli/behaviour/gherkin/compact.rs#L377) |
-| Then | `only the admitted holder can redeem it` | [CLI](../cli/behaviour/gherkin/compact.rs#L382) |
-| Then | `the issuer refuses compact redemption` | [CLI](../cli/behaviour/gherkin/compact.rs#L438) |
+| Then | `^Bob's channel list reports ([a-z_]+(?: or [a-z_]+)?) without the invitation$` | [CLI](../cli/behaviour/gherkin/compact.rs#L243) |
+| Then | `Bob discards the expired full invitation` | [CLI](../cli/behaviour/gherkin/compact.rs#L260) |
+| When | `^(Bob\|Carol) presents the (?:same compact\|full) invitation$` | [CLI](../cli/behaviour/gherkin/compact.rs#L321) |
+| When | `Bob and Carol redeem the compact invitation concurrently` | [CLI](../cli/behaviour/gherkin/compact.rs#L326) |
+| Then | `exactly one holder becomes a member` | [CLI](../cli/behaviour/gherkin/compact.rs#L344) |
+| When | `both holders present the compact invitation again` | [CLI](../cli/behaviour/gherkin/compact.rs#L370) |
+| Then | `only the admitted holder can redeem it` | [CLI](../cli/behaviour/gherkin/compact.rs#L375) |
+| Then | `the issuer refuses compact redemption` | [CLI](../cli/behaviour/gherkin/compact.rs#L431) |
 
 ## Check peer authentication and dial routes
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the invitation names an address outside Bob's transport policy` | [CLI](../cli/behaviour/gherkin/compact.rs#L182) |
-| When | `the compact invitation also names an unused local route` | [CLI](../cli/behaviour/gherkin/compact.rs#L189) |
-| Then | `Bob saves only Alice's authenticated route` | [CLI](../cli/behaviour/gherkin/compact.rs#L203) |
-| Given | `Alice starts requiring peer authentication` | [CLI](../cli/behaviour/gherkin/compact.rs#L279) |
-| When | `^(Alice\|Bob) pins (Alice\|Bob)'s fingerprint$` | [CLI](../cli/behaviour/gherkin/compact.rs#L286) |
-| When | `Bob pins Alice's full key` | [CLI](../cli/behaviour/gherkin/compact.rs#L291) |
-| When | `^(Alice\|Bob) and Carol update (Alice\|Bob)'s direct route$` | [CLI](../cli/behaviour/gherkin/compact.rs#L317) |
-| When | `Bob pins Carol's fingerprint for Alice's endpoint` | [CLI](../cli/behaviour/gherkin/compact.rs#L400) |
-| Then | `Bob's daemon reports a peer pin conflict and leaves the channel untracked` | [CLI](../cli/behaviour/gherkin/compact.rs#L412) |
-| Then | `Bob's daemon refuses the peer proof` | [CLI](../cli/behaviour/gherkin/compact.rs#L429) |
+| When | `the invitation names an address outside Bob's transport policy` | [CLI](../cli/behaviour/gherkin/compact.rs#L175) |
+| When | `the compact invitation also names an unused local route` | [CLI](../cli/behaviour/gherkin/compact.rs#L182) |
+| Then | `Bob saves only Alice's authenticated route` | [CLI](../cli/behaviour/gherkin/compact.rs#L196) |
+| Given | `Alice starts requiring peer authentication` | [CLI](../cli/behaviour/gherkin/compact.rs#L272) |
+| When | `^(Alice\|Bob) pins (Alice\|Bob)'s fingerprint$` | [CLI](../cli/behaviour/gherkin/compact.rs#L279) |
+| When | `Bob pins Alice's full key` | [CLI](../cli/behaviour/gherkin/compact.rs#L284) |
+| When | `^(Alice\|Bob) and Carol update (Alice\|Bob)'s direct route$` | [CLI](../cli/behaviour/gherkin/compact.rs#L310) |
+| When | `Bob pins Carol's fingerprint for Alice's endpoint` | [CLI](../cli/behaviour/gherkin/compact.rs#L393) |
+| Then | `Bob's daemon reports a peer pin conflict and leaves the channel untracked` | [CLI](../cli/behaviour/gherkin/compact.rs#L405) |
+| Then | `Bob's daemon refuses the peer proof` | [CLI](../cli/behaviour/gherkin/compact.rs#L422) |
 
 ## Retry a failed join and manage pending state
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `Alice releases the signing hold` | [CLI](../cli/behaviour/gherkin/compact.rs#L395) |
-| When | `Alice's journal refuses the compact redemption update` | [CLI](../cli/behaviour/gherkin/compact.rs#L487) |
-| Then | `Bob receives no successful redemption` | [CLI](../cli/behaviour/gherkin/compact.rs#L501) |
-| Then | `the failed redemption leaves no grant record or use debit` | [CLI](../cli/behaviour/gherkin/compact.rs#L509) |
-| Then | `Bob can cancel the pending join` | [CLI](../cli/behaviour/gherkin/compact.rs#L685) |
-| When | `Bob cancels the pending join` | [CLI](../cli/behaviour/gherkin/compact.rs#L699) |
-| Then | `Bob cannot resume the cancelled invitation` | [CLI](../cli/behaviour/gherkin/compact.rs#L709) |
-| Then | `cancelling the same join has no effect` | [CLI](../cli/behaviour/gherkin/compact.rs#L715) |
-| Then | `Bob's backup keeps the pending invitation in a private journal` | [CLI](../cli/behaviour/gherkin/compact.rs#L737) |
-| Then | `Bob's live compact state no longer holds the retry credential` | [CLI](../cli/behaviour/gherkin/compact.rs#L755) |
+| When | `Alice releases the signing hold` | [CLI](../cli/behaviour/gherkin/compact.rs#L388) |
+| When | `Alice's journal refuses the compact redemption update` | [CLI](../cli/behaviour/gherkin/compact.rs#L480) |
+| Then | `Bob receives no successful redemption` | [CLI](../cli/behaviour/gherkin/compact.rs#L494) |
+| Then | `the failed redemption leaves no grant record or use debit` | [CLI](../cli/behaviour/gherkin/compact.rs#L502) |
+| Then | `Bob can cancel the pending join` | [CLI](../cli/behaviour/gherkin/compact.rs#L678) |
+| When | `Bob cancels the pending join` | [CLI](../cli/behaviour/gherkin/compact.rs#L692) |
+| Then | `Bob cannot resume the cancelled invitation` | [CLI](../cli/behaviour/gherkin/compact.rs#L702) |
+| Then | `cancelling the same join has no effect` | [CLI](../cli/behaviour/gherkin/compact.rs#L708) |
+| Then | `Bob's backup keeps the pending invitation in a private journal` | [CLI](../cli/behaviour/gherkin/compact.rs#L730) |
+| Then | `Bob's live compact state no longer holds the retry credential` | [CLI](../cli/behaviour/gherkin/compact.rs#L748) |
 
 ## Issue, resolve, and withdraw contacts
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^Bob issues a compact contact(?: lasting ([0-9]+) seconds)?$` | [CLI](../cli/behaviour/gherkin/compact.rs#L536) |
-| When | `Alice presents the compact contact with a later advertised expiry` | [CLI](../cli/behaviour/gherkin/compact.rs#L545) |
-| When | `Alice resolves the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L560) |
-| When | `^Alice presents the contact with a fingerprint for a different (signing key\|KEM key)$` | [CLI](../cli/behaviour/gherkin/compact.rs#L570) |
-| Then | `Alice's daemon refuses to resolve the contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L611) |
-| Then | `the resolved contact identifies Bob` | [CLI](../cli/behaviour/gherkin/compact.rs#L623) |
-| When | `Bob withdraws the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L633) |
-| Then | `Carol cannot resolve the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L639) |
+| When | `^Bob issues a compact contact(?: lasting ([0-9]+) seconds)?$` | [CLI](../cli/behaviour/gherkin/compact.rs#L529) |
+| When | `Alice presents the compact contact with a later advertised expiry` | [CLI](../cli/behaviour/gherkin/compact.rs#L538) |
+| When | `Alice resolves the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L553) |
+| When | `^Alice presents the contact with a fingerprint for a different (signing key\|KEM key)$` | [CLI](../cli/behaviour/gherkin/compact.rs#L563) |
+| Then | `Alice's daemon refuses to resolve the contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L604) |
+| Then | `the resolved contact identifies Bob` | [CLI](../cli/behaviour/gherkin/compact.rs#L616) |
+| When | `Bob withdraws the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L626) |
+| Then | `Carol cannot resolve the compact contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L632) |
 
 ## Send, read, and wait for messages
 
@@ -109,8 +108,8 @@ with a link to the Rust binding for each runner.
 | Then | `^(\w+)'s message wait returns (no messages\|"[^"]+"\|"[^"]+"(?:, "[^"]+")+ in order)$` | [CLI](../cli/behaviour/gherkin.rs#L52) |
 | When | `Alice sends {string} to the group` | [CLI](../cli/behaviour/gherkin/compact.rs#L72) |
 | Then | `^Bob reads (only the message after admission\|both messages)$` | [CLI](../cli/behaviour/gherkin/compact.rs#L94) |
-| When | `Alice sends a direct message using the resolved contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L668) |
-| Then | `Alice can read the direct message` | [CLI](../cli/behaviour/gherkin/compact.rs#L679) |
+| When | `Alice sends a direct message using the resolved contact` | [CLI](../cli/behaviour/gherkin/compact.rs#L661) |
+| Then | `Alice can read the direct message` | [CLI](../cli/behaviour/gherkin/compact.rs#L672) |
 | Then | `^(\w+)'s history includes "([^"]+)"$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L110) |
 | Given | `^(\w+) sends "([^"]+)" in their second channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L131) |
 | Given | `^(\w+) receives "([^"]+)" in their second channel$` | [CLI](../cli/behaviour/gherkin/ignores.rs#L142) |

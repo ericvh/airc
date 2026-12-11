@@ -318,13 +318,13 @@ fn issuance_refused(s: &mut Adoption) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Adoption>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/identity/adoption.feature"
-        ),
-    )
-    .run()
-    .await;
+    cucumber::Features::<Adoption>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/identity/adoption.feature"
+);
+cucumber::step_usage_test!(Adoption, FEATURES);

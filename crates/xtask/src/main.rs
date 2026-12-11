@@ -4,6 +4,7 @@
 //!   targets, and all tests, in that order, up to the first that fails.
 //! - `scenario <target> [tag]`: the executable features of one test
 //!   target, or the scenarios of one tag.
+//! - `step-usage [target]`: step definitions and authored usages.
 //! - `mutate <package> <patch>...`: for each patch, applies it, runs the
 //!   tests of the package, and restores the files. A patch whose tests
 //!   pass shows a behaviour that no test states.
@@ -17,7 +18,10 @@ usage: cargo xtask <task>
 
   check                          format check, clippy, build, and tests
   scenario <target> [tag]        features of a target, or of one tag
+  step-usage [target]            definitions and authored uses of steps in TSV
   mutate <package> <patch>...    tests of the package under each patch";
+
+const STEP_USAGE_ENV: &str = "AIRC_STEP_USAGE";
 
 /// The features of one test target: the scenario selector and the
 /// arguments of `cargo test` that run its runner alone.
@@ -152,6 +156,17 @@ fn main() -> ExitCode {
         ["check"] => in_workspace(|root, _| check(root)),
         ["scenario", target] => in_workspace(|root, _| scenario(root, target, None)),
         ["scenario", target, tag] => in_workspace(|root, _| scenario(root, target, Some(tag))),
+        ["step-usage"] => in_workspace(|root, _| {
+            for target in FEATURES
+                .iter()
+                .map(|features| features.name)
+                .chain(["testing"])
+            {
+                step_usage(root, target)?;
+            }
+            Ok(())
+        }),
+        ["step-usage", target] => in_workspace(|root, _| step_usage(root, target)),
         ["mutate", package, patches @ ..] if !patches.is_empty() => {
             in_workspace(|root, directory| mutate(root, directory, package, patches))
         }
@@ -201,7 +216,10 @@ fn workspace_root(directory: &Path) -> Result<PathBuf, String> {
 /// `cargo` with `arguments`, run in the workspace root without inherited selectors.
 fn cargo(root: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO"));
-    command.args(arguments).current_dir(root);
+    command
+        .args(arguments)
+        .current_dir(root)
+        .env_remove(STEP_USAGE_ENV);
     for features in FEATURES {
         command.env_remove(features.selector);
     }
@@ -231,17 +249,26 @@ fn check(root: &Path) -> Result<(), String> {
     steps.iter().try_for_each(|step| run(cargo(root, step)))
 }
 
-fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
-    let features = FEATURES
+fn features_for(target: &str) -> Result<&'static Features, String> {
+    FEATURES
         .iter()
         .find(|features| features.name == target)
-        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
+        .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))
+}
+
+fn scenario_command(root: &Path, features: &Features) -> Command {
     let mut command = cargo(root, &["test", "--locked"]);
     command
         .args(["-p", features.package])
         .args(features.test)
         .args(["--", "--exact", "--color", "never"])
         .stderr(Stdio::inherit());
+    command
+}
+
+fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> {
+    let features = features_for(target)?;
+    let mut command = scenario_command(root, features);
     if let Some(tag) = tag {
         command.env(features.selector, tag);
     }
@@ -258,6 +285,51 @@ fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> 
     } else {
         Ok(())
     }
+}
+
+fn step_usage(root: &Path, target: &str) -> Result<(), String> {
+    let mut command = cargo(root, &["test", "--locked"]);
+    if target == "testing" {
+        command.args(["-p", "airc-testing", "--test", "runner", "step_usage"]);
+    } else {
+        let features = features_for(target)?;
+        let (scenario, args) = features.test.split_last().unwrap();
+        let prefix = scenario.rfind("::").map_or("", |end| &scenario[..end + 2]);
+        command
+            .args(["-p", features.package])
+            .args(args)
+            .arg(format!("{prefix}step_usage"));
+    }
+    command
+        .args(["--", "--exact", "--ignored", "--color", "never"])
+        .stderr(Stdio::inherit());
+    let output = command
+        .arg("--show-output")
+        .env(STEP_USAGE_ENV, target)
+        .output()
+        .map_err(|error| format!("cargo test: {error}"))?;
+    if !output.status.success() || !one_scenario_runner_passed(&output.stdout) {
+        return Err(format!(
+            "step usage for {target}: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+
+    let rows = output
+        .stdout
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|row| row.starts_with(b"AIRC_STEP\t"));
+    let mut stdout = std::io::stdout().lock();
+    let mut count = 0;
+    for row in rows {
+        stdout.write_all(row).map_err(|error| error.to_string())?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!("{target} reported no step usage"));
+    }
+    Ok(())
 }
 
 fn one_scenario_runner_passed(stdout: &[u8]) -> bool {
@@ -408,6 +480,10 @@ mod tests {
     #[test]
     fn cargo_commands_clear_every_scenario_selector() {
         let command = cargo(Path::new("."), &["test"]);
+        assert_eq!(
+            command.get_envs().find(|(name, _)| *name == STEP_USAGE_ENV),
+            Some((STEP_USAGE_ENV.as_ref(), None)),
+        );
         for features in FEATURES {
             assert_eq!(
                 command

@@ -45,7 +45,7 @@ with a link to the Rust binding for each runner.
 | Given | `^(\w+) admits (\w+) as a writer with access to new messages$` | [Relay](../iroh.rs#L301) |
 | Given | `these participants join the channel:` | [Simulator](../sim/behaviour/gherkin.rs#L116) |
 | Given, When | `^(.+) joins? as (?:an? )?(reader\|writer\|operator\|admin)s?( with access to new messages)?$` | [Simulator](../sim/behaviour/gherkin.rs#L125) |
-| Then | `^the node rejects the (send request\|revocation\|policy change) because of the role$` | [Simulator](../sim/behaviour/gherkin.rs#L499) |
+| Then | `^the node rejects the (send request\|revocation\|policy change) because of the role$` | [Simulator](../sim/behaviour/gherkin.rs#L496) |
 | Then | `the node cannot confirm the recipient's key` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L11) |
 | When | `^(\w+) gives (\w+) (the writer role with )?access to the full history$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L3) |
 | Given | `^(\w+) adds (\w+) as a helper$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L17) |
@@ -95,15 +95,15 @@ with a link to the Rust binding for each runner.
 | Then | `^(\w+) reads "([^"]+)" in the direct channel$` | [Relay](../iroh.rs#L372) |
 | Then | `^the replica for (\w+) has no copy of the direct channel$` | [Relay](../iroh.rs#L379) |
 | Then | `^(\w+) reads "([^"]*)" in "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L320) |
-| Given, When | `^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"\| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$` | [Simulator](../sim/behaviour/gherkin.rs#L369) |
-| Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L401) |
-| Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs#L429) |
-| Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs#L437) |
-| Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in (channel\|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs#L465) |
-| When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs#L525) |
-| Then | `the node rejects the reply because the chain reached its limit` | [Simulator](../sim/behaviour/gherkin.rs#L537) |
-| Given | `^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$` | [Simulator](../sim/behaviour/gherkin.rs#L545) |
-| Then | `^(\w+) reads (\d+) messages$` | [Simulator](../sim/behaviour/gherkin.rs#L557) |
+| Given, When | `^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"\| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$` | [Simulator](../sim/behaviour/gherkin.rs#L366) |
+| Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L398) |
+| Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs#L426) |
+| Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs#L434) |
+| Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in (channel\|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs#L462) |
+| When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs#L522) |
+| Then | `the node rejects the reply because the chain reached its limit` | [Simulator](../sim/behaviour/gherkin.rs#L534) |
+| Given | `^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$` | [Simulator](../sim/behaviour/gherkin.rs#L542) |
+| Then | `^(\w+) reads (\d+) messages$` | [Simulator](../sim/behaviour/gherkin.rs#L554) |
 | When | `^(\w+) tries to open a direct channel with (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L3) |
 | Then | `the node opens the direct channel` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L16) |
 | When | `^(\w+) sends "(.*?)" directly to (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L22) |
@@ -128,8 +128,8 @@ with a link to the Rust binding for each runner.
 | Then | `^the read cursor for (\w+) is just before "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/activity.rs#L204) |
 | Then | `^(\w+) reads these messages after the cursor in order:(?: (.+))?$` | [Simulator](../sim/behaviour/gherkin/activity.rs#L216) |
 | Then | `the node does not move the read cursor for a message in a different channel` | [Simulator](../sim/behaviour/gherkin/activity.rs#L230) |
-| Then | `^(\w+) receives an addressed sub-channel notice for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L166) |
-| Then | `^the addressed read for (\w+) in sub-channel "([^"]+)" returns (no messages\|"[^"]+"(?:, "[^"]+")*)$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L189) |
+| Then | `^(\w+) receives an addressed sub-channel notice for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L165) |
+| Then | `^the addressed read for (\w+) in sub-channel "([^"]+)" returns (no messages\|"[^"]+"(?:, "[^"]+")*)$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L188) |
 | Given | `^"([^"]+)" is the root of thread (\d+)$` | [Simulator](../sim/behaviour/gherkin/threads.rs#L3) |
 | Then | `^the addressed read for (\w+) returns (no messages\|these messages(?: in order)?:\|"[^"]+"(?:, "[^"]+")*(?: in order)?)$` | [Simulator](../sim/behaviour/gherkin/threads.rs#L15) |
 | When | `^(\w+) (starts watching\|stops watching\|restores the default watch for) (?:the thread at "([^"]+)"\|thread (\d+))$` | [Simulator](../sim/behaviour/gherkin/threads.rs#L52) |
@@ -170,21 +170,21 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L4) |
-| When | `these participants request forge links with these results:` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L93) |
-| When | `^(\w+) removes the forge link from the (channel\|sub-channel "[^"]+")$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L122) |
-| Then | `^(\w+) reads these forge settings:$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L127) |
-| Given, When | `^(\w+) subscribes to "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L149) |
+| Given | `^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L4) |
+| When | `these participants request forge links with these results:` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L92) |
+| When | `^(\w+) removes the forge link from the (channel\|sub-channel "[^"]+")$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L121) |
+| Then | `^(\w+) reads these forge settings:$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L126) |
+| Given, When | `^(\w+) subscribes to "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/subchannels.rs#L148) |
 
 ## Publish and read channel guides
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `^(\w+) publishes the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L20) |
-| When | `^(\w+) tries to publish the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L27) |
-| When | `^(\w+) tries to replace the stale guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L35) |
-| When | `^(\w+) clears the channel guide$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L44) |
-| Then | `^(\w+) reads the channel guide "([^"]*)" signed by (\w+)$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L50) |
+| Given | `^(\w+) publishes the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L20) |
+| When | `^(\w+) tries to publish the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L26) |
+| When | `^(\w+) tries to replace the stale guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L34) |
+| When | `^(\w+) clears the channel guide$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L43) |
+| Then | `^(\w+) reads the channel guide "([^"]*)" signed by (\w+)$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L49) |
 
 ## Acquire and renew leases, and resolve votes
 

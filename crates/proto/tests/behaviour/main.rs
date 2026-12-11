@@ -98,9 +98,8 @@ fn takes(_: &mut Protocol, threshold: String, owners: usize, required: usize) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Protocol>::new(
-        "AIRC_PROTO_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features"),
-    )
-    .run_blocking();
+    cucumber::Features::<Protocol>::new("AIRC_PROTO_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features");
+cucumber::step_usage_test!(Protocol, FEATURES);

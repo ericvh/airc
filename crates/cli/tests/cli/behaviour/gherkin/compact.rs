@@ -10,7 +10,7 @@ mod crash;
 
 #[derive(Default)]
 pub(super) struct Exchange {
-    parties: BTreeMap<String, Party>,
+    pub(super) parties: BTreeMap<String, Party>,
     channel: String,
     invitation: String,
     backup: Option<Party>,
@@ -165,13 +165,6 @@ fn membership(s: &mut Scenario, holder: String) {
             .iter()
             .any(|channel| channel["channel"] == s.compact.channel && channel["member"] == true)
     });
-}
-
-#[when(regex = r"^(Alice|Bob) restarts (?:her|his) hybrid daemon$")]
-fn restart(s: &mut Scenario, participant: String) {
-    let party = s.compact.parties.get_mut(&participant).unwrap();
-    party.stop();
-    party.start();
 }
 
 #[when(regex = r"^(Alice|Bob) stops (?:her|his) hybrid daemon$")]

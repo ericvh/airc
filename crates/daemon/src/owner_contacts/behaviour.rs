@@ -211,12 +211,11 @@ fn original(s: &mut Configuration) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Configuration>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/owner-contacts/configuration.feature"
-        ),
-    )
-    .run_blocking();
+    cucumber::Features::<Configuration>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/owner-contacts/configuration.feature"
+);
+cucumber::step_usage_test!(Configuration, FEATURES);

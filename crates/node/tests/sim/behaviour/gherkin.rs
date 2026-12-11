@@ -358,12 +358,9 @@ fn change_policy(s: &mut Scenario, actor: String, action: String, setting: Strin
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Scenario>::new(
-        "AIRC_NODE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim"),
-    )
-    .run()
-    .await;
+    cucumber::Features::<Scenario>::new("AIRC_NODE_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
 
 #[given(
@@ -560,3 +557,6 @@ fn chat_count(s: &mut Scenario, actor: String, count: usize) {
     let (peer, key) = &c.participants[&actor];
     assert_eq!(c.world.chats(peer, key, &c.id).len(), count);
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/sim");
+cucumber::step_usage_test!(Scenario, FEATURES);

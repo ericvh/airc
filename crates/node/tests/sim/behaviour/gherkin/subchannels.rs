@@ -2,7 +2,6 @@ use super::*;
 use airc_proto::{ChannelChange, ForgeLink, ForgeProvider, SubChange};
 
 #[given(regex = r#"^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$"#)]
-#[when(regex = r#"^(\w+) creates the sub-channel "([^"]+)"(?: under "([^"]+)")?$"#)]
 fn create_subchannel(s: &mut Scenario, actor: String, name: String, parent: String) {
     let parent_id = (!parent.is_empty()).then(|| s.subchannels[&parent].clone());
     let c = s.channel();

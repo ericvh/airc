@@ -441,22 +441,22 @@ async fn capacity_returns(s: &mut Waiting) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Waiting>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/local-requests/wait.feature"
-        ),
-    )
-    .after(|state, passed| {
-        Box::pin(async move {
-            drop(state.pending.take());
-            state.saturated.clear();
-            if passed && let Some(daemon) = state.daemon.take() {
-                daemon.stop().await;
-            }
+    cucumber::Features::<Waiting>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .after(|state, passed| {
+            Box::pin(async move {
+                drop(state.pending.take());
+                state.saturated.clear();
+                if passed && let Some(daemon) = state.daemon.take() {
+                    daemon.stop().await;
+                }
+            })
         })
-    })
-    .run()
-    .await;
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/local-requests/wait.feature"
+);
+cucumber::step_usage_test!(Waiting, FEATURES);

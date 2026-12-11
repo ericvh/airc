@@ -19,7 +19,7 @@ Feature: Daemon saved-state upgrades
       And the state file and backup are regular files with private modes on Unix
       When the daemon upgrades the saved state again
       Then it returns the original values with empty defaults
-      And the upgraded state file and its backup are unchanged
+      And the state file and backup keep their bytes
 
     Scenario Outline: Startup preserves saved values from version <version>
       Given state.json contains
@@ -52,7 +52,7 @@ Feature: Daemon saved-state upgrades
       And the state file and backup are regular files with private modes on Unix
       When the daemon upgrades the saved state again
       Then it returns the original values with empty defaults
-      And the upgraded state file and its backup are unchanged
+      And the state file and backup keep their bytes
 
       Examples:
         | version | fields added after version 2                                                                                                                               |
@@ -75,10 +75,10 @@ Feature: Daemon saved-state upgrades
 
     Scenario: Startup refuses to replace a conflicting backup
       Given the unversioned saved state from an earlier daemon
-      And the version 1 backup already contains different data
+      And the version 1 backup already holds different data
       When the daemon upgrades the saved state
       Then the upgrade is refused because the version 1 backup is in use
-      And the original state file and conflicting backup are unchanged
+      And the state file and backup keep their bytes
 
   Rule: Invalid state is left untouched
 

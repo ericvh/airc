@@ -173,9 +173,8 @@ fn retry_succeeds(s: &mut Removal) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Removal>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/helpers"),
-    )
-    .run_blocking();
+    cucumber::Features::<Removal>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/helpers");
+cucumber::step_usage_test!(Removal, FEATURES);

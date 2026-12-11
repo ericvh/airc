@@ -259,21 +259,21 @@ fn helper_status(s: &mut Authority) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Authority>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/local-requests/helper-authority.feature"
-        ),
-    )
-    .after(|state, passed| {
-        Box::pin(async move {
-            drop(state.socket.take());
-            if passed && let Some(daemon) = state.daemon.take() {
-                daemon.stop().await;
-            }
+    cucumber::Features::<Authority>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .after(|state, passed| {
+            Box::pin(async move {
+                drop(state.socket.take());
+                if passed && let Some(daemon) = state.daemon.take() {
+                    daemon.stop().await;
+                }
+            })
         })
-    })
-    .run()
-    .await;
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/local-requests/helper-authority.feature"
+);
+cucumber::step_usage_test!(Authority, FEATURES);

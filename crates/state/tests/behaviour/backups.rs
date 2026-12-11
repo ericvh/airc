@@ -203,9 +203,8 @@ fn backup_unchanged(s: &mut Backups) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Backups>::new(
-        "AIRC_STATE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/upgrade"),
-    )
-    .run_blocking();
+    cucumber::Features::<Backups>::new("AIRC_STATE_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/upgrade");
+cucumber::step_usage_test!(Backups, FEATURES);

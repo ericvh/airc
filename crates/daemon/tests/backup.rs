@@ -339,9 +339,8 @@ fn journal_snapshot(s: &mut Scenario) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Scenario>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/backup"),
-    )
-    .run_blocking();
+    cucumber::Features::<Scenario>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/backup");
+cucumber::step_usage_test!(Scenario, FEATURES);

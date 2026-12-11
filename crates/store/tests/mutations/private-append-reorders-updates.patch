@@ -1,0 +1,12 @@
+--- a/crates/store/src/lib.rs
++++ b/crates/store/src/lib.rs
+@@ -522,7 +522,8 @@
+                 insert.execute([record]).map_err(&sqlite)?;
+             }
+         }
+-        for change in private {
++        let changes: Vec<_> = private.into_iter().collect();
++        for change in changes.into_iter().rev() {
+             match change {
+                 Change::Put(key, value) => transaction.execute(
+                     "INSERT INTO private_state (key, value) VALUES (?1, ?2)

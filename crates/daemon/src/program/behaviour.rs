@@ -150,10 +150,10 @@ fn refused(result: Result<impl std::fmt::Debug, String>, reason: &str) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Replacement>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/program"),
-    )
-    .run()
-    .await;
+    cucumber::Features::<Replacement>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/program");
+cucumber::step_usage_test!(Replacement, FEATURES);

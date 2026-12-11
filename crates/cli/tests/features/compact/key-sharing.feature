@@ -15,7 +15,7 @@ Feature: Compact hybrid key sharing through the command line
       Then the compact invitation fits in 320 characters
       When Bob redeems the compact invitation
       Then Bob becomes a member
-      When Alice restarts her hybrid daemon
+      When Alice restarts the daemon
       And Bob and Carol update Alice's direct route
       And Bob redeems the compact invitation again
       Then Bob remains a member
@@ -29,7 +29,7 @@ Feature: Compact hybrid key sharing through the command line
       And Bob redeems the compact invitation
       Then Bob becomes a member
       And Bob saves only Alice's authenticated route
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob saves only Alice's authenticated route
 
     Scenario: A one-use invitation admits just one of two concurrent holders
@@ -134,7 +134,7 @@ Feature: Compact hybrid key sharing through the command line
       And Bob presents the full invitation
       Then Bob's daemon reports a peer pin conflict and leaves the channel untracked
       When Bob pins Alice's full key
-      And Bob restarts his hybrid daemon
+      And Bob restarts the daemon
       And Bob redeems the full invitation
       Then Bob becomes a member
 
@@ -149,7 +149,7 @@ Feature: Compact hybrid key sharing through the command line
       Then Bob's channel list reports contacting_issuer or issuer_unreachable without the invitation
       And Bob discards the expired full invitation
       And Bob's channel list reports expired without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports expired without the invitation
 
     Scenario: A compact invitation shows that its route needs approval
@@ -158,7 +158,7 @@ Feature: Compact hybrid key sharing through the command line
       And the invitation names an address outside Bob's transport policy
       And Bob presents the same compact invitation
       Then Bob's channel list reports route_approval_required without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports route_approval_required without the invitation
 
     Scenario: A compact invitation shows expiry across a restart
@@ -170,7 +170,7 @@ Feature: Compact hybrid key sharing through the command line
       Then Bob's channel list reports route_approval_required without the invitation
       And Bob's channel list reports expired without the invitation
       And Bob's live compact state no longer holds the retry credential
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       Then Bob's channel list reports expired without the invitation
 
   Rule: Cancelling a compact join discards its local retry credential.
@@ -187,7 +187,7 @@ Feature: Compact hybrid key sharing through the command line
       When Bob cancels the pending join
       Then Bob's live compact state no longer holds the retry credential
       And Bob's channel list reports invitation_required without the invitation
-      When Bob restarts his hybrid daemon
+      When Bob restarts the daemon
       And Bob and Carol update Alice's direct route
       Then Bob cannot resume the cancelled invitation
       And cancelling the same join has no effect

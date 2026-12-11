@@ -204,9 +204,8 @@ fn relocation_refused(s: &mut Relocation) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Relocation>::new(
-        "AIRC_STATE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/directory"),
-    )
-    .run_blocking();
+    cucumber::Features::<Relocation>::new("AIRC_STATE_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/directory");
+cucumber::step_usage_test!(Relocation, FEATURES);

@@ -628,10 +628,10 @@ fn same_abandonment(scenario: &mut Scenario) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<Scenario>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/migration"),
-    )
-    .run()
-    .await;
+    cucumber::Features::<Scenario>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/migration");
+cucumber::step_usage_test!(Scenario, FEATURES);

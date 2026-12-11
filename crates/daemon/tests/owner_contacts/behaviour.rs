@@ -562,13 +562,13 @@ async fn stop_private_endpoints(s: &mut History) {
 
 #[tokio::test]
 async fn scenarios() {
-    cucumber::Features::<History>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/features/owner-contacts/history.feature"
-        ),
-    )
-    .run()
-    .await;
+    cucumber::Features::<History>::new("AIRC_DAEMON_SCENARIO", FEATURES)
+        .run()
+        .await;
 }
+
+const FEATURES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/features/owner-contacts/history.feature"
+);
+cucumber::step_usage_test!(History, FEATURES);

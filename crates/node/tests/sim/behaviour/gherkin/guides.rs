@@ -18,7 +18,6 @@ fn change(
 }
 
 #[given(regex = r#"^(\w+) publishes the channel guide "([^"]+)"$"#)]
-#[when(regex = r#"^(\w+) publishes the channel guide "([^"]+)"$"#)]
 fn publish(s: &mut Scenario, actor: String, text: String) {
     let id = change(s, &actor, Some(text.clone()), None).unwrap();
     assert!(s.guides.insert(text, id).is_none());

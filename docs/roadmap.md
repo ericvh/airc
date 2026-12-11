@@ -12,7 +12,7 @@ without access to protected keys or unable to sign.
 | Order | Work | Completion evidence |
 |---|---|---|
 | 1 | **Packaged upgrade and restore.** Run the Homebrew formula and cask upgrade checks and rehearse a restore from an older copy onto another machine. [ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) · [ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification) | `launchd` restarts the installed daemon, protected keys open, and the daemon keeps its identity and history. The restored daemon holds signing until it has peer evidence of its latest position or the operator releases the hold. |
-| 2 | **Behaviour tests for changed paths.** The [daemon](adr/0043-daemon-behaviour-tests.md) and [state-directory](adr/0044-state-behaviour-tests.md) migrations are complete. Prioritize restart persistence in [ADR 0045](adr/0045-runtime-behaviour-tests.md). Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+| 2 | **Behaviour tests for changed paths.** Prioritize the step vocabulary in [ADR 0076](adr/0076-composable-behaviour-test-steps.md) before resuming the [runtime migration](adr/0045-runtime-behaviour-tests.md). The [daemon](adr/0043-daemon-behaviour-tests.md) and [state-directory](adr/0044-state-behaviour-tests.md) migrations are complete. Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
 
 The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
 include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
@@ -149,10 +149,10 @@ dependencies, and the scope of common test helpers.
 
 ### Behaviour test vocabulary
 
-Proposed ADR 0076 records 659 step registrations and 624 distinct matcher
-strings at the completed Daemon migration revision. It starts with CLI
-restart and Store append examples, then uses measured reuse and repeated
-Rust operations to choose the next families for consolidation.
+The first ADR 0076 pass reduced the original scope from 659 step
+registrations to 651 and distinct matcher strings from 624 to 620.
+The next pass ranks Daemon and Node families by authored usage and
+repeated operations.
 [Composable behaviour test steps](adr/0076-composable-behaviour-test-steps.md)
 
 ### Integration behaviour tests

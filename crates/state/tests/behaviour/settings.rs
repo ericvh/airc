@@ -277,9 +277,8 @@ fn relay_url(_: &mut Settings, url: String, validity: String) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Settings>::new(
-        "AIRC_STATE_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/settings"),
-    )
-    .run_blocking();
+    cucumber::Features::<Settings>::new("AIRC_STATE_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/settings");
+cucumber::step_usage_test!(Settings, FEATURES);

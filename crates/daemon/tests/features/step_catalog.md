@@ -102,46 +102,44 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `the unversioned saved state from an earlier daemon` | [Saved state](../../src/state/saved/behaviour.rs#L110) |
-| Given | `state.json contains` | [Saved state](../../src/state/saved/behaviour.rs#L115) |
-| Given | `a newer saved state with an unfamiliar cursor representation` | [Saved state](../../src/state/saved/behaviour.rs#L125) |
-| Given | `^state.json has version (\d+) and a malformed cursor map$` | [Saved state](../../src/state/saved/behaviour.rs#L133) |
-| Given | `the daemon has no state directory` | [Saved state](../../src/state/saved/behaviour.rs#L142) |
-| When | `the daemon reads the saved state` | [Saved state](../../src/state/saved/behaviour.rs#L147) |
-| When | `^the daemon upgrades the saved state(?: again)?$` | [Saved state](../../src/state/saved/behaviour.rs#L152) |
-| Then | `it returns the original values with empty defaults` | [Saved state](../../src/state/saved/behaviour.rs#L157) |
-| Then | `the upgraded file contains the original values in the current version` | [Saved state](../../src/state/saved/behaviour.rs#L168) |
-| Then | `the daemon reports a malformed state file` | [Saved state](../../src/state/saved/behaviour.rs#L253) |
-| Then | `the daemon reports the newer version and its supported version` | [Saved state](../../src/state/saved/behaviour.rs#L262) |
-| Then | `it returns empty saved state and leaves the directory absent` | [Saved state](../../src/state/saved/behaviour.rs#L272) |
-| Then | `the state file contains empty saved state in the current version` | [Saved state](../../src/state/saved/behaviour.rs#L284) |
+| Given | `the unversioned saved state from an earlier daemon` | [Saved state](../../src/state/saved/behaviour.rs#L121) |
+| Given | `state.json contains` | [Saved state](../../src/state/saved/behaviour.rs#L126) |
+| Given | `a newer saved state with an unfamiliar cursor representation` | [Saved state](../../src/state/saved/behaviour.rs#L136) |
+| Given | `^state.json has version (\d+) and a malformed cursor map$` | [Saved state](../../src/state/saved/behaviour.rs#L144) |
+| Given | `the daemon has no state directory` | [Saved state](../../src/state/saved/behaviour.rs#L153) |
+| When | `the daemon reads the saved state` | [Saved state](../../src/state/saved/behaviour.rs#L158) |
+| When | `^the daemon upgrades the saved state(?: again)?$` | [Saved state](../../src/state/saved/behaviour.rs#L163) |
+| Then | `it returns the original values with empty defaults` | [Saved state](../../src/state/saved/behaviour.rs#L168) |
+| Then | `the upgraded file contains the original values in the current version` | [Saved state](../../src/state/saved/behaviour.rs#L179) |
+| Then | `the daemon reports a malformed state file` | [Saved state](../../src/state/saved/behaviour.rs#L265) |
+| Then | `the daemon reports the newer version and its supported version` | [Saved state](../../src/state/saved/behaviour.rs#L274) |
+| Then | `it returns empty saved state and leaves the directory absent` | [Saved state](../../src/state/saved/behaviour.rs#L284) |
+| Then | `the state file contains empty saved state in the current version` | [Saved state](../../src/state/saved/behaviour.rs#L296) |
 
 ## Preserve saved-state files and upgrade backups
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `the original state file remains without a backup` | [Saved state](../../src/state/saved/behaviour.rs#L162) |
-| Then | `^the version (\d+) backup contains the original bytes$` | [Saved state](../../src/state/saved/behaviour.rs#L173) |
-| Then | `the state file and backup are regular files with private modes on Unix` | [Saved state](../../src/state/saved/behaviour.rs#L181) |
-| Then | `the upgraded state file and its backup are unchanged` | [Saved state](../../src/state/saved/behaviour.rs#L203) |
-| Given | `^the version (\d+) backup already holds a private copy of that state$` | [Saved state](../../src/state/saved/behaviour.rs#L214) |
-| Then | `the existing backup keeps its modification time` | [Saved state](../../src/state/saved/behaviour.rs#L224) |
-| Given | `^the version (\d+) backup already contains different data$` | [Saved state](../../src/state/saved/behaviour.rs#L230) |
-| Then | `^the upgrade is refused because the version (\d+) backup is in use$` | [Saved state](../../src/state/saved/behaviour.rs#L237) |
-| Then | `the original state file and conflicting backup are unchanged` | [Saved state](../../src/state/saved/behaviour.rs#L247) |
-| Then | `no upgrade backup exists` | [Saved state](../../src/state/saved/behaviour.rs#L289) |
+| Then | `the original state file remains without a backup` | [Saved state](../../src/state/saved/behaviour.rs#L173) |
+| Then | `^the version (\d+) backup contains the original bytes$` | [Saved state](../../src/state/saved/behaviour.rs#L184) |
+| Then | `the state file and backup are regular files with private modes on Unix` | [Saved state](../../src/state/saved/behaviour.rs#L192) |
+| Then | `the state file and backup keep their bytes` | [Saved state](../../src/state/saved/behaviour.rs#L214) |
+| Given | `^the version (\d+) backup already holds (a private copy of that state\|different data)$` | [Saved state](../../src/state/saved/behaviour.rs#L228) |
+| Then | `the existing backup keeps its modification time` | [Saved state](../../src/state/saved/behaviour.rs#L249) |
+| Then | `^the upgrade is refused because the version (\d+) backup is in use$` | [Saved state](../../src/state/saved/behaviour.rs#L255) |
+| Then | `no upgrade backup exists` | [Saved state](../../src/state/saved/behaviour.rs#L301) |
 
 ## Store and reopen local read positions and peer state
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the directory is created and the daemon stores that empty state` | [Saved state](../../src/state/saved/behaviour.rs#L278) |
-| When | `^the daemon records helper "([^"]+)" at position (\d+) in "([^"]+)" and position (\d+) in sub-channel "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L313) |
-| When | `^records seen notice "([^"]+)" at position (\d+) in "([^"]+)" for helper "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L333) |
-| When | `stores the saved state` | [Saved state](../../src/state/saved/behaviour.rs#L345) |
-| When | `^the daemon stores that peer "([^"]+)" was added at (\d+) and last connected at (\d+)$` | [Saved state](../../src/state/saved/behaviour.rs#L350) |
-| When | `^the daemon stores authentication pin "([^"]+)" for peer "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L365) |
-| Then | `reopening the current state shows these values` | [Saved state](../../src/state/saved/behaviour.rs#L372) |
+| When | `the directory is created and the daemon stores that empty state` | [Saved state](../../src/state/saved/behaviour.rs#L290) |
+| When | `^the daemon records helper "([^"]+)" at position (\d+) in "([^"]+)" and position (\d+) in sub-channel "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L325) |
+| When | `^records seen notice "([^"]+)" at position (\d+) in "([^"]+)" for helper "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L345) |
+| When | `stores the saved state` | [Saved state](../../src/state/saved/behaviour.rs#L357) |
+| When | `^the daemon stores that peer "([^"]+)" was added at (\d+) and last connected at (\d+)$` | [Saved state](../../src/state/saved/behaviour.rs#L362) |
+| When | `^the daemon stores authentication pin "([^"]+)" for peer "([^"]+)"$` | [Saved state](../../src/state/saved/behaviour.rs#L377) |
+| Then | `reopening the current state shows these values` | [Saved state](../../src/state/saved/behaviour.rs#L384) |
 
 ## Copy and verify daemon backups
 

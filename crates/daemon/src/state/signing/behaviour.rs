@@ -364,9 +364,8 @@ fn unchanged_marker(s: &mut Signing) {
 
 #[test]
 fn scenarios() {
-    cucumber::Features::<Signing>::new(
-        "AIRC_DAEMON_SCENARIO",
-        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/signing"),
-    )
-    .run_blocking();
+    cucumber::Features::<Signing>::new("AIRC_DAEMON_SCENARIO", FEATURES).run_blocking();
 }
+
+const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/signing");
+cucumber::step_usage_test!(Signing, FEATURES);
