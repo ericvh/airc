@@ -18,7 +18,8 @@ Feature: Adopting an agent delegation
       When the agent asks to adopt the former owner's delegation over the local socket
       Then adoption is refused because the signer is retired
       And the agent's active delegation file and contact stay unchanged
-      When the agent restarts
+      When the agent stops
+      And the agent starts
       Then the agent's active delegation file and contact stay unchanged
       When the agent stops
 

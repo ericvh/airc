@@ -11,7 +11,7 @@ Feature: Reading owner contact configuration
       And its <list> list contains a bare address
       When the daemon reads the owner contact file
       Then it reads 1 <list> route for the configured owner
-      And the route supplies no peer authentication pin
+      And the routes supply no pin
       And the owner contact file stays byte for byte unchanged
 
       Examples:
@@ -44,7 +44,7 @@ Feature: Reading owner contact configuration
       And its <list> list contains an address mapping with a pin
       When the daemon reads the owner contact file
       Then it reads 2 <list> routes for the configured owner
-      And the daemon reads exactly the mapped endpoint's peer authentication pin
+      And the routes supply only the mapped endpoint's pin
       And the owner contact file stays byte for byte unchanged
 
       Examples:
@@ -57,7 +57,7 @@ Feature: Reading owner contact configuration
       And its watch list contains an address mapping without a pin
       When the daemon reads the owner contact file
       Then it reads 1 watch route for the configured owner
-      And the route supplies no peer authentication pin
+      And the routes supply no pin
       And the owner contact file stays byte for byte unchanged
 
   Rule: A file with an invalid version or route is refused

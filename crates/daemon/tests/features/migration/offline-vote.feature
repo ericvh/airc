@@ -16,8 +16,8 @@ Feature: Offline migration voting
 
     Scenario: An unchecked policy cannot authorize a vote
       Given the operator opens the offline authority
-      When the operator offers the policy with a different expected digest
-      Then the authority refuses to pin the policy because the digest differs
+      When the operator tries to pin the original policy with a different expected digest
+      Then the authority refuses the pin because the digest differs
       When the authority tries to endorse the original proposal
       Then the authority refuses the vote because the policy is not pinned
 
@@ -27,7 +27,7 @@ Feature: Offline migration voting
       Given the operator opens the offline authority
       And the operator pins the authenticated original policy
       When the operator tries to pin a different authenticated policy for the same source
-      Then the authority refuses to replace the pinned policy
+      Then the authority refuses the pin because a different policy is pinned
       And the authority holds the original policy
       When the operator closes the offline authority
       And the operator opens the offline authority
@@ -50,7 +50,7 @@ Feature: Offline migration voting
       And compaction truncates the write-ahead log
       When the operator opens the offline authority
       And the operator tries to pin a different authenticated policy for the same source
-      Then the authority refuses a policy that conflicts with the bootstrap lock
+      Then the authority refuses the pin because the policy conflicts with the bootstrap lock
       When the operator pins the authenticated original policy
       Then the authority holds the original policy
 

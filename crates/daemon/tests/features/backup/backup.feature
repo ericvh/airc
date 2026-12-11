@@ -33,7 +33,7 @@ Feature: Backup of a daemon state directory
       Given an initialized daemon
       And the backup destination is <destination>
       When the operator backs up the state directory
-      Then the backup is refused as an invalid destination
+      Then the backup is refused because the destination is invalid
       And the destination still holds only its original data
 
       Examples:

@@ -156,12 +156,8 @@ fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
     let c = s.channel();
     let (peer, issuer) = &c.participants[&admin];
     let (_, subject) = &c.participants[&member];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let result = c
-        .world
-        .node(peer)
-        .revoke(issuer, &c.id, subject, retry, now);
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let result = node.revoke(issuer, &c.id, subject, retry, now);
     if action != "tries to revoke" {
         result.unwrap();
     } else {
@@ -173,12 +169,8 @@ fn revoke(s: &mut Scenario, admin: String, action: String, member: String) {
 fn leave(s: &mut Scenario, member: String) {
     let c = s.channel();
     let (peer, identity) = &c.participants[&member];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    c.world
-        .node(peer)
-        .leave(identity, &c.id, retry, now)
-        .unwrap();
+    let (node, retry, now) = c.world.fresh_request(peer);
+    node.leave(identity, &c.id, retry, now).unwrap();
 }
 
 #[then(
@@ -225,14 +217,6 @@ fn same_entries(s: &mut Scenario, first: String, second: String) {
     assert_eq!(
         c.world.valid(&c.participants[&first].0, &c.id),
         c.world.valid(&c.participants[&second].0, &c.id)
-    );
-}
-
-#[then("the node rejects the send request because there is no usable key")]
-fn send_without_key(s: &mut Scenario) {
-    assert_eq!(
-        s.last_request.take(),
-        Some((Request::Send, Err(Error::NoKey)))
     );
 }
 
@@ -313,9 +297,7 @@ fn demote(s: &mut Scenario, actor: String, subject: String) {
     let c = s.channel();
     let (peer, admin) = &c.participants[&actor];
     let (_, subject) = &c.participants[&subject];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let node = c.world.node(peer);
+    let (node, retry, now) = c.world.fresh_request(peer);
     let previous = node.members(&c.id).unwrap()[subject].role;
     node.change_member_role(
         admin,

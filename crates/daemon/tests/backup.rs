@@ -65,14 +65,12 @@ impl Scenario {
     }
 }
 
-#[given("an initialized daemon")]
-fn initialized(s: &mut Scenario) {
+#[given(regex = r"^an initialized daemon( with saved state, settings, and history archives)?$")]
+fn initialized(s: &mut Scenario, files: String) {
     Keys::create(&s.source, None).unwrap();
-}
-
-#[given("an initialized daemon with saved state, settings, and history archives")]
-fn state_and_archives(s: &mut Scenario) {
-    Keys::create(&s.source, None).unwrap();
+    if files.is_empty() {
+        return;
+    }
     fs::write(s.source.saved(), br#"{"version":5}"#).unwrap();
     fs::write(s.source.settings(), b"version: 2\n").unwrap();
     let history = s.source.history_archives();
@@ -88,31 +86,33 @@ fn no_keys(s: &mut Scenario) {
     assert!(!s.source.keys().exists());
 }
 
-#[given("the backup destination is an absent path")]
+#[given(
+    regex = r"^the backup destination is (an absent path|an empty directory|a file|a non-empty directory)$"
+)]
+fn destination(s: &mut Scenario, kind: String) {
+    let file = match kind.as_str() {
+        "an absent path" => {
+            assert!(!s.destination.exists());
+            return;
+        }
+        "a file" => s.destination.clone(),
+        directory => {
+            fs::create_dir(&s.destination).unwrap();
+            if directory == "an empty directory" {
+                #[cfg(unix)]
+                fs::set_permissions(&s.destination, fs::Permissions::from_mode(0o755)).unwrap();
+                return;
+            }
+            s.destination.join("existing")
+        }
+    };
+    fs::write(&file, OCCUPIED).unwrap();
+    s.occupied_file = Some(file);
+}
+
 #[then("the backup destination is absent")]
 fn absent_destination(s: &mut Scenario) {
     assert!(!s.destination.exists());
-}
-
-#[given("the backup destination is an empty directory")]
-fn empty_directory(s: &mut Scenario) {
-    fs::create_dir(&s.destination).unwrap();
-    #[cfg(unix)]
-    fs::set_permissions(&s.destination, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-#[given("the backup destination is a file")]
-fn destination_file(s: &mut Scenario) {
-    fs::write(&s.destination, OCCUPIED).unwrap();
-    s.occupied_file = Some(s.destination.clone());
-}
-
-#[given("the backup destination is a non-empty directory")]
-fn occupied_directory(s: &mut Scenario) {
-    fs::create_dir(&s.destination).unwrap();
-    let file = s.destination.join("existing");
-    fs::write(&file, OCCUPIED).unwrap();
-    s.occupied_file = Some(file);
 }
 
 #[when("the operator backs up the state directory")]
@@ -173,14 +173,6 @@ fn matching_files(s: &mut Scenario) {
     }
 }
 
-#[then("the backup reports no journal version")]
-fn no_journal_version(s: &mut Scenario) {
-    assert_eq!(
-        s.result.as_ref().unwrap().as_ref().unwrap().journal_version,
-        None
-    );
-}
-
 #[then("the backup directories and files are private on Unix")]
 fn private_files(s: &mut Scenario) {
     private(&s.destination, true);
@@ -215,14 +207,20 @@ fn private(path: &Path, directory: bool) {
     }
 }
 
-#[then("the backup is refused as an invalid destination")]
-fn invalid_destination(s: &mut Scenario) {
+#[then(
+    regex = r"^the backup is refused because (the destination is invalid|the source is not initialized)$"
+)]
+fn refused(s: &mut Scenario, reason: String) {
     let error = s.result.take().unwrap().unwrap_err();
-    assert!(
-        matches!(&error, BackupError::Destination(path) if path == &s.destination),
-        "{error}"
-    );
-    assert_eq!(error.code(), "invalid_argument");
+    if reason == "the destination is invalid" {
+        assert!(
+            matches!(&error, BackupError::Destination(path) if path == &s.destination),
+            "{error}"
+        );
+        assert_eq!(error.code(), "invalid_argument");
+    } else {
+        assert_eq!(error.code(), "not_initialized", "{error}");
+    }
 }
 
 #[then("the destination still holds only its original data")]
@@ -232,12 +230,6 @@ fn destination_unchanged(s: &mut Scenario) {
     if file != &s.destination {
         assert_eq!(fs::read_dir(&s.destination).unwrap().count(), 1);
     }
-}
-
-#[then("the backup is refused because the source is not initialized")]
-fn uninitialized(s: &mut Scenario) {
-    let error = s.result.take().unwrap().unwrap_err();
-    assert_eq!(error.code(), "not_initialized", "{error}");
 }
 
 #[given("the source journal holds a checkpoint and a committed message in its write-ahead log")]
@@ -295,10 +287,17 @@ fn live_journal(s: &mut Scenario) {
     });
 }
 
-#[then("the backup reports the version of the copied journal")]
-fn journal_version(s: &mut Scenario) {
+#[then(regex = r"^the backup reports (no journal version|the version of the copied journal)$")]
+fn journal_version(s: &mut Scenario, expected: String) {
     let result = s.result.as_ref().unwrap().as_ref().unwrap();
-    assert_eq!(result.journal_version, Some(airc_store::VERSION));
+    let copied = expected == "the version of the copied journal";
+    assert_eq!(
+        result.journal_version,
+        copied.then_some(airc_store::VERSION)
+    );
+    if !copied {
+        return;
+    }
     assert_eq!(
         airc_store::inspect(&s.destination.join("journal.db")).unwrap(),
         result.journal_version

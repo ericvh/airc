@@ -258,20 +258,18 @@ fn hold(s: &mut Signing, expected: String) {
     assert_eq!(s.node.signing_hold().map(|hold| hold.reason), reason);
 }
 
-#[then(regex = r"^the signing hold records position (\d+) for the (first|second) channel$")]
-fn hold_floor(s: &mut Signing, position: u64, channel: String) {
+#[then(
+    regex = r"^the signing (hold|marker) records position (\d+) for the (first|second) channel$"
+)]
+fn recorded_position(s: &mut Signing, source: String, position: u64, channel: String) {
     let stream = (s.stream.0.clone(), s.channel(&channel).clone());
-    let floors = &s.node.signing_hold().unwrap().floors;
-    assert_eq!(floors.get(&stream), Some(&position));
-    assert_eq!(floors.len(), 1 + usize::from(s.second_channel.is_some()));
-}
-
-#[then(regex = r"^the signing marker records position (\d+) for the (first|second) channel$")]
-fn marker_head(s: &mut Signing, position: u64, channel: String) {
-    let stream = (s.stream.0.clone(), s.channel(&channel).clone());
-    let heads = s.heads();
-    assert_eq!(heads.get(&stream), Some(&position));
-    assert_eq!(heads.len(), 1 + usize::from(s.second_channel.is_some()));
+    let positions = if source == "hold" {
+        &s.node.signing_hold().unwrap().floors
+    } else {
+        &s.heads()
+    };
+    assert_eq!(positions.get(&stream), Some(&position));
+    assert_eq!(positions.len(), 1 + usize::from(s.second_channel.is_some()));
 }
 
 #[then(regex = r"^the check adds (a|no) hold record to the journal$")]

@@ -43,29 +43,24 @@ fn group(s: &mut Scenario) {
     );
 }
 
-#[when(regex = r"^Alice issues a (one-use compact|full) invitation(?: lasting ([0-9]+) seconds)?$")]
-fn invitation(s: &mut Scenario, form: String, ttl: String) {
-    let mut args = vec!["channel", "invite", &s.compact.channel, "--uses", "1"];
-    if form == "one-use compact" {
+#[when(
+    regex = r"^Alice issues a (one-use compact|full|compact) invitation(?: lasting ([0-9]+) seconds)?(?: with (new|full) history)?$"
+)]
+fn invitation(s: &mut Scenario, form: String, ttl: String, history: String) {
+    let mut args = vec!["channel", "invite", &s.compact.channel];
+    if form != "compact" {
+        args.extend(["--uses", "1"]);
+    }
+    if form != "full" {
         args.push("--compact");
     }
     if !ttl.is_empty() {
         args.extend(["--ttl", &ttl]);
     }
+    if !history.is_empty() {
+        args.extend(["--history", &history]);
+    }
     let result = s.compact.parties["Alice"].json(&args);
-    s.compact.invitation = text(&result, "invite");
-}
-
-#[when(regex = r"^Alice issues a compact invitation with (new|full) history$")]
-fn invitation_with_history(s: &mut Scenario, history: String) {
-    let result = s.compact.parties["Alice"].json(&[
-        "channel",
-        "invite",
-        &s.compact.channel,
-        "--compact",
-        "--history",
-        &history,
-    ]);
     s.compact.invitation = text(&result, "invite");
 }
 
@@ -78,17 +73,22 @@ fn send(s: &mut Scenario, message: String) {
         .get_or_insert_with(|| text(&written, "id"));
 }
 
-#[then(regex = r"^Alice's roster lists Bob with (new|full) history$")]
+#[then(regex = r"^Alice's roster lists Bob(?: with (new|full) history)?$")]
 fn member_history(s: &mut Scenario, history: String) {
     let bob = s.compact.parties["Bob"].json(&["identity", "show"]);
+    if let Some(contact) = &s.compact.resolved {
+        assert_eq!(contact["identity"], bob["identity"]);
+    }
     let members = s.compact.parties["Alice"].json(&["channel", "members", &s.compact.channel]);
     let member = members["members"]
         .as_array()
         .unwrap()
         .iter()
         .find(|member| member["identity"] == bob["identity"])
-        .unwrap();
-    assert_eq!(member["history"], history);
+        .expect("Bob is a member");
+    if !history.is_empty() {
+        assert_eq!(member["history"], history);
+    }
 }
 
 #[then(regex = r"^Bob reads (only the message after admission|both messages)$")]
@@ -123,6 +123,16 @@ fn visible_history(s: &mut Scenario, messages: String) {
 fn size(s: &mut Scenario) {
     assert!(s.compact.invitation.starts_with("invite:v4."));
     assert!(s.compact.invitation.len() <= 320);
+}
+
+impl Exchange {
+    fn contact_token(&self) -> String {
+        text(self.contact.as_ref().unwrap(), "contact")
+    }
+
+    fn resolve(&self, participant: &str, token: &str) -> (Value, i32) {
+        private_call(&self.parties[participant], &["contact", "resolve"], token)
+    }
 }
 
 fn private_call(party: &Party, args: &[&str], token: &str) -> (Value, i32) {
@@ -221,7 +231,7 @@ fn extend_invitation_expiry(s: &mut Scenario) {
     let mut token = compact::parse_invitation(&s.compact.invitation).unwrap();
     token.capability.expires_ms = extend_expiry(token.capability.expires_ms);
     s.compact.invitation = compact::invitation(&token).unwrap();
-    other_holder(s, "Bob".to_owned());
+    s.compact.response = Some(join_invitation(s, "Bob"));
 }
 
 fn extend_expiry(issued_expiry: u64) -> u64 {
@@ -271,9 +281,23 @@ fn require_auth(s: &mut Scenario) {
     alice.start_with(&["--require-peer-auth"]);
 }
 
-#[when(regex = r"^(Alice|Bob) pins (Alice|Bob)'s fingerprint$")]
-fn pin_holder(s: &mut Scenario, holder: String, issuer: String) {
-    pin_fingerprint(s, &holder, &issuer, &issuer);
+#[when(
+    regex = r"^(Alice|Bob) pins (Alice|Bob|Carol)'s fingerprint(?: for (Alice|Bob)'s endpoint)?$"
+)]
+fn pin_holder(s: &mut Scenario, holder: String, signer: String, endpoint: String) {
+    let auth = |name: &str| s.compact.parties[name].json(&["peer", "auth", "fingerprint"]);
+    let key = auth(&signer);
+    let address = if endpoint.is_empty() {
+        &key
+    } else {
+        &auth(&endpoint)
+    };
+    s.compact.parties[&holder].json(&[
+        "peer",
+        "pin",
+        &text(address, "endpoint"),
+        &text(&key, "fingerprint"),
+    ]);
 }
 
 #[when("Bob pins Alice's full key")]
@@ -383,18 +407,6 @@ fn same_holder(s: &mut Scenario) {
 #[when("Alice releases the signing hold")]
 fn release(s: &mut Scenario) {
     s.compact.parties["Alice"].json(&["daemon", "release-signing"]);
-}
-
-#[when("Bob pins Carol's fingerprint for Alice's endpoint")]
-fn mismatch(s: &mut Scenario) {
-    pin_fingerprint(s, "Bob", "Alice", "Carol");
-}
-
-fn pin_fingerprint(s: &Scenario, holder: &str, endpoint_of: &str, fingerprint_of: &str) {
-    let auth = |name| s.compact.parties[name].json(&["peer", "auth", "fingerprint"]);
-    let endpoint = text(&auth(endpoint_of), "endpoint");
-    let fingerprint = text(&auth(fingerprint_of), "fingerprint");
-    s.compact.parties[holder].json(&["peer", "pin", &endpoint, &fingerprint]);
 }
 
 #[then("Bob's daemon reports a peer pin conflict and leaves the channel untracked")]
@@ -534,25 +546,17 @@ fn contact(s: &mut Scenario, ttl: String) {
 fn extend_contact_expiry(s: &mut Scenario) {
     use airc_api::text::compact;
 
-    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
+    let token = s.compact.contact_token();
     let mut contact = compact::parse_contact(&token).unwrap();
     contact.capability.expires_ms = extend_expiry(contact.capability.expires_ms);
     let extended = compact::contact(&contact).unwrap();
-    s.compact.response = Some(private_call(
-        &s.compact.parties["Alice"],
-        &["contact", "resolve"],
-        &extended,
-    ));
+    s.compact.response = Some(s.compact.resolve("Alice", &extended));
 }
 
 #[when("Alice resolves the compact contact")]
 fn resolve(s: &mut Scenario) {
-    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
-    s.compact.resolved = Some(succeed_without_token(private_call(
-        &s.compact.parties["Alice"],
-        &["contact", "resolve"],
-        &token,
-    )));
+    let token = s.compact.contact_token();
+    s.compact.resolved = Some(succeed_without_token(s.compact.resolve("Alice", &token)));
 }
 
 #[when(
@@ -568,30 +572,23 @@ fn mismatched_contact(s: &mut Scenario, key: String) {
     };
     let bob = full_contact("Bob");
     let carol = full_contact("Carol");
-    let mismatched = if key == "signing key" {
-        ContactBundle {
-            identity: carol.identity,
-            kem_key: bob.kem,
-            chain: bob.chain,
-        }
-    } else {
-        ContactBundle {
-            identity: bob.identity,
-            kem_key: carol.kem,
-            chain: bob.chain,
-        }
+    let mut mismatched = ContactBundle {
+        identity: bob.identity,
+        kem_key: bob.kem,
+        chain: bob.chain,
     };
-    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
+    if key == "signing key" {
+        mismatched.identity = carol.identity;
+    } else {
+        mismatched.kem_key = carol.kem;
+    }
+    let token = s.compact.contact_token();
     let mut offer = compact::parse_contact(&token).unwrap();
     let expected = mismatched.fingerprint().unwrap();
     assert_ne!(offer.bundle, expected);
     offer.bundle = expected;
     let different = compact::contact(&offer).unwrap();
-    let answer = private_call(
-        &s.compact.parties["Alice"],
-        &["contact", "resolve"],
-        &different,
-    );
+    let answer = s.compact.resolve("Alice", &different);
     assert!(!answer.0.to_string().contains(&different));
     s.compact.response = Some(answer);
 }
@@ -599,12 +596,7 @@ fn mismatched_contact(s: &mut Scenario, key: String) {
 #[then("Alice's daemon refuses to resolve the contact")]
 fn reject_mismatched_contact(s: &mut Scenario) {
     let answer = s.compact.response.take().unwrap();
-    assert!(
-        !answer
-            .0
-            .to_string()
-            .contains(&text(s.compact.contact.as_ref().unwrap(), "contact"))
-    );
+    assert!(!answer.0.to_string().contains(&s.compact.contact_token()));
     assert_refused(answer);
 }
 
@@ -626,31 +618,14 @@ fn withdraw(s: &mut Scenario) {
 
 #[then("Carol cannot resolve the compact contact")]
 fn withdrawn(s: &mut Scenario) {
-    let token = text(s.compact.contact.as_ref().unwrap(), "contact");
-    assert_refused(private_call(
-        &s.compact.parties["Carol"],
-        &["contact", "resolve"],
-        &token,
-    ));
+    let token = s.compact.contact_token();
+    assert_refused(s.compact.resolve("Carol", &token));
 }
 
 #[when("Alice grants Bob membership using the resolved contact")]
 fn grant(s: &mut Scenario) {
     let contact = text(s.compact.resolved.as_ref().unwrap(), "contact");
     s.compact.parties["Alice"].json(&["channel", "grant", &s.compact.channel, &contact]);
-}
-
-#[then("Alice sees Bob as a member")]
-fn granted(s: &mut Scenario) {
-    let bob = &s.compact.resolved.as_ref().unwrap()["identity"];
-    let members = s.compact.parties["Alice"].json(&["channel", "members", &s.compact.channel]);
-    assert!(
-        members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|member| &member["identity"] == bob)
-    );
 }
 
 #[when("Alice sends a direct message using the resolved contact")]

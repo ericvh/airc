@@ -98,6 +98,15 @@ Feature: Copies before an upgrade
       And the log gives the record "one"
       And the database at "journal.db.v17" is unchanged
 
+    Scenario: The upgrade stops when the copy belongs to another database
+      Given a database of version 17 at "other.db" with the checkpoint "kept" and the record "other"
+      And a matching copy of "other.db" is at "journal.db.v17"
+      When the caller upgrades the log at "journal.db"
+      Then the store refuses the upgrade from version 17 because "journal.db.v17" is a conflicting copy
+      And the caller's upgrade did not run
+      And the database at "journal.db" is unchanged
+      And the database at "journal.db.v17" is unchanged
+
     Scenario Outline: The upgrade stops when <copy> is at the copy path
       Given <copy> is at "journal.db.v17"
       When the caller upgrades the log at "journal.db"
@@ -108,12 +117,11 @@ Feature: Copies before an upgrade
 
       Examples:
         | copy                                                   |
-        | a copy of another database of version 17               |
         | a hard link to "journal.db"                            |
-        | a copy of "journal.db" with another version            |
+        | a copy with another version of "journal.db"            |
 
       @unix
       Examples:
         | copy                                                   |
-        | a copy of "journal.db" that others can read            |
+        | a publicly readable copy of "journal.db"               |
         | a symbolic link to a matching copy of "journal.db"     |

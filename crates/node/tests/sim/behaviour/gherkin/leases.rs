@@ -10,24 +10,21 @@ fn contract(s: &mut Scenario, actor: String, quorum: String, name: String, durat
     let c = s.channel();
     let id = if quorum.is_empty() {
         let (peer, key) = &c.participants[&actor];
-        let now = c.world.now_ms;
-        let retry = c.world.fresh();
-        c.world
-            .node(peer)
-            .declare(
-                key,
-                &c.id,
-                Declaration {
-                    name: name.clone(),
-                    arbiter: key.clone(),
-                    slots: 1,
-                    lease_ms: duration,
-                    margin_ms: 50,
-                },
-                retry,
-                now,
-            )
-            .unwrap()
+        let (node, retry, now) = c.world.fresh_request(peer);
+        node.declare(
+            key,
+            &c.id,
+            Declaration {
+                name: name.clone(),
+                arbiter: key.clone(),
+                slots: 1,
+                lease_ms: duration,
+                margin_ms: 50,
+            },
+            retry,
+            now,
+        )
+        .unwrap()
     } else {
         super::quorum::open_quorum(
             c,
@@ -50,10 +47,8 @@ fn request_lease(s: &mut Scenario, actor: String, quorum: String, name: String, 
     let contract = s.contracts[&name].clone();
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
+    let (node, retry, now) = c.world.fresh_request(peer);
     let renew = renew == "with";
-    let node = c.world.node(peer);
     if quorum.is_empty() {
         node.lease_request(
             key,

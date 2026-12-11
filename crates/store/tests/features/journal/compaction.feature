@@ -18,11 +18,11 @@ Feature: Compaction
     @compaction
     Scenario: Compaction fails while a reader is reading the log
       When the caller tries to compact the log
-      Then the store refuses compaction because a live reader prevents the truncation of the write-ahead log
+      Then the compaction is blocked by a live reader
 
     Scenario: Compaction succeeds after the reader stops
       Given the caller tries to compact the log
-      And the store refuses compaction because a live reader prevents the truncation of the write-ahead log
+      And the compaction is blocked by a live reader
       When the reader stops reading the log
       And the caller tries to compact the log
       Then the compaction succeeds
@@ -60,7 +60,7 @@ Feature: Compaction
     Scenario: A compaction that fails keeps the contents of the log
       Given a reader is reading the log
       When the caller tries to compact the log
-      Then the store refuses compaction because a live reader prevents the truncation of the write-ahead log
+      Then the compaction is blocked by a live reader
       When the caller opens the log again
       Then the log gives the checkpoint "state"
       And the log gives these rows:
@@ -77,8 +77,13 @@ Feature: Compaction
       And the write-ahead log of the database is empty
 
     Scenario: Compaction gives back the pages of a row that a checkpoint deletes
-      Given a row of the log holds a value of several pages
-      When the caller writes a checkpoint that deletes the row
+      Given the caller writes the checkpoint "state"
+      And the caller tries to compact the log
+      And the compaction succeeds
+      And a row of the log holds a value of several pages
+      When the caller writes the checkpoint "state" with these row changes:
+        | Change | Key   | Value |
+        | delete | entry |       |
       And the caller tries to compact the log
       Then the compaction succeeds
       And the database is not larger than the compacted database was without the row

@@ -206,6 +206,7 @@ async fn agent_evidence(s: &mut Adoption, source: String) {
 }
 
 #[given("the agent starts")]
+#[when("the agent starts")]
 async fn start(s: &mut Adoption) {
     s.start().await;
 }
@@ -213,12 +214,6 @@ async fn start(s: &mut Adoption) {
 #[when("the agent stops")]
 async fn stop(s: &mut Adoption) {
     s.stop().await;
-}
-
-#[when("the agent restarts")]
-async fn restart(s: &mut Adoption) {
-    s.stop().await;
-    s.start().await;
 }
 
 #[when(

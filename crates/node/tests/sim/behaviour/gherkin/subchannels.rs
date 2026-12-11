@@ -6,11 +6,8 @@ fn create_subchannel(s: &mut Scenario, actor: String, name: String, parent: Stri
     let parent_id = (!parent.is_empty()).then(|| s.subchannels[&parent].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node
         .create_subchannel(
             key,
             &c.id,
@@ -68,9 +65,7 @@ impl Scenario {
         let sub = self.forge_subchannel(target);
         let c = self.channel();
         let (peer, key) = &c.participants[actor];
-        let now = c.world.now_ms;
-        let retry = c.world.fresh();
-        let node = c.world.node(peer);
+        let (node, retry, now) = c.world.fresh_request(peer);
         match sub {
             Some(id) => node.edit_subchannel(key, &c.id, &id, SubChange::Forge(forge), retry, now),
             None => node.edit_channel(key, &c.id, ChannelChange::Forge(forge), retry, now),

@@ -98,6 +98,7 @@ pub enum Error {
 
 /// A checkpoint and the records appended after it.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Contents {
     /// The latest checkpoint, if one has been written.
     pub checkpoint: Option<Vec<u8>>,

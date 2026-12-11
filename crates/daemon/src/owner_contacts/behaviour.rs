@@ -72,13 +72,10 @@ impl Configuration {
     }
 
     fn pairings(&self) -> &Pairings {
-        self.result
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
+        let Some(Ok(Some(pairings))) = &self.result else {
+            panic!("expected a loaded owner contact file");
+        };
+        pairings
     }
 
     fn refusal(&mut self) -> state::Error {
@@ -109,18 +106,18 @@ fn document(s: &mut Configuration, step: &Step) {
     );
 }
 
-#[given(regex = r"^its (watch|share) list contains a bare address$")]
-fn bare_address(s: &mut Configuration, list: String) {
-    s.add_route(&list, json!(text::peer_addr(&s.endpoint)));
-}
-
-#[given(regex = r"^its (watch|share) list contains an address mapping (with|without) a pin$")]
-fn address_mapping(s: &mut Configuration, list: String, pin: String) {
+#[given(
+    regex = r"^its (watch|share) list contains (a bare address|an address mapping with(?:out)? a pin)$"
+)]
+fn address(s: &mut Configuration, list: String, form: String) {
     let addr = text::peer_addr(&s.endpoint);
-    let mut route = json!({"addr": addr});
-    if pin == "with" {
-        route["peer_auth"] = json!(text::peer_auth_key(&s.pin));
-    }
+    let route = match form.as_str() {
+        "a bare address" => json!(addr),
+        "an address mapping with a pin" => {
+            json!({"addr": addr, "peer_auth": text::peer_auth_key(&s.pin)})
+        }
+        _ => json!({"addr": addr}),
+    };
     s.add_route(&list, route);
 }
 
@@ -161,17 +158,14 @@ fn routes(s: &mut Configuration, expected: usize, list: String) {
     }
 }
 
-#[then("the route supplies no peer authentication pin")]
-fn no_pin(s: &mut Configuration) {
-    assert!(s.pairings().peer_auth_pins().is_empty());
-}
-
-#[then("the daemon reads exactly the mapped endpoint's peer authentication pin")]
-fn endpoint_pin(s: &mut Configuration) {
-    assert_eq!(
-        s.pairings().peer_auth_pins(),
-        [(s.endpoint.peer.clone(), s.pin.clone())]
-    );
+#[then(regex = r"^the routes supply (no pin|only the mapped endpoint's pin)$")]
+fn pins(s: &mut Configuration, expected: String) {
+    let pins = s.pairings().peer_auth_pins();
+    if expected == "no pin" {
+        assert!(pins.is_empty());
+    } else {
+        assert_eq!(pins, [(s.endpoint.peer.clone(), s.pin.clone())]);
+    }
 }
 
 #[then("it refuses the file because an address mapping requires version 2")]

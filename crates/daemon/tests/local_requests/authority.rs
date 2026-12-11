@@ -62,6 +62,13 @@ impl Authority {
         call(self.daemon.as_ref().unwrap(), request).await.unwrap()
     }
 
+    async fn messages(&self, channel: &str) -> Messages {
+        let page = self
+            .primary(json!({"op": "message_read", "channel": channel}))
+            .await;
+        serde_json::from_value(page).unwrap()
+    }
+
     async fn bound(&mut self, request: Value) {
         self.answer = Some(self.socket.as_mut().unwrap().call(request).await);
     }
@@ -191,11 +198,7 @@ async fn forward(s: &mut Authority, source: String, destination: String) {
 async fn forwarded(s: &mut Authority, group: String) {
     let written: Written = serde_json::from_value(s.take_answer().unwrap()).unwrap();
     assert_eq!(written.channel, s.groups[&group]);
-    let page: Messages = serde_json::from_value(
-        s.primary(json!({"op": "message_read", "channel": written.channel}))
-            .await,
-    )
-    .unwrap();
+    let page = s.messages(&written.channel).await;
     let forward = page
         .items
         .iter()
@@ -208,11 +211,7 @@ async fn forwarded(s: &mut Authority, group: String) {
 #[then("neither group contains a forward")]
 async fn no_forward(s: &mut Authority) {
     for (group, channel) in &s.groups {
-        let page: Messages = serde_json::from_value(
-            s.primary(json!({"op": "message_read", "channel": channel}))
-                .await,
-        )
-        .unwrap();
+        let page = s.messages(channel).await;
         assert!(
             page.items
                 .iter()
@@ -240,14 +239,13 @@ fn refused(s: &mut Authority, code: String) {
     assert_eq!(s.take_answer().unwrap_err().code, code);
 }
 
-#[when("the bound client selects the primary identity in a status request")]
-async fn override_identity(s: &mut Authority) {
-    s.bound(json!({"op": "status", "as": s.primary})).await;
-}
-
-#[when("the bound client asks for its status")]
-async fn status(s: &mut Authority) {
-    s.bound(json!({"op": "status"})).await;
+#[when(regex = r"^the bound client asks for its status( as the primary identity)?$")]
+async fn status(s: &mut Authority, identity: String) {
+    let mut request = json!({"op": "status"});
+    if !identity.is_empty() {
+        request["as"] = json!(s.primary);
+    }
+    s.bound(request).await;
 }
 
 #[then("the status names the helper")]

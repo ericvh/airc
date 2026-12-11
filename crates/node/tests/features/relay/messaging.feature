@@ -13,21 +13,23 @@ Feature: Messages through a relay
     And Alice admits Ben as a writer with access to new messages
     And Alice sends "Welcome" in the channel
     When Ben and Helen follow the channel
-    Then Ben reads these messages:
+    Then Ben reads these messages in the group channel:
       | Message |
       | Welcome |
-    And Helen reads these messages:
+    And Helen reads these messages in the group channel:
       | Message        |
       | Earlier report |
       | Welcome        |
 
     When Ben sends "Build complete" in the channel
-    Then Alice and Helen read these messages:
+    Then Alice and Helen read these messages in the group channel:
       | Message        |
       | Earlier report |
       | Welcome        |
       | Build complete |
 
     When Ben sends "Private report" directly to Alice
-    Then Alice reads "Private report" in the direct channel
+    Then Alice reads these messages in the direct channel:
+      | Message        |
+      | Private report |
     And the replica for Helen has no copy of the direct channel

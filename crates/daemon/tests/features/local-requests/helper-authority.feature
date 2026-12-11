@@ -63,7 +63,7 @@ Feature: Authorizing a helper on a bound local connection
         | the daemon-wide changes |
 
     Scenario: A bound connection cannot switch to the primary identity
-      When the bound client selects the primary identity in a status request
+      When the bound client asks for its status as the primary identity
       Then the daemon refuses with "invalid_request"
       When the bound client asks for its status
       Then the status names the helper

@@ -26,7 +26,7 @@ Feature: Direct channels
     And the replicas synchronize
     And Ben sends "Received" directly to Alice
     And the replicas synchronize
-    Then Alice and Ben read these direct messages:
+    Then Alice and Ben read these messages in order in the direct channel:
       | Message        |
       | Private report |
       | Received       |

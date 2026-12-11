@@ -154,14 +154,10 @@ async fn restart(s: &mut ProfileSocket) {
     s.daemon = Some(Daemon::start(&s.paths).await);
 }
 
-#[then("the profile and both channels show that status")]
-async fn visible(s: &mut ProfileSocket) {
-    s.assert_status(Some(s.status.as_ref().unwrap())).await;
-}
-
-#[then("the profile and both channels show no status")]
-async fn absent(s: &mut ProfileSocket) {
-    s.assert_status(None).await;
+#[then(regex = r"^the profile and both channels show (that|no) status$")]
+async fn visible(s: &mut ProfileSocket, expected: String) {
+    let status = (expected == "that").then(|| s.status.as_ref().unwrap());
+    s.assert_status(status).await;
 }
 
 #[tokio::test]

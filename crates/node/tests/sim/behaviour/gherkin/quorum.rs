@@ -23,11 +23,8 @@ pub(super) fn open_quorum(c: &mut Channel, actor: &str, name: &str, kind: Quorum
         consistency: Consistency::Strict,
         kind,
     };
-    let retry = c.world.fresh();
-    let now = c.world.now_ms;
-    c.world
-        .node(peer)
-        .declare_quorum(key, &c.id, declaration, retry, now)
+    let (node, retry, now) = c.world.fresh_request(peer);
+    node.declare_quorum(key, &c.id, declaration, retry, now)
         .unwrap()
 }
 
@@ -36,22 +33,19 @@ fn ballot(s: &mut Scenario, actor: String, decision: String, name: String) {
     let vote = s.votes[&name].clone();
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let retry = c.world.fresh();
-    let now = c.world.now_ms;
-    c.world
-        .node(peer)
-        .cast_ballot(
-            key,
-            &c.id,
-            airc_node::Ballot {
-                contract: &vote,
-                epoch: None,
-                approve: decision == "yes",
-            },
-            retry,
-            now,
-        )
-        .unwrap();
+    let (node, retry, now) = c.world.fresh_request(peer);
+    node.cast_ballot(
+        key,
+        &c.id,
+        airc_node::Ballot {
+            contract: &vote,
+            epoch: None,
+            approve: decision == "yes",
+        },
+        retry,
+        now,
+    )
+    .unwrap();
 }
 
 #[when(regex = r"^the replicas process quorum decisions at (\d+) milliseconds after setup$")]
