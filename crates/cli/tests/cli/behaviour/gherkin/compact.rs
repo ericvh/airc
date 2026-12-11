@@ -420,3 +420,47 @@ fn read_direct(s: &mut Scenario) {
     let channel = text(s.compact.direct.as_ref().unwrap(), "channel");
     s.compact.parties["Alice"].sees(&channel, &["Notes for the next meeting"]);
 }
+
+#[then("Bob can cancel the pending join")]
+fn can_cancel(s: &mut Scenario) {
+    let listing = s.compact.parties["Bob"].json(&["channel", "list"]);
+    assert!(
+        listing["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| {
+                channel["channel"] == s.compact.channel && channel["can_cancel_join"] == true
+            })
+    );
+}
+
+#[when("Bob cancels the pending join")]
+fn cancel(s: &mut Scenario) {
+    let bob = &s.compact.parties["Bob"];
+    let cmd = ["channel", "join-cancel", &s.compact.channel];
+    let (stdout, stderr, status) = bob.plain(&cmd, None);
+    assert_eq!(stdout, "Cancelled the pending compact invitation.\n");
+    assert!(stderr.is_empty());
+    assert_eq!(status, 0);
+}
+
+#[then("Bob cannot resume the cancelled invitation")]
+fn cannot_resume(s: &mut Scenario) {
+    let bob = &s.compact.parties["Bob"];
+    assert_refused(bob.raw(&["channel", "join-resume", &s.compact.channel]));
+}
+
+#[then("cancelling the same join has no effect")]
+fn cancel_again(s: &mut Scenario) {
+    let bob = &s.compact.parties["Bob"];
+    let cmd = ["channel", "join-cancel", &s.compact.channel];
+    assert_eq!(bob.json(&cmd)["cancelled"], false);
+    let (stdout, stderr, status) = bob.plain(
+        &["--plain", "channel", "join-cancel", &s.compact.channel],
+        None,
+    );
+    assert_eq!(stdout, "no\n");
+    assert!(stderr.is_empty());
+    assert_eq!(status, 0);
+}

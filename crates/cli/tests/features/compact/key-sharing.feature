@@ -121,6 +121,25 @@ Feature: Compact hybrid key sharing through the command line
       When Bob restarts his hybrid daemon
       Then Bob's channel list reports expired without the invitation
 
+  Rule: Cancelling a compact join discards its local retry credential.
+    A request already sent can still result in admission.
+
+    Scenario: A cancelled invitation cannot be resumed after a restart
+      Given Alice creates a hybrid group
+      When Alice issues a one-use compact invitation
+      And the invitation names an address outside Bob's transport policy
+      And Bob presents the same compact invitation
+      Then Bob can cancel the pending join
+      When Bob cancels the pending join
+      Then Bob's channel list reports invitation_required without the invitation
+      When Bob restarts his hybrid daemon
+      And Bob and Carol update Alice's direct route
+      Then Bob cannot resume the cancelled invitation
+      And cancelling the same join has no effect
+      When Bob redeems the compact invitation again
+      Then Bob becomes a member
+      And cancelling the same join has no effect
+
   Rule: A contact lookup resolves the issuer's exact keys until withdrawn.
     The verified public keys can still be used after withdrawal.
 

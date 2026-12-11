@@ -175,6 +175,20 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 ),
             ))
         }
+        ChannelCommand::JoinCancel { channel } => {
+            let value = session.call(Request::ChannelJoinCancel { channel })?;
+            let cancelled: bool = typed(&value["cancelled"])?;
+            let notice = if cancelled {
+                "Cancelled the pending compact invitation."
+            } else {
+                "No pending compact invitation."
+            };
+            Ok(Output::single(
+                value,
+                yes(cancelled).to_owned(),
+                notice.to_owned(),
+            ))
+        }
         ChannelCommand::Migrate {
             certificate,
             history,

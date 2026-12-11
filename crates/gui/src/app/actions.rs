@@ -55,6 +55,7 @@ pub(super) enum Action {
     Composer(Destination, composer::Action),
     Ack(u64),
     Reconnect,
+    CancelJoin(String),
     Daemon,
     OtherDaemons,
     PeerVersions,
@@ -101,6 +102,10 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Activity);
             }
             Action::OpenActivity(target) => self.jump(target),
+            Action::CancelJoin(channel) => self.begin_write(
+                Request::ChannelJoinCancel { channel },
+                PendingWrite::CancelJoin,
+            ),
             Action::MarkActivityRead(event) => {
                 self.app.activity.read_error = (!self.lookup(Query::ActivityRead(event)))
                     .then(|| "Cannot reach the attached daemon.".into());

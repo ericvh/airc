@@ -53,7 +53,7 @@ mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
-pub use compact::IncomingCompact;
+pub use compact::{CompactCancellation, IncomingCompact};
 use dialing::Dial;
 use ingress::Ingress;
 use pacing::ReadPacer;

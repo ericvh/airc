@@ -131,7 +131,9 @@ write that began while authorized can already be in flight.
   use count, and ordinary signed grant. A pending invitation and its
   expected fingerprint survive an ordinary restart. Resuming it repeats
   peer authentication and capability negotiation before sending the
-  secret.
+  secret. Cancelling a pending join closes its transport gate and
+  discards the saved invitation in the local journal. A request already
+  sent can still result in admission.
 - Add compact contacts for primary hybrid identities after the
   invitation path is verified. A daemon serves a contact only after
   its operator issues one with an expiry. The request uses the compact
@@ -255,7 +257,11 @@ can redeem it again, and the issuer's roster lists only that holder.
 The pin test restarts with both the journaled fingerprint and the
 old full pin in `state.json`, as after interrupted pin cleanup.
 A resolved contact can grant membership and address a direct message
-while the issuer is offline.
+while the issuer is offline. The CLI restarts after cancelling a join
+and verifies that it cannot resume the discarded invitation. The MCP
+and desktop tests exercise cancellation through their normal entry
+points. The transport test closes one exchange while a later exchange
+with the same endpoint completes.
 
 The transport loopback tests cover an approved private route, pin
 removal before a queued exchange connects, a change to an unrelated
@@ -274,10 +280,10 @@ other form. If a restart interrupts cleanup, the journaled fingerprint
 takes precedence while both forms are present.
 
 The acceptance checks cover the transport, node, and CLI boundaries.
-The current build still needs channel-scoped cancellation. It also
-needs to demonstrate that failed tentative routes cannot be reused
-through iroh's internal address cache. The private-route test observes
-the AiRC address book and discovery eligibility.
+The current build still needs to demonstrate that failed tentative
+routes cannot be reused through iroh's internal address cache. The
+private-route test observes the AiRC address book and discovery
+eligibility.
 
 - Fix encoding and fingerprint test vectors. Check cross-purpose
   separation, exact key and suite matching, both size limits, legacy

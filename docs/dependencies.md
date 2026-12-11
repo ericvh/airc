@@ -92,6 +92,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 
 | Library | Used in | For | Replaced |
 |---|---|---|---|
+| `airc-crypto` | `airc-gui` tests | Select the hybrid identity suite for compact invitation fixtures | Reuse the workspace suite identifier |
 | `assert_cmd` 2 | `airc-cli` tests | Locating the built binary and asserting on status and output | Hand-written assertions |
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
 | `tempfile` 3 | `airc-cli`, `airc-gui`, `airc-store`, `airc-mailbox` tests | Temporary state directories, attachment files, and CLI subprocess I/O | Hand-written scratch directories |

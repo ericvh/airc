@@ -6,7 +6,7 @@ mod tests;
 use std::collections::{BTreeSet, HashMap};
 use std::future::poll_fn;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_proto::compact::{ExchangeReply, ExchangeRequest};
 use airc_proto::limits::MAX_COMPACT_EXCHANGE_BYTES;
 use airc_proto::{decode_strict, encode};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::{Error, PeerAddr, PeerId, Shared, Transport, endpoint_id, peer_auth, relay_url, tls};
 
@@ -98,14 +98,16 @@ struct Gate {
     peer: EndpointId,
     known: bool,
     valid: bool,
+    ended: Arc<Notify>,
     connection: Option<Connection>,
 }
 
 impl Gate {
     fn invalidate(&mut self) {
         self.valid = false;
+        self.ended.notify_one();
         if let Some(connection) = &self.connection {
-            connection.close(1u32.into(), b"compact pin policy changed");
+            connection.close(1u32.into(), b"compact authorization ended");
         }
     }
 
@@ -118,9 +120,32 @@ impl Gate {
     }
 }
 
+/// Closes the authorization gate for one outgoing compact exchange.
+pub struct CompactCancellation {
+    shared: Weak<Shared>,
+    session: u64,
+}
+
+impl CompactCancellation {
+    /// Prevents the exchange from starting or continuing an authorized write.
+    pub fn cancel(&self) {
+        if let Some(shared) = self.shared.upgrade()
+            && let Some(gate) = shared
+                .compact
+                .lock()
+                .expect("lock")
+                .active
+                .get_mut(&self.session)
+        {
+            gate.invalidate();
+        }
+    }
+}
+
 struct Session {
     shared: Arc<Shared>,
     id: u64,
+    ended: Arc<Notify>,
 }
 
 impl Session {
@@ -143,23 +168,29 @@ impl Session {
         }
         let id = state.next_session;
         state.next_session = id.wrapping_add(1);
+        let ended = Arc::new(Notify::new());
         state.active.insert(
             id,
             Gate {
                 peer,
                 known,
                 valid: true,
+                ended: Arc::clone(&ended),
                 connection,
             },
         );
         Ok(Self {
             shared: Arc::clone(shared),
             id,
+            ended,
         })
     }
 
-    fn is_open(&self) -> bool {
-        self.shared.compact.lock().expect("lock").active[&self.id].is_open()
+    fn cancellation(&self) -> CompactCancellation {
+        CompactCancellation {
+            shared: Arc::downgrade(&self.shared),
+            session: self.id,
+        }
     }
 
     fn attach(&self, connection: &Connection) -> Result<(), Error> {
@@ -397,6 +428,22 @@ impl Transport {
         expires_ms: u64,
         request: ExchangeRequest,
     ) -> impl Future<Output = Result<ExchangeReply, Error>> + use<'transport> {
+        self.prepare_compact_exchange(addr, expected, expires_ms, request)
+            .1
+    }
+
+    /// Prepares an exchange and returns a handle to close its exact gate.
+    /// A refused preparation has no gate and returns the refusal when polled.
+    pub fn prepare_compact_exchange<'transport>(
+        &'transport self,
+        addr: &PeerAddr,
+        expected: KeyFingerprint,
+        expires_ms: u64,
+        request: ExchangeRequest,
+    ) -> (
+        Option<CompactCancellation>,
+        impl Future<Output = Result<ExchangeReply, Error>> + use<'transport>,
+    ) {
         let pending = (|| {
             if expired(expires_ms) {
                 return Err(Error::CompactExchange);
@@ -405,15 +452,16 @@ impl Transport {
             let session = Session::begin(&self.shared, route.id, None)?;
             Ok((route, session))
         })();
-        async move {
+        let cancellation = pending
+            .as_ref()
+            .ok()
+            .map(|(_, session)| session.cancellation());
+        let exchange = async move {
             let (route, session) = pending?;
-            if !session.is_open() {
-                return Err(Error::PeerAuthUnpinned);
-            }
             if expired(expires_ms) {
                 return Err(Error::CompactExchange);
             }
-            tokio::time::timeout(TIMEOUT, async {
+            let run = tokio::time::timeout(TIMEOUT, async {
                 let connection = self
                     .shared
                     .endpoint
@@ -423,10 +471,14 @@ impl Transport {
                 session.attach(&connection)?;
                 self.exchange_on(&session, &connection, expected, expires_ms, request)
                     .await
-            })
-            .await
-            .map_err(|_| Error::CompactExchange)?
-        }
+            });
+            tokio::select! {
+                biased;
+                () = session.ended.notified() => Err(Error::PeerAuthUnpinned),
+                result = run => result.map_err(|_| Error::CompactExchange)?,
+            }
+        };
+        (cancellation, exchange)
     }
 
     fn compact_route(&self, addr: &PeerAddr) -> Result<::iroh::EndpointAddr, Error> {

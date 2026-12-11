@@ -711,9 +711,23 @@ impl Chat {
         }
         if self.app.online
             && let Some(channel) = self.app.channel()
-            && let Some(stage) = channel.join_stage
+            && (channel.join_stage.is_some() || channel.can_cancel_join)
         {
-            ui.label(caption(stage.message()));
+            ui.horizontal_wrapped(|ui| {
+                if let Some(stage) = channel.join_stage {
+                    ui.label(caption(stage.message()));
+                }
+                if channel.can_cancel_join
+                    && ui
+                        .add_enabled(
+                            self.app.pending_write.is_none(),
+                            egui::Button::new("Cancel join"),
+                        )
+                        .clicked()
+                {
+                    actions.push(Action::CancelJoin(channel.channel.clone()));
+                }
+            });
         }
         self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {

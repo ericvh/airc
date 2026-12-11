@@ -173,6 +173,7 @@ mod tests {
             peer: None,
             member: true,
             join_stage: None,
+            can_cancel_join: false,
             cursor: 0,
             unread: 0,
             successor: None,

@@ -320,6 +320,7 @@ name = "airc-gui"
 version = "0.3.0"
 dependencies = [
  "airc-api",
+ "airc-crypto",
  "airc-daemon",
  "airc-net",
  "airc-proto",

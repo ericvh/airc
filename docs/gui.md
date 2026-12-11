@@ -873,6 +873,10 @@ the rows of the chosen pane on the right. Its panes are in three groups.
 
 ![The settings window once per pane, with a sample identity, sample mailbox registrations, and no daemon](images/settings.png)
 
+**Cancel join** appears in the conversation while the daemon holds a
+pending compact invitation. It removes the local retry credential.
+A request already sent can still result in admission.
+
 The Identity pane offers **Create compact contact** for hybrid identities.
 The generated token can be copied or withdrawn from its dialog. Paste a
 compact contact in the grant or direct-message form to resolve it before

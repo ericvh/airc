@@ -156,6 +156,46 @@ impl Mcp {
 }
 
 #[test]
+fn mcp_cancels_a_pending_join_by_channel_token() {
+    use airc_api::text::compact;
+    use airc_crypto::suites::Hybrid;
+
+    let mut issuer = Party::new_with_suite("compact-issuer", Hybrid::ID);
+    let mut holder = Party::new_with_suite("compact-holder", Hybrid::ID);
+    issuer.start();
+    holder.start();
+    let channel = text(
+        &issuer.json(&["channel", "create", "Field notes"]),
+        "channel",
+    );
+    let invite = issuer.json(&["channel", "invite", &channel, "--compact"]);
+    let mut token = compact::parse_invitation(&text(&invite, "invite")).unwrap();
+    token.capability.direct = vec!["192.0.2.1:443".parse().unwrap()];
+    let pending = compact::invitation(&token).unwrap();
+    let (out, err, status) = holder.plain(&["--json", "channel", "join", "-"], Some(&pending));
+    assert_eq!(status, 1);
+    assert!(err.is_empty());
+    assert!(!out.contains(&pending));
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap()["error"]["code"],
+        "compact_route"
+    );
+
+    let mut mcp = Mcp::start(&holder);
+    let channel = json!({"channel": channel});
+    assert_eq!(
+        mcp.call("join_cancel", channel.clone()),
+        json!({"cancelled": true})
+    );
+    assert_eq!(mcp.fails("join_resume", channel.clone()), "compact_refused");
+    assert_eq!(
+        mcp.call("join_cancel", channel),
+        json!({"cancelled": false})
+    );
+    assert_eq!(mcp.close(), 0);
+}
+
+#[test]
 fn the_server_follows_the_protocol() {
     let party = Party::new("mcp-proto");
     let mut mcp = Mcp::start(&party);
@@ -234,6 +274,7 @@ fn the_server_follows_the_protocol() {
             "dm",
             "join",
             "join_resume",
+            "join_cancel",
             "grant",
             "revoke",
             "change_member_role",

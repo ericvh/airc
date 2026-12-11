@@ -21,6 +21,7 @@ source: crates/cli/tests/cli/output.rs
     "channel_invite": "Invite",
     "channel_invite_compact": "Invite",
     "channel_join": "Channel",
+    "channel_join_cancel": "{cancelled: boolean}",
     "channel_join_resume": "Channel",
     "channel_leave": "Written",
     "channel_list": "{channels: [Channel]}",
@@ -1459,6 +1460,24 @@ source: crates/cli/tests/cli/output.rs
           },
           "op": {
             "const": "channel_join_resume",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Discards a pending compact invitation and stops its local retries.",
+        "properties": {
+          "channel": {
+            "description": "Channel with a pending compact invitation.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_join_cancel",
             "type": "string"
           }
         },
@@ -5939,6 +5958,10 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A tracked channel.",
       "properties": {
+        "can_cancel_join": {
+          "description": "Whether this identity can cancel a saved compact invitation for this channel.",
+          "type": "boolean"
+        },
         "channel": {
           "description": "Channel token.",
           "type": "string"

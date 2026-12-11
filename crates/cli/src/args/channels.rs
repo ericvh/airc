@@ -217,6 +217,11 @@ pub(crate) enum ChannelCommand {
         /// The channel token.
         channel: String,
     },
+    /// Cancel retries for a compact invitation previously supplied to this daemon.
+    JoinCancel {
+        /// The channel token.
+        channel: String,
+    },
     /// Apply a certified cutover to a successor channel.
     ///
     /// This closes the channel at the certified boundary and names its

@@ -184,6 +184,9 @@ pub struct Channel {
     /// A local join observation. Contains neither the invitation nor its secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join_stage: Option<JoinStage>,
+    /// Whether this identity can cancel a saved compact invitation for this channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_cancel_join: bool,
     /// The read cursor.
     pub cursor: u64,
     /// Number of readable entries after the cursor written by other

@@ -685,6 +685,9 @@ options. Compact invitations admit at most 32 identities and expire
 within seven days. Pipe the token into `airc channel join -`. The
 daemon retries an unanswered compact invitation until its expiry.
 `airc channel join-resume CHANNEL` retries an already imported token.
+`airc channel join-cancel CHANNEL` discards the local pending token and
+stops further retries. Its JSON result reports whether a token was
+removed. A request already sent can still result in admission.
 Pass the compact token through stdin so it stays out of process
 arguments. The existing full export remains available without `--compact`.
 

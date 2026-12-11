@@ -499,6 +499,7 @@ impl Shared {
             name,
             member,
             join_stage,
+            can_cancel_join: self.me == self.main && core.compact.pending_resume(id).is_some(),
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,

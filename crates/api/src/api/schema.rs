@@ -91,6 +91,7 @@ operation_results! {
     ContactResolve = "contact_resolve" => CompactContactResolved,
     ContactWithdraw = "contact_withdraw" => "{}",
     ChannelJoinResume = "channel_join_resume" => Channel,
+    ChannelJoinCancel = "channel_join_cancel" => "{cancelled: boolean}",
     ChannelList = "channel_list" => "{channels: [Channel]}" [Channel],
     ChannelMembers = "channel_members" => "{members: [Member]}" [Member],
     ChannelDirect = "channel_direct" => Channel,

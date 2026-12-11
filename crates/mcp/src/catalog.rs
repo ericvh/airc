@@ -180,6 +180,8 @@ tools! {
         accepted here: the person who runs this identity joins by invitation.";
     "join_resume" => ChannelJoinResume [Writes, peer_text]
         "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
+    "join_cancel" => ChannelJoinCancel [Local]
+        "Discards a pending compact invitation and stops its local retries. Supply only its channel token. Admission already requested from the inviter can still complete.";
     "grant" => ChannelGrant [Membership]
         "Admits an identity to a channel or raises its role. Operators can grant reader or writer \
         access from admission. Admins can grant elevated roles and full history.";

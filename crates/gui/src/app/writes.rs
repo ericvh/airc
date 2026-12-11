@@ -26,6 +26,7 @@ pub(super) enum PendingWrite {
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
     Dialog,
+    CancelJoin,
     Direct(String),
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
@@ -173,12 +174,13 @@ impl Chat {
                 | PendingWrite::Unread
                 | PendingWrite::Later
                 | PendingWrite::Resend
+                | PendingWrite::CancelJoin
         ) {
             match result {
                 Ok(_) => {
                     self.page_poll.invalidate();
                     self.thread_poll.invalidate();
-                    if matches!(target, PendingWrite::Unread) {
+                    if matches!(target, PendingWrite::Unread | PendingWrite::CancelJoin) {
                         self.workspace_poll.invalidate();
                     }
                     if matches!(target, PendingWrite::Later) {

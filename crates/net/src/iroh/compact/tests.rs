@@ -114,3 +114,34 @@ async fn a_peer_with_only_the_ordinary_protocol_cannot_receive_a_compact_request
         _ = incoming.recv() => panic!("the compact request reached the issuer"),
     }
 }
+
+#[tokio::test]
+async fn cancellation_closes_only_the_selected_exchange() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let mut incoming = issuer.compact_requests();
+    let address = issuer.addr();
+    let fingerprint = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let expires_ms = now_ms() + 30_000;
+    let (cancellation, cancelled) =
+        holder.prepare_compact_exchange(&address, fingerprint, expires_ms, lookup());
+    let cancellation = cancellation.unwrap();
+    let respond = async {
+        let request = incoming.recv().await.unwrap();
+        assert!(request.is_open());
+        cancellation.cancel();
+        request.reply(ExchangeReply::Refused);
+
+        let request = incoming.recv().await.unwrap();
+        assert!(request.is_open());
+        request.reply(ExchangeReply::Refused);
+    };
+    let client = async {
+        assert!(matches!(cancelled.await, Err(Error::PeerAuthUnpinned)));
+        let fresh = holder.compact_exchange(&address, fingerprint, expires_ms, lookup());
+        cancellation.cancel();
+        assert!(matches!(fresh.await, Ok(ExchangeReply::Refused)));
+    };
+    tokio::time::timeout(TIMEOUT, async { tokio::join!(client, respond) })
+        .await
+        .unwrap();
+}

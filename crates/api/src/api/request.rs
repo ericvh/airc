@@ -403,6 +403,11 @@ pub enum Request {
         /// Channel with a pending compact invitation.
         channel: String,
     },
+    /// Discards a pending compact invitation and stops its local retries.
+    ChannelJoinCancel {
+        /// Channel with a pending compact invitation.
+        channel: String,
+    },
     /// Lists tracked channels. Result: `{"channels":[Channel]}`.
     ChannelList,
     /// Lists current members. Result: `{"members":[Member]}`.

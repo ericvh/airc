@@ -264,9 +264,29 @@ impl Shared {
                     pending.pins = pin_policy(&core, &pending.invitation.capability.endpoint);
                     pending.resume = true;
                     self.commit_compact(&mut core, state)?;
-                    core.compact_running.insert(id.clone());
+                    core.compact_running.insert(id.clone(), None);
                 }
                 self.redeem_compact(id).await
+            }
+            Request::ChannelJoinCancel { channel: id } => {
+                let id = channel(&id)?;
+                let mut core = self.core();
+                let Some(pending) = core.compact.pending.get(&id) else {
+                    return result(json!({"cancelled": false}));
+                };
+                let expires_ms = pending.invitation.capability.expires_ms;
+                let mut state = core.compact.clone();
+                state.pending.remove(&id);
+                if let Some(Some(cancellation)) = core.compact_running.get(&id) {
+                    cancellation.cancel();
+                }
+                let observation = core.join_observations.update_compact(
+                    &id,
+                    expires_ms,
+                    CompactStage::INVITATION_REQUIRED,
+                );
+                self.commit_compact_observation(&mut core, state, observation)?;
+                result(json!({"cancelled": true}))
             }
             _ => unreachable!("request belongs to compact key sharing"),
         }
@@ -465,7 +485,7 @@ impl Shared {
                 CompactStage::CONTACTING_ISSUER,
             );
             self.commit_compact_observation(&mut core, state, observation)?;
-            core.compact_running.insert(id.clone());
+            core.compact_running.insert(id.clone(), None);
         }
         self.redeem_compact(id).await
     }
@@ -503,18 +523,25 @@ impl Shared {
                 )
                 .map_err(node_error)?;
             let address = capability.address();
-            let exchange = self.transport.compact_exchange(
+            let (cancellation, exchange) = self.transport.prepare_compact_exchange(
                 &address,
                 capability.peer_auth,
                 capability.expires_ms,
                 ExchangeRequest::Join(request),
             );
+            *core
+                .compact_running
+                .get_mut(&id)
+                .expect("reserved compact join") = cancellation;
             (address, capability.expires_ms, exchange)
         };
         let reply = match exchange.await {
             Ok(reply) => reply,
             Err(error) => {
                 let mut core = self.core();
+                if !core.compact.pending.contains_key(&id) {
+                    return Err(refused());
+                }
                 if core.compact.pending_resume(&id) == Some(true)
                     && let Some(observation) = core.join_observations.update_compact(
                         &id,
@@ -598,7 +625,7 @@ impl Shared {
             .map(|(id, _)| id.clone());
         if let Some(id) = next {
             core.compact_retry_cursor = Some(id.clone());
-            core.compact_running.insert(id.clone());
+            core.compact_running.insert(id.clone(), None);
             let shared = Arc::clone(self);
             tokio::spawn(async move {
                 let _ = shared.redeem_compact(id).await;
@@ -707,7 +734,7 @@ pub(super) fn invitation_pin(
 }
 
 fn check_compact_idle(core: &Core, id: &ChannelId) -> Result<(), api::Error> {
-    if core.compact_running.contains(id) {
+    if core.compact_running.contains_key(id) {
         return Err(api::Error::new(
             "compact_pending",
             "compact admission is already in progress",
