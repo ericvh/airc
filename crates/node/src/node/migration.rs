@@ -457,6 +457,9 @@ impl Node {
         stage: MigrationStage,
     ) -> crate::Result<Option<Stored>> {
         self.require_migration_authority()?;
+        if matches!(stage, MigrationStage::Voting) {
+            self.require_lifecycle_writable(policy.source())?;
+        }
         if &policy.id(&self.registry)? != expected {
             return Err(ProtocolError::Invalid("untrusted channel migration policy").into());
         }
@@ -500,6 +503,7 @@ impl Node {
             .channels
             .get(source)
             .ok_or(crate::Error::UnknownChannel)?;
+        self.require_lifecycle_writable(source)?;
         let mut electorate = BTreeMap::new();
         for anchor in replica.migration_anchors(&self.registry)? {
             let (owner, signer) = self.contacts.migration_owner(anchor)?;
@@ -567,6 +571,7 @@ impl Node {
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
         }
+        self.require_lifecycle_writable(source)?;
         if self.cutovers.succession(source).is_some() {
             return Err(self.closed_channel(source));
         }
@@ -1004,6 +1009,7 @@ impl Node {
         history: &MigrationHistory,
         stage: MigrationStage,
     ) -> crate::Result<()> {
+        self.require_not_deleted(&proposal.source)?;
         let previous = self
             .cutovers
             .predecessor(&proposal.source)
@@ -1034,6 +1040,7 @@ impl Node {
         proposal: &MigrationProposal,
         secret: &SecretKey,
     ) -> crate::Result<(&MigrationPolicy, VoteSlot, MigrationId)> {
+        self.require_lifecycle_writable(&proposal.source)?;
         let policy = self.migrations.policy(&proposal.source)?;
         let authority = self.registry.get(secret.suite)?.sig_public(secret)?;
         self.require_current_signer(&authority)?;

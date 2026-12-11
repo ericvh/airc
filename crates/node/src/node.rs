@@ -389,6 +389,9 @@ impl Node {
     /// decide; it admits the requester with [`Node::grant`].
     pub fn take_join_requests(&mut self) -> Vec<JoinRequest> {
         std::mem::take(&mut self.joins)
+            .into_iter()
+            .filter(|request| self.require_lifecycle_writable(&request.channel).is_ok())
+            .collect()
     }
 
     /// Whether `identity` was a member of `channel` and has been removed.
@@ -458,6 +461,7 @@ impl Node {
                 .is_some_and(|entry| matches!(entry.envelope.body, Body::Acl(AclOp::Create(..))))
         });
         if let Some((id, _)) = made {
+            self.require_not_deleted(id)?;
             return Ok(id.clone());
         }
         let mut observers = observers.to_vec();
@@ -482,6 +486,7 @@ impl Node {
             max_subs: terms.max_subs,
         };
         let id = genesis.channel_id(&self.registry)?;
+        self.require_lifecycle_writable(&id)?;
         self.authorize_new_genesis(&genesis, &id, now_ms)?;
         if !self.channels.contains_key(&id) {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
@@ -637,7 +642,7 @@ impl Node {
     /// with its first key operation: that names both parties, whose keys
     /// derive the channel.
     pub fn join(&mut self, channel: &ChannelId) {
-        if self.channels.contains_key(channel) {
+        if self.channels.contains_key(channel) || self.require_not_deleted(channel).is_err() {
             return;
         }
         if channel.is_direct() {

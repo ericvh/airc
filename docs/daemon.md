@@ -1314,6 +1314,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
+| `archived_channel` | A durable archive has closed the group to new writes and admissions | No |
+| `deleted_channel` | A durable deletion has retired the group | No |
 | `guide_revision_changed` | The guide differs from the supplied expected revision. Read the current guide before retrying | No |
 | `unsupported_daemon` | The client detected a daemon that does not implement the requested guide operation | No |
 | `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |

@@ -483,6 +483,9 @@ impl Shared {
         if *issued_channel != channel {
             return Err(refused());
         }
+        core.node
+            .require_lifecycle_writable(&channel)
+            .map_err(node_error)?;
         let members = core.node.members(&channel).map_err(node_error)?;
         if let Some(grant) = redeemed.get(&holder.identity) {
             return members
@@ -667,6 +670,10 @@ impl Shared {
         }
         let mut state = core.compact.clone();
         state.pending.remove(&id);
+        if let Err(error) = core.node.require_lifecycle_writable(&id) {
+            self.commit_compact(&mut core, state)?;
+            return Err(node_error(error));
+        }
         if !matches!(reply, ExchangeReply::Joined(_)) {
             let observation = core.join_observations.update_compact(
                 &id,
@@ -707,19 +714,20 @@ impl Shared {
         if core.journal_failed {
             return;
         }
-        let expired = core
+        let closed = |id: &ChannelId| core.node.require_lifecycle_writable(id).is_err();
+        let expired_or_closed = core
             .compact
             .pending_channels()
-            .any(|(_, expiry)| expiry <= at)
+            .any(|(id, expiry)| expiry <= at || closed(id))
             || core
                 .compact
                 .issued
                 .values()
                 .any(|issued| issued.expires_ms <= at);
-        if expired {
+        if expired_or_closed {
             let mut state = core.compact.clone();
             state.pending.retain(|id, pending| {
-                let valid = pending.invitation.capability.expires_ms > at;
+                let valid = pending.invitation.capability.expires_ms > at && !closed(id);
                 if !valid && let Some(Some(cancellation)) = core.compact_running.get(id) {
                     cancellation.cancel();
                 }

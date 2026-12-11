@@ -6,7 +6,11 @@ Proposed. Protocol verifies detached statements and the authority evidence
 in portable lifecycle proofs. A node checks received proofs for tracked
 groups against known owner histories and permanent-seat evidence. It can
 also preview and check archive boundaries and durably record receipts.
-Proof delivery, archive and deletion enforcement, and purge remain open.
+A selected receipt closes authoring, admission, key updates, mailbox
+registration, and migration votes across replay. Deletion also refuses
+unapplied cutovers and new delivery of the deleted source's history keys.
+Proof delivery, filtering shared history and transfer, terminal wait
+results, and purge remain open.
 
 ## Context
 
@@ -446,6 +450,13 @@ files after cleanup. It cannot attest to physical erasure or discover
 every holder.
 
 ## Verification
+
+The [node closing scenarios](../../crates/node/tests/features/sim/lifecycle/closing.feature)
+exercise open writes while an archive awaits history, refusal after
+receipt replay, normal cutover validation after archive, and independent
+successor activation after deletion. The daemon's migration authority
+test opens both a journal tail and a checkpoint for a stopped authority
+and refuses to sign a cutover of a deleted group in each case.
 
 Verify these cases before release.
 

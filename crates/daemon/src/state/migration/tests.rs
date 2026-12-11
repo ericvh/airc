@@ -119,3 +119,88 @@ fn checkpoint_version_six_refuses_a_replayed_bootstrap_lock() {
     );
     restarted.checkpoint_at_version(7).unwrap();
 }
+
+#[test]
+fn a_stopped_authority_cannot_sign_a_cutover_of_a_deleted_group() {
+    use airc_proto::lifecycle::{
+        LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
+        LifecycleStatement,
+    };
+    use airc_proto::{AclOp, Body, Envelope};
+
+    for compacted in [false, true] {
+        let (_directory, paths) = initialized(tempfile::tempdir().unwrap(), "deleted-source");
+        let (fixture, creator) = Bootstrap::commit(&paths);
+        let (mut journal, contents) = Journal::open(&paths).unwrap();
+        let genesis = contents
+            .records
+            .iter()
+            .filter_map(Stored::envelope)
+            .find_map(|signed| {
+                match Envelope::open(signed, &fixture.registry)
+                    .unwrap()
+                    .envelope
+                    .body
+                {
+                    Body::Acl(AclOp::Create(genesis, _)) => Some(genesis),
+                    _ => None,
+                }
+            })
+            .unwrap();
+        let mut node = restore_journal(creator.node(), contents);
+        let pin = fixture.pin_record(&mut node);
+        journal.append(std::slice::from_ref(&pin)).unwrap();
+        node.restore(pin).unwrap();
+        let vote = node
+            .prepare_migration_vote(&fixture.proposal, &fixture.authority)
+            .unwrap()
+            .unwrap();
+        journal.append(std::slice::from_ref(&vote)).unwrap();
+        node.restore(vote).unwrap();
+        node.endorse_migration(&fixture.proposal, &fixture.authority)
+            .unwrap();
+
+        let source = &fixture.proposal.source;
+        let registry = &fixture.registry;
+        let statement = LifecycleStatement::delete(source.clone(), registry).unwrap();
+        let approval = statement
+            .endorse(
+                LifecycleApprover::CreatingOwner,
+                LifecycleAuthorityHead::Genesis,
+                &fixture.authority,
+                registry,
+            )
+            .unwrap();
+        let proof = LifecycleProof::new(
+            statement,
+            LifecycleEvidence {
+                genesis,
+                boundary: None,
+                approvals: vec![approval],
+                seat_transfers: vec![],
+                owner_history: vec![],
+            },
+            registry,
+        )
+        .unwrap()
+        .to_bytes(registry)
+        .unwrap();
+
+        assert_eq!(
+            journal
+                .record_lifecycle_receipt(&mut node, source, &proof)
+                .unwrap(),
+            airc_runtime::LifecycleReceiptOutcome::Authorized
+        );
+        if compacted {
+            journal.checkpoint(&mut node).unwrap();
+        }
+        drop(journal);
+
+        let mut authority = MigrationAuthority::open(&paths, registry.clone()).unwrap();
+        assert!(matches!(
+            authority.endorse(&fixture.proposal, &fixture.authority),
+            Err(Error::Node(airc_node::Error::DeletedChannel))
+        ));
+    }
+}

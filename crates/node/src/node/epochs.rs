@@ -200,7 +200,7 @@ impl Node {
     /// that an absent first admin does not block the channel.
     pub(super) fn maintain(&mut self, now_ms: u64) {
         self.settle_signing_hold();
-        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        let channels: Vec<ChannelId> = self.lifecycle_open_channels().cloned().collect();
         for channel in &channels {
             self.request_failed(channel, now_ms);
             self.answer_requests(channel, now_ms);

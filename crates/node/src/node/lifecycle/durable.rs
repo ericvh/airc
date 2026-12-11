@@ -337,6 +337,33 @@ fn decode_owner(records: &[Vec<u8>], registry: &Registry) -> Result<Option<Verif
 }
 
 impl Node {
+    fn lifecycle_action(&self, channel: &ChannelId) -> Option<&LifecycleAction> {
+        Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
+    }
+
+    /// Checks whether a selected lifecycle receipt forbids new channel writes.
+    pub fn require_lifecycle_writable(&self, channel: &ChannelId) -> Result<()> {
+        match self.lifecycle_action(channel) {
+            Some(LifecycleAction::Archive { .. }) => Err(crate::Error::ArchivedChannel),
+            Some(LifecycleAction::Delete) => Err(crate::Error::DeletedChannel),
+            None => Ok(()),
+        }
+    }
+
+    /// Checks whether a selected deletion permanently retires the channel.
+    pub fn require_not_deleted(&self, channel: &ChannelId) -> Result<()> {
+        if self.lifecycle_action(channel) == Some(&LifecycleAction::Delete) {
+            return Err(crate::Error::DeletedChannel);
+        }
+        Ok(())
+    }
+
+    pub(in crate::node) fn lifecycle_open_channels(&self) -> impl Iterator<Item = &ChannelId> {
+        self.channels
+            .keys()
+            .filter(|channel| self.lifecycle_action(channel).is_none())
+    }
+
     /// Prepares a receipt for a tracked group. A valid but disputed proof
     /// may supply conflict evidence. The driver appends the record and
     /// calls [Node::restore] to install it after commit.

@@ -368,6 +368,8 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::NotEditable(_) => ("not_editable", false),
         E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        E::ArchivedChannel => ("archived_channel", false),
+        E::DeletedChannel => ("deleted_channel", false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),

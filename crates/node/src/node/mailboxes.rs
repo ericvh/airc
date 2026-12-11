@@ -114,6 +114,7 @@ impl Node {
         endpoint: &PeerId,
         address: Option<MailboxAddress>,
     ) -> crate::Result<()> {
+        self.require_lifecycle_writable(channel)?;
         self.check_signing_hold(me, channel)?;
         if !self.contacts.accepts_signing_key(me) {
             return Err(Error::UnavailableSigner);
@@ -306,7 +307,11 @@ impl Node {
     ) -> crate::Result<bool> {
         let opened = signed.open(&self.registry)?;
         if opened.value.transport != self.transport
-            || (!replay && !self.contacts.accepts_signing_key(&opened.value.sponsor))
+            || (!replay
+                && (self
+                    .require_lifecycle_writable(&opened.value.channel)
+                    .is_err()
+                    || !self.contacts.accepts_signing_key(&opened.value.sponsor)))
         {
             return Ok(false);
         }

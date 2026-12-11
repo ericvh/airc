@@ -99,6 +99,9 @@ impl Node {
         }
         match frame {
             MigrationExchange::Offer { source, cutovers } => {
+                if self.require_not_deleted(&source).is_err() {
+                    return;
+                }
                 for cutover in cutovers {
                     if self.versions.refresh_successor(from, &cutover, now_ms)
                         || self.cutovers.knows(&source, &cutover)
@@ -172,6 +175,10 @@ impl Node {
         now_ms: u64,
     ) {
         let key = (from.clone(), cutover.clone());
+        if self.require_not_deleted(&source).is_err() {
+            self.cutover_pulls.pulls.remove(&key);
+            return;
+        }
         let Some(pull) = self.cutover_pulls.pulls.get_mut(&key) else {
             return;
         };

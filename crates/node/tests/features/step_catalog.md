@@ -118,6 +118,17 @@ with a link to the Rust binding for each runner.
 | Then | `^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L485) |
 | Given | `the earlier detached lifecycle transfers are set aside` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L509) |
 
+## Close channel operations and preserve verified succession
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Then | `^the node (accepts the send\|refuses the send because the group is (archived\|deleted))$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L514) |
+| Then | `^(\w+) cannot perform these channel operations because the group is (archived\|deleted):$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L535) |
+| When | `^(\w+) commits a vote lock for the drafted cutover$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L606) |
+| Then | `^(\w+)'s offline authority refuses a cutover vote since the group is (archived\|deleted)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L620) |
+| When | `^(\w+) receives the certified cutover(?: (with a mismatched history boundary))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L640) |
+| Then | `^the certified cutover is (applied\|retained\|unavailable\|refused for mismatched history) on (\w+)'s replica$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L667) |
+
 ## Preview and verify archive boundaries
 
 | Keyword | Step or matcher | Binding |

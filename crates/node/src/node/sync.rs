@@ -275,6 +275,9 @@ impl Node {
             Wire::Join(signed) => {
                 if let Ok(opened) = signed.open(&self.registry)
                     && self.joins.len() < MAX_JOIN_REQUESTS
+                    && self
+                        .require_lifecycle_writable(&opened.value.channel)
+                        .is_ok()
                 {
                     self.joins.push(opened.value);
                 }

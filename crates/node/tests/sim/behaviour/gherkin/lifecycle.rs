@@ -510,3 +510,183 @@ fn lowest_archive(s: &mut Scenario, actor: String, a: String, b: String) {
 fn set_aside_transfers(s: &mut Scenario) {
     s.lifecycle.transfers.clear();
 }
+
+#[then(
+    regex = r"^the node (accepts the send|refuses the send because the group is (archived|deleted))$"
+)]
+fn lifecycle_send_result(s: &mut Scenario, outcome: String, state: String) {
+    let (request, result) = s.last_request.take().expect("attempt a send first");
+    assert_eq!(request, Request::Send);
+    let expected = match outcome.as_str() {
+        "accepts the send" => Ok(()),
+        _ => Err(lifecycle_refusal(&state)),
+    };
+    assert_eq!(result.map(|_| ()), expected);
+}
+
+fn lifecycle_refusal(state: &str) -> Error {
+    match state {
+        "archived" => Error::ArchivedChannel,
+        "deleted" => Error::DeletedChannel,
+        _ => panic!("unknown closed group state {state}"),
+    }
+}
+
+#[then(
+    regex = r"^(\w+) cannot perform these channel operations because the group is (archived|deleted):$"
+)]
+fn closed_operations(
+    s: &mut Scenario,
+    actor: String,
+    state: String,
+    #[step] step: &cucumber::gherkin::Step,
+) {
+    let (author, drafted) = s.draft.as_ref().unwrap();
+    let c = s.channel.as_mut().unwrap();
+    let subject = Identity::named(&c.world.registry, c.world.suite, "invitee");
+    let (peer, identity) = &c.participants[&actor];
+    let now = c.world.now_ms;
+    for [operation] in rows(step, ["Operation"]) {
+        let retry = c.world.fresh();
+        let node = c.world.node(peer);
+        let result = match operation.as_str() {
+            "Admit a new member" => node
+                .grant(
+                    identity,
+                    &c.id,
+                    MemberAdmission {
+                        subject: &subject.keys.signing,
+                        kem_key: &subject.keys.encapsulation,
+                        chain: &[],
+                        role: Role::Writer,
+                        history: HistoryAccess::Full,
+                    },
+                    retry,
+                    now,
+                )
+                .map(|_| ()),
+            "Deliver source history" => node
+                .deliver_history(identity, &c.id, identity, now)
+                .map(|_| ()),
+            "Request keys" => node.request_keys(identity, &c.id, None, now).map(|_| ()),
+            "Request admission" => node.request_join(identity, peer, &c.id, [1; 16], now),
+            "Register a mailbox" => node.register_mailbox(
+                identity,
+                &c.id,
+                peer,
+                Some(airc_proto::MailboxAddress {
+                    peer_auth_key: subject.keys.signing.clone(),
+                    relays: vec![],
+                    direct: vec![],
+                }),
+            ),
+            "Propose a cutover" => node
+                .propose_migration(
+                    identity,
+                    &c.id,
+                    &airc_node::SuccessorDraft {
+                        suite: c.id.suite(),
+                        name: "Other successor".into(),
+                        terms: airc_node::ChannelTerms::default(),
+                    },
+                )
+                .map(|_| ()),
+            "Reserve a cutover vote" => node
+                .prepare_migration_vote(&drafted.draft.proposal, &key(author).0)
+                .map(|_| ()),
+            "Sign a cutover vote" => node
+                .endorse_migration(&drafted.draft.proposal, &key(author).0)
+                .map(|_| ()),
+            _ => panic!("unknown operation {operation}"),
+        };
+        assert_eq!(result, Err(lifecycle_refusal(&state)), "{operation}");
+    }
+}
+
+#[when(regex = r"^(\w+) commits a vote lock for the drafted cutover$")]
+fn commit_cutover_vote(s: &mut Scenario, actor: String) {
+    let (author, drafted) = s.draft.as_ref().unwrap();
+    assert_eq!(&actor, author);
+    let c = s.channel.as_mut().unwrap();
+    let node = c.world.node(&c.participants[&actor].0);
+    let secret = key(&actor).0;
+    let record = node
+        .prepare_migration_vote(&drafted.draft.proposal, &secret)
+        .unwrap()
+        .unwrap();
+    node.restore(record).unwrap();
+}
+
+#[then(
+    regex = r"^(\w+)'s offline authority refuses a cutover vote since the group is (archived|deleted)$"
+)]
+fn offline_cutover_vote_refused(s: &mut Scenario, actor: String, state: String) {
+    let (_, drafted) = s.draft.as_ref().unwrap();
+    let c = s.channel.as_mut().unwrap();
+    let peer = &c.participants[&actor].0;
+    let checkpoint = c.world.node(peer).checkpoint().unwrap();
+    let mut authority = common::node(c.world.registry.clone(), &peer.0, actor.as_bytes());
+    authority
+        .restore_migration_checkpoint(&checkpoint.state)
+        .unwrap();
+    assert_eq!(
+        authority
+            .endorse_migration(&drafted.draft.proposal, &key(&actor).0)
+            .map(|_| ()),
+        Err(lifecycle_refusal(&state))
+    );
+}
+
+#[when(regex = r"^(\w+) receives the certified cutover(?: (with a mismatched history boundary))?$")]
+fn receive_certified_cutover(s: &mut Scenario, actor: String, different_history: String) {
+    let (author, drafted) = s.draft.as_ref().unwrap();
+    let c = s.channel.as_mut().unwrap();
+    let registry = c.world.registry.clone();
+    let certificate = drafted.certificate(&key(author).0, &registry);
+    let node = c.world.node(&c.participants[&actor].0);
+    let history = if different_history.is_empty() {
+        drafted.draft.history.clone()
+    } else {
+        let (genesis, _) = group_genesis(node, &c.id, &registry);
+        MigrationHistory::new(
+            c.id.clone(),
+            vec![common::head_of(node, &c.id, &genesis, &registry)],
+            &registry,
+        )
+        .unwrap()
+    };
+    let result = node.apply_migration(&certificate, &history, &drafted.draft.roster, None);
+    s.lifecycle.outcome = Some(result.and_then(|records| {
+        for record in records {
+            node.restore(record)?;
+        }
+        Ok(())
+    }));
+}
+
+#[then(
+    regex = r"^the certified cutover is (applied|retained|unavailable|refused for mismatched history) on (\w+)'s replica$"
+)]
+fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
+    let (expected, successor) = match outcome.as_str() {
+        "applied" | "retained" => (
+            Ok(()),
+            Some(s.draft.as_ref().unwrap().1.draft.roster.successor().clone()),
+        ),
+        "unavailable" => (Err(Error::DeletedChannel), None),
+        "refused for mismatched history" => (
+            Err(airc_proto::Error::Invalid("migration history does not match the proposal").into()),
+            None,
+        ),
+        _ => unreachable!("outcome restricted by the step pattern"),
+    };
+    if outcome != "retained" {
+        assert_eq!(s.lifecycle.outcome.take().unwrap(), expected);
+    }
+    let c = s.channel();
+    let actual = c.world.node(&c.participants[&actor].0).succession(&c.id);
+    assert_eq!(actual.map(|found| found.successor), successor);
+    if let Some(successor) = successor {
+        s.channels.insert("successor".into(), successor);
+    }
+}

@@ -1,0 +1,14 @@
+--- a/crates/node/src/node/checkpoint.rs
++++ b/crates/node/src/node/checkpoint.rs
+@@ -517,7 +517,10 @@
+             replica.restore_keys(&self.kem_secrets, &self.registry);
+         }
+         for evidence in cutovers {
+-            self.restore_cutover(evidence)?;
++            let (certificate, _, _) = evidence.decode(&self.registry)?;
++            if self.require_not_deleted(&certificate.proposal().source).is_ok() {
++                self.restore_cutover(evidence)?;
++            }
+         }
+         self.notices.clear();
+         for notice in clear_notices {

@@ -61,6 +61,7 @@ impl Node {
         recipient: &PublicKey,
         now_ms: u64,
     ) -> crate::Result<Vec<MsgId>> {
+        self.require_not_deleted(source)?;
         let CutoverParts {
             id: migration,
             roster,
@@ -168,6 +169,11 @@ impl Node {
         let Some(source) = self.cutovers.predecessor(successor).cloned() else {
             return;
         };
+        if self.require_not_deleted(&source).is_err()
+            || self.require_not_deleted(successor).is_err()
+        {
+            return;
+        }
         let Some(CutoverParts {
             id: migration,
             roster,

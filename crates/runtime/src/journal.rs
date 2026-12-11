@@ -582,7 +582,7 @@ mod tests {
             drop(journal);
 
             let (mut journal, contents) = Journal::open(&paths).unwrap();
-            let (mut replayed, _) = seeded_node(seed);
+            let (mut replayed, me) = seeded_node(seed);
             if retention_changed {
                 replayed
                     .restore_checkpoint(&contents.checkpoint.unwrap())
@@ -600,6 +600,17 @@ mod tests {
                 }
             }
             assert_eq!(replayed.lifecycle_proof(&channel), Some(proof.as_slice()));
+            assert_eq!(
+                replayed.send(
+                    &me,
+                    &channel,
+                    airc_proto::Content::text("After deletion"),
+                    None,
+                    retry_key(3),
+                    3
+                ),
+                Err(airc_node::Error::DeletedChannel)
+            );
             assert!(
                 replayed
                     .prepare_lifecycle_receipt(&channel, &proof)

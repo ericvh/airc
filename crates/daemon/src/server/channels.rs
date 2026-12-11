@@ -202,6 +202,9 @@ impl Shared {
         id: &ChannelId,
         history: api::History,
     ) -> Result<(), api::Error> {
+        core.node
+            .require_lifecycle_writable(id)
+            .map_err(super::node_error)?;
         let actor = core
             .node
             .members(id)
@@ -313,6 +316,9 @@ impl Shared {
         }
         let id = channel(&token)?;
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         core.node.join(&id);
         if !core.saved.channels.contains(&token) {
             core.update_saved(&self.paths, |saved| saved.channels.push(token))?;

@@ -409,7 +409,8 @@ impl Node {
     }
 
     /// Restores the pinned owner histories and migration locks into an
-    /// offline signing node at startup. Entry rows and channel keys are
+    /// offline signing node at startup. Restores lifecycle receipts before
+    /// the authority can sign again. Entry rows and channel keys are
     /// unneeded because the caller authenticates the cutover evidence.
     pub fn restore_migration_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
@@ -421,6 +422,7 @@ impl Node {
             evidence,
             hold,
             abandonments,
+            lifecycle,
             ..
         } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
@@ -438,6 +440,7 @@ impl Node {
             abandonments,
             &self.registry,
         )?;
+        self.lifecycle = LifecycleReceipts::restore(lifecycle, &self.registry)?;
         self.contacts = contacts;
         self.migrations = migrations;
         self.restore_signing_hold(hold);
@@ -446,7 +449,7 @@ impl Node {
     }
 
     fn ensure_migration_restore_at_startup(&self) -> crate::Result<()> {
-        if !self.migrations.is_empty() || !self.cutovers.is_empty() {
+        if !self.migrations.is_empty() || !self.cutovers.is_empty() || !self.lifecycle.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "cannot replace current migration authority state",
             )

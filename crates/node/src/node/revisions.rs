@@ -268,6 +268,7 @@ impl Node {
 
     /// Writes a pending notice in the direct channel with its recipient.
     fn send_notice(&mut self, notice: &PendingNotice, now_ms: u64) -> crate::Result<MsgId> {
+        self.require_lifecycle_writable(&notice.channel)?;
         let idem = derived_idem(
             &self.registry,
             notice.channel.suite(),

@@ -427,6 +427,7 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<()> {
         let local = self.locals.get(me).ok_or(crate::Error::UnknownIdentity)?;
+        self.require_lifecycle_writable(channel)?;
         self.verify_current_delegation(&local.chain, me, Some(channel), now_ms)?;
         Ok(())
     }
