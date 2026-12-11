@@ -3,8 +3,8 @@
 ## Status
 
 Proposed. Offline vote retries, moved-journal holds, abandonment replay,
-saved-state upgrades, and backups have executable scenarios. The remaining
-daemon families are pending.
+saved-state upgrades, backups, and owner contact configuration and exchange
+have executable scenarios. The remaining daemon families are pending.
 
 ## Context
 
@@ -69,8 +69,9 @@ records which scenarios rely on that order.
 |---|---|
 | `state/saved.rs`, 9 tests | Scenarios and outlines in `saved-state/upgrade.feature`. The unversioned fixture and versions 1–6 have the same upgrade observations. Separate cases cover malformed supported bodies, newer headers with unfamiliar bodies, and backup reuse or refusal. |
 | `state/subs.rs`, 1 test | Scenario in `helpers/removal.feature` with a step that makes the helper key file impossible to replace. |
-| `owner_contacts.rs`, 3 tests, and `refused_configuration_does_not_commit_a_partial_pin` | Outline in `owner-contacts/configuration.feature`: document and pins or reason. |
-| `tests/owner_contacts.rs`, other 5 tests | Scenarios in `owner-contacts/history.feature` and `identity/adoption.feature`, with an outline over the location of owner evidence: configuration, journal tail, or checkpoint. |
+| `src/owner_contacts.rs`, 3 tests | Outlines in `owner-contacts/configuration.feature` for the document version, route form, and endpoint pin or refusal. |
+| `refused_configuration_does_not_commit_a_partial_pin`, `configured_contacts_exchange_and_keep_verified_history_after_restart`, and `only_owner_frames_are_sent_and_private_routes_stay_out_of_discovery` | Scenarios in `owner-contacts/history.feature` over real local sockets and the journal. |
+| `refused_live_adoption_preserves_the_active_chain_and_its_file` and `offline_adoption_checks_owner_evidence_in_the_tail_and_checkpoint` | Scenarios in `identity/adoption.feature`, with an outline over the location of owner evidence: configuration, journal tail, or checkpoint. |
 | `backup.rs`, 2 tests | Destination outlines and a live journal snapshot in `backup/backup.feature`. |
 | `program.rs`, 9 tests | Scenarios with a table of program files seen by successive checks and a table of outcomes, and outlines for `--version` and `daemon check` output, in `program/replacement.feature`. The two subprocess scenarios are tagged `@unix`. |
 | `server/profile.rs`: `expired_and_cleared_statuses_are_not_current` | Outline in `profile/status.feature`. |
@@ -125,6 +126,8 @@ Select the migrated features with these commands.
 AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration
 AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --lib state::saved::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
+AIRC_DAEMON_SCENARIO=owner_contact_configuration cargo test --locked -p airc-daemon --lib owner_contacts::behaviour::scenarios
+AIRC_DAEMON_SCENARIO=owner_contact_history cargo test --locked -p airc-daemon --test owner_contacts behaviour::scenarios
 ```
 
 The migration record maps the replaced assertions and records the

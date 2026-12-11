@@ -451,6 +451,29 @@ daemon suite. The 65-line feature passed six scenarios and 38 steps
 on macOS in 0.26 seconds. Its integration target has 347 lines of bindings
 and fixtures.
 
+The owner contact migration replaces three native file tests and three
+native integration tests. The file reader passed 18 examples and 100
+steps. The real-daemon target passed four examples and 54 steps through
+loopback sockets and the journal. Owner adoption and migration signing
+after owner retirement still have native tests.
+[File feature](../crates/daemon/tests/features/owner-contacts/configuration.feature) ·
+[History feature](../crates/daemon/tests/features/owner-contacts/history.feature)
+
+| Native observation | Current observation |
+|---|---|
+| A legacy token loads without a pin and the original bytes stay | The reader compares the owner and exact address in each route list and reads back the source bytes. |
+| Version 1 refuses maps and version 2 reports the endpoint pin | Both route lists cover maps with and without pins. The version 2 check compares the endpoint ID and key. |
+| Bad routes and newer files return the appropriate error | The file examples distinguish invalid address, key, mapping, and header. A malformed watch address in a file with signed enrollment and recovery preserves the owner-entry diagnostic. |
+| A share without a local signing key cannot start or commit a pin | The offline check passes. Startup refuses before readiness, the probe checks the journal tail and checkpoint for the owner, and startup with the share removed commits the full history once. |
+| A watcher learns recovery without joining a channel and reconnects | The watcher obtains the signed recovery, reopens the saved provider endpoint without hints, and starts with the journal pin. The peer list retains the configured route and the watcher negotiates hybrid key exchange. The journal contains the enrollment and recovery path in order. |
+| A private route receives only owner traffic and stays out of discovery | Two datagrams and the daemon's sync observation are checked while the route is private. Discovery advertises an ordinary peer in the same fixture. The same contact receives a sync reply and the daemon records sync after adding it as an ordinary peer. |
+
+Skipping the version 1 route check failed at the mapping refusal in
+`configuration.feature:31`. Temporarily committing the pin during a
+refused startup failed at the absent-pin observation in
+`history.feature:19`. The production code was restored for the full
+daemon suite.
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on

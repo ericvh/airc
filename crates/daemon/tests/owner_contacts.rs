@@ -1,5 +1,7 @@
 //! Daemon reconfiguration and journal replay for detached contact histories.
 
+#[path = "owner_contacts/behaviour.rs"]
+mod behaviour;
 mod common;
 
 use std::time::Duration;
@@ -9,16 +11,10 @@ use airc_api::{
     client, text,
 };
 use airc_crypto::{Registry, SeededEntropy};
-use airc_daemon::{
-    Options, run,
-    state::{Journal, Keys, MigrationAuthority},
-};
-use airc_net::iroh::Transport;
-use airc_net::{Config, Relays};
+use airc_daemon::state::{Journal, Keys, MigrationAuthority};
 use airc_node::Stored;
 use airc_proto::owner::{
-    OwnerChange, OwnerExchange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, RecoveryLink,
-    RecoveryPolicy,
+    OwnerChange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, RecoveryLink, RecoveryPolicy,
 };
 use airc_state::Paths;
 use common::{Daemon, options};
@@ -128,195 +124,6 @@ fn history_records(paths: &Paths, owner: &OwnerId) -> Vec<Vec<Vec<u8>>> {
             _ => None,
         })
         .collect()
-}
-
-#[tokio::test]
-async fn configured_contacts_exchange_and_keep_verified_history_after_restart() {
-    let root = directory();
-    let provider = Paths::at(root.path().join("owner"));
-    let watcher = Paths::at(root.path().join("watcher"));
-    Keys::create(&provider, None).unwrap();
-    Keys::create(&watcher, None).unwrap();
-
-    let discover = Daemon::start(&watcher).await;
-    let watcher_status = discover.status().await;
-    discover.stop().await;
-    let mut address = text::parse_peer_addr(&watcher_status.addr).unwrap();
-    address.direct.clear();
-    address.relays.clear();
-
-    let (owner, records) = enroll(&provider);
-    configure(
-        &provider,
-        &owner,
-        &records,
-        &[],
-        &[text::peer_addr(&address)],
-    );
-    let provider_daemon = Daemon::start(&provider).await;
-    let provider_status = provider_daemon.status().await;
-    configure(
-        &watcher,
-        &owner,
-        &records[..1],
-        std::slice::from_ref(&provider_status.addr),
-        &[],
-    );
-
-    let watcher_daemon = Daemon::start(&watcher).await;
-    assert_eq!(watcher_daemon.status().await.channels, 0);
-    assert_eq!(provider_daemon.status().await.channels, 0);
-    let expected: Vec<_> = records
-        .iter()
-        .map(|record| record.to_bytes().unwrap())
-        .collect();
-    time::timeout(DEADLINE, async {
-        loop {
-            if history_records(&watcher, &owner).last() == Some(&expected) {
-                break;
-            }
-            time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("signed recovery did not reach the watcher");
-    watcher_daemon.stop().await;
-
-    // A stored address with no usable route must not replace the private hints.
-    let mut stale = text::parse_peer_addr(&provider_status.addr).unwrap();
-    stale.direct.clear();
-    stale.relays.clear();
-    let mut saved = airc_daemon::state::Saved::load(&watcher).unwrap();
-    saved.peers.push(text::peer_addr(&stale));
-    saved.store(&watcher).unwrap();
-    // An existing journal pin can supply the starting history on the next run.
-    configure(
-        &watcher,
-        &owner,
-        &[],
-        std::slice::from_ref(&provider_status.addr),
-        &[],
-    );
-    let watcher_daemon = Daemon::start(&watcher).await;
-    let peers = watcher_daemon.peers().await;
-    assert_eq!(peers.len(), 1);
-    assert_eq!(
-        peers[0].addr.as_deref(),
-        Some(provider_status.addr.as_str())
-    );
-    time::timeout(DEADLINE, async {
-        loop {
-            if watcher_daemon.peers().await.iter().any(|peer| {
-                peer.connected && peer.key_exchange.as_deref() == Some("X25519MLKEM768")
-            }) {
-                break;
-            }
-            time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("configured watcher did not reconnect with hybrid key exchange");
-    watcher_daemon.stop().await;
-    provider_daemon.stop().await;
-    let imported = history_records(&watcher, &owner);
-    assert_eq!(imported.len(), 2);
-    assert_eq!(imported[1], expected);
-}
-
-#[tokio::test]
-async fn only_owner_frames_are_sent_and_private_routes_stay_out_of_discovery() {
-    let root = directory();
-    let paths = Paths::at(root.path().join("watcher"));
-    Keys::create(&paths, None).unwrap();
-    let transport = || {
-        Transport::bind(Config {
-            relays: Relays::Disabled,
-            direct: true,
-            loopback: true,
-            ..Config::default()
-        })
-    };
-    let source = transport().await.unwrap();
-    let outsider = transport().await.unwrap();
-    let (owner, records) = enroll(&paths);
-    configure(
-        &paths,
-        &owner,
-        &records[..1],
-        &[text::peer_addr(&source.addr())],
-        &[],
-    );
-    let daemon = Daemon::start_with(Options {
-        share_known_peers: true,
-        ..options(&paths)
-    })
-    .await;
-    let address = text::parse_peer_addr(&daemon.status().await.addr).unwrap();
-    assert!(outsider.discover(&address).await.unwrap().is_empty());
-
-    // A channel-sync request from that endpoint must not elicit a reply.
-    source.add_peer(&address).unwrap();
-    let unrelated = airc_proto::Wire::Sync {
-        bindings: Vec::new(),
-        summaries: Vec::new(),
-        reply: false,
-    };
-    source
-        .send(&address.peer, &unrelated.to_bytes().unwrap())
-        .await
-        .unwrap();
-
-    // After connecting, subsequent rounds still carry only owner requests.
-    for _ in 0..2 {
-        let received = time::timeout(DEADLINE, source.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(
-            OwnerExchange::from_bytes(&received.bytes),
-            Ok(OwnerExchange::List { owner: known, .. }) if known == owner
-        ));
-    }
-    assert!(outsider.discover(&address).await.unwrap().is_empty());
-    daemon.stop().await;
-    outsider.close().await;
-    source.close().await;
-}
-
-#[tokio::test]
-async fn refused_configuration_does_not_commit_a_partial_pin() {
-    let root = directory();
-    let paths = Paths::at(root.path().join("contact"));
-    let other = Paths::at(root.path().join("other"));
-    Keys::create(&paths, None).unwrap();
-    Keys::create(&other, None).unwrap();
-    let endpoint = Daemon::start(&other).await;
-    let (owner, records) = enroll(&other);
-    configure(
-        &paths,
-        &owner,
-        &records,
-        &[],
-        &[endpoint.status().await.addr],
-    );
-
-    // Signatures and tokens are valid, but the watcher holds no owner signing key.
-    airc_daemon::check_owner_contacts(&paths).unwrap();
-    let error = run(options(&paths), || panic!("invalid pairing was served"))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, airc_daemon::Error::OwnerContacts(_)));
-    assert!(error.to_string().contains("owner has no local signing key"));
-    assert!(history_records(&paths, &owner).is_empty());
-    endpoint.stop().await;
-
-    configure(&paths, &owner, &records, &["not a peer token".into()], &[]);
-    let error = airc_daemon::check_owner_contacts(&paths).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("owner entry 1: invalid peer address token")
-    );
 }
 
 #[tokio::test]
