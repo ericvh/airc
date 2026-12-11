@@ -322,6 +322,9 @@ impl Node {
         sub: Option<&MsgId>,
         position: u64,
     ) {
+        if self.require_not_deleted(channel).is_err() {
+            return;
+        }
         let cursor = self
             .cursors
             .entry((me.clone(), channel.clone(), sub.cloned()))

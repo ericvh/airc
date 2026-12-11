@@ -45,6 +45,10 @@ pub(super) struct EvidencePulls {
 }
 
 impl EvidencePulls {
+    pub(super) fn discard_source(&mut self, source: &ChannelId) {
+        self.pulls.retain(|_, pull| &pull.source != source);
+    }
+
     pub(super) fn expire(&mut self, now_ms: u64) {
         self.pulls
             .retain(|_, pull| now_ms.saturating_sub(pull.last_progress_ms) < PULL_TIMEOUT_MS);

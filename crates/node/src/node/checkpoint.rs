@@ -269,7 +269,11 @@ impl Node {
 
     /// Records that the last [`Node::checkpoint_changes`] is stored.
     pub fn checkpoint_written(&mut self) {
-        for replica in self.channels.values_mut() {
+        for replica in self
+            .channels
+            .values_mut()
+            .chain(self.retired_channels.values_mut())
+        {
             replica.saved();
         }
         self.removed_rows.clear();
@@ -350,11 +354,12 @@ impl Node {
             )
             .into());
         }
+        let channels: BTreeMap<_, _> = self.channels.iter().chain(&self.retired_channels).collect();
         let parts = Parts {
             snapshot: State {
                 version,
                 mailbox: self.mailbox,
-                channels: &self.channels,
+                channels: &channels,
                 cursors: &self.cursors,
                 renewing: &self.renewing,
                 subscriptions: &self.subscriptions,
@@ -378,7 +383,7 @@ impl Node {
             inline_ancestry(|| encode_state(version, &parts))?
         };
         let mut rows = BTreeMap::new();
-        for replica in self.channels.values() {
+        for replica in channels.values() {
             rows.extend(replica.rows(all)?);
         }
         let removed = if all {
@@ -512,9 +517,20 @@ impl Node {
         self.lifecycle = receipts;
         self.migrations = migrations;
         self.owner_exchanges = super::owner_exchange::Exchanges::default();
+        let deleted: Vec<_> = self
+            .channels
+            .keys()
+            .filter(|id| self.require_not_deleted(id).is_err())
+            .cloned()
+            .collect();
+        for channel in deleted {
+            self.retire_channel(&channel);
+        }
         self.refresh_contact_bindings();
-        for replica in self.channels.values_mut() {
-            replica.restore_keys(&self.kem_secrets, &self.registry);
+        for (id, replica) in &mut self.channels {
+            if !self.replay_deletions.contains(id) {
+                replica.restore_keys(&self.kem_secrets, &self.registry);
+            }
         }
         for evidence in cutovers {
             self.restore_cutover(evidence)?;

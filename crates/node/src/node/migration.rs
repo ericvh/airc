@@ -499,11 +499,11 @@ impl Node {
         max_faults: u16,
     ) -> crate::Result<MigrationPolicy> {
         self.require_migration_authority()?;
+        self.require_lifecycle_writable(source)?;
         let replica = self
             .channels
             .get(source)
             .ok_or(crate::Error::UnknownChannel)?;
-        self.require_lifecycle_writable(source)?;
         let mut electorate = BTreeMap::new();
         for anchor in replica.migration_anchors(&self.registry)? {
             let (owner, signer) = self.contacts.migration_owner(anchor)?;

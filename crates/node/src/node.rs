@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use airc_crypto::{Entropy, KemPublicKey, KeyFingerprint, PublicKey, Registry};
-use airc_net::{Datagram, PeerId};
+use airc_net::{Datagram, DatagramPermit, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
     ParticipantKind, Signed, TransportKind, Wire, limits,
@@ -165,6 +165,11 @@ pub struct Node {
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
     lifecycle: lifecycle::LifecycleReceipts,
+    /// Deleted replicas awaiting purge. Accessible only to checkpointing and
+    /// lifecycle authority verification, with their opened state discarded.
+    retired_channels: BTreeMap<ChannelId, Channel>,
+    /// Sources with a committed tombstone later in the journal tail.
+    replay_deletions: BTreeSet<ChannelId>,
     /// Imports of multi-part history archives, by manifest ID.
     archive_imports: history_archive::ArchiveImports,
     /// Moderation notices that wait for their direct channel.
@@ -203,6 +208,7 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
     readable_streams: BTreeSet<ReadableStream>,
@@ -251,6 +257,8 @@ impl Node {
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
             lifecycle: lifecycle::LifecycleReceipts::default(),
+            retired_channels: BTreeMap::new(),
+            replay_deletions: BTreeSet::new(),
             archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),
             clear_notices: false,
@@ -275,6 +283,7 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
             readable_streams: BTreeSet::new(),
             invalidated_streams: BTreeSet::new(),
@@ -418,7 +427,15 @@ impl Node {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Channels this node holds a replica of.
+    /// Revokes queued frames, including any the transport has taken.
+    /// The next sync round regenerates frames from the live replicas.
+    pub fn invalidate_outbound(&mut self) {
+        self.outbound_permit.revoke();
+        self.outbound_permit = DatagramPermit::default();
+        self.outbox.clear();
+    }
+
+    /// Channels this node holds a live replica of.
     pub fn channels(&self) -> impl Iterator<Item = &ChannelId> {
         self.channels.keys()
     }
@@ -661,6 +678,7 @@ impl Node {
         since_ms: Option<u64>,
         idem: IdemKey,
     ) -> crate::Result<Retention> {
+        self.require_not_deleted(channel)?;
         if let Some(existing) = self.retention_retries.get(&(channel.clone(), idem)) {
             return Ok(*existing);
         }
@@ -779,6 +797,7 @@ impl Node {
     }
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
+        self.require_not_deleted(channel)?;
         self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
     }
 
@@ -789,6 +808,7 @@ impl Node {
         me: &'a PublicKey,
         channel: &ChannelId,
     ) -> crate::Result<(Reader<'a>, &'a mut Channel, &'a Registry)> {
+        self.require_not_deleted(channel)?;
         let reader = self
             .locals
             .get(me)
@@ -842,7 +862,11 @@ impl Node {
 
     /// Number of entries held in every channel, valid or not.
     pub fn held_entries(&self) -> usize {
-        self.channels.values().map(Channel::len).sum()
+        self.channels
+            .values()
+            .chain(self.retired_channels.values())
+            .map(Channel::len)
+            .sum()
     }
 
     /// Authors whose log in `channel` is proven forked.
@@ -876,4 +900,12 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    permit: DatagramPermit,
+}
+
+impl OutboundDatagram {
+    /// Permission to send the queued frame, which the node can revoke.
+    pub fn permit(&self) -> &DatagramPermit {
+        &self.permit
+    }
 }

@@ -76,6 +76,7 @@ impl Node {
         message: &MsgId,
         now_ms: u64,
     ) -> crate::Result<Option<crate::Item>> {
+        self.require_not_deleted(channel)?;
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
         let replica = self
             .channels

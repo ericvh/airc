@@ -1,6 +1,6 @@
 //! Durable receipt of group decisions and their channel-scoped authority evidence.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Digest, PublicKey, Registry};
 use airc_proto::lifecycle::{
@@ -23,6 +23,8 @@ pub struct PreparedLifecycleReceipt {
     pub authority: Result<()>,
     /// Whether an authorized archive still needs its history checked.
     pub waiting_for_history: bool,
+    /// Whether committing this record will first retire the group.
+    pub retires_channel: bool,
 }
 
 #[derive(Default)]
@@ -283,6 +285,29 @@ fn decode_decision(
         .transpose()
 }
 
+pub(in crate::node) fn journal_deletions(
+    records: &[Stored],
+    registry: &Registry,
+) -> Result<BTreeSet<ChannelId>> {
+    let mut deleted = BTreeSet::new();
+    for record in records {
+        if let Stored::LifecycleReceipt {
+            channel,
+            proof: Some(bytes),
+            ..
+        } = record
+            && !deleted.contains(channel)
+            && *LifecycleProof::from_bytes(bytes, channel, registry)?
+                .statement()
+                .action()
+                == LifecycleAction::Delete
+        {
+            deleted.insert(channel.clone());
+        }
+    }
+    Ok(deleted)
+}
+
 fn decode_pending(
     channel: &ChannelId,
     bytes: Option<Vec<u8>>,
@@ -381,6 +406,7 @@ impl Node {
                 record: None,
                 authority: Ok(()),
                 waiting_for_history: false,
+                retires_channel: false,
             });
         }
         let proof = LifecycleProof::from_bytes(bytes, expected, &self.registry)?;
@@ -476,6 +502,9 @@ impl Node {
             record,
             authority,
             waiting_for_history: missing_history,
+            retires_channel: choose
+                && *proof.statement().action() == LifecycleAction::Delete
+                && self.require_not_deleted(expected).is_ok(),
         })
     }
 
@@ -519,8 +548,9 @@ impl Node {
         let pending = decode_pending(&channel, pending_archive, &self.registry)?;
         let owner = decode_owner(&owner_history, &self.registry)?;
         let movements = decode_transfers(&channel, transfers, &self.registry)?;
+        let was_live = self.require_not_deleted(&channel).is_ok();
         self.join(&channel);
-        let group = self.lifecycle.0.entry(channel).or_default();
+        let group = self.lifecycle.0.entry(channel.clone()).or_default();
         if discard_pending_archive.as_ref().is_some_and(|discard| {
             group
                 .pending_archive
@@ -536,6 +566,38 @@ impl Node {
         for movement in movements {
             group.seats.insert(movement);
         }
+        if was_live && self.require_not_deleted(&channel).is_err() {
+            self.retire_channel(&channel);
+        }
         Ok(())
+    }
+
+    /// Removes access to a tombstoned group while the journal and managed
+    /// files await purge. Authority checks can still consult signed evidence.
+    pub(in crate::node) fn retire_channel(&mut self, channel: &ChannelId) {
+        self.invalidate_outbound();
+        if let Some(mut replica) = self.channels.remove(channel) {
+            replica.discard_opened_history();
+            self.retired_channels.insert(channel.clone(), replica);
+        }
+        self.cursors.retain(|(_, id, _), _| id != channel);
+        self.renewing.retain(|(_, id, _)| id != channel);
+        self.subscriptions.remove(channel);
+        self.retention_retries.retain(|(id, _), _| id != channel);
+        self.history.retain(|(id, _), _| id != channel);
+        self.discard_archive_imports(channel);
+        self.discard_channel_notices(channel);
+        self.cutover_pulls.discard_source(channel);
+        self.key_recovery.discard_channel(channel);
+        self.hold_claims.retain(|(_, id), _| id != channel);
+        self.buckets.retain(|(id, _), _| id != channel);
+        self.readable_streams
+            .retain(|stream| &stream.channel != channel);
+        self.addressing_pending.remove(channel);
+        self.invalidated_streams.insert(channel.clone());
+        self.joins.retain(|join| &join.channel != channel);
+        for interest in self.peer_interest.values_mut() {
+            interest.remove(channel);
+        }
     }
 }

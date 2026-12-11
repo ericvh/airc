@@ -315,15 +315,22 @@ impl Node {
         {
             return Ok(false);
         }
-        Ok(self
-            .channels
-            .get_mut(&opened.value.channel)
+        let channel = &opened.value.channel;
+        let replica = self.channels.get_mut(channel).or_else(|| {
+            if replay {
+                self.retired_channels.get_mut(channel)
+            } else {
+                None
+            }
+        });
+        Ok(replica
             .is_some_and(|replica| replica.store_mailbox_registration(signed, opened, replay)))
     }
 
     pub(super) fn saved_mailbox_registrations(&self) -> Vec<&Signed<MailboxRegistration>> {
         self.channels
             .values()
+            .chain(self.retired_channels.values())
             .flat_map(|replica| {
                 replica
                     .mailbox_registrations

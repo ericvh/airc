@@ -2,7 +2,7 @@ use airc_proto::lifecycle::{
     LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence,
     LifecycleProof, LifecycleSeatTransfer, LifecycleStatement, SeatTransferStatement,
 };
-use airc_proto::migration::MigrationHistory;
+use airc_proto::migration::{MigrationHead, MigrationHistory};
 use airc_proto::owner::{OwnerChange, OwnerRecord, RecoveryPolicy, VerifiedOwnerHistory};
 
 use super::*;
@@ -10,6 +10,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Example {
     statement: Option<LifecycleStatement>,
+    genesis: Option<(airc_proto::Genesis, MigrationHead)>,
     boundary: Option<MigrationHistory>,
     approvals: Vec<Signed<LifecycleApproval>>,
     transfers: Vec<LifecycleSeatTransfer>,
@@ -18,14 +19,22 @@ pub(super) struct Example {
     proofs: BTreeMap<String, Vec<u8>>,
     prepared: Option<(String, Option<Stored>)>,
     outcome: Option<Result<(), Error>>,
+    history_archives: Option<(airc_node::HistoryExport, airc_node::HistoryExport)>,
+    queued_history: Option<airc_node::OutboundDatagram>,
 }
 
 #[given(
     regex = r"^the lifecycle statement (deletes the group|archives the group at genesis|archives the group as held by \w+)$"
 )]
 fn lifecycle_statement(s: &mut Scenario, action: String) {
-    let c = s.channel();
+    let c = s.channel.as_mut().unwrap();
     let registry = c.world.registry.clone();
+    let (_, head) = s.lifecycle.genesis.get_or_insert_with(|| {
+        let node = c.world.node(&c.admin.0);
+        let (id, genesis) = group_genesis(node, &c.id, &registry);
+        let head = common::head_of(node, &c.id, &id, &registry);
+        (genesis, head)
+    });
     let (statement, boundary) = if action == "deletes the group" {
         (
             LifecycleStatement::delete(c.id.clone(), &registry).unwrap(),
@@ -42,10 +51,7 @@ fn lifecycle_statement(s: &mut Scenario, action: String) {
             Some(preview.boundary().clone()),
         )
     } else {
-        let node = c.world.node(&c.admin.0);
-        let (genesis, _) = group_genesis(node, &c.id, &registry);
-        let head = common::head_of(node, &c.id, &genesis, &registry);
-        let boundary = MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap();
+        let boundary = MigrationHistory::new(c.id.clone(), vec![head.clone()], &registry).unwrap();
         (
             LifecycleStatement::archive(&boundary, &registry).unwrap(),
             Some(boundary),
@@ -296,12 +302,11 @@ fn package_lifecycle(s: &mut Scenario, include_history: String, label: String) {
     let example = &mut s.lifecycle;
     let registry = c.world.registry.clone();
     let statement = example.statement.as_ref().unwrap();
-    let node = c.world.node(&c.admin.0);
-    let (_, genesis) = group_genesis(node, &c.id, &registry);
+    let (genesis, _) = example.genesis.as_ref().unwrap();
     let proof = LifecycleProof::new(
         statement.clone(),
         LifecycleEvidence {
-            genesis,
+            genesis: genesis.clone(),
             boundary: example.boundary.clone(),
             approvals: example.approvals.clone(),
             seat_transfers: example.transfers.clone(),
@@ -688,5 +693,113 @@ fn certified_cutover_result(s: &mut Scenario, outcome: String, actor: String) {
     assert_eq!(actual.map(|found| found.successor), successor);
     if let Some(successor) = successor {
         s.channels.insert("successor".into(), successor);
+    }
+}
+
+#[when(regex = r"^(\w+) saves single and multipart history archives$")]
+fn save_history_archives(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    let (peer, identity) = &c.participants[&actor];
+    let node = c.world.node(peer);
+    let recipient = node.kem_key(identity).unwrap();
+    let single = node.history_export(identity, &c.id, &recipient).unwrap();
+    assert!(single.parts.is_empty());
+    let multiple = node
+        .history_export_in(identity, &c.id, &recipient, Some(1024))
+        .unwrap();
+    assert!(!multiple.parts.is_empty());
+    assert!(
+        node.history_import(&multiple.archive)
+            .unwrap()
+            .manifest
+            .is_some()
+    );
+    s.lifecycle.history_archives = Some((single, multiple));
+}
+
+#[when(regex = r#"^(\w+) queues an answer to (\w+)'s fetch for "([^"]+)"$"#)]
+fn queue_history(s: &mut Scenario, sender: String, receiver: String, message: String) {
+    let c = s.channel();
+    let from = &c.participants[&receiver].0;
+    let to = &c.participants[&sender].0;
+    let now = c.world.now_ms;
+    let requester = c.world.node(from);
+    requester.take_outbox();
+    requester
+        .fetch_history(to, &c.id, &c.messages[&message], now)
+        .unwrap();
+    let requests = requester.take_outbox();
+    let node = c.world.node(to);
+    node.take_outbound();
+    for request in &requests {
+        node.handle(request, now);
+    }
+    let queued = node
+        .take_outbound()
+        .into_iter()
+        .find(|out| {
+            out.datagram.to == *from
+                && matches!(
+                    airc_proto::Wire::from_bytes(&out.datagram.bytes),
+                    Ok(airc_proto::Wire::History(_))
+                )
+        })
+        .expect("the peer can fetch the message before deletion");
+    assert!(queued.permit().is_valid());
+    s.lifecycle.queued_history = Some(queued);
+}
+
+#[then("the queued history answer cannot be sent")]
+fn queued_history_revoked(s: &mut Scenario) {
+    assert!(
+        !s.lifecycle
+            .queued_history
+            .as_ref()
+            .unwrap()
+            .permit()
+            .is_valid()
+    );
+}
+
+#[then(regex = r#"^(\w+) cannot access the deleted group's history for "([^"]+)"$"#)]
+fn deleted_history(s: &mut Scenario, actor: String, message: String) {
+    let c = s.channel.as_mut().unwrap();
+    let (peer, identity) = &c.participants[&actor];
+    let now = c.world.now_ms;
+    let node = c.world.node(peer);
+    let id = &c.messages[&message];
+    let source = &c.id;
+    assert_eq!(
+        node.read(identity, source, 0, usize::MAX).map(|_| ()),
+        Err(Error::DeletedChannel)
+    );
+    assert_eq!(
+        node.history_entry(identity, source, id, now).map(|_| ()),
+        Err(Error::DeletedChannel)
+    );
+    assert_eq!(
+        node.fetch_history(peer, source, id, now),
+        Err(Error::DeletedChannel)
+    );
+    let recipient = node.kem_key(identity).unwrap();
+    assert_eq!(
+        node.history_export(identity, source, &recipient),
+        Err(Error::DeletedChannel)
+    );
+    assert!(node.export(source, id).is_none());
+    assert!(!node.channels().any(|id| id == source));
+    if let Some((single, multi)) = &s.lifecycle.history_archives {
+        assert_eq!(
+            node.history_import(&single.archive),
+            Err(Error::DeletedChannel)
+        );
+        assert_eq!(
+            node.history_import(&multi.archive),
+            Err(Error::DeletedChannel)
+        );
+        assert_eq!(
+            node.history_import_part(&multi.parts[0]),
+            Err(Error::DeletedChannel)
+        );
     }
 }

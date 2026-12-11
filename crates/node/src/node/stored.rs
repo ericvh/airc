@@ -168,6 +168,28 @@ impl Stored {
 }
 
 impl Node {
+    /// Replays a checkpoint and its committed tail in order. A tombstone
+    /// in the tail suppresses key installation for its group throughout
+    /// replay, while cutovers and authority evidence retain their order.
+    pub fn restore_journal(
+        &mut self,
+        checkpoint: Option<&super::Checkpoint>,
+        records: Vec<Stored>,
+    ) -> crate::Result<()> {
+        self.replay_deletions = super::lifecycle::journal_deletions(&records, &self.registry)?;
+        let restored = (|| {
+            if let Some(checkpoint) = checkpoint {
+                self.restore_checkpoint(checkpoint)?;
+            }
+            for record in records {
+                self.restore(record)?;
+            }
+            Ok(())
+        })();
+        self.replay_deletions.clear();
+        restored
+    }
+
     /// Loads something saved from [`Node::take_stored`]. The identities the
     /// node held when it was stored must have been added first. Nothing is
     /// sent and nothing is reported as stored again.
@@ -198,6 +220,9 @@ impl Node {
                 idem,
                 policy,
             } => {
+                if self.require_not_deleted(&channel).is_err() {
+                    return Ok(());
+                }
                 self.join(&channel);
                 if let Some(replica) = self.channels.get_mut(&channel) {
                     replica.set_retention(policy.since_ms);

@@ -32,7 +32,10 @@ impl Node {
     }
 
     pub(super) fn require_lifecycle_group(&self, expected: &ChannelId) -> crate::Result<()> {
-        if !self.mailbox_tracks(expected) || !self.channels.contains_key(expected) {
+        if !self.mailbox_tracks(expected)
+            || !(self.channels.contains_key(expected)
+                || self.retired_channels.contains_key(expected))
+        {
             return Err(Error::UnknownChannel);
         }
         Ok(())
@@ -44,7 +47,11 @@ impl Node {
         expected: &ChannelId,
         proof: &LifecycleProof,
     ) -> BTreeSet<PublicKey> {
-        let group = self.channels.get_mut(expected).expect("tracked group");
+        let group = self
+            .channels
+            .get_mut(expected)
+            .or_else(|| self.retired_channels.get_mut(expected))
+            .expect("tracked group");
         let held = group.permanent_rotations();
         let received = self.lifecycle.group(expected);
         let learned = received.map(|group| &group.seats);
@@ -79,6 +86,7 @@ impl Node {
         let group = self
             .channels
             .get_mut(expected)
+            .or_else(|| self.retired_channels.get_mut(expected))
             .ok_or(Error::UnknownChannel)?;
         let received = self.lifecycle.group(expected);
         let scoped = received.map(|group| &group.owners);

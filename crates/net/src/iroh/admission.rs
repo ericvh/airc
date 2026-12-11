@@ -261,8 +261,25 @@ mod tests {
             ));
 
             holder.set_pins([(endpoint.clone(), new_key)]);
+            let revoked = crate::DatagramPermit::default();
+            revoked.revoke();
             holder
-                .send_with_peer_proof(&endpoint, b"alternate connection", Some(fingerprint))
+                .send_with_peer_proof_if(
+                    &endpoint,
+                    b"revoked frame",
+                    Some(fingerprint),
+                    Some(&revoked),
+                )
+                .await
+                .unwrap();
+            let valid = crate::DatagramPermit::default();
+            holder
+                .send_with_peer_proof_if(
+                    &endpoint,
+                    b"alternate connection",
+                    Some(fingerprint),
+                    Some(&valid),
+                )
                 .await
                 .unwrap();
             let bytes = alternate

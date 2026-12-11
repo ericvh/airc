@@ -4,7 +4,7 @@ mod durable;
 mod receipt;
 
 pub use durable::PreparedLifecycleReceipt;
-pub(super) use durable::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef};
+pub(super) use durable::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef, journal_deletions};
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -125,6 +125,7 @@ impl Node {
     /// Prepares the exact boundary of the held group history, with known
     /// gaps and held entries a decision at that boundary would exclude.
     pub fn preview_archive(&mut self, channel: &ChannelId) -> crate::Result<ArchivePreview> {
+        self.require_not_deleted(channel)?;
         if channel.is_direct() {
             return Err(
                 ProtocolError::Invalid("channel lifecycle decisions require a group").into(),
@@ -144,6 +145,7 @@ impl Node {
         statement: &LifecycleStatement,
         boundary: &MigrationHistory,
     ) -> crate::Result<()> {
+        self.require_not_deleted(statement.channel())?;
         statement.check_boundary_commitment(boundary, &self.registry)?;
         self.channels
             .get(statement.channel())

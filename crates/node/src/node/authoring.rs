@@ -220,8 +220,8 @@ impl Node {
         if !self.locals.contains_key(me) {
             return Err(Error::UnknownIdentity);
         }
-        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         self.require_lifecycle_writable(channel)?;
+        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         if replica.is_closed() {
             return Err(self.closed_channel(channel));
         }

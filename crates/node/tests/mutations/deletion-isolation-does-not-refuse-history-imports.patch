@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/history_archive.rs
++++ b/crates/node/src/node/history_archive.rs
+@@ -227,7 +227,6 @@
+             return self.import_manifest(bytes);
+         }
+         let archive = HistoryArchive::from_bytes(bytes, &self.registry)?;
+-        self.require_not_deleted(archive.source())?;
+         let identity = self.archive_recipient(archive.recipient())?;
+         let secret = self
+             .kem_secrets

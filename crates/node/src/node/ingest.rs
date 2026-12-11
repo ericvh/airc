@@ -23,7 +23,9 @@ impl Node {
         let Ok(peeked) = signed.peek(&self.registry) else {
             return;
         };
-        if network.is_some() && self.holds_signed(&peeked) {
+        if self.require_not_deleted(&peeked.value().channel).is_err()
+            || (network.is_some() && self.holds_signed(&peeked))
+        {
             return;
         }
         let Ok(verified) = Envelope::open_peeked(peeked, &self.registry) else {
@@ -98,7 +100,13 @@ impl Node {
             );
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
-        let ingested = replica.ingest(incoming, &self.registry, &self.kem_secrets);
+        let no_keys = std::collections::BTreeMap::new();
+        let keys = if self.replay_deletions.contains(&channel) {
+            &no_keys
+        } else {
+            &self.kem_secrets
+        };
+        let ingested = replica.ingest(incoming, &self.registry, keys);
         if self.mailbox
             && let Some((_, now_ms)) = network
         {

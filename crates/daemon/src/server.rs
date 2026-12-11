@@ -320,6 +320,8 @@ impl std::ops::Deref for Shared {
 /// The parts of a multi-part history archive, held for
 /// `history_export_part`.
 struct HeldExport {
+    /// The source channel.
+    source: ChannelId,
     /// The manifest ID.
     id: String,
     /// The encoded parts, in order.
@@ -620,6 +622,13 @@ impl Shared {
             if !addresses.is_empty() {
                 self.publish_addresses(addresses);
             }
+            if core
+                .history_export
+                .as_ref()
+                .is_some_and(|held| core.node.require_not_deleted(&held.source).is_err())
+            {
+                core.history_export = None;
+            }
             core.node.take_outbound()
         };
         self.outbox
@@ -628,13 +637,14 @@ impl Shared {
             .send(outbox, |outbound| {
                 let shared = Arc::clone(self);
                 async move {
-                    let datagram = outbound.datagram;
+                    let datagram = &outbound.datagram;
                     let _ = shared
                         .transport
-                        .send_with_peer_proof(
+                        .send_with_peer_proof_if(
                             &datagram.to,
                             &datagram.bytes,
                             outbound.required_proof,
+                            Some(outbound.permit()),
                         )
                         .await;
                 }

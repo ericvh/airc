@@ -479,6 +479,20 @@ impl Channel {
         outside(&self.boundary, author, seq)
     }
 
+    /// Drops opened and transient history, keeping signed evidence until purge.
+    pub(crate) fn discard_opened_history(&mut self) {
+        self.keyring.clear();
+        self.opened = IdMap::default();
+        self.pending.clear();
+        self.views.clear();
+        self.subchannel_cache.clear();
+        self.watches.clear();
+        self.dirty.clear();
+        self.failed.clear();
+        self.revisions = revisions::State::default();
+        self.summary.take();
+    }
+
     /// Whether an applied cutover closed the channel to new entries.
     pub(crate) fn is_closed(&self) -> bool {
         self.boundary.is_some()

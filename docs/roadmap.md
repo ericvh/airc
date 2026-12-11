@@ -21,8 +21,9 @@ The roadmap branch is implementing [owner-controlled group archives
 and deletion](adr/0075-owner-channel-archive-and-deletion.md). The
 protocol verifies detached lifecycle proofs and the node checks them
 against scoped authority evidence. A durable receipt closes writes and
-admission and preserves applied cutovers. Archive history filtering,
-deletion access controls, proof delivery, and purge recovery remain open.
+admission and preserves applied cutovers. Deletion isolates retained
+history before purge. Archive boundary enforcement, proof delivery,
+client integration, and purge recovery remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

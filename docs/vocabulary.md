@@ -62,10 +62,11 @@ The documents that state the rules are linked from each section.
 | Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed), `DeletedChannel`, `require_not_deleted` |
 | Channel lifecycle statement | Detached commitment to a group, its archive or deletion decision, and the archive boundary if present | `LifecycleStatement`, `LifecycleAction` |
 | Lifecycle proof | Versioned evidence for a lifecycle statement, with the public genesis, required approvals, authority paths, and archive heads when present | `LifecycleProof`, `LifecycleEvidence` |
-| Lifecycle receipt | Journaled evidence of a received lifecycle proof, its selected decision or pending archive, and authority changes local to the group | `Stored::LifecycleReceipt`, `prepare_lifecycle_receipt` |
+| Lifecycle receipt | Journaled evidence of a received lifecycle proof, its selected decision or pending archive, and authority changes local to the group | `Stored::LifecycleReceipt`, `prepare_lifecycle_receipt`, `restore_journal` |
 | Lifecycle approval | The signature of a claimed creating owner or permanent observer over a statement and the authority head it recognizes | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead` |
 | Lifecycle seat transfer | Both seat keys' detached consent to move lifecycle authority along a named group rotation | `LifecycleSeatTransfer`, `SeatTransferStatement` |
 | Tombstone | Durable signed deletion evidence retained to keep a deleted group channel from being restored by sync or import. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | — |
+| Datagram permit | A queue’s permission to complete already queued frames. Deletion revokes the old permit before the next sync round builds new frames | `DatagramPermit` |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
 | Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |

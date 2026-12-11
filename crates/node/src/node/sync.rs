@@ -772,6 +772,7 @@ impl Node {
                 bytes,
             },
             required_proof,
+            permit: self.outbound_permit.clone(),
         });
     }
 }

@@ -305,6 +305,11 @@ impl Journal {
                 .pending_records()
                 .iter()
                 .any(|entry| matches!(entry, Stored::Retention { .. }));
+            if prepared.retires_channel {
+                // After commit no old frame may enter the transport. Sync
+                // can regenerate frames if writing the receipt fails.
+                node.invalidate_outbound();
+            }
             self.append_records(
                 node.pending_records()
                     .iter()
@@ -508,7 +513,9 @@ mod tests {
         };
         use airc_proto::{AclOp, Body, Envelope};
 
-        for retention_changed in [false, true] {
+        for (retention_changed, checkpoint_before_deletion) in
+            [(false, false), (true, false), (false, true)]
+        {
             let (_directory, paths) = scratch("lifecycle-receipt");
             fs::create_dir_all(&paths.dir).unwrap();
             let seed = b"lifecycle receipt";
@@ -561,6 +568,20 @@ mod tests {
             .to_bytes(registry)
             .unwrap();
             let (mut journal, _) = Journal::open(&paths).unwrap();
+            let id = node
+                .send(
+                    &me,
+                    &channel,
+                    airc_proto::Content::text("Before deletion"),
+                    None,
+                    retry_key(4),
+                    2,
+                )
+                .unwrap();
+            if checkpoint_before_deletion {
+                journal.checkpoint(&mut node).unwrap();
+                node.take_stored();
+            }
             assert_eq!(node.lifecycle_proof(&channel), None);
             let pending = node.pending_records().to_vec();
             assert!(
@@ -583,23 +604,53 @@ mod tests {
 
             let (mut journal, contents) = Journal::open(&paths).unwrap();
             let (mut replayed, me) = seeded_node(seed);
+            assert_eq!(
+                contents.checkpoint.is_some(),
+                retention_changed || checkpoint_before_deletion
+            );
             if retention_changed {
-                replayed
-                    .restore_checkpoint(&contents.checkpoint.unwrap())
-                    .unwrap();
                 assert!(contents.records.is_empty());
             } else {
-                assert!(contents.checkpoint.is_none());
                 assert_eq!(contents.records[..pending.len()], pending);
                 assert!(matches!(
                     contents.records.last(),
                     Some(Stored::LifecycleReceipt { .. })
                 ));
-                for record in contents.records {
-                    replayed.restore(record).unwrap();
-                }
             }
+            if checkpoint_before_deletion {
+                let checkpoint = contents.checkpoint.as_ref();
+                let (mut no_tombstone, _) = seeded_node(seed);
+                no_tombstone.restore_journal(checkpoint, vec![]).unwrap();
+                assert!(
+                    no_tombstone
+                        .history_entry(&me, &channel, &id, 3)
+                        .unwrap()
+                        .is_some()
+                );
+
+                // Stop between loading the checkpoint and applying the
+                // tombstone. The lookahead must already have skipped keys.
+                let (mut interrupted, _) = seeded_node(seed);
+                let mut tail = vec![Stored::MigrationBootstrapPin { bootstrap: vec![] }];
+                tail.extend(contents.records.iter().cloned());
+                assert!(interrupted.restore_journal(checkpoint, tail).is_err());
+                assert!(interrupted.lifecycle_proof(&channel).is_none());
+                assert!(
+                    interrupted
+                        .history_entry(&me, &channel, &id, 3)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            replayed
+                .restore_journal(contents.checkpoint.as_ref(), contents.records)
+                .unwrap();
             assert_eq!(replayed.lifecycle_proof(&channel), Some(proof.as_slice()));
+            assert_eq!(
+                replayed.history_entry(&me, &channel, &id, 3).map(|_| ()),
+                Err(airc_node::Error::DeletedChannel),
+            );
+            assert!(replayed.export(&channel, &id).is_none());
             assert_eq!(
                 replayed.send(
                     &me,
@@ -623,11 +674,12 @@ mod tests {
 
             let (_, contents) = Journal::open(&paths).unwrap();
             let (mut restored, _) = seeded_node(seed);
-            restored
-                .restore_checkpoint(&contents.checkpoint.unwrap())
-                .unwrap();
             assert!(contents.records.is_empty());
+            restored
+                .restore_journal(contents.checkpoint.as_ref(), contents.records)
+                .unwrap();
             assert_eq!(restored.lifecycle_proof(&channel), Some(proof.as_slice()));
+            assert!(restored.export(&channel, &id).is_none());
         }
     }
 

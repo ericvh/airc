@@ -281,6 +281,9 @@ impl Node {
         idem: IdemKey,
         patterns: BTreeSet<Subscription>,
     ) {
+        if self.require_not_deleted(&channel).is_err() {
+            return;
+        }
         let prefs = self
             .subscriptions
             .entry(channel.clone())

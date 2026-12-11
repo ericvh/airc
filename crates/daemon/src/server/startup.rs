@@ -73,12 +73,7 @@ pub(super) fn prepare_core(
             node.join(&id);
         }
     }
-    if let Some(checkpoint) = contents.checkpoint {
-        node.restore_checkpoint(&checkpoint)?;
-    }
-    for record in contents.records {
-        node.restore(record)?;
-    }
+    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
     node.restored();
     channels::restore_history_archives(paths, &mut node);
     held.retain(|identity, helper| {

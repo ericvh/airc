@@ -8,9 +8,10 @@ groups against known owner histories and permanent-seat evidence. It can
 also preview and check archive boundaries and durably record receipts.
 A selected receipt closes authoring, admission, key updates, mailbox
 registration, and migration votes across replay. Deletion also refuses
-unapplied cutovers and new delivery of the deleted source's history keys.
-Proof delivery, filtering shared history and transfer, terminal wait
-results, and purge remain open.
+unapplied cutovers and isolates the source from ordinary reads, transfers,
+history import and export, and decoded keys. Checkpoint and journal replay
+preserve this isolation and the proof authority evidence. Proof delivery,
+archive boundary enforcement, client integration, and purge remain open.
 
 ## Context
 
@@ -457,6 +458,10 @@ receipt replay, normal cutover validation after archive, and independent
 successor activation after deletion. The daemon's migration authority
 test opens both a journal tail and a checkpoint for a stopped authority
 and refuses to sign a cutover of a deleted group in each case.
+The [deletion scenario](../../crates/node/tests/features/sim/lifecycle/deletion-isolation.feature)
+exercises local reads, file imports and exports, and a previously queued
+fetch reply. The journal test reopens a tombstone in a checkpoint and in
+a tail, including a tail following a checkpoint of the live group.
 
 Verify these cases before release.
 

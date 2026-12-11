@@ -596,6 +596,9 @@ impl Shared {
             ));
         }
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         let kem = match recipient {
             Some(token) => contact(token)?.kem,
             None => core.node.history_recipient(&self.me, &id).ok_or_else(|| {
@@ -621,6 +624,7 @@ impl Shared {
             (manifest, export.parts.len())
         });
         core.history_export = multi.as_ref().map(|(manifest, _)| super::HeldExport {
+            source: id.clone(),
             id: manifest.clone(),
             parts: export.parts,
             at_ms: super::now(),
@@ -658,6 +662,10 @@ impl Shared {
                     "export: not a multi-part archive this daemon still holds; export it again",
                 )
             })?;
+        if let Err(error) = core.node.require_not_deleted(&held.source) {
+            core.history_export = None;
+            return Err(super::node_error(error));
+        }
         let part = held
             .parts
             .get(index)

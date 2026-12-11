@@ -94,6 +94,11 @@ fn progress_of(id: &Digest, import: &ArchiveImport) -> HistoryImport {
 pub(super) type ArchiveImports = BTreeMap<Digest, ArchiveImport>;
 
 impl Node {
+    pub(super) fn discard_archive_imports(&mut self, source: &ChannelId) {
+        self.archive_imports
+            .retain(|_, import| import.manifest.source() != source);
+    }
+
     /// Seals the `source` epoch keys local identity `me` holds to
     /// `recipient`, a KEM key of any suite, with the source envelopes that
     /// check them: every ACL operation inside any cutover boundary and, for
@@ -124,6 +129,7 @@ impl Node {
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
         }
+        self.require_not_deleted(source)?;
         let replica = self
             .channels
             .get(source)
@@ -221,6 +227,7 @@ impl Node {
             return self.import_manifest(bytes);
         }
         let archive = HistoryArchive::from_bytes(bytes, &self.registry)?;
+        self.require_not_deleted(archive.source())?;
         let identity = self.archive_recipient(archive.recipient())?;
         let secret = self
             .kem_secrets
@@ -255,6 +262,7 @@ impl Node {
             return Err(airc_proto::Error::Invalid("a mailbox holds no channel keys").into());
         }
         let part = HistoryArchivePart::from_bytes(bytes, &self.registry)?;
+        self.require_not_deleted(part.source())?;
         let commitment = HistoryArchivePart::commitment(part.source(), bytes, &self.registry)?;
         let length = bytes.len() as u64;
         let matching: Vec<Digest> = self
@@ -328,6 +336,7 @@ impl Node {
     fn import_manifest(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
         let manifest = HistoryManifest::from_bytes(bytes, &self.registry)?;
         let source = manifest.source().clone();
+        self.require_not_deleted(&source)?;
         if let Some(boundary) = manifest.boundary() {
             let mut known = self.cutovers.known(&source).peekable();
             if known.peek().is_some() && !known.any(|id| id == boundary) {
