@@ -116,7 +116,7 @@ pub(crate) const COMMANDS: &[Slash] = &[
     desktop(
         "attach",
         None,
-        "Attach an image",
+        "Attach a file",
         Command::Attach,
         Icon::Picture,
     ),

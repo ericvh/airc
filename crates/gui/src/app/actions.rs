@@ -41,15 +41,18 @@ pub(super) enum Action {
     SetIgnore(airc_api::api::IgnoreScope, bool),
     CloseActivity,
     OpenActivity(Target),
+    MarkActivityRead(String),
     Finder(FinderAction),
     Later(LaterAction),
     Earlier,
+    FirstUnread,
     Newer,
     Latest,
     Composer(Destination, composer::Action),
     Ack(u64),
     Reconnect,
     Daemon,
+    OtherDaemons,
     PeerVersions,
     SwitchDaemon(std::path::PathBuf),
     ConnectSsh(crate::RemoteDaemon),
@@ -93,6 +96,9 @@ impl Chat {
                 self.app.cancel_jump(super::JumpSource::Activity);
             }
             Action::OpenActivity(target) => self.jump(target),
+            Action::MarkActivityRead(event) => {
+                self.lookup(Query::ActivityRead(event));
+            }
             Action::Rail(RailAction::Later) => {
                 self.act(Action::CloseActivity);
                 self.app.later.open = true;
@@ -108,6 +114,9 @@ impl Chat {
                 },
                 PendingWrite::Later,
             ),
+            Action::Rail(RailAction::CopyContact) => {
+                self.invoke_command(crate::commands::Command::CopyContact);
+            }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
                     let pane = if workspace.profile.card.is_none() {
@@ -205,6 +214,9 @@ impl Chat {
                     activity: None,
                 });
             }
+            Action::DialogAction(DialogAction::GenerateAndCopy(request)) => {
+                self.begin_write(request, PendingWrite::InviteCopy);
+            }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {
                     Request::SubchannelCreate { channel, .. } => {
@@ -237,6 +249,7 @@ impl Chat {
             Action::Info(InfoAction::Close) => self.app.details_open = false,
             Action::Info(InfoAction::Tab(tab)) => {
                 self.app.inspector.tab = tab;
+                self.app.inspector.highlight_task(None);
                 self.app.details = None;
                 self.app.detail_error = None;
                 self.app.refresh_inspector();
@@ -265,6 +278,30 @@ impl Chat {
                     )));
                 }
             }
+            Action::Info(InfoAction::Task {
+                operation,
+                task,
+                name,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Task(crate::dialog::TaskForm::new(
+                        stream.channel.clone(),
+                        task,
+                        name,
+                        operation,
+                        self.app.people(),
+                    )));
+                }
+            }
+            Action::Message(message::Action::ShowTask(task)) => {
+                self.act(Action::CloseActivity);
+                self.app.participant = None;
+                self.app.thread = None;
+                self.app.details_open = true;
+                self.act(Action::Info(InfoAction::Tab(crate::daemon::Detail::Tasks)));
+                self.app.inspector.highlight_task(Some(task));
+                self.app.refresh_inspector();
+            }
             Action::Info(InfoAction::ReleaseLease(lease)) => {
                 if let Some(stream) = &self.app.stream {
                     self.app.open(Content::ReleaseLease {
@@ -292,8 +329,29 @@ impl Chat {
             Action::Participant(ParticipantAction::Channel(channel)) => {
                 self.select(Stream::main(channel))
             }
+            Action::Info(InfoAction::ReviewVote(vote, detail)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Vote(crate::dialog::VoteForm::new(
+                        stream.channel.clone(),
+                        vote,
+                        detail,
+                    )));
+                }
+            }
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
+            }
+            Action::FirstUnread => {
+                if let Some(stream) = self.app.stream.clone() {
+                    self.lookup_serial += 1;
+                    let serial = self.lookup_serial;
+                    if self.lookup(Query::JumpUnread(serial, stream, self.app.include_ignored)) {
+                        self.app.pending_jump = Some(super::PendingJump {
+                            serial,
+                            source: super::JumpSource::Conversation,
+                        });
+                    }
+                }
             }
             Action::Earlier => {
                 if let Some(position) = self
@@ -329,6 +387,25 @@ impl Chat {
             Action::Message(message::Action::Patch(diff)) => {
                 self.app.patch = Some(crate::patch::Pane::new(None, Some(Ok(diff))));
             }
+            Action::Message(message::Action::SaveAttachment {
+                message,
+                attachment,
+            }) => {
+                if self.app.online
+                    && self.picking.is_none()
+                    && let Some(stream) = &self.app.stream
+                    && let Some(pending) = Pending::save(&self.ctx)
+                {
+                    self.picking = Some((
+                        Picked::SaveAttachment {
+                            channel: stream.channel.clone(),
+                            message,
+                            attachment,
+                        },
+                        pending,
+                    ));
+                }
+            }
             Action::Message(message::Action::PatchAttachment {
                 message,
                 attachment,
@@ -355,6 +432,13 @@ impl Chat {
                             source: super::JumpSource::Conversation,
                         });
                     }
+                }
+            }
+            Action::Message(message::Action::CopyReference(message)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.ctx
+                        .copy_text(crate::finder::reference(&stream.channel, &message));
+                    self.app.note = Some(("Message reference copied.".into(), false));
                 }
             }
             Action::Message(message::Action::Inspect(id)) => {
@@ -590,6 +674,10 @@ impl Chat {
                 self.app.finder.open = false;
             }
             Action::Finder(FinderAction::Open(target)) => self.jump(target),
+            Action::Finder(FinderAction::InvalidReference) => {
+                self.app.cancel_jump(super::JumpSource::Search);
+                self.app.finder.jump_error = Some("Invalid message reference.".into());
+            }
             Action::Finder(FinderAction::Search(query)) => {
                 self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;
@@ -613,19 +701,16 @@ impl Chat {
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
             Action::Daemon => self.open_settings(Pane::Daemon),
+            Action::OtherDaemons => self.open_settings(Pane::Daemons),
             Action::PeerVersions => self.open_settings(Pane::Peers),
             Action::SwitchDaemon(directory) => {
-                if let Err(error) = self.switch_daemon(&directory)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.switch_daemon(&directory) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::ConnectSsh(profile) => {
-                if let Err(error) = self.connect_ssh(profile)
-                    && let Some(window) = &mut self.app.settings
-                {
-                    window.daemon().connection_error(&error);
+                if let Err(error) = self.connect_ssh(profile) {
+                    self.report_connection_error(&error);
                 }
             }
             Action::AddDirectPeer(addr, retry) => {

@@ -121,7 +121,7 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
             .image
             .as_ref()
             .unwrap()
-            .image
+            .file
             .name,
         "drop-report.png"
     );
@@ -190,7 +190,7 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
             .image
             .as_ref()
             .unwrap()
-            .image
+            .file
             .name,
         "thread-drop.png"
     );

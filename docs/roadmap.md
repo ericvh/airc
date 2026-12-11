@@ -7,14 +7,15 @@ their rationale, and the evidence behind them.
 ## Recommended next work
 
 Verify upgrade and restore first because these paths can leave a user
-without access to protected keys or unable to sign. Checklist progress
-can proceed in parallel using the existing desktop renderer.
+without access to protected keys or unable to sign.
 
 | Order | Work | Completion evidence |
 |---|---|---|
 | 1 | **Packaged upgrade and restore.** Run the Homebrew formula and cask upgrade checks and rehearse a restore from an older copy onto another machine. [ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) · [ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification) | `launchd` restarts the installed daemon, protected keys open, and the daemon keeps its identity and history. The restored daemon holds signing until it has peer evidence of its latest position or the operator releases the hold. |
-| 2 | **Checklist progress.** Extend the desktop's existing checklist rendering. [ADR 0058](adr/0058-checklist-progress.md) | A read-only progress line counts each list's own items. Nested lists count separately, edits refresh the count, and copying preserves the source text. No state or wire format changes are needed. |
-| 3 | **Behaviour tests for changed paths.** Prioritize daemon read and wait behaviour, state upgrades, and restart persistence in [ADR 0043](adr/0043-daemon-behaviour-tests.md), [ADR 0044](adr/0044-state-behaviour-tests.md), and [ADR 0045](adr/0045-runtime-behaviour-tests.md). Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+| 2 | **Behaviour tests for changed paths.** Prioritize daemon read and wait behaviour, state upgrades, and restart persistence in [ADR 0043](adr/0043-daemon-behaviour-tests.md), [ADR 0044](adr/0044-state-behaviour-tests.md), and [ADR 0045](adr/0045-runtime-behaviour-tests.md). Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+
+The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
+include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
 
 Close out the implemented proposals during this work. Review
 [ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise
@@ -312,8 +313,8 @@ verified sync in both directions with a build that predates the name frame.
 
 ### Open design questions
 
-- Decide whether the desktop should add controls to create sub-identities.
-  [Current helper surface](adr/0014-channel-scoped-sub-identities.md)
+- The desktop exposes helper creation, renewal, and removal.
+  [Helper lifecycle](adr/0014-channel-scoped-sub-identities.md)
 - Revisit the bundled grammar set and composer highlighting. Decide whether
   to add side-by-side diffs or coloured CLI diff previews.
   [Current preview design](adr/0022-bounded-code-and-patch-previews.md)

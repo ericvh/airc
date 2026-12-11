@@ -21,6 +21,7 @@ enum Button<'a> {
     React,
     Reply,
     Forward,
+    Remind,
     More,
 }
 
@@ -31,6 +32,7 @@ impl Button<'_> {
             Self::React => row.with("react"),
             Self::Reply => row.with("reply"),
             Self::Forward => row.with("forward"),
+            Self::Remind => row.with("remind"),
             Self::More => row.with("more"),
         }
     }
@@ -54,6 +56,7 @@ impl<'a> Commands<'a> {
             reply.then_some(Button::React),
             reply.then_some(Button::Reply),
             (self.content && self.can.unread).then_some(Button::Forward),
+            (self.content && self.can.unread).then_some(Button::Remind),
             Some(Button::More),
         ];
         quick
@@ -69,6 +72,7 @@ pub(super) struct Toolbar<'a> {
     strip: Rect,
     commands: Commands<'a>,
     reaction_open: bool,
+    reminder_open: bool,
     menu_open: bool,
     revealed: bool,
 }
@@ -112,14 +116,16 @@ impl<'a> Toolbar<'a> {
         let popup_open =
             |button: Button<'_>| egui::Popup::is_id_open(ui.ctx(), button.id(id).with("popup"));
         let reaction_open = popup_open(Button::React);
+        let reminder_open = popup_open(Button::Remind);
         let menu_open = popup_open(Button::More);
         Self {
             id,
             strip,
             commands,
             reaction_open,
+            reminder_open,
             menu_open,
-            revealed: hover || keyboard || reaction_open || menu_open,
+            revealed: hover || keyboard || reaction_open || reminder_open || menu_open,
         }
     }
 
@@ -197,6 +203,22 @@ impl<'a> Toolbar<'a> {
                     .control(ui, bounds, style("Forward message", false))
                     .clicked()
                     .then(|| Action::Forward(message.id.clone())),
+                Button::Remind => {
+                    let reminder = crate::later::Saved::of(ui.ctx(), &message.id)
+                        .and_then(|saved| saved.remind_ms);
+                    let label = reminder.map_or_else(
+                        || "Add a reminder".to_owned(),
+                        |at| format!("Change reminder · {}", crate::later::local_time(at)),
+                    );
+                    let clock = Icon::Clock.control(
+                        ui,
+                        bounds,
+                        style(&label, self.reminder_open || reminder.is_some()),
+                    );
+                    egui::Popup::menu(&clock)
+                        .show(|ui| reminder_menu(ui, &message.id, reminder))
+                        .and_then(|popup| popup.inner)
+                }
                 Button::More => {
                     let more =
                         Icon::More.control(ui, bounds, style("More actions", self.menu_open));
@@ -316,19 +338,15 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         } else {
             "Add a reminder"
         };
-        ui.menu_button((Icon::Clock.menu_glyph(), label), |ui| {
-            for (label, at) in reminder_choices(Timestamp::now(), &TimeZone::system()) {
-                if ui.button(label).clicked() {
-                    choose(ui, save(Some(at), false));
-                }
-            }
-            if reminder.is_some() {
-                ui.separator();
-                if Icon::Close.menu_item(ui, "Remove reminder").clicked() {
-                    choose(ui, save(None, false));
-                }
-            }
-        });
+        if let Some(action) = ui
+            .menu_button((Icon::Clock.menu_glyph(), label), |ui| {
+                reminder_menu(ui, &message.id, reminder)
+            })
+            .inner
+            .flatten()
+        {
+            choose(ui, action);
+        }
     }
     if offer.watch {
         let (icon, label) = if offer.watched {
@@ -353,6 +371,9 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         if Icon::Copy.menu_item(ui, "Copy message").clicked() {
             ui.ctx().copy_text(message.text.clone());
             ui.close();
+        }
+        if Icon::Copy.menu_item(ui, "Copy message reference").clicked() {
+            choose(ui, Action::CopyReference(message.id.clone()));
         }
         ui.separator();
     }
@@ -419,10 +440,44 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     if revise != Revise::default() {
         ui.separator();
     }
+    let task = match message.kind {
+        airc_api::api::MessageKind::Request => Some(&message.id),
+        airc_api::api::MessageKind::Progress | airc_api::api::MessageKind::Result => {
+            message.refers_to.as_ref()
+        }
+        _ => None,
+    };
+    if let Some(task) = task
+        && Icon::Details.menu_item(ui, "Show task").clicked()
+    {
+        choose(ui, Action::ShowTask(task.clone()));
+    }
     if Icon::Info.menu_item(ui, "Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }
     chosen
+}
+
+fn reminder_menu(ui: &mut Ui, id: &str, reminder: Option<u64>) -> Option<Action> {
+    let save = |remind_ms| Action::Save {
+        id: id.to_owned(),
+        remind_ms,
+        remove: false,
+    };
+    for (label, at) in reminder_choices(Timestamp::now(), &TimeZone::system()) {
+        if ui.button(label).clicked() {
+            ui.close();
+            return Some(save(Some(at)));
+        }
+    }
+    if reminder.is_some() {
+        ui.separator();
+        if Icon::Close.menu_item(ui, "Remove reminder").clicked() {
+            ui.close();
+            return Some(save(None));
+        }
+    }
+    None
 }
 
 /// The reminder times the menu offers, by the local clock: soon, later
@@ -489,6 +544,7 @@ mod tests {
                 Button::React,
                 Button::Reply,
                 Button::Forward,
+                Button::Remind,
                 Button::More,
             ]
         );
@@ -500,7 +556,7 @@ mod tests {
                     ..writer
                 }
             ),
-            [Button::Forward, Button::More]
+            [Button::Forward, Button::Remind, Button::More]
         );
         assert_eq!(buttons(Kind::Forward, writer), [Button::More]);
         assert_eq!(buttons(Kind::Unknown, writer), [Button::More]);

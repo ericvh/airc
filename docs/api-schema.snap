@@ -5842,6 +5842,31 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "JoinStage": {
+          "description": "What a daemon can establish about an invitation's local join attempt.",
+          "oneOf": [
+            {
+              "const": "contacting_issuer",
+              "description": "The daemon has started dialing the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_grant",
+              "description": "The connection to the inviter was established or the invite was redeemed.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_unreachable",
+              "description": "Transport reports that it could not reach the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The tracked invitation's recorded lifetime ended.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5867,6 +5892,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "The forge an admin set for the channel. Absent when none is set."
+        },
+        "join_stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JoinStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A local join observation. Contains neither the invitation nor its secret."
         },
         "kind": {
           "$ref": "#/$defs/ChannelKind",
@@ -12043,6 +12079,15 @@ source: crates/cli/tests/cli/output.rs
         "threshold": {
           "$ref": "#/$defs/Threshold",
           "description": "Required fraction of owner signatures, applied separately in each epoch."
+        },
+        "vote_deadline_ms": {
+          "description": "The declared deadline for a vote. Absent for lease contracts and\nfrom daemons that do not report this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

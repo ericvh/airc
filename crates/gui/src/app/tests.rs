@@ -398,6 +398,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.key(Key::Enter, Modifiers::SHIFT);
     screen.input("Second line");
     screen.click_control(Id::unique("send-message"));
+    screen.until("Saved on this daemon");
     screen.until("Second line");
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api
@@ -635,6 +636,15 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         })
         .unwrap();
     let event = &activity.items[0].cursor.event;
+    let selected = reader.chat.app.stream.clone();
+    let anchor = reader.chat.app.anchor.clone();
+    reader.click_control(Id::unique(("activity-mark-read", event.as_str())));
+    reader.wait_for(
+        "Activity marked read without opening the message",
+        |screen| (screen.chat.app.activity.unread() == 0).then_some(()),
+    );
+    assert_eq!(reader.chat.app.stream, selected);
+    assert_eq!(reader.chat.app.anchor, anchor);
     reader.click_control(Id::unique(("activity-results", event.as_str())));
     reader.until("Can you check this build?");
     assert_eq!(
@@ -1020,6 +1030,268 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
 }
 
 #[test]
+fn an_ordinary_attachment_saves_only_complete_original_bytes() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Files");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Files");
+    let source = fixture.root.path().join("original.bin");
+    let bytes = b"attachment\0with binary data";
+    std::fs::write(&source, bytes).unwrap();
+    screen.chat.stage_attachment(
+        Destination {
+            stream: Stream::main(channel.clone()),
+            reply_to: None,
+        },
+        source,
+        crate::attachment::Mode::File,
+    );
+    screen.until("original.bin");
+    screen.click_control(Id::unique("send-message"));
+    let (message, reference) = screen.wait_for("the binary attachment on the timeline", |screen| {
+        let item = screen
+            .chat
+            .app
+            .timeline
+            .page
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| !item.attachments.is_empty())?;
+        Some((item.id.clone(), item.attachments[0].clone()))
+    });
+    assert_eq!(reference.name.as_deref(), Some("original.bin"));
+
+    let output = fixture.root.path().join("saved.bin");
+    let mut wrong_length = reference.clone();
+    wrong_length.size += 1;
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel.clone(),
+        message.clone(),
+        wrong_length,
+        output.clone(),
+    )));
+    screen.until("Could not read a verified copy of the attachment.");
+    assert!(!output.exists());
+
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel.clone(),
+        message.clone(),
+        reference.clone(),
+        output.clone(),
+    )));
+    screen.until("Saved original to");
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    std::fs::write(&output, b"existing content").unwrap();
+
+    screen.chat.app.note = None;
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel,
+        message,
+        reference,
+        output.clone(),
+    )));
+    screen.until("Could not save the attachment:");
+    assert_eq!(std::fs::read(output).unwrap(), b"existing content");
+}
+
+#[test]
+fn tasks_can_be_requested_reported_and_cancelled_from_the_inspector() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Tasks review");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Tasks review");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Tasks");
+    screen.click("New task…");
+    screen.click("Task request");
+    screen.input("Verify the task interface");
+    screen.click("Create task");
+    screen.until("Verify the task interface");
+    let list = Request::TaskList {
+        channel,
+        state: None,
+    };
+    let tasks = api.call(&list).unwrap();
+    let task = tasks["tasks"][0]["task"].as_str().unwrap();
+    let menu = Id::unique(("task-options", task));
+    screen.click_control(menu);
+    screen.click("Report progress…");
+    screen.click("Progress report");
+    screen.input("Verified in the inspector");
+    screen.click("Post progress");
+    screen.until("Open · 1 updates");
+    screen.click_control(menu);
+    screen.click("Cancel task…");
+    screen.click("Cancel task");
+    screen.until("Cancelled · 1 updates");
+    assert_eq!(api.call(&list).unwrap()["tasks"][0]["state"], "cancelled");
+}
+
+#[test]
+fn an_eligible_owner_casts_a_ballot_from_the_desktop() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Votes");
+    let _: Written = api
+        .call_as(&Request::VoteDeclare {
+            channel: channel.clone(),
+            name: "Approve the fixture proposal".into(),
+            deadline_ms: airc_api::text::now_ms() + 60_000,
+            options: api::QuorumOptions::default(),
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Votes");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Leases");
+    screen.click("Approve the fixture proposal");
+    screen.until("Ballot for owner");
+    screen.click("Approve");
+    screen.click("Cast ballot");
+    let status: Status = api.call_as(&Request::Status).unwrap();
+    screen.wait_for("daemon records an owner ballot", |_| {
+        let listed = api
+            .call(&Request::VoteList {
+                channel: channel.clone(),
+            })
+            .unwrap();
+        (listed["quorums"][0]["ballots"][&status.owner] == true).then_some(())
+    });
+}
+
+#[test]
+fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("reader");
+    let api = fixture.start(&paths);
+    let channel = api.create("Unread history");
+    let baseline = api.send(&channel, "Last read message", &[]);
+    let first = api.send(&channel, "First unread message", &[]);
+    for index in 0..=crate::daemon::PAGE_SIZE {
+        api.send(&channel, &format!("Later message {index}"), &[]);
+    }
+    let read = Request::MessageRead {
+        include_ignored: false,
+        channel: channel.clone(),
+        sub: None,
+        after: None,
+        limit: Some(1),
+        wait_ms: 0,
+        ack: false,
+        max_bytes: None,
+    };
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Unread history");
+    screen.chat.history(Anchor::Around(baseline.clone()));
+    api.call(&Request::MessageUnread {
+        channel,
+        message: first.clone(),
+    })
+    .unwrap();
+    let cursor = api.call(&read).unwrap()["cursor"].clone();
+    screen
+        .chat
+        .invoke_command(crate::commands::Command::FirstUnread);
+    screen.wait_for(
+        "jumped to the first unread message outside the latest page",
+        |screen| (screen.chat.app.anchor == Anchor::Around(first.clone())).then_some(()),
+    );
+    assert_eq!(api.call(&read).unwrap()["cursor"], cursor);
+
+    screen.chat.act(super::actions::Action::Message(
+        crate::message::Action::CopyReference(baseline.clone()),
+    ));
+    screen.paint(Vec::new());
+    let reference = screen.copied_text.take().unwrap();
+    screen.chat.invoke_command(crate::commands::Command::Search);
+    screen.until("Search across conversations");
+    screen.input(&reference);
+    screen.click("Open");
+    screen.wait_for("opened the copied reference", |screen| {
+        (screen.chat.app.anchor == Anchor::Around(baseline.clone())).then_some(())
+    });
+    assert_eq!(api.call(&read).unwrap()["cursor"], cursor);
+
+    let remote = fixture.state("other");
+    let other = fixture.start(&remote);
+    let private = other.create("Private reference");
+    let secret = other.send(&private, "Text the reader cannot see", &[]);
+    screen.chat.invoke_command(crate::commands::Command::Search);
+    screen
+        .chat
+        .app
+        .finder
+        .set_text(&crate::finder::reference(&private, &secret));
+    screen.click("Open");
+    screen.wait_for("unavailable reference is reported", |screen| {
+        screen.chat.app.finder.jump_error.as_ref().map(|_| ())
+    });
+    assert_eq!(screen.chat.app.anchor, Anchor::Around(baseline));
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Text the reader cannot see"))
+    );
+}
+
+#[test]
+fn join_explains_expiry_and_an_unreachable_inviter() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("issuer");
+    let reader = fixture.state("joiner");
+    let issuer = fixture.start(&owner);
+    let _reader = fixture.start(&reader);
+    let channel = issuer.create("Invited");
+    let invite: Invite = issuer
+        .call_as(&Request::ChannelInvite {
+            channel,
+            role: api::Role::Writer,
+            history: api::History::New,
+            ttl_ms: 120_000,
+            uses: 1,
+            name: false,
+        })
+        .unwrap();
+    let usable = loopback_ticket(&invite);
+    let mut ticket = airc_api::text::parse_invite(&usable).unwrap();
+    ticket.expires_ms = 1;
+    let expired = airc_api::text::invite(&ticket);
+    let mut screen = Screen::new(&reader);
+    screen.until("Connected");
+    screen.click_control(Id::unique(panels::JOIN));
+    screen.click("invite:…");
+    screen.input(&expired);
+    screen.click("Join channel");
+    screen.until("Ask the inviter for a new one.");
+    let error = screen
+        .chat
+        .app
+        .modal
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap();
+    assert!(!error.contains(&expired));
+    screen.click("Cancel");
+
+    issuer.call(&Request::Stop).unwrap();
+    screen.click_control(Id::unique(panels::JOIN));
+    screen.click("invite:…");
+    screen.input(&usable);
+    screen.click("Join channel");
+    screen.until("The inviter could not be reached.");
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
@@ -1057,6 +1329,29 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     let channel = api.create("studio");
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
+    let avatar = screen
+        .ctx
+        .read_response(Id::unique(panels::IDENTITY_BUTTON))
+        .unwrap()
+        .rect
+        .center();
+    screen.paint(vec![egui::Event::PointerMoved(avatar)]);
+    for pressed in [true, false] {
+        screen.paint(vec![egui::Event::PointerButton {
+            pos: avatar,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }]);
+    }
+    screen.click("Copy contact token");
+    let identity: Status = api.call_as(&Request::Status).unwrap();
+    assert_eq!(
+        screen.copied_text.as_deref(),
+        Some(identity.contact.as_str())
+    );
+    assert!(screen.chat.app.settings.is_none());
+
     screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
     screen.until("No display name");
 

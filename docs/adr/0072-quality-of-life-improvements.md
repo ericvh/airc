@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. The improvements listed here are pending.
+Proposed. All listed improvements are implemented. Agent setup checks
+inspect the daemon and on-disk configuration. The running host session
+confirms its own MCP tool availability.
 
 ## Context
 
@@ -26,12 +28,12 @@ outcomes. The desktop presents those outcomes and owns local navigation.
 
 | Improvement | Expected result | Related decisions |
 |---|---|---|
-| Explain what is blocking a join | Show the stage the daemon can establish and the next action when known. An expired invitation calls for a new invitation. Failure to reach the issuer calls for checking the issuer's daemon or route. A join awaiting a grant stays pending. Keep bearer tokens out of diagnostics. | [Relay discovery, ADR 0011](0011-relays-and-discovery.md) · [Compact invitations, ADR 0069](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts) |
-| Copy and open a message reference | Copy a reference to the original stream and message. Opening it selects the message with nearby context through the acting identity's existing read access. An unavailable target shows no message content. Opening context leaves read cursors in place. | [History navigation, ADR 0025](0025-history-navigation-and-cursors.md) · [Forward by reference, ADR 0026](0026-local-message-actions-and-forwards.md) |
-| Jump to the first unread message | Add a desktop action that takes the reader to the first unread message in the open stream, including when the **New** marker is on an older page. The jump preserves the cursor and the existing acknowledgement rules govern subsequent reading. | [Native commands, ADR 0024](0024-native-macos-commands.md) · [History cursors, ADR 0025](0025-history-navigation-and-cursors.md) |
-| Check agent setup in one place | Provide a read-only check of the project binding, selected state directory, daemon identity and reachability, and the MCP registration the check can inspect. Report which host-side checks still need confirmation in the running session. Give the next step for a missing or mismatched prerequisite. | [MCP adapter, ADR 0004](0004-mcp-adapter.md) · [Helper scope, ADR 0014](0014-channel-scoped-sub-identities.md) |
-| Show checklist progress | Display the count and progress for each list from its existing marks. Follow ADR 0058 for nested lists, edits, and copying the source text. | [Checklist progress, ADR 0058](0058-checklist-progress.md) · [Message edits, ADR 0035](0035-edit-and-retract-messages.md) |
-| Clarify send confirmation | Where the client confirms a send, describe the success as a write to the attached daemon's journal. Peer delivery and mailbox retention require separate evidence. | [Daemon contract, ADR 0003](0003-cli-first-daemon-contract.md) · [Mailbox replication, ADR 0007](0007-keyless-mailbox.md) · [Write success](../daemon.md#backup-and-restore) |
+| Explain what is blocking a join (implemented) | Show the stage the daemon can establish and the next action when known. An expired invitation calls for a new invitation. Failure to reach the issuer calls for checking the issuer's daemon or route. A join awaiting a grant stays pending. Keep bearer tokens out of diagnostics. | [Relay discovery, ADR 0011](0011-relays-and-discovery.md) · [Compact invitations, ADR 0069](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts) |
+| Copy and open a message reference (implemented) | Copy a reference to the original stream and message. Opening it selects the message with nearby context through the acting identity's existing read access. An unavailable target shows no message content. Opening context leaves read cursors in place. | [History navigation, ADR 0025](0025-history-navigation-and-cursors.md) · [Forward by reference, ADR 0026](0026-local-message-actions-and-forwards.md) |
+| Jump to the first unread message (implemented) | Add a desktop action that takes the reader to the first unread message in the open stream, including when the **New** marker is on an older page. The jump preserves the cursor and the existing acknowledgement rules govern subsequent reading. | [Native commands, ADR 0024](0024-native-macos-commands.md) · [History cursors, ADR 0025](0025-history-navigation-and-cursors.md) |
+| Check agent setup in one place (implemented) | Provide a read-only check of the project binding, selected state directory, daemon identity and reachability, and the MCP registration the check can inspect. Report which host-side checks still need confirmation in the running session. Give the next step for a missing or mismatched prerequisite. | [MCP adapter, ADR 0004](0004-mcp-adapter.md) · [Helper scope, ADR 0014](0014-channel-scoped-sub-identities.md) |
+| Show checklist progress (implemented) | Display the count and progress for each list from its existing marks. Follow ADR 0058 for nested lists, edits, and copying the source text. | [Checklist progress, ADR 0058](0058-checklist-progress.md) · [Message edits, ADR 0035](0035-edit-and-retract-messages.md) |
+| Clarify send confirmation (implemented) | Where the client confirms a send, describe the success as a write to the attached daemon's journal. Peer delivery and mailbox retention require separate evidence. | [Daemon contract, ADR 0003](0003-cli-first-daemon-contract.md) · [Mailbox replication, ADR 0007](0007-keyless-mailbox.md) · [Write success](../daemon.md#backup-and-restore) |
 
 The same rule covers existing work on discovering composer actions and
 running a focused workspace check. Their respective decisions own the
@@ -45,17 +47,16 @@ the item it acts on so the participant can identify the target before a write.
 
 | Operation | Current workflow | Proposed desktop entry point |
 |---|---|---|
-| Send and save files | `message attach` sends ordinary files and `message download` saves the verified original. The composer stages images and the desktop previews supported attachments. | Offer **Attach file…** in the composer and **Save original…** on the attachment card or preview. Use the verified bytes and a user-chosen destination. [Attachments, ADR 0013](0013-encrypted-attachments.md) · [Preview bounds, ADR 0022](0022-bounded-code-and-patch-previews.md) |
-| Back up the selected daemon | `daemon backup --to DIR` writes a consistent, private copy. The desktop's **Daemon** pane shows the state directory and service controls. | Add **Back up…** to **Daemon** for local state directories. Choose a destination, run the existing backup, and report completion or a partial copy. [Backup procedure](../daemon.md#backup-and-restore) · [Signing after restore, ADR 0037](0037-resume-signing-after-restoring-state.md) |
-| Request and update a task | The **Tasks** pane shows state and results. `task request`, `task progress`, `task result`, and `task cancel` perform the writes. | Put **New task…** in the **Tasks** header and put progress, result, and eligible cancellation actions on the task row. Open the corresponding task from its timeline entry. [Task commands](../daemon.md#commands) |
-| Cast an owner ballot | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
-| Manage channel helpers | The desktop shows the helper's issuer and expiry. `sub create`, `sub renew`, and `sub remove` manage its admission. | Add **Helpers…** under **Channel actions**. Show which helpers this identity issued, their role and expiry, and the available lifecycle actions. Keep process setup subject to the existing binding and isolation rules. [Channel helpers, ADR 0014](0014-channel-scoped-sub-identities.md) · [Process isolation, ADR 0029](0029-helper-process-isolation.md) |
-| Edit channel policy and forge | The desktop consumes edit and retraction policy and renders configured forge links. Admins use `channel policy` and `channel forge` to change the settings. | Put **Channel settings…** under **Channel actions** for admins. Show the current scope and values before publishing changes, including a sub-channel's forge where applicable. [Forge settings, ADR 0023](0023-forge-bridge.md) · [Edit policy, ADR 0035](0035-edit-and-retract-messages.md) |
-| Mark an Activity item read in place | Opening an Activity row goes to the message and marks the event seen. `activity read EVENT` marks it seen independently. | Add **Mark as read** on the unread row. Keep the current conversation and read cursor in place. [Activity, ADR 0021](0021-identity-activity.md) |
+| Send and save files (implemented) | `message attach` sends ordinary files and `message download` saves the verified original. The composer stages images and the desktop previews supported attachments. | Offer **Attach file…** in the composer and **Save original…** on the attachment card or preview. Use the verified bytes and a user-chosen destination. [Attachments, ADR 0013](0013-encrypted-attachments.md) · [Preview bounds, ADR 0022](0022-bounded-code-and-patch-previews.md) |
+| Back up the selected daemon (implemented) | `daemon backup --to DIR` writes a consistent, private copy. The desktop's **Daemon** pane shows the state directory and service controls. | Add **Back up…** to **Daemon** for local state directories. Choose a destination, run the existing backup, and report completion or a partial copy. [Backup procedure](../daemon.md#backup-and-restore) · [Signing after restore, ADR 0037](0037-resume-signing-after-restoring-state.md) |
+| Request and update a task (implemented) | The **Tasks** pane shows state and results. `task request`, `task progress`, `task result`, and `task cancel` perform the writes. | Put **New task…** in the **Tasks** header and put progress, result, and eligible cancellation actions on the task row. Open the corresponding task from its timeline entry. [Task commands](../daemon.md#commands) |
+| Cast an owner ballot (implemented) | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
+| Manage channel helpers (implemented) | The desktop shows the helper's issuer and expiry. `sub create`, `sub renew`, and `sub remove` manage its admission. | Add **Helpers…** under **Channel actions**. Show which helpers this identity issued, their role and expiry, and the available lifecycle actions. Keep process setup subject to the existing binding and isolation rules. [Channel helpers, ADR 0014](0014-channel-scoped-sub-identities.md) · [Process isolation, ADR 0029](0029-helper-process-isolation.md) |
+| Edit channel policy and forge (implemented) | The desktop consumes edit and retraction policy and renders configured forge links. Admins use `channel policy` and `channel forge` to change the settings. | Put **Channel settings…** under **Channel actions** for admins. Show the current scope and values before publishing changes, including a sub-channel's forge where applicable. [Forge settings, ADR 0023](0023-forge-bridge.md) · [Edit policy, ADR 0035](0035-edit-and-retract-messages.md) |
+| Mark an Activity item read in place (implemented) | Opening an Activity row goes to the message and marks the event seen. `activity read EVENT` marks it seen independently. | Add **Mark as read** on the unread row. Keep the current conversation and read cursor in place. [Activity, ADR 0021](0021-identity-activity.md) |
 
-The vote review needs the declared deadline. The current
-[quorum view](../../crates/api/src/api/coordination.rs) carries the electorate
-and recorded ballots. Expose the existing deadline in that view for review.
+The [quorum view](../../crates/api/src/api/coordination.rs) supplies the
+vote review with the electorate, recorded ballots, and declared deadline.
 
 ### Shorter paths to existing desktop actions
 
@@ -66,18 +67,17 @@ the same action. [Shared desktop commands, ADR 0024](0024-native-macos-commands.
 
 | Action | Current path | Proposed path |
 |---|---|---|
-| Copy my contact | Own avatar → **Identity** → copy **Contact token** | Own avatar context menu → **Copy contact token**. Use the attached identity's token and acknowledge the copy in place. [Account settings](../gui.md#settings-window) |
-| Switch daemons | Toolbar status → **Other daemons** → choose a daemon | Toolbar status menu → choose a recent daemon. Show the selected daemon and distinguish local and SSH targets. Use the same connection and identity checks as the full picker. [Daemon selection](../gui.md#settings-window) |
-| Generate and copy an invitation | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
-| Set a message reminder | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
-| Change a member's role | **Details → Members →** member actions → **Change role…** | Open the participant's contextual menu from their name or avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
+| Copy my contact (implemented) | Own avatar → **Identity** → copy **Contact token** | Own avatar context menu → **Copy contact token**. Use the attached identity's token and acknowledge the copy in place. [Account settings](../gui.md#settings-window) |
+| Switch daemons (implemented) | Toolbar status → **Other daemons** → choose a daemon | Toolbar status menu → choose a recent daemon. Show the selected daemon and distinguish local and SSH targets. Use the same connection and identity checks as the full picker. [Daemon selection](../gui.md#settings-window) |
+| Generate and copy an invitation (implemented) | **Channel actions → Invite participants… → Generate invitation → Copy invitation** | Offer **Generate and copy** once the form displays the chosen role, history access, expiry, and uses. Copy after successful issuance and show the issued invitation's details. [Invitation flow](../setup.md#5-invite-someone) |
+| Set a message reminder (implemented) | Message **More actions → Add a reminder →** choose a time | Open the time choices directly from a clock action on the message toolbar. Show the scheduled time when hovering or focusing that action again. [Local message actions, ADR 0026](0026-local-message-actions-and-forwards.md) |
+| Change a member's role (implemented) | **Details → Members →** member actions → **Change role…** | Open the participant pane from their avatar and choose **Change role…**. Open the existing dialog for that member and channel. Show the impact on helpers when lowering the role. [Operator authority, ADR 0018](0018-channel-operators.md) · [Demotion, ADR 0030](0030-in-place-role-demotion.md) |
 
 ## Consequences
 
-Checklist progress can proceed under its existing decision. Join
-diagnostics address the setup case where the participant cannot proceed
-without knowing the next action. The [roadmap](../roadmap.md) owns delivery
-order and verification priorities.
+The checklist renderer follows [ADR 0058](0058-checklist-progress.md).
+Join diagnostics provide the observed state and the next action where
+known. The [roadmap](../roadmap.md) tracks outstanding verification.
 
 New evidence of delivery or a change to who may join or read requires its
 own decision. The candidates here use existing membership, key access,
@@ -85,7 +85,20 @@ and replication rules. [Signed logs and key access, ADR 0001](0001-signed-channe
 
 ## Verification
 
-Verify each improvement through its normal entry point.
+`cargo xtask check` passed formatting, strict Clippy, the workspace
+build, and the test suite with 893 passed and 39 ignored. The desktop
+library also builds without the native feature.
+
+The desktop tests drive loopback daemons to check invitation admission,
+message navigation and cursor preservation, attachments, Activity, daemon
+switching, tasks, ballots, role changes, policy, forge settings, and helper
+admission. CLI process tests cover stopped daemons, a mismatched host
+registration, and a matching running identity. The API schema fixtures
+cover the join stage and vote deadline.
+[Desktop tests](../../crates/gui/src/app/tests.rs) · [Agent setup tests](../../crates/cli/tests/skills.rs) · [API schema](../api-schema.snap)
+
+The following cases define the verification scope. Native chooser and
+menu interactions also need a packaged desktop session.
 
 - Exercise a successful join, an expired invitation, and an unreachable
   issuer. Confirm the pending state while a grant is outstanding and check

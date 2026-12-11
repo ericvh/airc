@@ -89,8 +89,12 @@ commands! {
     Settings => "settings" in "AiRC" as "Settings…" chord key(Comma) symbol "gearshape";
     /// Open the local participant profile.
     Profile => "profile" in "AiRC" as "Profile…" symbol "person.crop.circle";
+    /// Copy the attached identity's contact token.
+    CopyContact => "copy-contact" in "AiRC" as "Copy Contact Token" chord option(C) symbol "doc.on.doc";
     /// Open the daemon status and controls.
     Daemon => "daemon" in "AiRC" as "Daemon…" symbol "server.rack";
+    /// Open recent daemon connections.
+    SwitchDaemon => "switch-daemon" in "AiRC" as "Switch Daemon…" chord shift(D) symbol "server.rack";
     /// Open the channel creation form.
     NewChannel => "new-channel" in "File" as "New Channel…" chord key(N) symbol "number";
     /// Start a direct conversation.
@@ -99,8 +103,8 @@ commands! {
     Join => "join" in "File" as "Join Channel…" chord shift(J) symbol "arrow.right.to.line";
     /// Invite a participant to the current group.
     Invite => "invite" in "File" as "Invite Participants…" symbol "person.badge.plus";
-    /// Choose an image for the current draft.
-    Attach => "attach" in "File" as "Attach Image…" symbol "photo";
+    /// Choose a file for the current draft.
+    Attach => "attach" in "File" as "Attach File…" symbol "paperclip";
     /// Undo an edit in the focused field.
     Undo => "undo" in "Edit" as "Undo" chord key(Z);
     /// Redo an edit in the focused field.
@@ -143,6 +147,8 @@ commands! {
     PreviousConversation => "previous-conversation" in "Conversation" as "Previous Conversation" chord navigation(ArrowUp, false);
     /// Open the next conversation in the current sidebar.
     NextConversation => "next-conversation" in "Conversation" as "Next Conversation" chord navigation(ArrowDown, false);
+    /// Jump to the first unread message in the current stream.
+    FirstUnread => "first-unread" in "Conversation" as "Jump to First Unread" chord option(U);
     /// Open the next unread conversation.
     NextUnread => "next-unread" in "Conversation" as "Next Unread" chord navigation(ArrowDown, true);
     /// Edit the current channel's sub-channel subscriptions.

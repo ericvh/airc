@@ -450,8 +450,11 @@ impl Screen {
         self.click("Invite participants…");
         if observer {
             self.click("Read only");
+            self.copied_text = None;
+            self.click("Generate and copy");
+        } else {
+            self.click("Generate invitation");
         }
-        self.click("Generate invitation");
         self.until("Invitation ready");
         let Some(Dialog {
             content: Content::Invitation(invite),
@@ -461,6 +464,9 @@ impl Screen {
             panic!("the invite dialog should contain the generated token");
         };
         let result = invite.clone();
+        if observer {
+            assert_eq!(self.copied_text.as_deref(), Some(result.invite.as_str()));
+        }
         self.click("Done");
         result
     }

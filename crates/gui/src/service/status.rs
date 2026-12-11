@@ -65,6 +65,7 @@ impl DaemonPane {
             return self.setup(ui);
         } else {
             self.service_card(ui, status);
+            self.backup_row(ui);
         }
         if let Some(restart) = status.and_then(|status| status.restart_needed.as_ref()) {
             self.restart_needed(ui, restart, status);

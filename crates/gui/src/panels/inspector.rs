@@ -10,6 +10,7 @@ use egui::{
 
 use crate::daemon::{Detail, Details, Group};
 use crate::dialog::LeaseRelease;
+use crate::dialog::{TaskOperation, Vote};
 use crate::icons::Icon;
 use crate::theme::{self, WARNING, caption, literal, short};
 
@@ -25,6 +26,8 @@ const MEMBER_AVATAR: f32 = 36.0;
 pub(crate) struct Inspector {
     pub tab: Detail,
     rows: Vec<InfoRow>,
+    highlighted_task: Option<String>,
+    may_request_task: bool,
 }
 
 struct InfoRow {
@@ -46,6 +49,8 @@ enum Administration {
     None,
     ChangeRole { member: Member, actor: api::Role },
     ReleaseLeases(Vec<LeaseRelease>),
+    Task(String, bool, bool),
+    Vote(Vote),
 }
 
 impl Default for Inspector {
@@ -53,6 +58,8 @@ impl Default for Inspector {
         Self {
             tab: Detail::Members,
             rows: Vec::new(),
+            highlighted_task: None,
+            may_request_task: false,
         }
     }
 }
@@ -67,7 +74,13 @@ pub(crate) enum InfoAction {
         name: String,
     },
     ReleaseLease(LeaseRelease),
+    Task {
+        operation: TaskOperation,
+        task: String,
+        name: String,
+    },
     Inspect(String, String),
+    ReviewVote(Vote, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
     /// Open the profile of an identity.
@@ -75,6 +88,9 @@ pub(crate) enum InfoAction {
 }
 
 impl Inspector {
+    pub(crate) fn highlight_task(&mut self, task: Option<String>) {
+        self.highlighted_task = task;
+    }
     pub fn refresh(
         &mut self,
         group: Option<&Group>,
@@ -82,6 +98,7 @@ impl Inspector {
         names: &HashMap<String, String>,
     ) {
         let actor = group.and_then(|group| group.members.iter().find(|member| member.me));
+        self.may_request_task = actor.is_some_and(|actor| actor.role != api::Role::Reader);
         self.rows = match self.tab {
             Detail::Members => {
                 let Some(group) = group else {
@@ -112,14 +129,25 @@ impl Inspector {
                 rows
             }
             Detail::Tasks => match details {
-                Some(Details::Tasks(tasks)) => tasks.iter().rev().map(task_row).collect(),
+                Some(Details::Tasks(tasks)) => {
+                    let mut tasks = tasks.iter().rev().collect::<Vec<_>>();
+                    if let Some(task) = &self.highlighted_task
+                        && let Some(at) = tasks.iter().position(|item| item.task == *task)
+                    {
+                        tasks[..=at].rotate_right(1);
+                    }
+                    tasks
+                        .into_iter()
+                        .map(|task| task_row(task, actor))
+                        .collect()
+                }
                 _ => Vec::new(),
             },
             Detail::Leases => match details {
                 Some(Details::Leases { contracts, quorums }) => contracts
                     .iter()
                     .flat_map(|c| lease_rows(c, names, actor))
-                    .chain(quorums.iter().flat_map(quorum_rows))
+                    .chain(quorums.iter().flat_map(|q| quorum_rows(q, actor)))
                     .collect(),
                 _ => Vec::new(),
             },
@@ -162,6 +190,17 @@ impl Inspector {
                 }
             }
         });
+        if self.tab == Detail::Tasks
+            && online
+            && self.may_request_task
+            && ui.button(TaskOperation::Request.title()).clicked()
+        {
+            action = Some(InfoAction::Task {
+                operation: TaskOperation::Request,
+                task: String::new(),
+                name: String::new(),
+            });
+        }
         ui.separator();
         if let Some(error) = error {
             ui.label(RichText::new(error).color(WARNING));
@@ -194,8 +233,18 @@ impl Inspector {
                             }
                             _ => &[],
                         };
-                        let has_menu =
-                            row.remove.is_some() || row.copy.is_some() || !releases.is_empty();
+                        let task = match &row.administration {
+                            Administration::Task(id, report, cancel)
+                                if online && (*report || *cancel) =>
+                            {
+                                Some((id, *report, *cancel))
+                            }
+                            _ => None,
+                        };
+                        let has_menu = row.remove.is_some()
+                            || row.copy.is_some()
+                            || !releases.is_empty()
+                            || task.is_some();
                         let text =
                             rect.with_max_x(rect.right() - if has_menu { MENU } else { 0.0 });
                         let side = if row.participant.is_some() {
@@ -242,7 +291,13 @@ impl Inspector {
                                 Some(identity) => {
                                     InfoAction::Direct(identity.clone(), row.title.clone())
                                 }
-                                None => inspect(),
+                                None => match &row.administration {
+                                    Administration::Vote(vote) if online => InfoAction::ReviewVote(
+                                        vote.clone(),
+                                        format!("{}\n\n{}", row.title, row.full),
+                                    ),
+                                    _ => inspect(),
+                                },
                             });
                         }
                         if row.direct.is_some() {
@@ -262,17 +317,39 @@ impl Inspector {
                                     .max_rect(menu)
                                     .layout(Layout::right_to_left(Align::Center)),
                                 |ui| {
-                                    let (id, label) = match releases.first() {
-                                        Some(lease) => (
+                                    let (id, label) = match (releases.first(), task) {
+                                        (Some(lease), _) => (
                                             Id::unique(("lease-options", lease.request.as_str())),
                                             "Lease actions",
                                         ),
-                                        None => (
+                                        (None, Some((task, _, _))) => (
+                                            Id::unique(("task-options", task.as_str())),
+                                            "Task actions",
+                                        ),
+                                        (None, None) => (
                                             Id::unique(("member-options", row.copy.as_deref())),
                                             "Member actions",
                                         ),
                                     };
                                     Icon::More.menu(ui, id, label, reveal, |ui| {
+                                        if let Some((task, report, cancel)) = task {
+                                            for (allowed, operation) in [
+                                                (report, TaskOperation::Progress),
+                                                (report, TaskOperation::Succeed),
+                                                (report, TaskOperation::Fail),
+                                                (cancel, TaskOperation::Cancel),
+                                            ] {
+                                                if allowed && ui.button(operation.title()).clicked()
+                                                {
+                                                    action = Some(InfoAction::Task {
+                                                        operation,
+                                                        task: task.clone(),
+                                                        name: row.title.clone(),
+                                                    });
+                                                    ui.close();
+                                                }
+                                            }
+                                        }
                                         for lease in releases {
                                             let release = if releases.len() == 1 {
                                                 Icon::Unlock.menu_item(ui, "Release lease…")
@@ -359,7 +436,7 @@ fn may_remove_member(actor: &Member, member: &Member, members: &[Member]) -> boo
     }
 }
 
-fn may_change_role(actor: &Member, member: &Member) -> bool {
+pub(crate) fn may_change_role(actor: &Member, member: &Member) -> bool {
     !member.me
         && member.issuer.is_none()
         && match actor.role {
@@ -425,7 +502,10 @@ fn member_row(
     }
 }
 
-fn task_row(task: &Task) -> InfoRow {
+fn task_row(task: &Task, actor: Option<&Member>) -> InfoRow {
+    let open = task.state == TaskState::Open;
+    let report = open && actor.is_some_and(|actor| actor.role != api::Role::Reader);
+    let cancel = report && actor.is_some_and(|actor| actor.identity == task.request.author);
     let status = match task.state {
         TaskState::Open => "Open",
         TaskState::Succeeded => "Succeeded",
@@ -457,7 +537,7 @@ fn task_row(task: &Task) -> InfoRow {
         summary: format!("{status} · {} updates", task.progress),
         full,
         copy: None,
-        administration: Administration::None,
+        administration: Administration::Task(task.task.clone(), report, cancel),
         participant: None,
         direct: None,
         remove: None,
@@ -552,7 +632,7 @@ fn lease_rows(
     rows
 }
 
-fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
+fn quorum_rows(quorum: &api::Quorum, actor: Option<&Member>) -> Vec<InfoRow> {
     let state = if !quorum.conflicting.is_empty() {
         "Conflicting certificates"
     } else if quorum.reconfiguring {
@@ -586,7 +666,14 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         summary: state.to_owned(),
         full,
         copy: None,
-        administration: Administration::None,
+        administration: if quorum.kind == api::QuorumKind::Vote {
+            Administration::Vote(Vote::new(
+                quorum,
+                actor.map(|actor| actor.identity.as_str()),
+            ))
+        } else {
+            Administration::None
+        },
         participant: None,
         direct: None,
         remove: None,

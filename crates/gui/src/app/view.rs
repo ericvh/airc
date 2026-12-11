@@ -256,13 +256,17 @@ impl Chat {
                 ui.label(caption("Connect to the daemon to view Activity."));
                 return;
             }
-            if let Some(target) = self.app.activity.show(
+            if let Some(selection) = self.app.activity.show(
                 ui,
                 self.app.jumping(JumpSource::Activity),
                 &self.app.known,
                 self.preferences.pictures.then_some(&self.app.faces),
             ) {
-                actions.push(Action::OpenActivity(target));
+                use crate::activity::Selection;
+                actions.push(match selection {
+                    Selection::Open(target) => Action::OpenActivity(target),
+                    Selection::MarkRead(event) => Action::MarkActivityRead(event),
+                });
             }
         });
     }
@@ -347,6 +351,28 @@ impl Chat {
             .and_then(|card| card.avatar.as_ref())
             .filter(|_| self.preferences.pictures)
             .and_then(|avatar| self.app.faces.get(&avatar.token));
+        if self.app.online
+            && let Some(group) = &self.app.group
+            && let Some(actor) = group.members.iter().find(|member| member.me)
+            && let Some(member) = group
+                .members
+                .iter()
+                .find(|member| member.identity == view.identity)
+            && panels::may_change_role(actor, member)
+            && ui.button("Change role…").clicked()
+        {
+            let name = self
+                .app
+                .known
+                .get(&view.identity)
+                .cloned()
+                .unwrap_or_else(|| crate::theme::short(&view.identity).to_owned());
+            actions.push(Action::Info(panels::InfoAction::ChangeRole {
+                member: member.clone(),
+                actor: actor.role,
+                name,
+            }));
+        }
         if let Some(action) = participant::pane(ui, view, face) {
             actions.push(Action::Participant(action));
         }
@@ -434,10 +460,14 @@ impl Chat {
                     self.remote.is_some(),
                     self.connections.connecting.is_some(),
                 );
-                let (clicked, chip) = panels::status(ui, status, presence, &chip);
-                if clicked {
+                let status = panels::status(ui, status, presence, &chip);
+                if status.clicked() {
                     actions.push(Action::Daemon);
                 }
+                if self.command_enabled(crate::commands::Command::SwitchDaemon) {
+                    self.daemon_switcher(&status, actions);
+                }
+                let chip = status.rect;
                 // The notices button sits before the status button.
                 let status = self
                     .app
@@ -460,6 +490,48 @@ impl Chat {
                     None => {}
                 }
             });
+    }
+
+    fn daemon_switcher(&self, status: &egui::Response, actions: &mut Vec<Action>) {
+        let open = status
+            .secondary_clicked()
+            .then_some(egui::SetOpenCommand::Toggle);
+        egui::Popup::menu(status).open_memory(open).show(|ui| {
+            let active = self.remote.is_none().then_some(&self.paths);
+            for path in self.connections.alternatives(active) {
+                let label = crate::daemon_label::local_name(&path, self.connections.home());
+                if ui
+                    .button(format!("{} · This computer", literal(&label, false)))
+                    .on_hover_text(literal(&path.display().to_string(), false))
+                    .clicked()
+                {
+                    actions.push(Action::SwitchDaemon(path));
+                    ui.close();
+                }
+            }
+            for remote in self.connections.ssh.iter().take(8) {
+                let attached = self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|tunnel| tunnel.profile.name == remote.name);
+                if ui
+                    .add_enabled(
+                        !attached,
+                        egui::Button::new(format!("{} · SSH", literal(&remote.name, false))),
+                    )
+                    .on_hover_text(literal(&remote.host, false))
+                    .clicked()
+                {
+                    actions.push(Action::ConnectSsh(remote.clone()));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Other daemons…").clicked() {
+                actions.push(Action::OtherDaemons);
+                ui.close();
+            }
+        });
     }
 
     fn inspector(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -612,6 +684,12 @@ impl Chat {
                         }
                     });
                 });
+        }
+        if self.app.online
+            && let Some(channel) = self.app.channel()
+            && let Some(stage) = channel.join_stage
+        {
+            ui.label(caption(stage.message()));
         }
         self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {
@@ -846,6 +924,13 @@ impl Chat {
                                     // an accessibility client.
                                     true,
                                     |ui| {
+                                        if Icon::Unread
+                                            .menu_item(ui, "Jump to first unread")
+                                            .clicked()
+                                        {
+                                            actions.push(Action::FirstUnread);
+                                            ui.close();
+                                        }
                                         if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
                                             actions.push(Action::OpenIgnores);
                                             ui.close();
@@ -930,6 +1015,45 @@ impl Chat {
                                                 }
                                             }
                                             ui.separator();
+                                        }
+                                        if let Some(group) = &self.app.group
+                                            && let Some(actor) =
+                                                group.members.iter().find(|member| member.me)
+                                        {
+                                            if actor.role == Role::Admin
+                                                && ui.button("Channel settings…").clicked()
+                                            {
+                                                let forge = match sub {
+                                                    Some(sub) => sub.forge.clone(),
+                                                    None => self
+                                                        .app
+                                                        .channel()
+                                                        .and_then(|channel| channel.forge.clone()),
+                                                };
+                                                actions.push(Action::Dialog(
+                                                    Content::ChannelSettings(
+                                                        crate::dialog::ChannelSettings::new(
+                                                            stream.clone(),
+                                                            heading.to_owned(),
+                                                            group.policy.clone(),
+                                                            forge,
+                                                        ),
+                                                    ),
+                                                ));
+                                                ui.close();
+                                            }
+                                            if actor.issuer.is_none()
+                                                && ui.button("Helpers…").clicked()
+                                            {
+                                                actions.push(Action::Dialog(Content::Helpers(
+                                                    crate::dialog::Helpers::new(
+                                                        stream.channel.clone(),
+                                                        actor,
+                                                        &group.members,
+                                                    ),
+                                                )));
+                                                ui.close();
+                                            }
                                         }
                                         let muted = self.muted(stream);
                                         if panels::mute_notifications_item(

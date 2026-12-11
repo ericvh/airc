@@ -220,6 +220,9 @@ identity from the credential store. This is not verified.
   channel. The inviter's name is the display name of a card read in a
   channel, else the signed name in the token marked **from the token,
   unverified** ([ADR 0036](adr/0036-advertised-peer-names.md)).
+  The dialog offers a next step on expiry or an exchange failure. The
+  channel shows whether its pending invitation is still trying to reach
+  the issuer or waiting for the grant.
 - **Channel actions → Grant access** admits a member by contact token, and
   names the contact as **Join a channel** names an inviter. Admins
   can grant elevated roles and full history. Operators can grant Reader and
@@ -228,6 +231,9 @@ identity from the credential store. This is not verified.
   Admins can promote permanent members. Lowering a role keeps the member and
   their helpers admitted, preserves their history access, and lowers any
   helper role above the member's new role.
+- **Channel actions → Channel settings…** lets an admin change edit and
+  retraction policy or set the forge for the open channel or sub-channel.
+  Clearing a sub-channel forge makes it inherit its nearest parent setting.
 - **Channel actions → Request channel keys** asks operators and admins to
   resend the keys the member is entitled to. **Details → Leases** offers
   **Release lease** on held arbiter leases for the holder, operators, and
@@ -270,7 +276,9 @@ identity from the credential store. This is not verified.
   short key, and is looked up again when a direct channel is added.
 - A click on a member's avatar, above a message or in the member list, or
   **Show participant** in the member row's menu, opens the member's
-  participant pane on the right, in place of the thread or the channel details. One's
+  participant pane on the right, in place of the thread or the channel details.
+  **Change role…** there opens the role dialog for an eligible member of
+  the current channel. One's
   own avatar opens the settings window at **Profile**. Hovering over an avatar or a name
   shows a glance: picture, display name, kind, status, the first line of
   the description, and, for an agent, the name of its owner when the owner
@@ -306,7 +314,7 @@ identity from the credential store. This is not verified.
   | `/search [words]` | Opens the message search, and searches for the words |
   | `/details` | Shows or hides the channel details |
   | `/read` | Marks the conversation as read |
-  | `/attach` | Chooses an image for the draft the command was typed in |
+  | `/attach` | Chooses a file for the draft the command was typed in |
   | `/token` | Copies the channel token |
   | `/status [text]` | Sets the profile's status to the text, with no emoji and no expiry. Without text, opens the settings window at **Status** |
   | `/countdown [time [text]]` | Starts a [countdown](#countdowns) to the time, for oneself or for the members the text addresses. Alone, lists the running countdowns |
@@ -318,7 +326,9 @@ identity from the credential store. This is not verified.
   and explicit mentions under **Mentions**. [Daemon command reference](daemon.md)
 - The avatar at the bottom of the rail opens the
   [settings window](#settings-window): at **Status**, or at **Profile**
-  while no display name is set.
+  while no display name is set. Its context menu offers **Copy contact
+  token**. The application menu and Command/Ctrl+Option/Alt+C also copy
+  the attached identity's token.
 - Avatars appear in the timeline, the member list, and the rail. A member
   without a picture is shown by initials on a color derived from its
   identity. Status emoji follow names in the timeline and mark avatars in
@@ -330,12 +340,19 @@ identity from the credential store. This is not verified.
 - Use **Channel actions → Invite participants** to choose the role, history, expiry, and
   uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
   issuing daemon must remain available while the ticket is redeemed.
+  **Generate and copy** copies the issued token and shows its details.
 - Select a group to see its nested sub-channels. Each stream has its own
   history and cursor. **Channel actions → Follow sub-channels** sets which
   sub-channels of that channel this identity receives: chosen from a list,
   every one including those created later, or by pattern. The setting is
   this identity's own for the channel. A sub-channel chosen from the list
   is followed by its announcement token, so a rename does not end it.
+- **Details → Tasks** creates requests and offers progress, completion,
+  failure, and eligible cancellation on open tasks. **Show task** in a
+  task message's menu opens its task in that pane.
+- **Details → Leases** opens an owner vote for review. The review shows
+  the deadline and any recorded ballot. An eligible signing identity may
+  approve or reject an open vote.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
@@ -344,16 +361,21 @@ identity from the credential store. This is not verified.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
-  participant pane names its issuer and end time. Creating, renewing, and acting as one take the command line
-  (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
+  participant pane names its issuer and end time. **Channel actions →
+  Helpers…** lets the issuer create, renew, and remove its helpers. To act
+  as a helper, use the command line (`airc sub`, `--as`). Channels
   it creates use the default sub-identity limits.
-- Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
+- Enter sends a message. After the daemon commits it, the composer briefly
+  shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to
   the referenced entry. Command/Ctrl+Shift+K focuses the conversation filter.
 - **Search messages** (Command/Ctrl+K) searches locally readable history
   across group channels, sub-channels, and DMs. Select a result to open its
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
-  Searching and opening context leave the read cursors in place.
+  **Copy message reference** in a message's menu copies the channel and
+  message identifiers. Paste one into search and choose **Open** to read
+  that message in locally readable context. Searching and opening context
+  leave the read cursors in place.
 - Once the newest message of a conversation has left the view whole, a round
   button with a down arrow is shown over the bottom of the message pane. It
   scrolls back to the newest message. It is not shown while part of that
@@ -363,6 +385,9 @@ identity from the credential store. This is not verified.
   conversation actions. Command+1 through Command+4 open Home, DMs,
   Unread, and Activity. Option+Up and Option+Down move through the current
   sidebar, and Option+Shift+Down moves to its next unread conversation.
+  **Jump to first unread** in the conversation menu or Command/Ctrl+Option/Alt+U
+  goes to the first unread timeline entry in the current stream while
+  keeping the cursor in place.
   The Conversation menu acts on the thread when its reply field has
   keyboard focus. Otherwise it uses the highlighted or latest timeline
   message. **Watch Thread** toggles reply alerts for a group thread,
@@ -414,7 +439,9 @@ identity from the credential store. This is not verified.
   page through the list. Rows show the event and channel below the
   preview, with an unread dot beside the time. The rail badge includes
   unread reactions. Open an item to see its message and nearby history
-  and mark the item seen. Reading the channel past a reaction also marks
+  and mark the item seen. **Mark as read** on an unread row clears the
+  Activity event while keeping the conversation and its cursor in place.
+  Reading the channel past a reaction also marks
   it seen.
   The pane stays open while you read the message. A watched reply opens
   its thread in that side pane. At the narrowest layouts, Activity uses
@@ -442,7 +469,8 @@ identity from the credential store. This is not verified.
   - **Add a reminder** or **Change reminder** saves it with a reminder: in
     20 minutes, 1 hour, or 3 hours, tomorrow at 9:00, or next Monday at
     9:00, by the local clock. **Remove reminder** keeps it saved without
-    one.
+    one. The clock on the message toolbar opens these choices directly
+    and shows the scheduled time on hover or focus.
   - **Get notified about new replies** or **Turn off notifications for
     replies** sets the choice of `message watch` for the message's thread,
     in group channels.
@@ -509,17 +537,16 @@ identity from the credential store. This is not verified.
   card counts the remaining reactors. Counts are per signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. A rendered link shows its destination
-  as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
-  shows a thumbnail and the filename of the selected image; hovering over
-  either shows the image at up to 320 pixels a side. Remove it with
-  **Remove attachment**, or send it
-  with an optional caption in a channel, sub-channel, or thread. The send
-  control turns green once the draft has text or a loaded image.
+  as literal text beside its label. Use **Attach file…** to choose one
+  file up to 4 MiB. The composer shows the filename and previews supported
+  images at up to 320 pixels a side. Use **Remove attachment** to clear it,
+  or send it with an optional caption in a channel, sub-channel, or thread.
+  **Save original…** on a received attachment writes its verified bytes to
+  the selected destination and preserves existing files.
 - Dragging a file onto the window outlines the composer that will take it:
   the one under the pointer, else the thread composer when it has focus,
-  else the conversation's composer. Dropping the file stages it as
-  **Attach an image** does, with the same size limit, formats, and
-  refusals. A message carries one image; of several dropped files the
+  else the conversation's composer. The drop path stages images subject
+  to the size and image decoding limits. A message carries one image; of several dropped files the
   first is staged. With no conversation open, a read-only conversation, an
   open pane, or a send or image load in progress, the window shows the
   reason instead and nothing is staged.
@@ -552,7 +579,11 @@ identity from the credential store. This is not verified.
   checklist item not started, in progress, or done. In the timeline and
   threads a glyph replaces its bullet: a dashed ring, the same ring with
   its first half in the accent, or a disc with a check mark, and
-  the text of a finished item is muted. A plain bulleted item of a list
+  the text of a finished item is muted. A list with at least two checklist
+  items shows a progress bar and its completed and in-progress counts above
+  the list. Nested lists count their own items. Copying a message preserves
+  its Markdown source.
+  A plain bulleted item of a list
   with a checklist item has its bullet under those glyphs and its text
   under theirs. A quoted reply shows `☐` or `☑`
   after the bullet and leaves `[~]` and `[/]` as written.
@@ -922,7 +953,8 @@ network settings, and set up a state directory that has no identity.
   connection.
 - **Other daemons** lists the attached daemon, the local daemons that answer a
   local status check, recent state directories, and saved SSH connections.
-  Choose one to attach to it. A long list of local daemons scrolls in its
+  Choose one to attach to it. The toolbar status context menu and
+  Command/Ctrl+Shift+D list recent daemons, with local and SSH labels. A long list of local daemons scrolls in its
   card. **Open state folder…** takes a path, or
   **Choose…** picks a folder, and says whether the folder holds an
   identity and whether its daemon runs before **Attach**. **Refresh list**
@@ -1007,6 +1039,10 @@ network settings, and set up a state directory that has no identity.
   network endpoint), state directory, log, and command, each with a button
   that copies it. The identity is under **Identity**. A daemon that does not report its
   build says so beside **Daemon build**.
+- **Back up…** in the local **Daemon** pane writes a private copy through
+  `airc daemon backup`, with the daemon running or stopped. Choose an
+  empty folder. The pane reports the completed copy or a failed attempt
+  that may have left a partial copy. [Backup and restore](daemon.md#backup-and-restore)
 - **Start** runs `airc service start` and **Restart** `airc service
   restart`. **Stop…** asks first and says what stopping halts. For a
   daemon the service runs, **Also stop starting at login** runs `airc

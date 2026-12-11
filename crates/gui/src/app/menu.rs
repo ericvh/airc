@@ -25,7 +25,7 @@ impl Chat {
             || self.app.reaction_menu.is_some()
     }
 
-    /// Whether this composer can attach an image.
+    /// Whether this composer can attach a file.
     pub(super) fn attachment_enabled(&self, destination: &Destination) -> bool {
         !self.has_overlay()
             && self.app.can_write()
@@ -42,6 +42,12 @@ impl Chat {
         let overlay = self.has_overlay();
         match command {
             Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
+            Command::CopyContact => self.app.online && self.app.workspace.is_some() && !overlay,
+            Command::SwitchDaemon => {
+                !overlay
+                    && self.app.pending_write.is_none()
+                    && self.connections.connecting.is_none()
+            }
             Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
             Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
             Command::Attach => self
@@ -63,6 +69,7 @@ impl Chat {
             Command::Follow | Command::Leave => {
                 self.app.online && !overlay && self.app.is_group() && self.app.group.is_some()
             }
+            Command::FirstUnread => self.app.online && !overlay && self.app.stream.is_some(),
             Command::MarkRead => self.app.online && !overlay && self.last_position().is_some(),
             Command::CopyChannel => self.app.stream.is_some() && !overlay,
             Command::Search
@@ -103,7 +110,19 @@ impl Chat {
                 });
                 return;
             }
+            Command::CopyContact => {
+                if let Some(workspace) = &self.app.workspace {
+                    self.ctx.copy_text(workspace.identity.contact.clone());
+                    self.app.note = Some(("Contact token copied.".into(), false));
+                }
+                return;
+            }
             Command::Daemon => Action::Daemon,
+            Command::SwitchDaemon => {
+                let id = egui::Id::unique(crate::panels::DAEMON_STATUS).with("popup");
+                egui::Popup::toggle_id(&self.ctx, id);
+                return;
+            }
             Command::NewChannel => Action::Navigation(NavAction::Create),
             Command::NewDirect => Action::Navigation(NavAction::Direct),
             Command::Join => Action::Navigation(NavAction::Join),
@@ -120,7 +139,7 @@ impl Chat {
                 let Some(destination) = self.composer_destination() else {
                     return;
                 };
-                Action::Composer(destination, composer::Action::PickImage)
+                Action::Composer(destination, composer::Action::PickFile)
             }
             Command::Search => Action::OpenSearch,
             Command::Filter => {
@@ -202,6 +221,7 @@ impl Chat {
                 }
                 return;
             }
+            Command::FirstUnread => Action::FirstUnread,
             Command::CopyChannel => {
                 if let Some(stream) = &self.app.stream {
                     self.ctx.copy_text(stream.channel.clone());

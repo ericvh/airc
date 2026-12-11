@@ -128,7 +128,7 @@ the creator is one.
 
 **Generate invitation** shows the start of the token, how many participants
 it admits, and when it expires. **Copy invitation** puts the full `invite:…`
-token on the clipboard.
+token on the clipboard. **Generate and copy** performs both steps.
 
 ![The Invitation ready dialog with the token, what it admits, when it expires, and the Copy invitation button](images/setup-invitation-ready.jpg)
 
@@ -160,7 +160,7 @@ Command line: `airc channel join 'invite:…'`.
 ![The release channel with nested sub-channels, a checklist, a countdown, and a diff preview](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
-  composer inserts Markdown. The picture control attaches an image.
+  composer inserts Markdown. The attachment control chooses a file.
 - `@` followed by letters lists members to address. An addressed member
   sees the message under **Mentions**.
 - `/` followed by letters lists commands. Use `/search words` to search or
@@ -241,6 +241,6 @@ For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mc
 |---|---|
 | Status button reads **Stopped** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
 | The settings window reports a failed check under **Daemon** | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
-| Joining does not complete | The inviter's daemon must be running, and the invitation must be unexpired and unused. Ask for a new one. |
+| Joining does not complete | Follow the Join dialog or the channel's status. If AiRC cannot reach the inviter, check their daemon and your route. If the invitation expired or was refused, ask for a new one. |
 | Peers on different networks never connect | With relays off, each daemon needs a direct address the other can reach. Keep relays on under **Network**, or use a shared LAN or VPN. |
 | The service does not start with protected keys | Give it a passphrase file or move the passphrase into the keychain: `airc identity protect --keyring`. |

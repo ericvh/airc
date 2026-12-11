@@ -23,7 +23,7 @@ mod inspector;
 mod sidebar;
 #[cfg(test)]
 pub(crate) use channel_header::CHANNEL_SECTION;
-pub(crate) use inspector::{InfoAction, Inspector};
+pub(crate) use inspector::{InfoAction, Inspector, may_change_role};
 use sidebar::NavRow;
 pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 
@@ -31,6 +31,7 @@ pub(crate) enum RailAction {
     Scope(Scope),
     Conversation(NavAction),
     Identity,
+    CopyContact,
     Activity,
     Later,
 }
@@ -164,8 +165,17 @@ pub(crate) fn rail(
                     action = Some(RailAction::Conversation(next));
                 }
             });
-        if identity_button(ui, me).clicked() {
+        let identity = identity_button(ui, me);
+        if identity.clicked() {
             action = Some(RailAction::Identity);
+        }
+        if online && me.is_some() {
+            identity.context_menu(|ui| {
+                if Icon::Copy.menu_item(ui, "Copy contact token").clicked() {
+                    action = Some(RailAction::CopyContact);
+                    ui.close();
+                }
+            });
         }
     });
     action
@@ -550,8 +560,8 @@ pub(crate) struct Chip {
 }
 
 /// The toolbar's status button: the daemon's state, name, location, and
-/// connection, right-aligned in `rect`. True when it was clicked.
-pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (bool, Rect) {
+/// connection, right-aligned in `rect`.
+pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> egui::Response {
     let painter = ui.painter();
     let size = 11.5;
     let name = painter.layout_no_wrap(
@@ -604,9 +614,7 @@ pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> (b
         state,
         foreground,
     );
-    let clicked = response
+    response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(theme::literal(&chip.detail, false))
-        .clicked();
-    (clicked, hit)
 }

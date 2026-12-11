@@ -506,7 +506,11 @@ impl Shared {
         core.node.join(&id);
         self.commit_compact(&mut core, state)?;
         core.node.sync(&address.peer, now()).map_err(node_error)?;
-        result(self.channel_info(&mut core, &id))
+        let mut channel = self.channel_info(&mut core, &id);
+        if !channel.member {
+            channel.join_stage = Some(api::JoinStage::AwaitingGrant);
+        }
+        result(channel)
     }
 
     pub(super) fn retry_compact(self: &Arc<Self>) {

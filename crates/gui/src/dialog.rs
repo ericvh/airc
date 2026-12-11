@@ -7,11 +7,19 @@ use crate::theme::{self, ERROR, caption, primary};
 use crate::widgets;
 
 mod administration;
+mod channel_settings;
+mod helpers;
+pub(crate) use channel_settings::ChannelSettings;
+pub(crate) use helpers::Helpers;
 mod forms;
 mod revisions;
+mod tasks;
+mod vote;
 pub(crate) use administration::{GrantForm, LeaseRelease};
 pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
 pub(crate) use revisions::{EditForm, RetractForm};
+pub(crate) use tasks::{TaskForm, TaskOperation};
+pub(crate) use vote::{Vote, VoteForm};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -76,6 +84,10 @@ pub(crate) enum Content {
         identity: String,
         plan: airc_api::api::MembershipRevocationPlan,
     },
+    Task(TaskForm),
+    ChannelSettings(ChannelSettings),
+    Helpers(Helpers),
+    Vote(VoteForm),
     Info {
         title: String,
         body: String,
@@ -134,6 +146,10 @@ impl Content {
             Self::WithdrawMailbox(_) => "Withdraw mailbox sponsorship",
             Self::MembershipRevocationPlan { .. } => "Revoke membership across channels",
             Self::Info { title, .. } => title,
+            Self::Task(form) => form.title(),
+            Self::Vote(_) => "Review vote",
+            Self::ChannelSettings(_) => "Channel settings",
+            Self::Helpers(_) => "Channel helpers",
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
             Self::Edit(_) => "Edit message",
@@ -147,8 +163,16 @@ impl Content {
 pub(crate) enum DialogAction {
     Close,
     Submit(Request),
+    /// Copy the returned invitation after the daemon completes issuance.
+    GenerateAndCopy(Request),
     /// A choice in the list of running countdowns.
     Countdown(crate::countdown::ListAction),
+}
+
+pub(crate) fn copy_invitation(ctx: &Context, invite: &Invite) {
+    ctx.copy_text(invite.invite.clone());
+    let now = ctx.input(|input| input.time);
+    ctx.data_mut(|data| data.insert_temp(Id::unique("invitation-copied"), now));
 }
 
 impl Dialog {
@@ -164,6 +188,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
+        let invitation_form = matches!(&self.content, Content::Invite(_));
         let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
@@ -203,16 +228,27 @@ impl Dialog {
                     } else {
                         primary(label)
                     };
-                    if ui.add_enabled(enabled, submit).clicked()
+                    let generate = ui.add_enabled(enabled, submit).clicked();
+                    let copy = invitation_form
+                        && ui
+                            .add_enabled(enabled, egui::Button::new("Generate and copy"))
+                            .clicked();
+                    if (generate || copy)
                         && let Some(request) = request
                     {
                         match self.retry.prepare(request) {
+                            Ok(request) if copy => {
+                                return Some(DialogAction::GenerateAndCopy(request));
+                            }
                             Ok(request) => return Some(DialogAction::Submit(request)),
                             Err(error) => self.error = Some(error),
                         }
                     }
                     if pending {
                         ui.spinner();
+                        if matches!(&self.content, Content::Join { token } if token.trim_start().starts_with("invite:")) {
+                            ui.label(caption("Contacting the inviter…"));
+                        }
                     }
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
                         .clicked()
@@ -238,8 +274,7 @@ impl Dialog {
                 widgets::trailing(ui, |ui| {
                     let label = if copied { "Copied" } else { "Copy invitation" };
                     if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
-                        ui.ctx().copy_text(invite.invite.clone());
-                        ui.data_mut(|data| data.insert_temp(id, now));
+                        copy_invitation(ui.ctx(), invite);
                     }
                     if copied {
                         ui.ctx()
@@ -436,6 +471,10 @@ impl Dialog {
                 }
             },
             Content::Subscriptions(form) => form.show(ui, &mut self.error),
+            Content::Task(form) => form.show(ui),
+            Content::ChannelSettings(form) => form.show(ui),
+            Content::Helpers(form) => form.show(ui),
+            Content::Vote(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
                 (
@@ -650,6 +689,15 @@ impl Retry {
         | Request::ChannelChangeMemberRole { idem: key, .. }
         | Request::ChannelRevoke { idem: key, .. }
         | Request::MailboxSet { idem: key, .. }
+        | Request::TaskRequest { idem: key, .. }
+        | Request::TaskProgress { idem: key, .. }
+        | Request::TaskResult { idem: key, .. }
+        | Request::TaskCancel { idem: key, .. }
+        | Request::VoteCast { idem: key, .. }
+        | Request::ChannelPolicySet { idem: key, .. }
+        | Request::ChannelForge { idem: key, .. }
+        | Request::SubCreate { idem: key, .. }
+        | Request::SubRenew { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }
         | Request::SubchannelCreate { idem: key, .. }
         | Request::SubchannelRename { idem: key, .. }

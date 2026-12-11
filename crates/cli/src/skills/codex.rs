@@ -74,6 +74,13 @@ impl Config {
     }
 }
 
+pub(super) fn mcp_arguments<'a>(
+    args: impl IntoIterator<Item = &'a str>,
+) -> Option<Option<PathBuf>> {
+    let cli = Cli::try_parse_from(std::iter::once("airc").chain(args)).ok()?;
+    matches!(cli.command, Command::Mcp { .. }).then_some(cli.state_dir)
+}
+
 fn configure_server(
     server: &mut dyn TableLike,
     project: &Path,
@@ -107,8 +114,7 @@ fn configure_server(
             .iter()
             .map(Value::as_str)
             .collect::<Option<Vec<_>>>()?;
-        let cli = Cli::try_parse_from(std::iter::once("airc").chain(args)).ok()?;
-        matches!(cli.command, Command::Mcp { .. }).then_some(cli.state_dir)
+        mcp_arguments(args)
     });
     let argument_state = match existing {
         Some(Some(state)) => state,

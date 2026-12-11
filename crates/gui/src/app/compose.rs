@@ -53,10 +53,10 @@ impl Chat {
             return;
         }
         match action {
-            composer::Action::PickImage => {
+            composer::Action::PickFile => {
                 draft.focus = true;
                 if self.picking.is_none()
-                    && let Some(pending) = Pending::image(&self.ctx)
+                    && let Some(pending) = Pending::file(&self.ctx)
                 {
                     draft.loading_image = true;
                     self.picking = Some((Picked::Attachment(destination), pending));
@@ -64,6 +64,7 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                draft.saved_at = None;
                 if let Some(send) = &draft.countdown_send
                     && send.draft == draft.text
                 {
@@ -167,7 +168,7 @@ impl Chat {
                     staged.retry.key(text.clone()).map(|idem| {
                         Query::Upload(attachment::Upload {
                             destination: target.clone(),
-                            image: staged.image.clone(),
+                            file: staged.file.clone(),
                             text,
                             idem,
                         })
@@ -251,7 +252,7 @@ impl Chat {
             if !self.attachment_enabled(destination) {
                 return Err(unavailable());
             }
-            self.compose(destination.clone(), composer::Action::PickImage);
+            self.compose(destination.clone(), composer::Action::PickFile);
             return Ok(());
         }
         if !self.command_enabled(command) {
@@ -291,7 +292,20 @@ impl Chat {
             return;
         };
         match (picked, choice) {
-            (Picked::Attachment(destination), Some(path)) => self.stage_image(destination, path),
+            (Picked::Attachment(destination), Some(path)) => {
+                self.stage_attachment(destination, path, attachment::Mode::File);
+            }
+            (
+                Picked::SaveAttachment {
+                    channel,
+                    message,
+                    attachment,
+                },
+                Some(path),
+            ) => {
+                self.lookup(Query::SaveAttachment(channel, message, attachment, path));
+            }
+            (Picked::SaveAttachment { .. }, None) => {}
             (Picked::Attachment(destination), None) => {
                 if let Some(draft) = self.app.drafts.get_mut(&destination) {
                     draft.loading_image = false;
@@ -313,10 +327,19 @@ impl Chat {
     }
 
     pub(super) fn stage_image(&mut self, destination: Destination, path: std::path::PathBuf) {
-        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path));
+        self.stage_attachment(destination, path, attachment::Mode::Image);
+    }
+
+    pub(super) fn stage_attachment(
+        &mut self,
+        destination: Destination,
+        path: std::path::PathBuf,
+        mode: attachment::Mode,
+    ) {
+        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path, mode));
         if let Some(draft) = self.app.drafts.get_mut(&destination) {
             draft.loading_image = queued;
-            draft.error = (!queued).then(|| "Could not load the image.".to_owned());
+            draft.error = (!queued).then(|| "Could not load the attachment.".to_owned());
             draft.focus = true;
         }
     }

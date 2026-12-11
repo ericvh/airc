@@ -74,8 +74,14 @@ pub struct Chat {
 
 /// What an open file chooser picks.
 enum Picked {
-    /// An image to attach to this draft.
+    /// A file to attach to this draft.
     Attachment(Destination),
+    /// A destination for an original attachment.
+    SaveAttachment {
+        channel: String,
+        message: String,
+        attachment: airc_api::api::AttachmentRef,
+    },
     /// The profile picture.
     Picture,
 }
@@ -165,6 +171,7 @@ struct App {
 pub(crate) struct Draft {
     pub(crate) text: String,
     pub(crate) error: Option<String>,
+    pub(crate) saved_at: Option<Instant>,
     pub(crate) image: Option<attachment::Staged>,
     pub(crate) loading_image: bool,
     pub(crate) focus: bool,

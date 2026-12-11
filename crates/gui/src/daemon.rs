@@ -162,7 +162,8 @@ pub(crate) enum Query {
     /// watches are not read.
     Visible(bool),
     Write(Request),
-    LoadAttachment(attachment::Destination, PathBuf),
+    LoadAttachment(attachment::Destination, PathBuf, attachment::Mode),
+    SaveAttachment(String, String, api::AttachmentRef, PathBuf),
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String, bool),
@@ -171,6 +172,7 @@ pub(crate) enum Query {
     MembershipRevocationPlan(String),
     Jump(u64, Target, bool),
     JumpDate(u64, Stream, Option<u64>),
+    JumpUnread(u64, Stream, bool),
     Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
     /// Reads the message a forward names from local history.
@@ -208,12 +210,13 @@ pub(crate) enum Event {
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
     AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
+    AttachmentSaved(Result<PathBuf, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
-    Date(u64, Stream, Result<Option<String>, Error>),
+    TimelineAnchor(u64, Stream, Result<Option<String>, Error>, &'static str),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     /// The answer of [`Watch::Alerts`].
@@ -607,8 +610,36 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
-        Query::LoadAttachment(destination, path) => {
-            Event::AttachmentLoaded(destination, attachment::read(&path))
+        Query::LoadAttachment(destination, path, mode) => {
+            Event::AttachmentLoaded(destination, attachment::read(&path, mode))
+        }
+        Query::SaveAttachment(channel, message, reference, path) => {
+            let bytes = connection
+                .call(|client| {
+                    Ok(previews::attachment_bytes(
+                        Ok(client),
+                        &channel,
+                        &message,
+                        &reference.blob,
+                        reference.size,
+                    ))
+                })
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    bytes.map_err(|kind| match kind {
+                        previews::ErrorKind::Temporary => {
+                            "The attachment is unavailable. Try again after it syncs.".into()
+                        }
+                        previews::ErrorKind::Unsupported => {
+                            "Could not read a verified copy of the attachment.".into()
+                        }
+                    })
+                });
+            Event::AttachmentSaved(bytes.and_then(|bytes| {
+                attachment::save(&path, &bytes)
+                    .map(|()| path)
+                    .map_err(|error| format!("Could not save the attachment: {error}"))
+            }))
         }
         Query::Upload(upload) => Event::Write(connection.call(|c| write(c, &upload.request()))),
         Query::Ack(stream, position) => {
@@ -730,12 +761,65 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })?;
                 Ok(found.anchor.map(|anchor| anchor.message))
             });
-            Event::Date(serial, stream, result)
+            Event::TimelineAnchor(
+                serial,
+                stream,
+                result,
+                "No readable messages in this stream.",
+            )
+        }
+        Query::JumpUnread(serial, stream, include_ignored) => {
+            let result = connection.call(|client| first_unread(client, &stream, include_ignored));
+            Event::TimelineAnchor(serial, stream, result, "No unread messages in this stream.")
         }
         Query::Jump(serial, target, include_ignored) => {
             let result = connection.call(|c| jump(c, &target, include_ignored));
             Event::Jump(serial, target, result)
         }
+    }
+}
+
+fn first_unread(
+    client: &mut Client,
+    stream: &Stream,
+    include_ignored: bool,
+) -> Result<Option<String>, Error> {
+    let mut timeline = |after, limit| {
+        client.call_as::<api::TimelinePage>(&Request::MessageTimeline {
+            include_ignored: true,
+            channel: stream.channel.clone(),
+            sub: stream.sub.clone(),
+            before: None,
+            after,
+            limit: Some(limit),
+        })
+    };
+    let start = timeline(None, 1)?;
+    let mut after = start.page.cursor;
+    loop {
+        let page = timeline(Some(after), PAGE_SIZE)?;
+        if page.page.cursor > after {
+            after = page.page.cursor;
+            continue;
+        }
+        if let Some(first) = page
+            .page
+            .items
+            .iter()
+            .find(|item| include_ignored || !item.ignored)
+        {
+            return Ok(Some(first.id.clone()));
+        }
+        if !page.newer {
+            return Ok(None);
+        }
+        after = page
+            .page
+            .items
+            .last()
+            .map(|item| item.position)
+            .filter(|&position| position > after)
+            .ok_or(Error::Protocol)?;
     }
 }
 
