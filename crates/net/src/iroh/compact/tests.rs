@@ -20,6 +20,85 @@ fn lookup() -> ExchangeRequest {
 }
 
 #[tokio::test]
+async fn a_hintless_token_needs_a_route_source() {
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let mut address = issuer.addr();
+    address.direct.clear();
+    let expected = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let (gate, refused) =
+        holder.prepare_compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    assert!(gate.is_none());
+    assert!(matches!(refused.await, Err(Error::CompactRoute)));
+
+    holder.add_private_peer(&issuer.addr()).unwrap();
+    let mut incoming = issuer.compact_requests();
+    let approved = holder.compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    let reply = async {
+        incoming.recv().await.unwrap().reply(ExchangeReply::Refused);
+    };
+    let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(approved, reply) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Ok(ExchangeReply::Refused)));
+}
+
+#[tokio::test]
+async fn an_unapproved_relay_hint_prevents_even_the_direct_candidate_from_dialing() {
+    let approved_relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let holder = Transport::bind(Config {
+        relays: Relays::Custom(vec![format!(
+            "http://{}/",
+            approved_relay.local_addr().unwrap()
+        )]),
+        loopback: true,
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    let unapproved_relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let peer = super::super::peer_id(&::iroh::SecretKey::from_bytes(&[22; 32]).public());
+    let mut address = PeerAddr {
+        peer,
+        relays: vec![format!(
+            "http://{}/",
+            unapproved_relay.local_addr().unwrap()
+        )],
+        direct: vec![target.local_addr().unwrap()],
+    };
+    let expected = KeyFingerprint::peer_auth(&holder.peer_auth_key());
+    let (gate, refused) =
+        holder.prepare_compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    assert!(gate.is_none());
+    assert!(matches!(refused.await, Err(Error::CompactRoute)));
+    let mut packet = [0; 1_500];
+    let observe = Duration::from_millis(150);
+    let (direct, relay) = tokio::join!(
+        tokio::time::timeout(observe, target.recv_from(&mut packet)),
+        tokio::time::timeout(observe, unapproved_relay.accept()),
+    );
+    assert!(direct.is_err() && relay.is_err());
+    assert!(!holder.has_address(&address.peer));
+    assert!(
+        holder
+            .shared
+            .endpoint
+            .remote_info(endpoint_id(&address.peer).unwrap())
+            .await
+            .is_none()
+    );
+
+    address.relays.clear();
+    let approved = holder.compact_exchange(&address, expected, now_ms() + 30_000, lookup());
+    tokio::select! {
+        packet = tokio::time::timeout(Duration::from_secs(3), target.recv_from(&mut packet)) => {
+            assert!(packet.unwrap().unwrap().0 > 0);
+        }
+        _ = approved => panic!("the approved direct control ended before sending a datagram"),
+    }
+}
+
+#[tokio::test]
 async fn a_failed_peer_proof_does_not_give_ordinary_dials_a_route() {
     let (holder, issuer) = tokio::join!(endpoint(), endpoint());
     let mut incoming = issuer.compact_requests();

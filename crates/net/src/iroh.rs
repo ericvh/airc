@@ -605,7 +605,7 @@ pub struct PeerConnection {
 /// An iroh endpoint that sends and receives [`Datagram`]s.
 pub struct Transport {
     shared: Arc<Shared>,
-    relayed: bool,
+    relays: Relays,
     direct: bool,
     loopback: bool,
     relay_map: RelayMap,
@@ -705,7 +705,7 @@ impl Transport {
         tokio::spawn(Arc::clone(&shared).accept());
         Ok(Self {
             shared,
-            relayed: config.relays != Relays::Disabled,
+            relays: config.relays,
             direct: config.direct,
             loopback: config.loopback,
             relay_map,
@@ -721,7 +721,7 @@ impl Transport {
     /// [`Transport::addr`] names that relay. Returns at once when relays are
     /// disabled. Does not return while no configured relay is reachable.
     pub async fn online(&self) {
-        if self.relayed {
+        if self.relays != Relays::Disabled {
             self.shared.endpoint.online().await;
         }
     }

@@ -452,6 +452,20 @@ impl Transport {
         }
     }
 
+    /// Route hints to include when issuing a compact token.
+    /// A live default relay needs no hint. Custom relays and direct paths
+    /// carry their current addresses.
+    pub fn compact_addr(&self) -> PeerAddr {
+        let mut address = self.addr();
+        if !address.relays.is_empty() {
+            address.direct.clear();
+            if self.relays == super::Relays::Public {
+                address.relays.clear();
+            }
+        }
+        address
+    }
+
     /// Runs one compact exchange on a newly authenticated hybrid connection.
     /// The address is tentative and is never added to the peer address book here.
     /// Binds authorization when called, before the returned future is polled.
@@ -513,6 +527,16 @@ impl Transport {
                 let reply = self
                     .exchange_on(&session, &connection, expected, expires_ms, request)
                     .await?;
+                if tracing::enabled!(tracing::Level::TRACE) {
+                    let stats = connection.stats();
+                    tracing::trace!(
+                        tx_bytes = stats.udp_tx.bytes,
+                        tx_datagrams = stats.udp_tx.datagrams,
+                        rx_bytes = stats.udp_rx.bytes,
+                        rx_datagrams = stats.udp_rx.datagrams,
+                        "compact exchange connection traffic"
+                    );
+                }
                 Ok(CompactResponse { reply, route: path })
             });
             tokio::select! {
@@ -529,6 +553,17 @@ impl Transport {
         let endpoint = endpoint_id(&addr.peer)?;
         if let Some(known) = self.shared.addresses.lock().expect("lock").route(&endpoint) {
             return Ok((known, true));
+        }
+        if addr.relays.is_empty()
+            && addr.direct.is_empty()
+            && self.relay_map.is_empty()
+            && !self
+                .shared
+                .endpoint
+                .address_lookup()
+                .is_ok_and(|lookup| !lookup.is_empty())
+        {
+            return Err(Error::CompactRoute);
         }
         if addr
             .relays

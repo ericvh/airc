@@ -22,7 +22,7 @@ impl Transport {
             let mut answers = std::pin::pin!(lookup);
             while let Some(reply) = answers.next().await {
                 let mut addr = PeerAddr::from_iroh(&reply);
-                if !self.relayed {
+                if self.relays == super::Relays::Disabled {
                     addr.relays.clear();
                 }
                 if !self.direct {

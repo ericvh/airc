@@ -718,9 +718,12 @@ The result contains the verified full contact and its signing identity.
 fingerprint as two tab-separated fields. In JSON they are `endpoint`
 and `fingerprint`. Pass the fingerprint as the key to
 `airc peer pin ENDPOINT KEY`. A compact operation uses a configured
-route for the endpoint when available. Approve a new direct route
-with `airc peer add` and configure a custom relay before using that
-relay. Update a direct peer's route if its listening port changes.
+route for the endpoint when available. A token issued on a default
+relay omits the relay URL. Its holder needs a common configured relay,
+an approved route, or a result from configured discovery. Approve a
+new direct route with `airc peer add` and configure a custom relay before
+using that relay. Update a direct peer's route if its listening port
+changes.
 
 On a detected restore, the daemon invalidates issued compact tokens
 and pauses restored outgoing requests. Start with

@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed on 2026-12-10. Revised after security review on 2026-12-10.
-Compact invitations, contacts, and fingerprint pins are implemented.
-The verification items below include checks still required.
+Accepted on 2026-12-11. Implemented through the transport, node, local
+API, CLI, MCP, and desktop. Proposed on 2026-12-10 and revised after
+security review that day.
 
 ## Context
 
@@ -52,8 +52,11 @@ Use canonical unpadded base64url over the bounded payload. The payload
 carries the endpoint ID, its peer authentication fingerprint, expiry,
 a 32-byte random secret, and any route hints needed by the issuer.
 An invitation adds its group channel ID. A contact adds its contact
-bundle fingerprint. Use the configured default relay set when both
-sides' route policies allow it.
+bundle fingerprint. A daemon reachable on a default relay omits
+explicit route hints. The recipient uses a locally approved route,
+its configured relays, or configured discovery. Without a common relay
+it needs an approved route or a discovery result.
+
 Carry explicit routes for self-hosted and direct-only deployments. Use
 only relay URLs configured or explicitly approved by the recipient.
 Apply the recipient's direct-address policy before dialing, and require
@@ -433,15 +436,47 @@ The staged reference tests check that another daemon and both kinds
 of helper session cannot consume a reference. Concurrent CLI and MCP
 calls have one winner. Restart discards a staged reference. A unit
 fixture checks repeat staging, the capacity limit, and expiry on both
-clocks. A public relay-only rehearsal resolved one 283-character
-compact contact.
+clocks.
 [CLI and MCP contact tests](../../crates/cli/tests/mcp.rs) ·
 [Desktop Grant tests](../../crates/gui/src/app/tests/administration.rs)
 
-Measure token length and connection traffic across matched default,
-direct-only, and custom relay runs. Verify that an unapproved route
-produces no dial and that failed exchanges leave the address book
-and discovery state intact.
+The route policy test observes a loopback UDP socket and a TCP listener
+at the unapproved relay URL. Refusal opens no session gate and sends
+to neither listener. The same UDP socket receives a QUIC datagram
+when the holder supplies only the permitted direct address. Refusal
+leaves the address book and iroh's ordinary remote path map empty for
+the endpoint. A hintless token without a configured route source
+reports that the route needs approval. The same token works after
+installing an approved direct route.
+[Route policy tests](../../crates/net/src/iroh/compact/tests.rs)
+
+On 2026-12-11, three fresh issuer and holder pairs per operation and
+route completed compact exchanges on macOS. The default and custom
+runs used relay-only daemons. The custom relay was an iroh-relay 1.6.0
+instance on loopback. The direct runs used loopback with relays off.
+Ranges are the minimum and maximum observed on the holder's selected
+QUIC connection through receipt of the compact reply. Counts cover UDP
+payload on that connection. They exclude alternate dials, relay
+framing, discovery, later connection traffic, and subsequent grant
+sync.
+
+| Route | Operation | Token characters | Bytes sent | Bytes received | Datagrams sent | Datagrams received |
+|---|---|---:|---:|---:|---:|---:|
+| Default public relay, no hints | Invitation | 217 | 22,219–24,528 | 14,221–14,458 | 26–28 | 24–28 |
+| Default public relay, no hints | Contact | 235 | 15,513–17,760 | 17,444–17,678 | 22–28 | 23–27 |
+| Direct only | Invitation | 228 | 24,535–30,645 | 14,164–17,576 | 26–35 | 21–27 |
+| Direct only | Contact | 246 | 16,465–16,560 | 17,376–17,496 | 22–25 | 21–24 |
+| Custom relay | Invitation | 249 | 25,786–28,185 | 14,136–14,224 | 29–32 | 19–24 |
+| Custom relay | Contact | 267 | 16,447–16,480 | 17,372–17,407 | 22–23 | 21–22 |
+
+To repeat a measurement, start fresh hybrid daemons with
+`--relay-only`, `--no-relay --loopback`, or
+`--relay-only --relay URL`. Set
+`AIRC_LOG=warn,airc_net::iroh::compact=trace` on the holder. Pipe
+a freshly issued compact token into `airc channel join -` or
+`airc contact resolve`. Record the token's length and the four
+counters from the holder's `compact exchange connection traffic`
+event. That event contains only counts.
 
 [Executable behaviour guide](../bdd-best-practices.md) ·
 [Network rehearsal](../network-test.md)

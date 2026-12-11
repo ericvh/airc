@@ -237,10 +237,7 @@ impl Shared {
                 "compact capability lifetime must be within seven days",
             ));
         }
-        let mut address = self.transport.addr();
-        if !address.relays.is_empty() {
-            address.direct.clear();
-        }
+        let address = self.transport.compact_addr();
         Ok(Capability {
             endpoint: address
                 .peer

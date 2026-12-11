@@ -164,7 +164,7 @@ on `airc/2`.
 | Hybrid peer key exchange | Done. Hybrid-only passed across isolated Docker bridges. The paced relay trial measured setup time and traffic |
 | Suite `0x0003` | Done: CFRG -04 and RFC 10073 vectors, low-S signing, non-contributory X25519 refused |
 | Peer authentication | Done: `airc/2` proofs, pins, `--require-peer-auth`, rotation |
-| Compact post-quantum key sharing | Compact hybrid invitations, fingerprint pins, and contact resolution are implemented. [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md#verification) records verification coverage and remaining checks |
+| Compact post-quantum key sharing | Done. Compact hybrid invitations, fingerprint pins, and contact resolution passed recovery and client tests. [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md#verification) records the route policy tests and traffic measurements |
 | Network test of peer authentication | Older-build compatibility and refusal passed on loopback and through the Debian relay. A fresh relay connection refused an old pin after rotation and authenticated with the replacement |
 | Peer authentication key for the mailbox | Done through mailbox restart on loopback and through the Debian relay with a hybrid-suite group |
 | Independent low-S signature verification | Done: 256 signatures verified with CIRCL, Go, OpenSSL, and pyca/cryptography. See [row 33](#architecture-decision-review) for component coverage |
