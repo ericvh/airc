@@ -675,6 +675,21 @@ impl Chat {
                 }
                 self.app.pending_jump = None;
                 let from_activity = target.activity.is_some();
+                let result = result.and_then(|context| {
+                    if context
+                        .page
+                        .items
+                        .iter()
+                        .any(|item| item.id == target.message)
+                    {
+                        Ok(context)
+                    } else {
+                        Err(airc_api::client::Error::Api(airc_api::api::Error::new(
+                            "not_found",
+                            "Message is unavailable in this view.",
+                        )))
+                    }
+                });
                 match result {
                     Ok(context) => {
                         if !from_activity {

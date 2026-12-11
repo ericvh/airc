@@ -806,7 +806,7 @@ fn first_unread(
             .page
             .items
             .iter()
-            .find(|item| include_ignored || !item.ignored)
+            .find(|item| (include_ignored || !item.ignored) && crate::timeline::has_row(item))
         {
             return Ok(Some(first.id.clone()));
         }

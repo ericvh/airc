@@ -21,6 +21,7 @@ mod commands;
 mod daemon_window;
 mod drop;
 mod fixture;
+mod navigation;
 mod notify;
 mod revisions;
 use fixture::{Fixture, FixtureApi, Screen};

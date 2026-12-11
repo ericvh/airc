@@ -6,6 +6,7 @@ use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::tz::TimeZone;
 
 mod chronology;
+pub(crate) use chronology::has_row;
 
 use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
