@@ -1,5 +1,7 @@
 Install AiRC
 
+This package requires Apple silicon and macOS 11 or later.
+
 Drag AiRC.app onto Applications.
 
 The application holds the airc command. Before AiRC first starts the daemon,

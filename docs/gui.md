@@ -128,22 +128,20 @@ The client checks `gui.yaml` before opening its window.
 ```sh
 scripts/package-macos.sh                     # ad hoc signatures
 scripts/package-macos.sh --sign              # Developer ID, notarized when credentials are set
-scripts/package-macos.sh --arch universal    # arm64 and x86_64
 ```
 
 - The script builds the release client and command and writes to
-  `target/macos`: `AiRC.app`, `AiRC-VERSION-macos-ARCH.dmg`, and
-  `airc-VERSION-macos-ARCH.zip`, which holds the command alone. It needs
+  `target/macos`: `AiRC.app`, `AiRC-VERSION-macos-aarch64.dmg`, and
+  `airc-VERSION-macos-aarch64.zip`, which holds the command alone. It needs
   Xcode's command line tools and Python 3; nothing is installed with Cargo.
 - The bundle is assembled from `scripts/macos/Info.plist.in`. It holds the
   client as `Contents/MacOS/airc-gui` and, beside it, the `airc` command,
   which the [settings window](#settings-window) installs at `~/.local/bin/airc`.
   The client is not named `AiRC`: on a case-insensitive volume that is the
   same file as `airc`.
-- `--arch` defaults to the host's architecture. `universal` joins both with
-  `lipo` and needs the Rust targets `aarch64-apple-darwin` and
-  `x86_64-apple-darwin`. The deployment target and `LSMinimumSystemVersion`
-  are macOS 11.0.
+- Packaging requires an Apple silicon Mac and the `aarch64-apple-darwin`
+  Rust target. The deployment target and `LSMinimumSystemVersion` are
+  macOS 11.0.
 - Without `--sign`, every program has an ad hoc signature, and other machines
   block the first launch of a downloaded copy; see
   [Opening an unsigned build](#opening-an-unsigned-build). `--sign` signs the command, the bundle, and
@@ -164,8 +162,8 @@ scripts/package-macos.sh --arch universal    # arm64 and x86_64
   `scripts/macos/dmg/settings.py`. No Finder session or Automation
   permission is needed.
 - Before signing the image, the script mounts it and checks the
-  `Applications` link, the window layout, `Info.plist`, the icon, each
-  architecture, the bundle's signature, and that each program answers
+  `Applications` link, the window layout, `Info.plist`, the icon, that the
+  binaries contain only arm64, the bundle's signature, and that each program answers
   `--version` with its own name.
 - The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
   `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
