@@ -165,20 +165,16 @@ impl DaemonPane {
         action
     }
 
-    /// How many peers are connected, of how many saved when that is known.
+    /// How many peers are connected, of how many listed in the same snapshot.
     fn peer_count(&self, status: &api::Status) -> String {
-        match self
-            .peers
-            .result()
-            .and_then(|result| result.as_ref().ok())
-            .map(Vec::len)
-        {
-            Some(saved) => format!(
-                "{} of {saved} {} connected",
-                status.connected,
-                if saved == 1 { "peer" } else { "peers" }
-            ),
-            None => format!(
+        match self.peers.result() {
+            Some(Ok(peers)) => {
+                let connected = peers.iter().filter(|peer| peer.connected).count();
+                let listed = peers.len();
+                let noun = if listed == 1 { "peer" } else { "peers" };
+                format!("{connected} of {listed} {noun} connected")
+            }
+            Some(Err(_)) | None => format!(
                 "{} {} connected",
                 status.connected,
                 if status.connected == 1 {

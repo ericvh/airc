@@ -65,7 +65,7 @@ impl DaemonPane {
                     if let Some(Ok(peers)) = self.peers.result() {
                         let connected = peers.iter().filter(|peer| peer.connected).count();
                         ui.label(caption(format!(
-                            "{} saved · {connected} connected",
+                            "{} listed · {connected} connected",
                             peers.len()
                         )));
                     }

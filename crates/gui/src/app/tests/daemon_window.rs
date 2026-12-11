@@ -498,7 +498,7 @@ fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     let mut address = airc_api::text::parse_peer_addr(&remote.addr).unwrap();
     address.direct.clear();
     address.relays.clear();
-    let channel = admin_api.create("Mailbox channel");
+    let channel = admin_api.create("Mailbox channel with a wide title that fits the channel limit");
     admin_api.share(&writer_api, &channel);
     writer_api.send(&channel, "Writer joined", &[]);
     let register = Request::MailboxRegister {
@@ -508,13 +508,16 @@ fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     };
     admin_api.call(&register).unwrap();
     writer_api.call(&register).unwrap();
+    admin_api
+        .call(&Request::PeerAdd { addr: remote.addr })
+        .unwrap();
     admin_api.until(
         &Request::MailboxList,
-        "both registrations arrived",
+        "both registrations for the connected endpoint arrived",
         |value| {
-            value["registrations"]
-                .as_array()
-                .is_some_and(|rows| rows.len() == 2)
+            value["registrations"].as_array().is_some_and(|rows| {
+                rows.len() == 2 && rows.iter().all(|row| row["connected"] == true)
+            })
         },
     );
 
@@ -522,6 +525,7 @@ fn mailboxes_settings_distinguishes_sponsors_and_revokes_the_endpoint() {
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
     screen.click_top("Mailboxes");
+    screen.until("2 registrations · 1 connected endpoint");
     screen.until("Sponsored by");
     screen.until(short(&mine.identity));
     screen.until(short(&writer_status.identity));

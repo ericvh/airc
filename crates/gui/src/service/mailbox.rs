@@ -367,10 +367,22 @@ impl DaemonPane {
                         let connected = mailboxes
                             .iter()
                             .filter(|mailbox| mailbox.active && mailbox.connected)
-                            .count();
+                            .map(|mailbox| mailbox.endpoint.as_str())
+                            .collect::<BTreeSet<_>>()
+                            .len();
+                        let count = mailboxes.len();
+                        let registrations = if count == 1 {
+                            "registration"
+                        } else {
+                            "registrations"
+                        };
+                        let endpoints = if connected == 1 {
+                            "endpoint"
+                        } else {
+                            "endpoints"
+                        };
                         ui.label(caption(format!(
-                            "{} registrations · {connected} active and connected",
-                            mailboxes.len()
+                            "{count} {registrations} · {connected} connected {endpoints}"
                         )));
                     }
                 });
@@ -379,7 +391,7 @@ impl DaemonPane {
         let action = self.mailbox_inventory(ui, status, editable);
         ui.label(caption(
             "A mailbox keeps the channel's encrypted envelopes for members who are offline. \
-             It holds no keys and cannot read them.",
+             It holds no channel keys and cannot read the envelopes.",
         ));
         action
     }
@@ -585,35 +597,12 @@ fn mailbox_row(
     let (health, word) = mailbox_state(mailbox);
     let registration = (&mailbox.channel, &mailbox.endpoint, &mailbox.sponsor);
     let mut action = None;
-    ui.horizontal(|ui| {
-        widgets::dot(ui, health);
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(theme::channel_label(
-                mailbox.channel_name.as_deref(),
-                &mailbox.channel,
-            ))
-            .color(TEXT),
-        );
-        ui.label(
-            RichText::new(theme::short(&mailbox.endpoint))
-                .monospace()
-                .color(MUTED),
-        )
-        .on_hover_text(literal(&mailbox.endpoint, false));
-        if Icon::Copy
-            .button(
-                ui,
-                Id::unique(("copy-mailbox", registration)),
-                "Copy mailbox ID",
-                true,
-                false,
-            )
-            .clicked()
-        {
-            ui.ctx().copy_text(mailbox.endpoint.clone());
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            widgets::tag(ui, word, health);
             let revoke = mailbox.can_revoke && mailbox.active;
             if mailbox.can_manage || revoke {
                 ui.add_enabled_ui(editable, |ui| {
@@ -641,9 +630,34 @@ fn mailbox_row(
                     });
                 });
             }
-            widgets::tag(ui, word, health);
-        });
-    });
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                widgets::dot(ui, health);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(theme::short(&mailbox.endpoint))
+                        .monospace()
+                        .color(MUTED),
+                )
+                .on_hover_text(literal(&mailbox.endpoint, false));
+                if Icon::Copy
+                    .button(
+                        ui,
+                        Id::unique(("copy-mailbox", registration)),
+                        "Copy mailbox ID",
+                        true,
+                        false,
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(mailbox.endpoint.clone());
+                }
+                let channel =
+                    theme::channel_label(mailbox.channel_name.as_deref(), &mailbox.channel);
+                ui.add(egui::Label::new(RichText::new(&channel).color(TEXT)).truncate())
+                    .on_hover_text(channel);
+            });
+        },
+    );
     egui::Frame::new()
         .inner_margin(egui::Margin {
             left: 17,

@@ -960,7 +960,7 @@ network settings, and set up a state directory that has no identity.
   **Choose…** picks a folder, and says whether the folder holds an
   identity and whether its daemon runs before **Attach**. **Refresh list**
   checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
-- **Peers** shows the daemon's saved peers, how many are connected, and
+- **Peers** shows the peers listed by the daemon, how many are connected, and
   each peer's daemon ID, the name shown for it, state, and advertised
   build and protocol versions. The name of a card in a shared channel is
   shown as it is; a name the peer advertised, or one from a token, is
@@ -983,7 +983,7 @@ network settings, and set up a state directory that has no identity.
 - **Mailboxes** lists the mailbox registrations of the daemon's channels,
   one row per sponsorship, with a state dot and tag
   (**Connected**, **Offline**, **Storage full**, or **Revoked**), the
-  channel, and the mailbox ID with a copy button. Under it are the sponsor
+  mailbox ID with a copy button, and the channel. Under it are the sponsor
   name and identity and, for the active sponsor, the latest authenticated statistics: retained
   envelopes and ciphertext size, envelopes received and offered in the
   current and previous minute, and when the report arrived and the mailbox
