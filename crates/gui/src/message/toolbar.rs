@@ -437,6 +437,18 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
     if revise != Revise::default() {
         ui.separator();
     }
+    let task = match message.kind {
+        airc_api::api::MessageKind::Request => Some(&message.id),
+        airc_api::api::MessageKind::Progress | airc_api::api::MessageKind::Result => {
+            message.refers_to.as_ref()
+        }
+        _ => None,
+    };
+    if let Some(task) = task
+        && Icon::Details.menu_item(ui, "Show task").clicked()
+    {
+        choose(ui, Action::ShowTask(task.clone()));
+    }
     if Icon::Info.menu_item(ui, "Message details").clicked() {
         choose(ui, Action::Inspect(message.id.clone()));
     }

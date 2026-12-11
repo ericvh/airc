@@ -9,9 +9,11 @@ use crate::widgets;
 mod administration;
 mod forms;
 mod revisions;
+mod tasks;
 pub(crate) use administration::{GrantForm, LeaseRelease};
 pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
 pub(crate) use revisions::{EditForm, RetractForm};
+pub(crate) use tasks::{TaskForm, TaskOperation};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -76,6 +78,7 @@ pub(crate) enum Content {
         identity: String,
         plan: airc_api::api::MembershipRevocationPlan,
     },
+    Task(TaskForm),
     Info {
         title: String,
         body: String,
@@ -134,6 +137,7 @@ impl Content {
             Self::WithdrawMailbox(_) => "Withdraw mailbox sponsorship",
             Self::MembershipRevocationPlan { .. } => "Revoke membership across channels",
             Self::Info { title, .. } => title,
+            Self::Task(form) => form.title(),
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
             Self::Edit(_) => "Edit message",
@@ -452,6 +456,7 @@ impl Dialog {
                 }
             },
             Content::Subscriptions(form) => form.show(ui, &mut self.error),
+            Content::Task(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
                 (
@@ -666,6 +671,10 @@ impl Retry {
         | Request::ChannelChangeMemberRole { idem: key, .. }
         | Request::ChannelRevoke { idem: key, .. }
         | Request::MailboxSet { idem: key, .. }
+        | Request::TaskRequest { idem: key, .. }
+        | Request::TaskProgress { idem: key, .. }
+        | Request::TaskResult { idem: key, .. }
+        | Request::TaskCancel { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }
         | Request::SubchannelCreate { idem: key, .. }
         | Request::SubchannelRename { idem: key, .. }

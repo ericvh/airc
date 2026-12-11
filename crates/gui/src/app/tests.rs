@@ -1098,6 +1098,41 @@ fn an_ordinary_attachment_saves_only_complete_original_bytes() {
 }
 
 #[test]
+fn tasks_can_be_requested_reported_and_cancelled_from_the_inspector() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Tasks review");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Tasks review");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Tasks");
+    screen.click("New task…");
+    screen.click("Task request");
+    screen.input("Verify the task interface");
+    screen.click("Create task");
+    screen.until("Verify the task interface");
+    let list = Request::TaskList {
+        channel,
+        state: None,
+    };
+    let tasks = api.call(&list).unwrap();
+    let task = tasks["tasks"][0]["task"].as_str().unwrap();
+    let menu = Id::unique(("task-options", task));
+    screen.click_control(menu);
+    screen.click("Report progress…");
+    screen.click("Progress report");
+    screen.input("Verified in the inspector");
+    screen.click("Post progress");
+    screen.until("Open · 1 updates");
+    screen.click_control(menu);
+    screen.click("Cancel task…");
+    screen.click("Cancel task");
+    screen.until("Cancelled · 1 updates");
+    assert_eq!(api.call(&list).unwrap()["tasks"][0]["state"], "cancelled");
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

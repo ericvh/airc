@@ -193,6 +193,7 @@ pub(crate) enum Action {
     },
     Reply(String),
     Inspect(String),
+    ShowTask(String),
     /// Hides this thread or the author's chat in the selected scope.
     Ignore {
         id: String,

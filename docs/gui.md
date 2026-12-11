@@ -339,6 +339,9 @@ identity from the credential store. This is not verified.
   every one including those created later, or by pattern. The setting is
   this identity's own for the channel. A sub-channel chosen from the list
   is followed by its announcement token, so a rename does not end it.
+- **Details → Tasks** creates requests and offers progress, completion,
+  failure, and eligible cancellation on open tasks. **Show task** in a
+  task message's menu opens its task in that pane.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
