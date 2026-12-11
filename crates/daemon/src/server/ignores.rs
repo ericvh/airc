@@ -149,6 +149,11 @@ impl Shared {
                 "no channel in this identity's scope matches the argument",
             ));
         }
+        if active && let Some(id) = &id {
+            core.node
+                .require_not_deleted(id)
+                .map_err(super::node_error)?;
+        }
         Ok(match scope {
             IgnoreScope::Message { message: token, .. } => {
                 let id = id.expect("message scope has a channel");

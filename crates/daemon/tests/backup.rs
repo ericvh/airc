@@ -344,3 +344,185 @@ fn scenarios() {
 
 const FEATURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/backup");
 cucumber::step_usage_test!(Scenario, FEATURES);
+
+mod common;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn running_and_stopped_snapshots_gate_deleted_history() {
+    use airc_api::{
+        api::{self, Request},
+        client, text,
+    };
+    use airc_daemon::state::Saved;
+    use airc_proto::migration::{HistoryArchive, HistoryArchivePart, HistoryManifest};
+    use airc_runtime::{LifecycleReceiptOutcome, fixtures};
+
+    let directory = common::directory("airc-deletion-backup-");
+    let source = Paths::at(directory.path().join("state"));
+    let keys = Keys::create(&source, None).unwrap();
+    let mut node = Node::new(
+        Registry::default(),
+        PeerId(Vec::new()),
+        TransportKind::InMemory,
+        Box::new(OsEntropy),
+    );
+    let owner = node
+        .add_identity(keys.identity.clone(), keys.kem, &[], 1)
+        .unwrap();
+    let deleted = node
+        .create_channel(&owner, "Deleted", &[], fixtures::retry_key(1), 1)
+        .unwrap();
+    let live = node
+        .create_channel(&owner, "Live", &[], fixtures::retry_key(2), 1)
+        .unwrap();
+    let proof = fixtures::deletion_proof(&node, &deleted, &keys.identity);
+    let registry = node.registry();
+    let recipient = node.kem_key(&owner).unwrap();
+    let archive = |channel: &ChannelId| {
+        HistoryArchive::seal(
+            channel.clone(),
+            &recipient,
+            &[],
+            Vec::new(),
+            registry,
+            &mut OsEntropy,
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+    };
+    let deleted_archive = archive(&deleted);
+    let live_archive = archive(&live);
+    let mut parts = HistoryArchivePart::split(&deleted, Vec::new(), 1024, registry).unwrap();
+    let part = parts.pop().unwrap().to_bytes().unwrap();
+    let manifest = HistoryManifest::seal(
+        deleted.clone(),
+        None,
+        &recipient,
+        &[],
+        std::slice::from_ref(&part),
+        registry,
+        &mut OsEntropy,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    let history = source.history_archives();
+    fs::create_dir(&history).unwrap();
+    fs::write(history.join("deleted.archive"), deleted_archive).unwrap();
+    fs::write(history.join("deleted-manifest.archive"), manifest).unwrap();
+    fs::write(history.join("deleted.part"), &part).unwrap();
+    fs::write(history.join("live.archive"), &live_archive).unwrap();
+    let stage = history.join(".tmpaBc123");
+    fs::write(&stage, &part).unwrap();
+    let unreadable = history.join("needs-repair.archive");
+    fs::write(&unreadable, b"damaged import").unwrap();
+
+    let deleted_token = text::channel(&deleted);
+    let live_token = text::channel(&live);
+    let mut saved = Saved {
+        channels: vec![deleted_token.clone(), live_token.clone()],
+        ..Saved::default()
+    };
+    saved
+        .cursors
+        .extend([(deleted_token.clone(), 2), (live_token.clone(), 1)]);
+    saved.store(&source).unwrap();
+
+    let (mut journal, _) = Journal::open(&source).unwrap();
+    assert_eq!(
+        journal
+            .record_lifecycle_receipt(&mut node, &deleted, &proof)
+            .unwrap(),
+        LifecycleReceiptOutcome::Authorized
+    );
+    drop(journal);
+    let blocked = directory.path().join("blocked");
+    let error = backup(&source, &blocked).unwrap_err().api();
+    assert_eq!(error.code, "history_purge_pending");
+    assert!(error.retryable);
+    assert!(!blocked.exists());
+
+    let daemon = common::Daemon::start(&source).await;
+    assert!(matches!(
+        backup(&source, &blocked),
+        Err(BackupError::Running)
+    ));
+    let request = |path: &Path| Request::DaemonBackup {
+        to: api::BackupPath::from_path(path),
+    };
+    match client::call(&source, &request(&blocked)).await.unwrap_err() {
+        client::Error::Api(error) => {
+            assert_eq!(error.code, "history_purge_pending");
+            assert!(error.retryable);
+        }
+        error => panic!("expected the purge refusal, got {error}"),
+    }
+    assert!(!blocked.exists());
+    fs::remove_file(unreadable).unwrap();
+    let recovered = directory.path().join("recovered");
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            match client::call(&source, &request(&recovered)).await {
+                Ok(response) => break response,
+                Err(client::Error::Api(error)) if error.code == "history_purge_pending" => {
+                    assert!(!recovered.exists());
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                Err(error) => panic!("unexpected backup error: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let reply: api::Backup = serde_json::from_value(reply).unwrap();
+    assert_eq!(reply.journal_version, Some(airc_store::VERSION));
+    assert!(!stage.exists());
+    assert!(!history.join("deleted.archive").exists());
+    assert!(!history.join("deleted-manifest.archive").exists());
+    assert!(!history.join("deleted.part").exists());
+    assert_eq!(
+        reply
+            .files
+            .iter()
+            .filter(|file| file.starts_with("history/"))
+            .collect::<Vec<_>>(),
+        ["history/live.archive"]
+    );
+
+    let restored = Paths::at(recovered);
+    assert_eq!(
+        fs::read(restored.history_archives().join("live.archive")).unwrap(),
+        live_archive
+    );
+    let restored_saved = Saved::load(&restored).unwrap();
+    assert_eq!(restored_saved.channels.as_slice(), [live_token.as_str()]);
+    assert_eq!(restored_saved.cursors.get(&live_token), Some(&1));
+    assert!(!restored_saved.cursors.contains_key(&deleted_token));
+    assert_eq!(
+        Journal::inspect_history_purge(&restored).unwrap(),
+        (BTreeSet::from([deleted]), false),
+    );
+    let ignore = Request::IgnoreSet {
+        scope: api::IgnoreScope::Identity {
+            identity: text::identity(&owner),
+            channel: Some(deleted_token),
+        },
+        active: true,
+    };
+    match client::call(&source, &ignore).await.unwrap_err() {
+        client::Error::Api(error) => assert_eq!(error.code, "deleted_channel"),
+        error => panic!("expected the deleted group refusal, got {error}"),
+    }
+    daemon.stop().await;
+    let stopped = directory.path().join("stopped");
+    assert_eq!(backup(&source, &stopped).unwrap().files, reply.files);
+
+    // A managed part may survive by itself after an interrupted sweep.
+    fs::write(history.join("deleted.part"), part).unwrap();
+    assert!(matches!(
+        backup(&source, &blocked),
+        Err(BackupError::PurgePending)
+    ));
+    assert!(!blocked.exists());
+}

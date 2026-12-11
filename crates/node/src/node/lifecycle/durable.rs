@@ -77,6 +77,12 @@ impl Decision {
 }
 
 impl Received {
+    fn is_deleted(&self) -> bool {
+        self.decision
+            .as_ref()
+            .is_some_and(|decision| decision.action == LifecycleAction::Delete)
+    }
+
     fn wants_pending(
         &self,
         action: &LifecycleAction,
@@ -236,9 +242,13 @@ impl LifecycleReceipts {
     }
 
     pub(in crate::node) fn has_tombstone(&self, channel: &ChannelId) -> bool {
-        self.group(channel)
-            .and_then(|group| group.decision.as_ref())
-            .is_some_and(|decision| decision.action == LifecycleAction::Delete)
+        self.group(channel).is_some_and(Received::is_deleted)
+    }
+
+    pub(in crate::node) fn deleted_channels(&self) -> impl Iterator<Item = &ChannelId> {
+        self.0
+            .iter()
+            .filter_map(|(channel, receipt)| receipt.is_deleted().then_some(channel))
     }
 
     pub(in crate::node) fn archive_boundaries(
@@ -432,6 +442,11 @@ impl Node {
                         decision.action.permits_peer_exchange() && &decision.reference == reference
                     })
             })
+    }
+
+    /// Groups with a durable deletion receipt, including purged groups.
+    pub fn deleted_channels(&self) -> impl Iterator<Item = &ChannelId> {
+        self.lifecycle.deleted_channels()
     }
 
     /// Revision of the local archive view, for discarding staged transfers

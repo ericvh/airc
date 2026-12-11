@@ -414,6 +414,28 @@ impl Node {
         })
     }
 
+    /// Reads deletion state from checkpoint metadata and the journal tail
+    /// without restoring entry rows or keys. The boolean reports whether
+    /// a retired replica still needs a purge checkpoint.
+    pub fn inspect_journal_deletions(
+        checkpoint: Option<&[u8]>,
+        records: &[super::Stored],
+    ) -> crate::Result<(BTreeSet<ChannelId>, bool)> {
+        let registry = airc_crypto::Registry::default();
+        let mut deleted = super::lifecycle::journal_deletions(records, &registry)?;
+        let Some(state) = checkpoint else {
+            let pending = !deleted.is_empty();
+            return Ok((deleted, pending));
+        };
+        let decoded = decode_checkpoint_state(state)?;
+        let lifecycle = LifecycleReceipts::restore(decoded.lifecycle, &registry)?;
+        deleted.extend(lifecycle.deleted_channels().cloned());
+        let pending = deleted
+            .iter()
+            .any(|channel| !decoded.purged_groups.contains_key(channel));
+        Ok((deleted, pending))
+    }
+
     /// Restores only the pinned histories in trusted local checkpoint state.
     /// A caller doing a local authority check needs neither entry rows nor
     /// decryption keys. Subsequent owner history records can be replayed

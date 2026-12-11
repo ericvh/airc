@@ -160,23 +160,26 @@ committed transactions that are still in `journal.db-wal`, and can be
 inconsistent. A pre-upgrade copy, `journal.db.vN`, stops at the upgrade.
 Two procedures give a consistent copy:
 
-- `airc daemon backup --to DIR`, with or without a running daemon. It
-  writes DIR, which must not exist or be empty, with mode 0700, and each
-  file with mode 0600. The files of the table above are copied whole (their
-  writers replace them atomically), then the journal with SQLite's
-  `VACUUM INTO` in one read transaction: the copy holds every transaction
-  committed when it starts, including those in the write-ahead log. Saved
-  state is copied before the journal, so the journal copy is no older than
-  the saved state. `history/` holds the `*.archive` files. Upgrade copies (`*.vN`),
-  the socket, the lock, the log, and `service.plist` are left out. The
-  JSON result has `dir`, `files` (relative paths in the order written), and
-  `journal_version` (null without a journal); `--plain` prints the
-  directory. A destination that holds anything gives `invalid_argument`; a
-  state directory without keys gives `not_initialized`. A failure can leave
-  a partial copy in DIR.
+- `airc daemon backup --to DIR` accepts an absent or empty destination.
+  The directory has mode 0700 and each file has mode 0600 on Unix. A
+  running daemon admits and copies the snapshot while holding its state
+  lock. A stopped backup takes the state directory lock directly. SQLite's
+  `VACUUM INTO` includes committed transactions in the write-ahead log.
+  The snapshot includes `history/*.archive` and `history/*.part`. It omits
+  upgrade copies (`*.vN`), the socket, the lock, the log, and service files.
+  The JSON result has `dir`, `files` (relative paths in the order written),
+  and `journal_version` (null without a journal). `--plain` prints the
+  directory. The command returns `history_purge_pending` while a deletion
+  still has journal or managed-file reclamation due. A running snapshot
+  can return `backup_pending` while a local update awaits journal commit.
+  Both errors are retryable and leave the destination untouched. A
+  nonempty destination gives `invalid_argument`, and a state directory
+  without keys gives `not_initialized`. An I/O failure during copying can
+  leave a partial copy in DIR.
 - With the daemon stopped (`airc daemon stop`, or `service stop`), copy the
   whole state directory, including `journal.db-wal` if it is present, and
-  the settings directory if it is apart.
+  the settings directory if it is apart. Use `daemon backup` for a
+  snapshot that checks deletion reclamation before copying.
 
 To restore, stop any daemon of the identity and start one with
 `--state-dir DIR`, or move the copy into the platform's state directory.
@@ -1343,6 +1346,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
+| `history_purge_pending` | Backup admission found a committed deletion with journal or managed-file reclamation due | Yes, after reclamation |
+| `backup_pending` | A running backup found a local update awaiting journal commit | Yes |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
@@ -1408,6 +1413,11 @@ does not count, so a client that reads no answer holds back no datagram
 
 `airc schema` prints the operation names, request fields, and result shapes
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
+`daemon_backup` copies the running daemon's state to an absolute path on
+its machine. It requires the primary identity. The `to` field accepts a
+Unicode path or lossless platform-specific path encoding as specified in
+the schema. [Backup and restore](#backup-and-restore)
+
 `channel_change_member_role` changes the role of a current member. For
 demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.

@@ -1,17 +1,16 @@
 //! A consistent copy of a state directory, `airc daemon backup`.
 //!
-//! The copy can be made while the daemon runs. The journal is copied with
-//! SQLite's `VACUUM INTO`, inside one read transaction: the copy holds every
-//! transaction committed when it started, including those still in the
-//! write-ahead log. The other files are replaced atomically by their
-//! writers, so each is read whole. They are copied before the journal, so
-//! the journal copy is no older than the copied saved state.
+//! Snapshot admission and copying share the state lock. SQLite's VACUUM
+//! INTO includes committed transactions still in the write-ahead log.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::state::{self, Keys, Paths, io_at};
+use airc_proto::ChannelId;
+
+use crate::state::{self, Journal, Keys, Paths, Saved, SubStore, io_at};
 
 /// Files of the state directory that a backup copies when present, other
 /// than the journal and the history archives.
@@ -30,10 +29,6 @@ const STATE_FILES: [&str; 7] = [
 /// Settings files, copied from the settings directory into the backup, so
 /// that the backup used as a state directory finds them.
 const SETTINGS_FILES: [&str; 2] = ["daemon.yaml", "gui.yaml"];
-
-/// The extensions of the history files the daemon keeps: archives and
-/// manifests, and the parts of multi-part archives.
-const ARCHIVE_EXTENSIONS: [&str; 2] = ["archive", "part"];
 
 /// What [`backup`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +51,12 @@ pub enum BackupError {
     /// The destination exists and is not an empty directory.
     #[error("{0} exists and is not an empty directory")]
     Destination(PathBuf),
+    /// The state directory belongs to a running daemon.
+    #[error("back up the running state directory through its daemon")]
+    Running,
+    /// Committed deletion still requires reclamation before a snapshot.
+    #[error("deleted channel history is still being reclaimed")]
+    PurgePending,
 }
 
 impl BackupError {
@@ -65,6 +66,17 @@ impl BackupError {
         match self {
             Self::State(error) => error.code(),
             Self::Destination(_) => "invalid_argument",
+            Self::Running => "daemon_already_running",
+            Self::PurgePending => "history_purge_pending",
+        }
+    }
+
+    /// The same failure as reported by the daemon's local API.
+    pub fn api(self) -> crate::api::Error {
+        if matches!(self, Self::PurgePending) {
+            crate::api::Error::retryable(self.code(), self.to_string())
+        } else {
+            crate::api::Error::new(self.code(), self.to_string())
         }
     }
 }
@@ -78,12 +90,51 @@ impl From<airc_store::Error> for BackupError {
 /// Copies the state directory of `paths` to the new directory `to`: the
 /// key file, delegation, saved state, sub-identities, profile, owner
 /// contacts, settings, history archives, and a consistent copy of the
-/// journal. The daemon may be running. `to` must not exist or be empty; it
+/// journal of a stopped daemon. `to` must be absent or empty. It
 /// is created with mode 0700 and each file with mode 0600 on Unix. Upgrade
 /// copies (`*.vN`), the socket, the lock, and the service files are left
 /// out. A failure can leave a partial backup in `to`.
 pub fn backup(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
     Keys::public(paths)?;
+    let _lock = match crate::local::claim_stopped_daemon(paths) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+            return Err(BackupError::Running);
+        }
+        Err(error) => return Err(io_at(&paths.dir)(error).into()),
+    };
+    let (deleted, pending) = Journal::inspect_history_purge(paths)?;
+    check_purge(paths, pending, &deleted)?;
+    copy_snapshot(paths, to)
+}
+
+/// Refuses admission while a committed deletion still has managed state.
+pub(crate) fn check_purge(
+    paths: &Paths,
+    journal_pending: bool,
+    deleted: &BTreeSet<ChannelId>,
+) -> Result<(), BackupError> {
+    if journal_pending {
+        return Err(BackupError::PurgePending);
+    }
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    let saved = Saved::load(paths)?;
+    let mut reclaimed = saved.clone();
+    reclaimed.forget_channels(deleted);
+    if reclaimed != saved
+        || SubStore::has_channels(paths, deleted)?
+        || state::signing::has_channels(paths, deleted)?
+        || crate::history_files::has_deleted(&paths.history_archives(), deleted)?
+    {
+        return Err(BackupError::PurgePending);
+    }
+    Ok(())
+}
+
+/// Copies a snapshot after admission, while the caller holds the state lock.
+pub(crate) fn copy_snapshot(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
     prepare(to)?;
     let mut files = Vec::new();
     for name in STATE_FILES {
@@ -157,27 +208,10 @@ fn copy_file(
 /// Copies the history archives, manifests, and parts in `from`, in name
 /// order, to `to`.
 fn copy_archives(from: &Path, to: &Path, files: &mut Vec<String>) -> Result<(), BackupError> {
-    let entries = match fs::read_dir(from) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io_at(from)(error).into()),
-    };
-    let mut archives = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(io_at(from))?.path();
-        if path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
-            && path.is_file()
-        {
-            archives.push(path);
-        }
-    }
+    let archives = crate::history_files::list(from)?;
     if archives.is_empty() {
         return Ok(());
     }
-    archives.sort();
     state::create_state_dir(to).map_err(io_at(to))?;
     for path in archives {
         let Some(file) = path.file_name().and_then(|name| name.to_str()) else {

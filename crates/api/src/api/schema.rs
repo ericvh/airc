@@ -70,6 +70,7 @@ operation_results! {
     Status = "status" => Status,
     Changes = "changes" => Changes,
     Stop = "stop" => "{}",
+    DaemonBackup = "daemon_backup" => Backup,
     SigningRelease = "signing_release" => SigningRelease,
     IdentityReload = "identity_reload" => Status,
     IdentityAdopt = "identity_adopt" => Status,

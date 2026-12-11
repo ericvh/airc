@@ -179,7 +179,7 @@ The documents that state the rules are linked from each section.
 | Connection budget | The number of local API connections a daemon serves at once, with a reserve that answers `status` and `stop` | `MAX_LOCAL_CONNECTIONS`, `local_connections`, `connection_limit` |
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
 | Signing hold | A node's refusal to write entries in a channel, and to sign new migration votes and approvals, while its state may be an older copy; it ends by a peer's evidence of the identity's latest entry or by the owner's release | `SigningHold`, `HoldReason`, `signing_hold`, `signing_held`, `signing_release`, `airc daemon release-signing` |
-| Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon backup` |
+| Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon_backup`, `daemon backup` |
 | Signing marker | `signing.json`: which file the journal was and the highest own positions, recorded outside the journal to detect a restored copy | `state::signing`, `Paths::signing` |
 | Retention | The point before which a node no longer keeps a channel's content | `channel retain` |
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |

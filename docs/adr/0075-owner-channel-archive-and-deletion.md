@@ -17,8 +17,12 @@ New proofs also commit to the structural positions the preview retains.
 Bounded peer exchange delivers proofs on authenticated group routes and
 records them before archived backfill. Deleted replicas retain proof-only
 access after journal purge. The journal removes retired replica history
-and restarts reclamation when interrupted. Invitation replies, managed
-history files, backup admission, and client integration remain open.
+and restarts reclamation when interrupted. The daemon sweeps imported
+archives, manifests and parts, helper records, and channel-indexed
+preferences. Running and stopped backups check this reclamation before
+copying. Invitation replies, unscoped activity markers, desktop state
+and its inclusion in backups, abandoned staging files outside the history
+directory, and client integration remain open.
 
 ## Context
 
@@ -439,7 +443,7 @@ runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
 Receipts close authoring and filter shared reads and transfers.
-Operator-facing APIs and managed-file cleanup remain open.
+Operator-facing lifecycle APIs remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -498,6 +502,24 @@ ciphertext and genesis key wrap, and an unrelated group stays readable.
 The mailbox fixture serves a deletion after journal purge and restart.
 
 [Runtime purge and mailbox tests](../../crates/runtime/src/journal.rs)
+
+### Managed files and snapshot admission
+
+The daemon identifies each kept history file by the source in its encoded
+contents. An interrupted sweep can remove a surviving part without a
+manifest. The same pass removes unpublished import stages and
+channel-indexed preferences, clears deleted group positions from the
+signing marker, and retries helper key removal. Stopped backup admission reads deletion and purge
+metadata under the process lock without restoring replica rows. Running
+backup admission holds the daemon core through the snapshot. A damaged
+archive delays reclamation until its source can be identified or the file
+is removed.
+
+The backup fixture verifies refusal before creating the destination,
+retry after a failed sweep, and retention of the tombstone and unrelated
+history in a running snapshot. It also verifies stopped backup admission
+after reclamation and with a surviving archive part.
+[Daemon backup tests](../../crates/daemon/tests/backup.rs)
 
 ## Consequences
 

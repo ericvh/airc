@@ -58,6 +58,7 @@ const CHECKPOINT_INTERVAL: usize = 256;
 /// about the same per record however long the history.
 const CHECKPOINT_FRACTION: usize = 16;
 const COMPACTION_RETRY_DELAY: Duration = Duration::from_secs(5);
+const FIRST_LIFECYCLE_VERSION: u32 = 33;
 const PURGE_KEY: &[u8] = b"journal/lifecycle-purge";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -354,6 +355,26 @@ impl Journal {
         })
     }
 
+    /// Reads the deleted groups and pending journal purge state without
+    /// opening replica rows or upgrading a stopped daemon's journal.
+    /// The caller holds the state directory lock through snapshot capture.
+    pub fn inspect_history_purge(paths: &Paths) -> Result<(BTreeSet<ChannelId>, bool), Error> {
+        let path = paths.journal();
+        if airc_store::inspect(&path)?.is_none_or(|version| version < FIRST_LIFECYCLE_VERSION) {
+            return Ok((BTreeSet::new(), false));
+        }
+        let (state, marker) = airc_store::read_state_and_tail_with_private(&path, PURGE_KEY)?;
+        let records = state
+            .records
+            .iter()
+            .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
+            .collect::<Result<Vec<Stored>, Error>>()?;
+        let (deleted, pending_checkpoint) =
+            Node::inspect_journal_deletions(state.checkpoint.as_deref(), &records)
+                .map_err(|_| Error::Malformed(path.clone()))?;
+        Ok((deleted, pending_checkpoint || marker.is_some()))
+    }
+
     /// Whether a deletion's journal reclamation still has a durable marker.
     pub fn history_purge_pending(&self) -> bool {
         self.history_purge != HistoryPurge::Idle
@@ -583,54 +604,13 @@ mod tests {
     use airc_proto::Content;
 
     fn deletion_proof(node: &Node, channel: &ChannelId, seed: &[u8]) -> Vec<u8> {
-        use airc_crypto::SeededEntropy;
-        use airc_proto::lifecycle::{
-            LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
-            LifecycleStatement,
-        };
-        use airc_proto::{AclOp, Body, Envelope};
-
-        let registry = node.registry();
-        let genesis_entry = node
-            .pending_records()
-            .iter()
-            .find_map(Stored::envelope)
-            .unwrap();
-        let Body::Acl(AclOp::Create(genesis, _)) = Envelope::open(genesis_entry, registry)
-            .unwrap()
-            .envelope
-            .body
-        else {
-            panic!("expected the group genesis")
-        };
-        let statement = LifecycleStatement::delete(channel.clone(), registry).unwrap();
-        let (secret, _) = registry
+        let (secret, _) = node
+            .registry()
             .get(Classic::ID)
             .unwrap()
-            .sig_keygen(&mut SeededEntropy::new(seed))
+            .sig_keygen(&mut airc_crypto::SeededEntropy::new(seed))
             .unwrap();
-        let approval = statement
-            .endorse(
-                LifecycleApprover::CreatingOwner,
-                LifecycleAuthorityHead::Genesis,
-                &secret,
-                registry,
-            )
-            .unwrap();
-        LifecycleProof::new(
-            statement,
-            LifecycleEvidence {
-                genesis,
-                boundary: None,
-                approvals: vec![approval],
-                seat_transfers: Vec::new(),
-                owner_history: Vec::new(),
-            },
-            registry,
-        )
-        .unwrap()
-        .to_bytes(registry)
-        .unwrap()
+        crate::fixtures::deletion_proof(node, channel, &secret)
     }
 
     #[test]
@@ -974,6 +954,10 @@ mod tests {
         ));
         assert!(journal.history_purge_pending());
         assert!(journal.private(PURGE_KEY).unwrap().is_some());
+        assert_eq!(
+            Journal::inspect_history_purge(&paths).unwrap(),
+            (BTreeSet::from([deleted.clone()]), true),
+        );
         assert!(includes_history(&paths, encrypted));
         assert!(includes_history(&paths, wrap));
         drop(reader);
@@ -1008,6 +992,10 @@ mod tests {
         assert!(!journal.history_purge_pending());
         assert!(!includes_history(&paths, encrypted));
         assert!(!includes_history(&paths, wrap));
+        assert_eq!(
+            Journal::inspect_history_purge(&paths).unwrap(),
+            (BTreeSet::from([deleted]), false),
+        );
         drop(journal);
 
         let (journal, _) = Journal::open(&paths).unwrap();

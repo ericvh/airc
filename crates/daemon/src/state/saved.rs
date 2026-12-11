@@ -261,6 +261,45 @@ impl Saved {
         }
     }
 
+    /// Removes local channel indexes for the given channel tokens.
+    pub(crate) fn forget_channels(&mut self, deleted: &BTreeSet<airc_proto::ChannelId>) {
+        let removed = |token: &str| {
+            crate::text::parse_channel(token).is_some_and(|channel| deleted.contains(&channel))
+        };
+        self.channels.retain(|channel| !removed(channel));
+        self.cursors.retain(|channel, _| !removed(channel));
+        self.sub_cursors.retain(|channel, _| !removed(channel));
+        self.mention_reads.retain(|channel, _| !removed(channel));
+        for reads in self.subs.values_mut() {
+            reads.cursors.retain(|channel, _| !removed(channel));
+            reads.sub_cursors.retain(|channel, _| !removed(channel));
+            reads.mention_reads.retain(|channel, _| !removed(channel));
+        }
+        self.thread_watches.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.later.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.mutes.retain(|_, rules| {
+            rules.retain(|rule| !removed(&rule.channel));
+            !rules.is_empty()
+        });
+        self.ignores.retain(|_, rules| {
+            use airc_api::api::IgnoreScope;
+            rules.retain(|rule| match rule {
+                IgnoreScope::Message { channel, .. } => !removed(channel),
+                IgnoreScope::Identity { channel, .. } => {
+                    channel.as_ref().is_none_or(|channel| !removed(channel))
+                }
+                IgnoreScope::Owner { .. } => true,
+            });
+            !rules.is_empty()
+        });
+    }
+
     /// Reads `state.json` without replacing it. Empty if the file does not exist.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
         Ok(Self::prepare(paths)?.saved)

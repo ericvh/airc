@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
@@ -221,9 +221,43 @@ struct Core {
     /// The latest multi-part history archive exported, for
     /// `history_export_part`, until its last part is fetched or it expires.
     history_export: Option<HeldExport>,
+    /// Tombstones whose managed files and channel indexes have been swept.
+    reclaimed_history: BTreeSet<ChannelId>,
+    /// Earliest retry after a managed history cleanup failure.
+    history_cleanup_retry: Option<Instant>,
 }
 
 impl Core {
+    /// Retries filesystem reclamation for tombstones after they are journaled.
+    fn reclaim_history(&mut self, paths: &Paths) {
+        if self
+            .history_cleanup_retry
+            .is_some_and(|when| Instant::now() < when)
+        {
+            return;
+        }
+        let deleted: BTreeSet<_> = self
+            .node
+            .deleted_channels()
+            .filter(|channel| !self.reclaimed_history.contains(*channel))
+            .cloned()
+            .collect();
+        if deleted.is_empty() {
+            return;
+        }
+        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
+        let saved = self.update_saved(paths, |saved| saved.forget_channels(&deleted));
+        let helpers = self.store.retry_removals(paths);
+        let signing = state::signing::record(paths, &self.node, &mut self.signing_recorded);
+        if let Err(error) = files.and(saved).and(helpers).and(signing) {
+            tracing::warn!(%error, "deleted channel files are pending reclamation");
+            self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+        } else {
+            self.reclaimed_history.extend(deleted);
+            self.history_cleanup_retry = None;
+        }
+    }
+
     /// Applies `edit` to a copy of the saved state and writes the copy.
     /// The state in memory changes only once the write succeeded, so a
     /// failed write leaves memory and `state.json` alike.
@@ -266,6 +300,8 @@ impl Core {
 
 /// What every request and the daemon's own loop share.
 struct Inner {
+    /// Keeps the state directory claimed through shutdown and active snapshots.
+    _state_lock: Arc<std::fs::File>,
     core: Mutex<Core>,
     /// The requests the daemon's loop lets go before the next datagram.
     precedence: precedence::Precedence,
@@ -638,6 +674,7 @@ impl Shared {
             {
                 core.history_export = None;
             }
+            core.reclaim_history(&self.paths);
             core.node.take_outbound()
         };
         self.outbox
@@ -796,6 +833,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
+            _state_lock: listener.state_lock(),
             core: Mutex::new(core),
             precedence: precedence::Precedence::default(),
             bound: Mutex::default(),

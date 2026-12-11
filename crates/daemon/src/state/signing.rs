@@ -247,6 +247,15 @@ pub(crate) fn lower(
     write(paths, location(paths)?, &heads)
 }
 
+/// Whether the signing marker still names one of the deleted groups.
+pub(crate) fn has_channels(
+    paths: &Paths,
+    deleted: &std::collections::BTreeSet<ChannelId>,
+) -> Result<bool, Error> {
+    Ok(read(paths)?
+        .is_some_and(|(_, heads)| heads.keys().any(|(_, channel)| deleted.contains(channel))))
+}
+
 /// Records the node's own positions, merged with those recorded, when they
 /// changed since `last`, the digest of those last written.
 pub(crate) fn record(paths: &Paths, node: &Node, last: &mut Option<Vec<u8>>) -> Result<(), Error> {
