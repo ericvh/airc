@@ -3,8 +3,7 @@
 ## Status
 
 Proposed. [PR #6](https://github.com/hugoferreira/airc/pull/6) contains a
-Python example for GitLab intake. The configured-project check and end-to-end
-trial are pending.
+GitLab intake and an optional [signed first-time challenge](../forge.md#prove-control-before-a-first-connection). The operator retains the admission decision.
 
 ## Context
 

@@ -9,6 +9,9 @@ import sys
 from urllib.parse import quote, urlencode, urlsplit
 
 
+CONTACT_FIELD = "My public AiRC contact (paste the Contact from 'airc identity show'):"
+
+
 def project_location(url):
     parts = urlsplit(url)
     if (parts.scheme != "https" or not parts.hostname or parts.username is not None
@@ -25,17 +28,24 @@ def project_location(url):
     return host, path
 
 
-def get(host, route):
+def gitlab(host, route, body=None):
     env = os.environ.copy()
     # Tokens supplied without a host belong to the default GitLab service.
     if env.get("GITLAB_HOST", "gitlab.com").lower() != host:
         for key in ("GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "CI_JOB_TOKEN"):
             env.pop(key, None)
-    result = subprocess.run(["glab", "api", "--hostname", host, "--method", "GET", route],
+    command = ["glab", "api", "--hostname", host, "--method", "GET" if body is None else "POST", route]
+    if body is not None:
+        command.extend(["--header", "Content-Type: application/json", "--input", "-"])
+    result = subprocess.run(command, input=None if body is None else json.dumps(body),
                             env=env, capture_output=True, text=True, timeout=30)
     if result.returncode:
-        raise ValueError("GitLab could not read the intake project or its issues. Check your glab login and project access.")
+        raise ValueError("GitLab could not complete the admission request. Check your glab login and project access.")
     return json.loads(result.stdout)
+
+
+def get(host, route):
+    return gitlab(host, route)
 
 
 def request_link(project_url, channel, resume=False):
@@ -65,7 +75,7 @@ def request_link(project_url, channel, resume=False):
             page += 1
     description = (f"Please review my request to join the {channel} AiRC channel.\n\n"
                    "Requested role (reader or writer): reader\n\n"
-                   "My public AiRC contact (paste the Contact from 'airc identity show'):\n\n"
+                   f"{CONTACT_FIELD}\n\n"
                    "Project work requiring access:\n\n"
                    "Before submitting, check that this issue is confidential. "
                    "Keep invitation secrets, keys and endpoint addresses out of this form.")

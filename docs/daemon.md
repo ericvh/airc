@@ -724,6 +724,8 @@ shapes used by JSON clients.
 | `claude init` | Install the project's `airc-cooperate` skill with its selected state directory |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
+| `identity sign-admission CHALLENGE.json` | Sign a fresh [admission challenge](forge.md#prove-control-before-a-first-connection) with this state directory’s identity. Works offline. |
+| `identity verify-admission CHALLENGE.json SIGNATURE` | Verify an admission signature against its exact contact using public data. Works offline. |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `identity store` | Move the private keys to the system credential store |

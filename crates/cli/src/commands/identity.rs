@@ -54,6 +54,19 @@ pub(super) fn execute(
 ) -> Result<Output, Failure> {
     let paths = &session.paths;
     match command {
+        IdentityCommand::SignAdmission { challenge } => {
+            if session.acting.is_some() {
+                return Err(failure(
+                    "invalid_argument",
+                    "use the state directory of the requester",
+                ));
+            }
+            super::admission::sign(&challenge, paths, input)
+        }
+        IdentityCommand::VerifyAdmission {
+            challenge,
+            signature,
+        } => super::admission::verify(&challenge, &signature),
         IdentityCommand::Show { no_name } => {
             let identity = identity::load(paths, now_ms())?;
             let mut value = identity_value(paths, &identity);

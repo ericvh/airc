@@ -34,6 +34,18 @@ pub(crate) enum IdentityCommand {
         #[arg(long)]
         no_name: bool,
     },
+    /// Sign a version 1 admission challenge for this identity's exact contact, without a daemon.
+    SignAdmission {
+        /// Admission challenge JSON file. Review its project, channel and role before signing.
+        challenge: PathBuf,
+    },
+    /// Verify a detached admission signature against the challenge's contact, without local keys.
+    VerifyAdmission {
+        /// Operator's original admission challenge JSON file.
+        challenge: PathBuf,
+        /// Detached signature in hexadecimal.
+        signature: String,
+    },
     /// Sign a delegation that lets another identity act for this owner.
     ///
     /// Prints a delegation token. Give it to the other identity, which
