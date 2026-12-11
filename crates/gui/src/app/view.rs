@@ -1003,6 +1003,45 @@ impl Chat {
                                             }
                                             ui.separator();
                                         }
+                                        if let Some(group) = &self.app.group
+                                            && let Some(actor) =
+                                                group.members.iter().find(|member| member.me)
+                                        {
+                                            if actor.role == Role::Admin
+                                                && ui.button("Channel settings…").clicked()
+                                            {
+                                                let forge = match sub {
+                                                    Some(sub) => sub.forge.clone(),
+                                                    None => self
+                                                        .app
+                                                        .channel()
+                                                        .and_then(|channel| channel.forge.clone()),
+                                                };
+                                                actions.push(Action::Dialog(
+                                                    Content::ChannelSettings(
+                                                        crate::dialog::ChannelSettings::new(
+                                                            stream.clone(),
+                                                            heading.to_owned(),
+                                                            group.policy.clone(),
+                                                            forge,
+                                                        ),
+                                                    ),
+                                                ));
+                                                ui.close();
+                                            }
+                                            if actor.issuer.is_none()
+                                                && ui.button("Helpers…").clicked()
+                                            {
+                                                actions.push(Action::Dialog(Content::Helpers(
+                                                    crate::dialog::Helpers::new(
+                                                        stream.channel.clone(),
+                                                        actor,
+                                                        &group.members,
+                                                    ),
+                                                )));
+                                                ui.close();
+                                            }
+                                        }
                                         let muted = self.muted(stream);
                                         if panels::mute_notifications_item(
                                             ui,

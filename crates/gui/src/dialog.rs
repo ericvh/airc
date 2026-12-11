@@ -7,6 +7,10 @@ use crate::theme::{self, ERROR, caption, primary};
 use crate::widgets;
 
 mod administration;
+mod channel_settings;
+mod helpers;
+pub(crate) use channel_settings::ChannelSettings;
+pub(crate) use helpers::Helpers;
 mod forms;
 mod revisions;
 mod tasks;
@@ -81,6 +85,8 @@ pub(crate) enum Content {
         plan: airc_api::api::MembershipRevocationPlan,
     },
     Task(TaskForm),
+    ChannelSettings(ChannelSettings),
+    Helpers(Helpers),
     Vote(VoteForm),
     Info {
         title: String,
@@ -142,6 +148,8 @@ impl Content {
             Self::Info { title, .. } => title,
             Self::Task(form) => form.title(),
             Self::Vote(_) => "Review vote",
+            Self::ChannelSettings(_) => "Channel settings",
+            Self::Helpers(_) => "Channel helpers",
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
             Self::Edit(_) => "Edit message",
@@ -461,6 +469,8 @@ impl Dialog {
             },
             Content::Subscriptions(form) => form.show(ui, &mut self.error),
             Content::Task(form) => form.show(ui),
+            Content::ChannelSettings(form) => form.show(ui),
+            Content::Helpers(form) => form.show(ui),
             Content::Vote(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
@@ -681,6 +691,10 @@ impl Retry {
         | Request::TaskResult { idem: key, .. }
         | Request::TaskCancel { idem: key, .. }
         | Request::VoteCast { idem: key, .. }
+        | Request::ChannelPolicySet { idem: key, .. }
+        | Request::ChannelForge { idem: key, .. }
+        | Request::SubCreate { idem: key, .. }
+        | Request::SubRenew { idem: key, .. }
         | Request::LeaseRelease { idem: key, .. }
         | Request::SubchannelCreate { idem: key, .. }
         | Request::SubchannelRename { idem: key, .. }

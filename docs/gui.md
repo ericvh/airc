@@ -228,6 +228,9 @@ identity from the credential store. This is not verified.
   Admins can promote permanent members. Lowering a role keeps the member and
   their helpers admitted, preserves their history access, and lowers any
   helper role above the member's new role.
+- **Channel actions → Channel settings…** lets an admin change edit and
+  retraction policy or set the forge for the open channel or sub-channel.
+  Clearing a sub-channel forge makes it inherit its nearest parent setting.
 - **Channel actions → Request channel keys** asks operators and admins to
   resend the keys the member is entitled to. **Details → Leases** offers
   **Release lease** on held arbiter leases for the holder, operators, and
@@ -355,8 +358,9 @@ identity from the credential store. This is not verified.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
-  participant pane names its issuer and end time. Creating, renewing, and acting as one take the command line
-  (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
+  participant pane names its issuer and end time. **Channel actions →
+  Helpers…** lets the issuer create, renew, and remove its helpers. To act
+  as a helper, use the command line (`airc sub`, `--as`). Channels
   it creates use the default sub-identity limits.
 - Enter sends a message. After the daemon commits it, the composer briefly
   shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to

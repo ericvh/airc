@@ -185,3 +185,83 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
             .then_some(())
     });
 }
+
+#[test]
+fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("settings-owner");
+    let api = fixture.start(&owner);
+    let channel = api.create("Manage channel");
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Manage channel");
+    let open = |screen: &mut Screen, entry| {
+        screen.click_control(Id::unique("conversation-options"));
+        screen.click(entry);
+    };
+
+    open(&mut screen, "Channel settings…");
+    screen.click("Authors can edit their messages");
+    screen.click("Save policy");
+    screen.wait_for("the policy changed", |screen| {
+        (!screen.chat.app.group.as_ref()?.policy.as_ref()?.edits).then_some(())
+    });
+
+    open(&mut screen, "Channel settings…");
+    screen.click("Forge");
+    screen.click("GitLab");
+    screen.click("owner/project");
+    screen.input("team/tools/project");
+    screen.click("Save forge");
+    screen.wait_for("the GitLab forge was saved", |_| {
+        let list = api.call(&Request::ChannelList).unwrap();
+        (list["channels"][0]["forge"]["repository"] == "team/tools/project").then_some(())
+    });
+
+    open(&mut screen, "Helpers…");
+    screen.click("Channel limit");
+    screen.input("1");
+    screen.click("Create helper");
+    let helper = screen.wait_for("the helper was admitted", |screen| {
+        screen
+            .chat
+            .app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| member.issuer.is_some())
+            .cloned()
+    });
+    open(&mut screen, "Helpers…");
+    screen.click(crate::theme::short(&helper.identity));
+    screen.click("Renew helper");
+    screen.wait_for("the helper's expiry advanced", |screen| {
+        screen
+            .chat
+            .app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| {
+                member.identity == helper.identity && member.expires_ms > helper.expires_ms
+            })
+            .map(|_| ())
+    });
+    open(&mut screen, "Helpers…");
+    screen.click(crate::theme::short(&helper.identity));
+    screen.click("Remove");
+    screen.click("Remove helper");
+    screen.wait_for("the helper was removed", |_| {
+        let members = api
+            .call(&Request::ChannelMembers {
+                channel: channel.clone(),
+            })
+            .unwrap();
+        members["members"]
+            .as_array()?
+            .iter()
+            .all(|member| member["identity"] != helper.identity)
+            .then_some(())
+    });
+}

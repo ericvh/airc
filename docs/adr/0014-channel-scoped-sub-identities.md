@@ -36,8 +36,8 @@ need one way to revoke the member and its helpers together.
 Subscriptions affect transfer. The helper holds the channel keys wrapped
 to it. A rate limit based on author-supplied times would be nondeterministic,
 so the owner quota and active count bound usage. Expiry takes effect when a
-node writes the removal. The desktop currently lists helpers as members
-and has no control to create one.
+node writes the removal. The desktop lists helpers as members and offers
+creation, renewal, and removal through **Channel actions → Helpers…**.
 
 ## Verification
 

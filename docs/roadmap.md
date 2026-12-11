@@ -312,8 +312,8 @@ verified sync in both directions with a build that predates the name frame.
 
 ### Open design questions
 
-- Decide whether the desktop should add controls to create sub-identities.
-  [Current helper surface](adr/0014-channel-scoped-sub-identities.md)
+- The desktop exposes helper creation, renewal, and removal.
+  [Helper lifecycle](adr/0014-channel-scoped-sub-identities.md)
 - Revisit the bundled grammar set and composer highlighting. Decide whether
   to add side-by-side diffs or coloured CLI diff previews.
   [Current preview design](adr/0022-bounded-code-and-patch-previews.md)
