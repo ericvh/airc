@@ -9,6 +9,7 @@ mod delivery;
 mod direct_recovery;
 mod guides;
 mod leases;
+mod lifecycle;
 mod membership;
 mod notices;
 mod quorum;
@@ -32,6 +33,8 @@ enum Request {
 #[derive(cucumber::World, Default)]
 struct Scenario {
     channel: Option<Channel>,
+    lifecycle: lifecycle::Example,
+    seat_rotations: BTreeMap<String, MsgId>,
     mailbox: Option<PeerId>,
     direct: Option<ChannelId>,
     direct_open: Option<Result<ChannelId, Error>>,
@@ -148,7 +151,8 @@ fn delegate(s: &mut Scenario, issuer: String, agent: String) {
 #[given(regex = r"^(\w+) transfers the seat to (\w+)$")]
 #[when(regex = r"^(\w+) transfers the seat to (\w+)$")]
 fn rotate(s: &mut Scenario, former: String, successor: String) {
-    s.channel().rotate(&former, &successor).unwrap();
+    let rotation = s.channel().rotate(&former, &successor).unwrap();
+    s.seat_rotations.insert(former, rotation);
 }
 
 #[when(regex = r"^(\w+) tries to transfer the seat to (\w+)$")]

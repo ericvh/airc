@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle.rs
++++ b/crates/node/src/node/lifecycle.rs
+@@ -149,5 +149,5 @@
+             Vec::new()
+         };
+-        if approvals.len() != 1 + observers.len() {
++        if approvals.len() > 1 + observers.len() {
+             return Err(ProtocolError::Invalid(
+                 "lifecycle decision needs the owner and every required observer approval",

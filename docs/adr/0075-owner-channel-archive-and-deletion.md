@@ -3,8 +3,9 @@
 ## Status
 
 Proposed. Protocol verifies detached statements, approvals, and seat
-transfer evidence. Replica authority, transitions, distribution, and
-purge remain open.
+transfer evidence. A node with the group genesis verifies approvals
+against its trusted owner history and accepted permanent-seat rotations.
+Durable transitions, portable proof delivery, and purge remain open.
 
 ## Context
 
@@ -298,6 +299,38 @@ and conflicting transfer chains remains open.
 The Protocol suite and strict Clippy passed. The generated test failed
 with each signature check removed independently.
 [Transfer mutations](../../crates/proto/tests/mutations)
+
+## Authority on a replica that holds the genesis
+
+A replica checks the exact group, statement commitment, creating-owner
+signature, and one approval per original observer seat for deletion.
+The ACL resolver records permanent-seat rotations with their signed
+entry IDs. A former seat key can later hold and rotate an ordinary
+membership while the original permanent seat retains its lineage.
+An approval by an observer successor requires the detached transfers
+for that lineage.
+
+The verifier derives the owner from the authenticated genesis, including
+when a delegate created the group. It resolves pinned history from that
+owner's key. A scoped creator-seat transfer can move active authority
+while the original owner key stays active globally. If the accepted
+seat is on the trusted owner path, its latest active root and history
+head authorize the approval. A newer owner root on a different path
+from the accepted seat leaves authority disputed.
+
+The scenarios exercise both orders of conflicting detached transfers,
+duplicate observer endorsements, reuse of a former seat key as an
+ordinary member, journal replay, and planned rotation and recovery.
+The verifier checks authority against the supplied proof and held
+history. Durable recording of conflicting transfer evidence and
+acceptance of decisions during replay remain open.
+[Node authority scenarios](../../crates/node/tests/features/sim/lifecycle/authority.feature)
+
+All 29 authority scenarios and their 262 steps passed. The Node and
+Protocol suites and strict Clippy passed. Omitting a required observer,
+ignoring conflicting recovery, or using an ordinary rotation for the
+permanent seat each failed its corresponding feature observation.
+[Authority mutation patches](../../crates/node/tests/mutations)
 
 ## Consequences
 

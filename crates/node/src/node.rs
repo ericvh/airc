@@ -37,6 +37,7 @@ mod history_keys;
 mod identities;
 mod ingest;
 mod leases;
+mod lifecycle;
 mod mailboxes;
 mod membership;
 mod migration;

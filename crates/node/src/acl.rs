@@ -207,6 +207,9 @@ pub(crate) struct Resolution {
     /// Seat rotations that took effect: each former identity and its
     /// successor.
     pub successors: BTreeMap<PublicKey, PublicKey>,
+    /// The exact move of a permanent seat. An ordinary membership held
+    /// later by a former key cannot replace its permanent-seat lineage.
+    pub permanent_rotations: BTreeMap<PublicKey, (PublicKey, MsgId)>,
 }
 
 impl Resolution {
@@ -505,22 +508,28 @@ impl AclGraph {
         self.has_genesis
     }
 
-    /// Original owner keys of the permanent seats. The channel ID commits
-    /// to these genesis fields even when a fork voids its key update.
-    pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
+    /// The accepted genesis fields, including archived fork evidence.
+    pub(crate) fn genesis(&self) -> Option<&AclEntry> {
         self.ops
             .values()
             .chain(self.archive.values())
-            .find_map(|entry| match &entry.op {
-                Op::Create {
-                    owner, observers, ..
-                } => Some(
-                    std::iter::once(owner)
-                        .chain(observers.iter().map(|(key, _)| key))
-                        .collect(),
-                ),
-                _ => None,
-            })
+            .find(|entry| matches!(entry.op, Op::Create { .. }))
+    }
+
+    /// Original owner keys of the permanent seats. The channel ID commits
+    /// to these genesis fields even when a fork voids its key update.
+    pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
+        let Op::Create {
+            owner, observers, ..
+        } = &self.genesis()?.op
+        else {
+            unreachable!("genesis lookup returns a creation");
+        };
+        Some(
+            std::iter::once(owner)
+                .chain(observers.iter().map(|(key, _)| key))
+                .collect(),
+        )
     }
 
     /// Current heads, ascending.
@@ -1199,6 +1208,11 @@ impl<'a> Pass {
             state
                 .rotated_owners
                 .insert(successor.clone(), previous.owner.clone());
+        }
+        if previous.permanent {
+            state
+                .permanent_rotations
+                .insert(entry.author.clone(), (successor.clone(), at.id.clone()));
         }
         previous.prior_identities.insert(entry.author.clone());
         state

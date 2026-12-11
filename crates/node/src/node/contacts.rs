@@ -102,25 +102,21 @@ impl Contacts {
         !self.unavailable.contains(key)
     }
 
-    /// Maps an original channel anchor to one trusted active owner history.
-    /// An alias from a losing or disputed path has no signing authority.
-    pub(super) fn migration_owner<'a>(
-        &'a self,
-        anchor: &'a PublicKey,
-    ) -> crate::Result<(airc_proto::migration::MigrationOwner, &'a PublicKey)> {
-        use airc_proto::migration::MigrationOwner;
-
-        let mut owners = self.paths.iter().filter(|(_, paths)| {
+    /// Trusted active history that carries the original anchor. An alias
+    /// from a losing or disputed path has no signing authority.
+    pub(super) fn history_for_anchor(
+        &self,
+        anchor: &PublicKey,
+        conflict: &'static str,
+    ) -> crate::Result<Option<&VerifiedOwnerHistory>> {
+        let mut owners = self.paths.values().filter(|paths| {
             paths
                 .values()
                 .any(|path| path.history.signing_keys().any(|key| key == anchor))
         });
-        let (owner, signer) = if let Some((owner, paths)) = owners.next() {
+        let history = if let Some(paths) = owners.next() {
             if owners.next().is_some() {
-                return Err(airc_proto::Error::Invalid(
-                    "migration anchor has conflicting owner pins",
-                )
-                .into());
+                return Err(airc_proto::Error::Invalid(conflict).into());
             }
             let OwnerResolution::Active(history) = contact_resolution(paths) else {
                 return Err(crate::Error::UnavailableSigner);
@@ -128,17 +124,33 @@ impl Contacts {
             if !history.signing_keys().any(|key| key == anchor) {
                 return Err(crate::Error::UnavailableSigner);
             }
-            (
-                MigrationOwner::Enrolled(owner.clone()),
-                &history.keys().signing,
-            )
+            Some(history)
         } else {
-            (MigrationOwner::Legacy(anchor.clone()), anchor)
+            None
         };
+        let signer = history.map_or(anchor, |history| &history.keys().signing);
         if !self.accepts_signing_key(signer) {
             return Err(crate::Error::UnavailableSigner);
         }
-        Ok((owner, signer))
+        Ok(history)
+    }
+
+    /// Maps an original channel anchor to one trusted active owner history.
+    pub(super) fn migration_owner<'a>(
+        &'a self,
+        anchor: &'a PublicKey,
+    ) -> crate::Result<(airc_proto::migration::MigrationOwner, &'a PublicKey)> {
+        use airc_proto::migration::MigrationOwner;
+
+        Ok(
+            match self.history_for_anchor(anchor, "migration anchor has conflicting owner pins")? {
+                Some(history) => (
+                    MigrationOwner::Enrolled(history.owner().clone()),
+                    &history.keys().signing,
+                ),
+                None => (MigrationOwner::Legacy(anchor.clone()), anchor),
+            },
+        )
     }
 
     fn refresh_unavailable(&mut self) {

@@ -635,6 +635,16 @@ impl Channel {
             .collect()
     }
 
+    /// Genesis that anchors lifecycle authority even when its key update was voided.
+    pub(crate) fn lifecycle_genesis(&self) -> Option<&crate::acl::AclEntry> {
+        self.acl.genesis()
+    }
+
+    /// Exact permanent-seat rotations accepted by the local ACL resolver.
+    pub(crate) fn permanent_rotations(&mut self) -> BTreeMap<PublicKey, (PublicKey, MsgId)> {
+        self.acl.current().permanent_rotations.clone()
+    }
+
     /// Whether the replica has no genesis yet.
     pub fn awaiting_genesis(&self) -> bool {
         self.direct.is_none() && !self.acl.has_genesis()
