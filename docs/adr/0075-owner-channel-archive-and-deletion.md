@@ -45,11 +45,26 @@ ID, the previous transfer digest, and the former and successor keys.
 Conflicting transfers dispute that seat's authority for new decisions.
 For an older seat rotation whose continuity is only in the author log,
 detached evidence must be prepared while the required signers are
-available. A root known to be retired or disputed cannot authorize a new
-transition. A committed deletion stays in force if authority evidence
-changes later. A current owner can reissue a
-deletion with fresh authority evidence for peers that refused an earlier
-proof. A replica that already deleted the group can relay the new proof.
+available.
+
+Validate a proof against the replica's latest verified owner history and
+seat transfers. Each approval signs the statement digest and the authority
+head under which the signer acts. A replica refuses a proof from a signer
+it knows has been retired, replaced, or disputed. Claimed signing times
+do not establish order relative to retirement. Once a replica durably
+accepts the proof, it keeps the lifecycle decision across a later authority
+change and across replay. Applying the same proof again is idempotent.
+
+If a rotation, recovery, or seat transfer reaches one replica before the
+lifecycle proof, that replica can refuse a proof another replica already
+applied. This applies to ordinary rotation as well as compromise recovery.
+The current authorities can sign the same statement again under their
+current heads, including all required observer endorsements for deletion.
+This renews the proof for the same archive boundary or deletion. Holders
+can store and relay renewed proofs even after purge. Replicas converge on
+that decision when they receive a proof they can accept. Delayed proofs
+can leave replicas in different states while a required signer is
+unavailable.
 [Creator and observer seats](0012-pinned-suites-and-seat-rotation.md) ·
 [Owner recovery and cutovers](0028-owner-key-recovery.md)
 
@@ -58,11 +73,26 @@ proof. A replica that already deleted the group can relay the new proof.
 Archive closes the group and its sub-channels at a signed boundary of
 per-author heads, including the head IDs. The owner's node builds it from
 the valid history it holds, within the bounds of the
-[certified cutover](../succession.md#source-boundary) history model. The group stays
-readable under existing entitlements and replica retention. Peers can
-backfill authorized history and existing key wraps inside the boundary.
-Never show or serve a position whose membership in that history has yet
-to be verified.
+[certified cutover](../succession.md#source-boundary) history model. The
+boundary comprises contiguous author prefixes that together include all
+causal dependencies. A position the owner replica never fetched can
+exclude later entries it holds, including entries by other authors that
+depend on the gap. Previously held content can still establish
+continuity through its retained structural records.
+[Retention](../mailbox.md#choose-how-much-a-replica-keeps)
+
+Before signing, preview the exact boundary. Report known gaps and the
+count and ranges of already-held valid entries the cut would exclude.
+Attempt catch-up from eligible peers when gaps prevent a complete cut of
+known history. Require explicit acceptance of a partial boundary if
+catch-up cannot fill the gaps. Refuse a boundary without the genesis.
+The signature binds the previewed boundary. A preview covers the owner's
+replica and cannot account for entries that only other replicas know.
+
+The group stays readable under existing entitlements and replica
+retention. Peers can backfill authorized history and existing key wraps
+inside the boundary. Never show or serve a position whose membership in
+that history has yet to be verified.
 
 As soon as the archive is durable, the node refuses new authoring,
 admissions, key grants and updates, and mailbox registrations for the
@@ -75,14 +105,31 @@ Archive keeps those local entries available for manual recovery and excludes
 them from shared history and transfer. A later delete purges them too.
 
 The group ID does not reopen. Work can continue in a fresh group, with any
-certified successor governed by its own lifecycle. An already applied
-cutover remains valid. An archive of a cutover source uses the existing
-cutover boundary. A cutover of an archived group must use its archived
-boundary, while an already certified cutover learned later supplies the
-source boundary. Concurrent valid archive proofs resolve by the lowest
-canonical statement digest until there is a certified cutover. Every
-resolved archive state is read-only. Delete takes precedence over archive
-and cutover for the named group's own history.
+certified successor governed by its own lifecycle. Concurrent accepted
+archive statements resolve by the lowest canonical statement digest.
+Every resolved archive state is read-only.
+
+### Preserve verified succession
+
+Archive and delete preserve cutovers that a replica has already verified
+and applied. Stop proposing and voting for cutovers of a closed group.
+After archive, a later-arriving cutover can be applied if the normal
+validator can check its source history and roster using retained evidence
+and authorized archive backfill. The archive's signed boundary stays in
+force. Where both an archive and a cutover apply, source history must
+satisfy both boundaries.
+
+Once deletion commits, the replica refuses to apply a cutover that it has
+yet to verify and journal. It cannot use source history waiting for purge
+or restore source history for that verification. Report certified
+succession as unavailable when the replica receives such an offer. A
+device can join an activated successor independently with a valid
+invitation or admission there. Local activation from an already applied,
+undisputed cutover can continue through the successor's creator seat or a
+prepared activation, using the retained cutover evidence.
+The deletion governs access to the source, including access through the
+successor. [Cutover application](../succession.md#durable-application) ·
+[Successor activation](../succession.md#activation-without-the-creator-seat)
 
 ### Delete and keep a tombstone
 
@@ -96,13 +143,25 @@ This includes source history requested through a successor. The successor's
 own entries remain available. A retried deletion is idempotent.
 
 Purge the group's live state on each compliant daemon and mailbox that
-learns the deletion. Remove envelopes and journal rows, including older
-formats, encrypted attachments, channel keys and wraps, locally imported
-history archives and parts, staged exports, and queued work. Clear
-channel-specific client caches and indexes, saved references, reminders,
-and notifications. A signed reference in another channel remains in that
-channel's log and resolves to deleted history. The same scope applies to
-sub-channels and to former members' replicas holding the group.
+learns the deletion. Remove envelopes and journal rows of the group,
+including older formats, encrypted attachments, the group's key wraps,
+installed epoch keys, locally imported history archives and parts,
+staged exports, and queued work. Clear channel-specific client caches and
+indexes, saved references, reminders, and notifications. A signed
+reference in another channel remains in that channel's log and resolves
+to deleted history. The same scope applies to sub-channels and to former
+members' replicas holding the group.
+
+Legacy `HistoryKeys` deliveries are sealed, signed entries in the
+successor's log. The successor retains those entries, including their
+sealed payloads and wrapped source keys. Keyless mailboxes cannot inspect
+the source inside a delivery. A compliant daemon discards installed or
+queued decoded source keys, refuses to author a new delivery for the
+deleted source, and never unwraps or installs keys from legacy deliveries
+for that source after learning the tombstone. Removing wraps from the
+successor's signed log would require a separate, compatible delivery
+format. [History-key delivery](../succession.md#delivery) ·
+[Envelope versions](../protocol.md#encoding)
 
 Journal replay checks tombstones before loading channel state or importing
 history files. Keep purge work pending across restart until checkpointing,
@@ -110,17 +169,26 @@ removing managed files and state, and SQLite compaction have completed.
 Retry transient failures without restoring service for the deleted group.
 Use the store's existing secure-delete and WAL cleanup paths. A mailbox at
 its configured content ceiling must still be able to commit a tombstone
-and schedule reclamation. Backups started through AiRC after commitment must
-wait for the purge or exclude the pending data. [Store erasure](../../crates/store/AGENTS.md) ·
-[Mailbox storage ceiling](../mailbox.md#storage-ceiling) · [Backups](../daemon.md#backup-and-restore)
+and schedule reclamation. [Store erasure](../../crates/store/AGENTS.md) ·
+[Mailbox storage ceiling](../mailbox.md#storage-ceiling)
+
+Route backup of a running state directory through the daemon. Serialize
+snapshot capture of the journal, saved state, and history files with
+lifecycle commitment and purge. For backup of a stopped daemon, acquire
+the state directory lock and check the same durable purge state. If a
+purge is pending at snapshot admission, refuse the backup with a retryable
+error before creating the destination. A successful snapshot admitted
+after purge contains the tombstone and none of the purged live state.
+Snapshots admitted before deletion can contain the history.
+[Backups](../daemon.md#backup-and-restore)
 
 Keep the group ID, the lifecycle proof and its required authority evidence,
-and the minimal routing and succession evidence needed to enforce and
-relay the tombstone. The evidence can expose group metadata, including the
-genesis. It carries no chat, attachment pieces, or epoch-key wraps. There
-is no time-based expiry for a committed tombstone. Restoring an older
-backup can resurrect data offline if it omits the tombstone. A restored
-replica that subsequently learns the tombstone applies the same purge.
+and the minimal routing and verified cutover evidence. Retained evidence
+can expose group metadata, including the genesis. It carries no source
+chat, attachment pieces, or epoch-key wraps. A committed tombstone never
+expires. Restoring an older backup can resurrect data offline if it omits
+the tombstone. A restored replica that subsequently learns the tombstone
+applies the same purge.
 
 ### Deliver the decision after a peer reconnects
 
@@ -136,15 +204,31 @@ point for bounds and pacing.
 Only accepted lifecycle proofs for known groups or locally pending joins
 enter durable state.
 
-Keep offering the proof on authenticated channel routes, including to
-known former holders and mailboxes, after removing ordinary sync state.
-An eligible peer polling a channel can receive the proof from any replica
-that applied it, including a mailbox when the creating owner is offline.
-Use prior channel authorization or a verified channel entitlement before
-disclosing the proof. Keep this exchange off public discovery. Use existing
-version notices for older peers. Such peers can continue among themselves
-until they upgrade and learn the proof. A compliant replica applies its
-local archive boundary or deletion regardless of a peer's sync version.
+Keep offering the proof on authenticated channel routes after removing
+ordinary sync state. Retain tombstone-only authorization for member
+identities and former holders whose entitlement the replica verified, and
+for previously authorized mailbox endpoint and peer authentication keys.
+A recognized member identity can reconnect from a new endpoint by proving
+its current transport binding under normal peer authentication policy.
+A peer can obtain the proof from any holder that can authenticate and
+authorize it under these rules, including a mailbox when the creating
+owner is offline. Those credentials grant access to the lifecycle proof
+alone.
+
+An invitee before admission presents the existing bearer secret only to
+the issuing daemon over the invitation's authenticated route. The issuer
+retains a verifier bound to the channel ID and the original expiry for
+each invitation that was usable when it closed the group. Store the
+verifier without the bearer secret and expire it with the invitation.
+The verifier permits a lifecycle reply and cannot admit anyone. Other
+replicas cannot validate those invitations. If the issuer is unavailable,
+the join can remain pending until it returns or the invitation expires.
+[Invitation protocol](../protocol.md#invitations)
+
+Keep this exchange off public discovery. Use existing version notices for
+older peers. Such peers can continue among themselves until they upgrade
+and learn the proof. A compliant replica applies its local archive
+boundary or deletion regardless of a peer's sync version.
 [Versioned upgrades](0017-versioned-upgrades.md) · [Mailbox sponsorship](0068-writer-sponsored-mailboxes.md)
 
 ### Expose local completion and the shared decision
@@ -155,8 +239,9 @@ and `airc channel delete`), MCP, and the desktop Channel window. The
 daemon validates authority on every path. For an owner root kept offline,
 follow the existing signed statement and submission workflow. Desktop
 deletion confirmation names the exact group and states the effect on
-other replicas. The desktop lists archives separately and shows the
-read-only state. Waiters receive a terminal archived or deleted result.
+other replicas. The desktop lists archives separately, presents the
+archive preview, and shows the read-only state. Waiters receive a terminal
+archived or deleted result.
 
 Report a durable local decision and whether local purge is pending or
 complete. Completion says nothing about delivery to every replica. The
@@ -178,32 +263,45 @@ receives the proof. Modified clients can ignore it indefinitely. History
 already copied into external backups, pre-upgrade journal copies retained
 under [ADR 0017](0017-versioned-upgrades.md), filesystem snapshots, exports,
 downloads, forwarded copies, and agent state remains outside this purge.
-AiRC can verify the absence of data from its managed live files after
-cleanup. It cannot attest to physical erasure or discover every holder.
+Legacy wrapped keys retained in successor envelopes are also outside the
+purge. AiRC can verify removal of the data in scope from its managed live
+files after cleanup. It cannot attest to physical erasure or discover
+every holder.
 
 ## Verification
 
-Required before release:
+Verify these cases before release.
 
-- Node simulation: accept a creating owner's proof for a group created by
-  its delegate, accept verified root and seat successors, and refuse an
-  ordinary admin, helper, retired or disputed signer, wrong group, direct
+- In the node simulation, accept a creating owner's proof for a group
+  created by its delegate and accept verified root and seat successors.
+  Refuse an ordinary admin, helper, retired or disputed signer, wrong group, direct
   channel, and missing observer endorsement. Refuse replay against a fresh
-  group with the same name.
-- Node and mailbox: converge after partitions and reversed arrival order.
-  Exercise competing archives, archive versus delete, and cutover versus
-  archive or delete. Keep authorized in-boundary reads and report excluded
-  local entries. Deliver deletion to an offline member, a former member,
-  an invitee and a keyless mailbox with the owner offline. Refuse ordinary
-  transfers after deletion, including through old peers, stale invitations,
+  group with the same name. Deliver ordinary rotation, recovery, and
+  observer replacement before and after the lifecycle proof. Check that
+  accepted decisions persist and that a renewed proof brings other
+  replicas to the same decision without changing the archive boundary.
+- In the node and mailbox, exercise competing archives and archive versus
+  delete after a partition. Check archive cuts with never-fetched positions,
+  pruned bodies with retained structural records, cross-author exclusions,
+  and late entries. Apply deletion before and after cutover verification,
+  preserve verified succession, and report an unverifiable late cutover.
+  Exercise independent admission to the successor and legacy `HistoryKeys`
+  replay, including deliveries arriving after deletion.
+- Deliver proofs to an offline member, a recognized former holder at a
+  new endpoint, and a keyless mailbox with the creating owner offline.
+  Return a proof to an invitee through the issuer, and exercise expiry,
+  issuer unavailability, and refusal by other holders. Refuse ordinary
+  transfers after deletion, including older peers, stale invitations,
   successor history fetches, and multipart archive import.
-- Store and daemon: upgrade a previous journal with its history intact.
+- Upgrade a previous journal with its history intact.
   Inject failure before and after committing the tombstone and during purge,
   restart, and verify suppression and eventual removal of representative
   channel data from the live journal, WAL, checkpoint, and managed files.
-  Exercise a full mailbox, backup during purge, and restore of both a
-  tombstoned backup and a stale backup that later learns the deletion.
-- CLI, MCP, and desktop: exercise the same authority and lifecycle state
+  Exercise a full mailbox and concurrent backup and deletion from separate
+  processes. Check both running and stopped backup admission while purge
+  is pending. Restore both a post-purge backup and an older backup that
+  later learns the deletion.
+- In CLI, MCP, and desktop, exercise the same authority and lifecycle state
   across the surfaces, including offline-owner submission, the desktop
   confirmation, archived history navigation, terminal wait results, and
   local completion wording. Rehearse an older peer upgrading after deletion.
