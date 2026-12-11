@@ -57,6 +57,9 @@ The documents that state the rules are linked from each section.
 | Member | A participant in a channel: in a group channel, admitted by ACL operations with a role and a history access; in a direct channel, one of its two identities, without a role | `Member` |
 | Seat | A member's place in a group channel, which `Rotate` moves to a successor key; permanent for the creator and observers | `Rotate` |
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
+| Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive` (proposed) |
+| Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed) |
+| Tombstone | Durable signed deletion evidence retained to keep a deleted group channel from being restored by sync or import. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | — |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
 | Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |
