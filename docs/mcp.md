@@ -126,7 +126,8 @@ without running the host. It uses the identity named by a matching MCP
 registration unless `--as` selects one for comparison. Confirm tool
 discovery inside the running host session. [Claude MCP scopes](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)
 
-The command succeeds when it can report the inspection. In `--json`,
+The daemon status probe waits up to two seconds. The command succeeds when
+it can report the inspection. In `--json`,
 `ready` means the on-disk binding and registration match and the selected
 identity answers. `session_verified` is false. The `skill` and
 `mcp_registration` fields distinguish missing, different, unreadable,

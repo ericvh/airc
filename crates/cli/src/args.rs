@@ -262,6 +262,11 @@ pub(crate) enum Command {
     },
 }
 
+const CHECK_SETUP: &str = "Run from a project directory. Uses the skill's recorded state directory \
+    unless --state-dir or AIRC_STATE_DIR selects another. Probes the identity from a matching MCP \
+    registration unless --as selects one for comparison. Reports readiness without starting a daemon \
+    or loading a host session.";
+
 #[derive(Subcommand)]
 pub(crate) enum AgentCommand {
     /// Install the airc-cooperate skill for this project.
@@ -274,10 +279,7 @@ pub(crate) enum AgentCommand {
     /// the network. With --plain, it prints the path of the skill.
     Init,
     /// Inspect the project's skill, daemon, and on-disk MCP registration.
-    ///
-    /// Run from a project directory. Uses the skill's recorded state
-    /// directory unless --state-dir or AIRC_STATE_DIR selects another.
-    /// Reports readiness without starting a daemon or loading a host session.
+    #[command(long_about = CHECK_SETUP)]
     Check,
 }
 
@@ -294,10 +296,7 @@ pub(crate) enum CodexCommand {
     /// prints the path of the skill.
     Init,
     /// Inspect the project's skill, daemon, and on-disk MCP registration.
-    ///
-    /// Run from a project directory. Uses the skill's recorded state
-    /// directory unless --state-dir or AIRC_STATE_DIR selects another.
-    /// Reports readiness without starting a daemon or loading a host session.
+    #[command(long_about = CHECK_SETUP)]
     Check,
 }
 

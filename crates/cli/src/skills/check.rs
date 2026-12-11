@@ -1,9 +1,10 @@
 //! Inspect the selected host's project binding without starting it or changing files.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use airc_api::{api, client, connection::Target};
+use airc_api::{api, client};
 use airc_daemon::state::Keys;
 use airc_state::Paths;
 use serde_json::{Value, json};
@@ -201,13 +202,23 @@ struct Daemon {
 }
 
 fn daemon_status(paths: &Paths, acting: Option<&str>) -> Daemon {
-    let target = Target::local(paths.clone());
-    let result: Result<api::Status, client::Error> = target
-        .connect(Duration::from_secs(2))
-        .and_then(|connection| {
-            connection
-                .acting(acting.map(str::to_owned))
-                .call_as(&api::Request::Status)
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(client::Error::Io)
+        .and_then(|runtime| {
+            let result = runtime.block_on(async {
+                let answer = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    client::call_as(paths, acting, &api::Request::Status),
+                )
+                .await
+                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+                serde_json::from_value::<api::Status>(answer).map_err(|_| client::Error::Protocol)
+            });
+            // A busy Windows named pipe can leave a blocking connect in the transport.
+            runtime.shutdown_background();
+            result
         });
     if let Ok(status) = result {
         let state = if client::check_version(&status).is_err() {

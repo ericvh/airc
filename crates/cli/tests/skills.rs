@@ -563,6 +563,54 @@ fn project_check_probes_the_registered_helper_and_detects_a_different_identity()
     assert_eq!(removed["ready"], false);
 }
 
+#[test]
+fn project_check_times_out_when_daemon_does_not_answer() {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    let root = common::daemon_tempdir("setup-check-", ".airc");
+    let project = root.path().canonicalize().unwrap();
+    let paths = airc_state::Paths::at(project.join(".airc"));
+    fs::create_dir(&paths.dir).unwrap();
+    assert_eq!(
+        setup_report(&project, "codex", &["--json"])["daemon"],
+        "not_initialized"
+    );
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let listener = airc_api::local::Listener::bind(&paths).unwrap();
+            let start = Instant::now();
+            let check =
+                tokio::task::spawn_blocking(move || setup_report(&project, "codex", &["--json"]));
+
+            let (connection, request) = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut connection = BufReader::new(listener.accept().await.unwrap());
+                let mut request = String::new();
+                connection.read_line(&mut request).await.unwrap();
+                (connection, request)
+            })
+            .await
+            .expect("check sent a status request");
+            assert_eq!(
+                serde_json::from_str::<Value>(&request).unwrap(),
+                json!({"op": "status"})
+            );
+            // Keep the connection open and silent until the check returns.
+            let report = tokio::time::timeout(Duration::from_secs(5), check).await;
+            drop(connection);
+            let report = report
+                .expect("check ended while the daemon was silent")
+                .unwrap();
+            assert!(start.elapsed() >= Duration::from_secs(2));
+            assert_eq!(report["daemon"], "unreachable");
+            assert_eq!(report["ready"], false);
+        });
+}
+
 #[cfg(unix)]
 #[test]
 fn project_check_does_not_open_a_pipe_as_host_configuration() {
