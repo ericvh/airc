@@ -17,6 +17,10 @@ without access to protected keys or unable to sign.
 The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
 include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
 
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) proposes owner-controlled
+group archives and deletion, including proof delivery to offline replicas and
+purge recovery after restart.
+
 Close out the implemented proposals during this work. Review
 [ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise
 its Node, relay, and CLI scenario selectors. In a packaged desktop session,
