@@ -5,8 +5,9 @@
 Proposed. Offline migration policy pins, bootstrap locks, vote retries,
 signing holds and release, abandonment, and retired voting keys have
 executable scenarios. Signing markers, saved-state upgrades, backups,
-owner contact configuration and exchange, and delegation adoption also
-have scenarios. The remaining daemon families are pending.
+owner contact configuration and exchange, delegation adoption, and
+program replacement also have scenarios. The remaining daemon families
+are pending.
 
 ## Context
 
@@ -74,7 +75,7 @@ records which scenarios rely on that order.
 | `refused_configuration_does_not_commit_a_partial_pin`, `configured_contacts_exchange_and_keep_verified_history_after_restart`, and `only_owner_frames_are_sent_and_private_routes_stay_out_of_discovery` | Scenarios in `owner-contacts/history.feature` over real local sockets and the journal. |
 | `refused_live_adoption_preserves_the_active_chain_and_its_file` and `offline_adoption_checks_owner_evidence_in_the_tail_and_checkpoint` | Scenarios in `identity/adoption.feature`, with an outline over the location of owner evidence: configuration, journal tail, or checkpoint. |
 | `backup.rs`, 2 tests | Destination outlines and a live journal snapshot in `backup/backup.feature`. |
-| `program.rs`, 9 tests | Scenarios with a table of program files seen by successive checks and a table of outcomes, and outlines for `--version` and `daemon check` output, in `program/replacement.feature`. The two subprocess scenarios are tagged `@unix`. |
+| `program.rs`, 9 tests | Scenarios with a table of program files seen by successive checks and a table of outcomes, and outlines for `--version` and `daemon check` output, in `program/replacement.feature`. The Unix cases check executable metadata, both subprocess limits, failure exit status, and replacement during either subprocess. |
 | `server/profile.rs`: `expired_and_cleared_statuses_are_not_current` | Outline in `profile/status.feature`. |
 | `state/signing/tests.rs`, 7 tests | Scenarios in `signing/marker.feature` compare journal location and position, replay a durable hold, distinguish channel and whole release, and check marker records and versions. |
 | `state/migration/tests.rs`: `offline_migration_votes_survive_restart_and_compaction` | Split. The vote, reopen, compaction, and identical retry become a scenario in `migration/offline-vote.feature`. A full node refusing to restore the authority's checkpoint stays in Rust: an internal replay call with no caller action. |
@@ -128,6 +129,7 @@ Select the migrated features with these commands.
 ```sh
 AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration
 AIRC_DAEMON_SCENARIO=signing_marker cargo test --locked -p airc-daemon --lib state::signing::behaviour::scenarios
+AIRC_DAEMON_SCENARIO=program_replacement cargo test --locked -p airc-daemon --lib program::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --lib state::saved::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
 AIRC_DAEMON_SCENARIO=owner_contact_configuration cargo test --locked -p airc-daemon --lib owner_contacts::behaviour::scenarios

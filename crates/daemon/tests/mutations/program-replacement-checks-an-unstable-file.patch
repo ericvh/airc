@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -160,7 +160,7 @@
+             self.candidate = None;
+             return Step::Unchanged;
+         }
+-        if self.candidate.take() == Some(identity) {
++        if self.candidate.take().is_some() {
+             return Step::Validate(identity);
+         }
+         self.candidate = Some(identity);

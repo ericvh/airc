@@ -524,6 +524,46 @@ before running the full daemon suite.
 [Adoption feature](../crates/daemon/tests/features/identity/adoption.feature) ·
 [Bindings](../crates/daemon/tests/owner_contacts/adoption.rs)
 
+The program replacement feature replaces nine native tests with 27
+scenarios and 84 steps. The file tables separate inputs from expected
+outcomes, distinguishing when to validate, report absence, skip a
+check, or clear an accepted replacement. Validation rows assert the
+exact candidate identity and apply the given verdict. The version and
+journal examples distinguish malformed output, an older build, an
+unreadable journal, and accepted reports.
+[Program feature](../crates/daemon/tests/features/program/replacement.feature) ·
+[Bindings](../crates/daemon/src/program/behaviour.rs)
+
+The Unix cases use temporary executables with checked arguments. A
+metadata case isolates a change in the linked target's modification
+time. Separate timeout cases verify that no compatibility check follows
+a version timeout, and that the compatibility process has exited and
+its journal copy is gone when validation reports a timeout. Normal
+rehearsal cleanup, including preservation of an active copy, runs in
+the runtime crate.
+[Process bindings](../crates/daemon/src/program/behaviour/process.rs) ·
+[Runtime journal tests](../crates/runtime/src/journal.rs)
+
+The replacement scenarios pause the second executable in its version
+probe, so a restart notice for the first executable can be observed
+before the second completes. The first executable changes the file
+during either probe. The runner observes the second version and path
+when released, then observes a cleared notice when the original inode
+returns.
+
+A replacement that printed a readable journal report and exited
+with status 5 passed validation before the change. The new scenario
+reproduced that result. Validation now checks the exit status after
+reading the report, preserving the detailed diagnostic from a
+structured failure response.
+[Validation](../crates/daemon/src/program.rs)
+
+The program mutation patches exercise candidate stability, rejected
+identity caching, disappearance, modification time, version and journal
+eligibility, exit status, timeout cleanup, stale acceptance, and
+clearing a restart notice after a revert.
+[Mutation patches](../crates/daemon/tests/mutations)
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on

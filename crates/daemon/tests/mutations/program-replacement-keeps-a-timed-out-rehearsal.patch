@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/program.rs
++++ b/crates/daemon/src/program.rs
+@@ -277,7 +277,6 @@
+     ];
+     let checked = run(&check.program, &args, check.check_limit).await;
+     // A check killed at its limit leaves its copy of the journal.
+-    airc_runtime::Journal::remove_stale_rehearsals(&paths.dir);
+     let (status, stdout) = checked.map_err(|reason| format!("daemon check {reason}"))?;
+     judge_check(&stdout)?;
+     if !status.success() {

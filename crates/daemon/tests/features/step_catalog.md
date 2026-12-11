@@ -210,6 +210,50 @@ with a link to the Rust binding for each runner.
 | Then | `the daemon refuses the newer signing marker` | [Signing marker](../../src/state/signing/behaviour.rs#L347) |
 | Then | `the signing marker file stays unchanged` | [Signing marker](../../src/state/signing/behaviour.rs#L357) |
 
+## Observe program file changes
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the daemon starts with its executable (present\|missing)$` | [Program replacement](../../src/program/behaviour.rs#L40) |
+| When | `the daemon checks these files in order` | [Program replacement](../../src/program/behaviour.rs#L65) |
+| Then | `the program checks report these outcomes in order` | [Program replacement](../../src/program/behaviour.rs#L87) |
+| Given | `the executable path is a symbolic link to the running file` | [Program replacement](../../src/program/behaviour/process.rs#L322) |
+| When | `only the executable target's modification time changes` | [Program replacement](../../src/program/behaviour/process.rs#L330) |
+| Then | `the linked executable goes from unchanged to a new candidate` | [Program replacement](../../src/program/behaviour/process.rs#L356) |
+
+## Validate replacement versions and journal compatibility
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the running version is "([^"]+)"$` | [Program replacement](../../src/program/behaviour.rs#L110) |
+| When | `^the replacement prints "([^"]*)" for --version$` | [Program replacement](../../src/program/behaviour.rs#L115) |
+| Then | `^the version check (accepts\|refuses) "([^"]+)"$` | [Program replacement](../../src/program/behaviour.rs#L120) |
+| When | `the replacement prints this result for daemon check` | [Program replacement](../../src/program/behaviour.rs#L130) |
+| Then | `the journal check accepts the journal` | [Program replacement](../../src/program/behaviour.rs#L136) |
+| Then | `^the journal check refuses "([^"]+)"$` | [Program replacement](../../src/program/behaviour.rs#L141) |
+| Given | `a replacement whose compatibility check prints success and exits with status 5` | [Program replacement](../../src/program/behaviour/process.rs#L109) |
+| When | `the daemon validates the replacement` | [Program replacement](../../src/program/behaviour/process.rs#L122) |
+| Then | `the replacement is refused because the compatibility check exited unsuccessfully` | [Program replacement](../../src/program/behaviour/process.rs#L128) |
+| Given | `a replacement that opens a journal rehearsal and waits during its compatibility check` | [Program replacement](../../src/program/behaviour/process.rs#L137) |
+| Given | `a replacement that waits during its version check` | [Program replacement](../../src/program/behaviour/process.rs#L154) |
+| When | `^the daemon validates the replacement with a short (compatibility\|version) limit$` | [Program replacement](../../src/program/behaviour/process.rs#L167) |
+| Then | `^validation reports that the (compatibility\|version) check timed out$` | [Program replacement](../../src/program/behaviour/process.rs#L183) |
+| Then | `the compatibility check never started` | [Program replacement](../../src/program/behaviour/process.rs#L200) |
+| Then | `the rehearsal copy has been removed` | [Program replacement](../../src/program/behaviour/process.rs#L207) |
+| Then | `the compatibility process has exited` | [Program replacement](../../src/program/behaviour/process.rs#L217) |
+
+## Publish and clear restart notices for replacement executables
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `the daemon follows its original executable` | [Program replacement](../../src/program/behaviour/process.rs#L235) |
+| When | `^a replacement puts another executable in its place during its (version\|compatibility) check$` | [Program replacement](../../src/program/behaviour/process.rs#L250) |
+| Then | `no restart notice has been published` | [Program replacement](../../src/program/behaviour/process.rs#L277) |
+| When | `the new executable completes its version check` | [Program replacement](../../src/program/behaviour/process.rs#L288) |
+| Then | `^the daemon reports a restart for version "([^"]+)"$` | [Program replacement](../../src/program/behaviour/process.rs#L293) |
+| When | `the operator restores the original executable` | [Program replacement](../../src/program/behaviour/process.rs#L305) |
+| Then | `the restart notice clears` | [Program replacement](../../src/program/behaviour/process.rs#L311) |
+
 ## Open and compact a migration authority journal
 
 | Keyword | Step or matcher | Binding |
