@@ -116,8 +116,8 @@ boundary. Report such entries to their author as excluded from the archive.
 Archive keeps those local entries available for manual recovery and excludes
 them from shared history and transfer. A later delete purges them too.
 
-The group ID does not reopen. Work can continue in a fresh group, with any
-certified successor governed by its own lifecycle. Concurrent accepted
+The group ID does not reopen. A fresh group can use the same name.
+A certified successor is governed by its own lifecycle. Concurrent accepted
 archive statements resolve by the lowest canonical statement digest.
 Every resolved archive state is read-only.
 

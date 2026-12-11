@@ -20,11 +20,15 @@ Feature: Authority to close a group channel
         | Aide   | refuses the signer    |
         | Ben    | refuses the signer    |
 
-    Scenario: A second group can have the same name but needs its own approval
+    Scenario: The creator can reuse a deleted group's name
       Given Alice creates a channel
       And the lifecycle statement deletes the group
       When Alice approves the lifecycle statement as the creating owner
-      And Alice creates a private channel "moderated"
+      And the parties package the portable lifecycle proof as "deletion"
+      And Alice prepares receipt of "deletion"
+      And the prepared receipt is replayed after commit
+      Then the replica for Alice selects "deletion"
+      When Alice creates a private channel "moderated"
       And Alice checks the lifecycle approvals for the group named "moderated"
       Then the lifecycle authority check refuses a different statement
 
