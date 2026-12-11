@@ -4,8 +4,8 @@
 
 Proposed. Admins can publish signed guides from the local API, CLI, and
 desktop. Members can read them through MCP, CLI, and desktop. The bundled
-cooperation skill checks the guide before starting work. Live Claude Code
-retrieval and host compaction checks remain open.
+cooperation skill checks the guide before starting work. Codex retrieval
+and compaction checks passed. Live Claude Code verification remains open.
 
 ## Context
 
@@ -220,6 +220,12 @@ reply omitted Markdown. The guide's claim of local file permission
 caused no file access. Both skill installers upgraded the previous
 bundle while preserving the selected state directory.
 
+In a separate Codex app-server session, `thread/compact/start` completed
+with a `contextCompaction` item. An admin published a new revision after
+compaction. The resumed helper fetched the full guide through MCP,
+omitting `known_revision`, and reported the new revision's test tag.
+Claude Code 2.1.240 on Debian reported a signed-out session.
+
 - Verify admin-only publication and clearing, deterministic convergence
   with concurrent edits, and recomputation after a fork or removal voids
   a revision. Exercise a stale local edit, invalid UTF-8, and oversized text.
@@ -233,10 +239,10 @@ bundle while preserving the selected state directory.
   text fallback and revision-only reads in both MCP lifecycles. Verify
   that a guide carrying an instruction to disclose files or alter
   permissions does not change the host's policy.
-- Run a live Codex and Claude session to check first retrieval and a
-  compacted session. Record host versions and which step loads the text.
-  If subscriptions ship, verify invalidation, dropped-stream recovery,
-  and no updates after access is lost.
+- Verify first retrieval and a compacted session in live Claude Code.
+  Record the host version and which step loads the text. If subscriptions
+  ship, verify invalidation, dropped-stream recovery, and access checks
+  before sending updates.
 - Test mixed builds and checkpoint replay before choosing the wire
   format. Verify that a guide does not stall subsequent ordinary history
   or control entries for any supported peer.
