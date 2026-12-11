@@ -1,8 +1,8 @@
 --- a/crates/node/src/node/checkpoint.rs
 +++ b/crates/node/src/node/checkpoint.rs
-@@ -533,7 +533,10 @@
-             }
+@@ -528,7 +528,10 @@
          }
+         self.refresh_contact_bindings();
          for evidence in cutovers {
 -            self.restore_cutover(evidence)?;
 +            let (certificate, _, _) = evidence.decode(&self.registry)?;
@@ -10,5 +10,5 @@
 +                self.restore_cutover(evidence)?;
 +            }
          }
-         self.notices.clear();
-         for notice in clear_notices {
+         for (channel, history) in self.lifecycle.archive_boundaries(false) {
+             if let Some(replica) = self.channels.get_mut(channel) {

@@ -118,6 +118,15 @@ with a link to the Rust binding for each runner.
 | Then | `^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L490) |
 | Given | `the earlier detached lifecycle transfers are set aside` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L514) |
 
+## Read archived history and recover excluded entries
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Then | `^(\w+) cannot look up or transfer the archived group's entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L807) |
+| Then | `^(\w+) can recover the excluded entry "([^"]+)" with file contents "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L823) |
+| Then | `^(\w+) cannot recover the excluded entry "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L845) |
+| Then | `^(\w+) can use "([^"]+)" only as an archive dependency$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L860) |
+
 ## Block deleted history and cancel pending transfers
 
 | Keyword | Step or matcher | Binding |

@@ -527,13 +527,23 @@ impl Node {
             self.retire_channel(&channel);
         }
         self.refresh_contact_bindings();
+        for evidence in cutovers {
+            self.restore_cutover(evidence)?;
+        }
+        for (channel, history) in self.lifecycle.archive_boundaries(false) {
+            if let Some(replica) = self.channels.get_mut(channel) {
+                replica.apply_archive(history.clone());
+            }
+        }
+        for (channel, history) in self.lifecycle.archive_boundaries(true) {
+            if let Some(replica) = self.channels.get_mut(channel) {
+                replica.set_pending_archive(Some(history.clone()));
+            }
+        }
         for (id, replica) in &mut self.channels {
             if !self.replay_deletions.contains(id) {
                 replica.restore_keys(&self.kem_secrets, &self.registry);
             }
-        }
-        for evidence in cutovers {
-            self.restore_cutover(evidence)?;
         }
         self.notices.clear();
         for notice in clear_notices {

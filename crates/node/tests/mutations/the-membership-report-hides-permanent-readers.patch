@@ -1,17 +1,14 @@
 --- a/crates/node/src/node.rs
 +++ b/crates/node/src/node.rs
-@@ -789,7 +789,13 @@
-
-     /// Current members of a group channel.
+@@ -825,6 +825,11 @@
      pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
--        Ok(self.replica(channel)?.members())
-+        let mut members = self.replica(channel)?.members();
+         let replica = self.replica(channel)?;
+         let mut members = replica.members();
 +        for member in members.values_mut() {
 +            if member.role == airc_proto::Role::Reader {
 +                member.permanent = false;
 +            }
 +        }
-+        Ok(members)
-     }
-
-     /// Whether this replica currently admits `identity` in `channel`.
+         members.retain(|identity, member| {
+             if !replica.permits_archive_member(identity) {
+                 return false;

@@ -803,3 +803,87 @@ fn deleted_history(s: &mut Scenario, actor: String, message: String) {
         );
     }
 }
+
+#[then(regex = r#"^(\w+) cannot look up or transfer the archived group's entry "([^"]+)"$"#)]
+fn entry_outside_archive(s: &mut Scenario, actor: String, message: String) {
+    let c = s.channel();
+    let (peer, identity) = &c.participants[&actor];
+    let id = &c.messages[&message];
+    let now = c.world.now_ms;
+    let node = c.world.node(peer);
+    assert!(
+        node.history_entry(identity, &c.id, id, now)
+            .unwrap()
+            .is_none()
+    );
+    assert!(node.export(&c.id, id).is_none());
+    assert!(node.revisions(identity, &c.id, id).unwrap().is_none());
+}
+
+#[then(regex = r#"^(\w+) can recover the excluded entry "([^"]+)" with file contents "([^"]+)"$"#)]
+fn recover_excluded_entry(s: &mut Scenario, actor: String, message: String, contents: String) {
+    let c = s.channel();
+    let (peer, identity) = &c.participants[&actor];
+    let node = c.world.node(peer);
+    let id = &c.messages[&message];
+    let recovered = node.archive_excluded(identity, &c.id).unwrap();
+    let entry = recovered
+        .iter()
+        .find(|item| &item.id == id)
+        .expect("excluded entry");
+    let content = entry.body.content().unwrap();
+    assert_eq!(content.text, message);
+    let reference = &content.attachments[0];
+    assert_eq!(
+        node.archive_excluded_attachment(identity, &c.id, id, &reference.hash)
+            .unwrap()
+            .bytes,
+        contents.as_bytes()
+    );
+}
+
+#[then(regex = r#"^(\w+) cannot recover the excluded entry "([^"]+)"$"#)]
+fn excluded_entry_not_recoverable(s: &mut Scenario, actor: String, message: String) {
+    let c = s.channel();
+    let (peer, identity) = &c.participants[&actor];
+    let id = &c.messages[&message];
+    assert!(
+        c.world
+            .node(peer)
+            .archive_excluded(identity, &c.id)
+            .unwrap()
+            .iter()
+            .all(|item| &item.id != id)
+    );
+}
+
+#[then(regex = r#"^(\w+) can use "([^"]+)" only as an archive dependency$"#)]
+fn structural_archive_entry(s: &mut Scenario, actor: String, message: String) {
+    let c = s.channel.as_mut().unwrap();
+    let (peer, identity) = &c.participants[&actor];
+    let id = &c.messages[&message];
+    let now = c.world.now_ms;
+    let registry = c.world.registry.clone();
+    let node = c.world.node(peer);
+    assert!(!node.valid_ids(&c.id).unwrap().contains(id));
+    assert!(
+        node.verify_archive_boundary(
+            s.lifecycle.statement.as_ref().unwrap(),
+            s.lifecycle.boundary.as_ref().unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        node.history_entry(identity, &c.id, id, now)
+            .unwrap()
+            .is_none()
+    );
+    if let Some(signed) = node.export(&c.id, id) {
+        assert!(
+            !Envelope::open(&signed, &registry)
+                .unwrap()
+                .envelope
+                .has_body()
+        );
+    }
+}

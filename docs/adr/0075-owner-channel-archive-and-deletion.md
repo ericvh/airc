@@ -10,8 +10,11 @@ A selected receipt closes authoring, admission, key updates, mailbox
 registration, and migration votes across replay. Deletion also refuses
 unapplied cutovers and isolates the source from ordinary reads, transfers,
 history import and export, and decoded keys. Checkpoint and journal replay
-preserve this isolation and the proof authority evidence. Proof delivery,
-archive boundary enforcement, client integration, and purge remain open.
+preserve this isolation and the proof authority evidence. Archives enforce
+their selected branch and the applied cutover, preserve locally known
+restrictions, and keep excluded entries available to their local authors.
+Portable evidence of voided structural positions, proof delivery, client
+integration, and purge remain open.
 
 ## Context
 
@@ -351,14 +354,18 @@ committing to its heads. Verification distinguishes missing history from
 a mismatch with held history. Retained structural records establish
 continuity after the replica prunes ciphertext.
 
-The daemon catch-up and confirmation flow, verification during durable
-archive application, and history serving inside both the archive and
-cutover boundaries remain open. Before serving, a replica must establish
-which retained positions are valid, even when the ACL operation or fork
-evidence that voided a structural position falls outside the archive
-heads. The preview reports missing IDs directly referenced by valid
-excluded entries. Catch-up also needs to follow structural records that
-those entries depend on.
+The node filters shared streams and transfers to the selected branch and
+the cutover, and retains exclusions established by its held ACL and fork
+evidence. A preferred pending proof permits bounded backfill without
+widening shared history before selection. A known voided legacy envelope
+with no detachable header cannot be served as a structural record.
+
+The proof commits to exact heads. A replica that lacks the ACL operation or
+fork evidence that voided a structural position still needs portable
+evidence of that exclusion. The daemon catch-up and confirmation flow
+also remains open. The preview reports missing IDs directly referenced by
+valid excluded entries. Catch-up also needs to follow structural records
+that those entries depend on.
 Thirteen archive scenarios passed, along with the Node and Protocol suites
 and strict Clippy. Eight mutation patches triggered their corresponding
 feature observations.
@@ -462,6 +469,12 @@ The [deletion scenario](../../crates/node/tests/features/sim/lifecycle/deletion-
 exercises local reads, file imports and exports, and a previously queued
 fetch reply. The journal test reopens a tombstone in a checkpoint and in
 a tail, including a tail following a checkpoint of the live group.
+The [archive enforcement scenarios](../../crates/node/tests/features/sim/lifecycle/archive-enforcement.feature)
+exercise authorized in-bound sync, excluded edits and attachments, both
+orders of boundary size, held revocations, and a competing fork branch.
+Recovery verifies the original attachment bytes after checkpoint replay.
+The Node, Runtime, Daemon, and Mailbox suites and strict Clippy passed.
+Four Node mutations and the Runtime replay mutation failed their expected checks.
 
 Verify these cases before release.
 

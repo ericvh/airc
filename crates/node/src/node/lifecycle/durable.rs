@@ -1,11 +1,13 @@
 //! Durable receipt of group decisions and their channel-scoped authority evidence.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use airc_crypto::{Digest, PublicKey, Registry};
 use airc_proto::lifecycle::{
     LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleSeatTransfer,
 };
+use airc_proto::migration::MigrationHistory;
 use airc_proto::owner::{OwnerRecord, VerifiedOwnerHistory};
 use airc_proto::{ChannelId, Error as ProtocolError};
 use serde::{Deserialize, Serialize};
@@ -23,8 +25,8 @@ pub struct PreparedLifecycleReceipt {
     pub authority: Result<()>,
     /// Whether an authorized archive still needs its history checked.
     pub waiting_for_history: bool,
-    /// Whether committing this record will first retire the group.
-    pub retires_channel: bool,
+    /// Whether committing this record changes the selected decision.
+    pub changes_history: bool,
 }
 
 #[derive(Default)]
@@ -41,6 +43,7 @@ pub(super) struct Received {
 struct Decision {
     bytes: Vec<u8>,
     action: LifecycleAction,
+    boundary: Option<Arc<MigrationHistory>>,
     approvals: Vec<LifecycleApproval>,
     digest: Digest,
 }
@@ -214,6 +217,20 @@ impl LifecycleReceipts {
         self.0.get(channel)
     }
 
+    pub(in crate::node) fn archive_boundaries(
+        &self,
+        pending: bool,
+    ) -> impl Iterator<Item = (&ChannelId, &Arc<MigrationHistory>)> {
+        self.0.iter().filter_map(move |(id, group)| {
+            let decision = if pending {
+                &group.pending_archive
+            } else {
+                &group.decision
+            };
+            Some((id, decision.as_ref()?.boundary.as_ref()?))
+        })
+    }
+
     pub(in crate::node) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -278,6 +295,7 @@ fn decode_decision(
             Ok(Decision {
                 bytes,
                 action: proof.statement().action().clone(),
+                boundary: proof.evidence().boundary.clone().map(Arc::new),
                 approvals: proof.approvals().to_vec(),
                 digest,
             })
@@ -366,6 +384,12 @@ impl Node {
         Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
     }
 
+    /// Revision of the local archive view, for discarding staged transfers
+    /// after the chosen boundary or known authority changes.
+    pub fn archive_revision(&self, channel: &ChannelId) -> Option<u64> {
+        self.channels.get(channel)?.archive_revision()
+    }
+
     /// Checks whether a selected lifecycle receipt forbids new channel writes.
     pub fn require_lifecycle_writable(&self, channel: &ChannelId) -> Result<()> {
         match self.lifecycle_action(channel) {
@@ -406,7 +430,7 @@ impl Node {
                 record: None,
                 authority: Ok(()),
                 waiting_for_history: false,
-                retires_channel: false,
+                changes_history: false,
             });
         }
         let proof = LifecycleProof::from_bytes(bytes, expected, &self.registry)?;
@@ -445,6 +469,10 @@ impl Node {
                 .is_none_or(|decision| {
                     decision.replaced_by(proof.statement().action(), proof.approvals(), &digest)
                 });
+        let changes_history = choose
+            && group
+                .and_then(|group| group.decision.as_ref())
+                .is_none_or(|old| old.digest != digest);
         let pending = admitted
             && missing_history
             && group.is_none_or(|group| group.wants_pending(&digest, proof.approvals()));
@@ -502,9 +530,7 @@ impl Node {
             record,
             authority,
             waiting_for_history: missing_history,
-            retires_channel: choose
-                && *proof.statement().action() == LifecycleAction::Delete
-                && self.require_not_deleted(expected).is_ok(),
+            changes_history,
         })
     }
 
@@ -566,10 +592,37 @@ impl Node {
         for movement in movements {
             group.seats.insert(movement);
         }
+        let history = group
+            .decision
+            .as_ref()
+            .and_then(|decision| decision.boundary.clone());
+        let waiting = group
+            .pending_archive
+            .as_ref()
+            .and_then(|decision| decision.boundary.clone());
         if was_live && self.require_not_deleted(&channel).is_err() {
             self.retire_channel(&channel);
+        } else if let Some(replica) = self.channels.get_mut(&channel) {
+            replica.set_pending_archive(waiting);
+            if let Some(history) = history
+                && replica.apply_archive(history)
+            {
+                replica.restore_keys(&self.kem_secrets, &self.registry);
+                replica.refresh_dirty(&self.kem_secrets, &self.registry);
+                self.invalidate_archive_streams(&channel);
+            }
         }
         Ok(())
+    }
+
+    pub(in crate::node) fn invalidate_archive_streams(&mut self, channel: &ChannelId) {
+        self.invalidate_outbound();
+        self.history.retain(|(id, _), _| id != channel);
+        self.discard_archive_imports(channel);
+        self.readable_streams
+            .retain(|stream| &stream.channel != channel);
+        self.addressing_pending.insert(channel.clone());
+        self.invalidated_streams.insert(channel.clone());
     }
 
     /// Removes access to a tombstoned group while the journal and managed

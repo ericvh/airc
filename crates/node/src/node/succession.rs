@@ -391,7 +391,11 @@ impl Node {
             .collect();
         if let Some(replica) = self.channels.get_mut(&source) {
             replica.close(heads);
-            self.addressing_pending.insert(source.clone());
+            if replica.is_archived() {
+                self.invalidate_archive_streams(&source);
+            } else {
+                self.addressing_pending.insert(source.clone());
+            }
         } else if let Some(replica) = self.retired_channels.get_mut(&source) {
             replica.close(heads);
         }

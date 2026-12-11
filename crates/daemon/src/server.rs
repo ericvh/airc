@@ -322,6 +322,7 @@ impl std::ops::Deref for Shared {
 struct HeldExport {
     /// The source channel.
     source: ChannelId,
+    archive_revision: Option<u64>,
     /// The manifest ID.
     id: String,
     /// The encoded parts, in order.
@@ -335,6 +336,14 @@ struct HeldExport {
 const HELD_EXPORT_MS: u64 = 10 * 60 * 1000;
 
 impl HeldExport {
+    fn authorize(&self, node: &Node) -> airc_node::Result<()> {
+        node.require_not_deleted(&self.source)?;
+        if self.archive_revision != node.archive_revision(&self.source) {
+            return Err(airc_node::Error::ArchivedChannel);
+        }
+        Ok(())
+    }
+
     fn expired(&self, now_ms: u64) -> bool {
         now_ms.saturating_sub(self.at_ms) > HELD_EXPORT_MS
     }
@@ -625,7 +634,7 @@ impl Shared {
             if core
                 .history_export
                 .as_ref()
-                .is_some_and(|held| core.node.require_not_deleted(&held.source).is_err())
+                .is_some_and(|held| held.authorize(&core.node).is_err())
             {
                 core.history_export = None;
             }

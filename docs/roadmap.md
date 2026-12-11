@@ -17,13 +17,13 @@ without access to protected keys or unable to sign.
 The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
 include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
 
-The roadmap branch is implementing [owner-controlled group archives
-and deletion](adr/0075-owner-channel-archive-and-deletion.md). The
-protocol verifies detached lifecycle proofs and the node checks them
-against scoped authority evidence. A durable receipt closes writes and
-admission and preserves applied cutovers. Deletion isolates retained
-history before purge. Archive boundary enforcement, proof delivery,
-client integration, and purge recovery remain open.
+[Owner-controlled group archives and deletion](adr/0075-owner-channel-archive-and-deletion.md)
+is in development. The protocol verifies detached lifecycle proofs. The
+node checks them against scoped authority evidence. A durable receipt
+closes writes and admission and preserves applied cutovers. Deletion
+isolates retained history before purge. Archive boundaries limit shared history under the
+replica's held authority evidence. Portable exclusion evidence, proof
+delivery, client integration, and purge recovery remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

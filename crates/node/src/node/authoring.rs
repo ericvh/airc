@@ -82,6 +82,9 @@ impl Node {
             return Ok(existing);
         }
         self.require_lifecycle_writable(channel)?;
+        if let Body::HistoryKeys { source, .. } = &body {
+            self.require_lifecycle_writable(source)?;
+        }
         if let Body::Acl(operation) = &body {
             self.authorize_acl_op(operation, channel, now_ms)?;
         }

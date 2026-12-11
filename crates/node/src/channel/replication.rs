@@ -36,6 +36,15 @@ impl Channel {
     /// Former mailbox endpoints can still obtain the ACL, including revocations.
     pub fn mailbox_access(&mut self, transport: TransportKind, endpoint: &[u8]) -> MailboxAccess {
         let state = self.acl.current();
+        if self.archive.as_ref().is_some_and(|archive| {
+            !archive
+                .access
+                .mailboxes
+                .get(&transport)
+                .is_some_and(|peers| peers.contains(endpoint))
+        }) {
+            return MailboxAccess::None;
+        }
         if state
             .mailboxes
             .get(&transport)
@@ -61,9 +70,9 @@ impl Channel {
                 .any(|identity| identity == a || identity == b),
             None => {
                 let current = self.acl.current();
-                identities
-                    .into_iter()
-                    .any(|identity| current.members.contains_key(identity))
+                identities.into_iter().any(|identity| {
+                    current.members.contains_key(identity) && self.permits_archive_member(identity)
+                })
             }
         }
     }
@@ -81,23 +90,9 @@ impl Channel {
         let Some(entry) = self.entries.get(id) else {
             return false;
         };
-        let Some(member) = current.members.get(identity) else {
-            // A removed identity still receives ACL operations, so that it
-            // learns of its removal.
-            return is_acl(&entry.envelope) && current.cutoffs.contains_key(identity);
-        };
-        match &entry.envelope.body {
-            body if let Some(sealed) = body.sealed()
-                && sealed.chain == Chain::Content =>
-            {
-                member.history == HistoryAccess::Full
-                    || self
-                        .epochs
-                        .get(&sealed.epoch)
-                        .is_some_and(|recipients| member.reads_epoch(identity, recipients))
-            }
-            _ => true,
-        }
+        self.archive.as_ref().is_none_or(|archive| {
+            can_send_to(&archive.access, identity, &entry.envelope, &self.epochs)
+        }) && can_send_to(&current, identity, &entry.envelope, &self.epochs)
     }
 
     /// Log positions held, excluding positions at or after a fork.
@@ -239,6 +234,10 @@ impl Channel {
     /// Updates the cached summary in place for an entry newly stored at
     /// `author`'s `seq`, or forgets it when the author has a fork.
     pub(super) fn summary_stored(&mut self, author: &PublicKey, seq: u64, id: &MsgId) {
+        if self.is_archived() {
+            self.summary_changed();
+            return;
+        }
         let forked = self.forks.contains_key(author);
         let updated = !forked
             && self.summary.get_mut().is_some_and(|summary| {
@@ -312,7 +311,14 @@ impl Channel {
         let mut bare: Vec<BareLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
             let entry = &self.entries[id];
-            if entry.signed.is_none() || self.forks.get(author).is_some_and(|f| *seq >= f.seq) {
+            if entry.signed.is_none()
+                || (self.is_archived()
+                    && (!self.in_archive(id, &entry.envelope)
+                        || self.outside_boundary(author, *seq)
+                        || (self.archive_voids(id)
+                            && !matches!(entry.envelope.body, airc_proto::Body::Detachable(_)))))
+                || (!self.is_archived() && self.forks.get(author).is_some_and(|f| *seq >= f.seq))
+            {
                 continue;
             }
             // A header held without its body is reported as held once its
@@ -342,6 +348,7 @@ impl Channel {
             forks: self
                 .forks
                 .iter()
+                .filter(|_| !self.is_archived())
                 .map(|(author, fork)| (author.clone(), fork.seq))
                 .collect(),
             bare,
@@ -459,6 +466,7 @@ impl Channel {
         let envelope = &entry.envelope;
         self.is_closed()
             && !self.outside_boundary(&envelope.author, envelope.seq)
+            && self.in_archive(id, envelope)
             && match &envelope.body {
                 body if let Some(sealed) = body.sealed()
                     && sealed.chain == Chain::Content =>
@@ -504,14 +512,15 @@ impl Channel {
             theirs.window.contains(&envelope.author, envelope.seq)
                 && !peer.reports(&envelope.author, envelope.seq)
                 // A peer holding the header wants only the body.
-                && (entry.holds_body() || !at(&peer.bare, &envelope.author, envelope.seq))
+                && ((entry.holds_body() && !this.archive_voids(id))
+                    || !at(&peer.bare, &envelope.author, envelope.seq))
                 // Held past a cutover's boundary, and not passed on.
                 && !this.outside_boundary(&envelope.author, envelope.seq)
                 && this.retains_at(envelope, floor)
-                && !this
+                && (this.is_archived() || !this
                     .forks
                     .get(&envelope.author)
-                    .is_some_and(|f| envelope.seq >= f.seq)
+                    .is_some_and(|f| envelope.seq >= f.seq))
         };
         let mut missing = Vec::new();
         // Adds `id` when it is wanted and allowed; true once a batch is full.
@@ -534,8 +543,10 @@ impl Channel {
                 MailboxAccess::Sponsored(proof) => Some((!ordinary(this)).then_some(proof)),
                 MailboxAccess::None => ordinary(this).then_some(None),
             };
-            if let (Some(proof), Some(signed)) = (proof, &this.entries[id].signed) {
-                missing.push((signed.clone(), proof));
+            if let Some(proof) = proof
+                && let Some(signed) = this.archive_transfer(id)
+            {
+                missing.push((signed, proof));
             }
             missing.len() >= BATCH
         };
@@ -616,6 +627,30 @@ impl Channel {
                 return;
             }
         }
+    }
+}
+
+/// Whether the reader's held membership permits this envelope.
+fn can_send_to(
+    state: &crate::acl::Resolution,
+    identity: &PublicKey,
+    envelope: &Envelope,
+    epochs: &BTreeMap<MsgId, BTreeSet<PublicKey>>,
+) -> bool {
+    let Some(member) = state.members.get(identity) else {
+        // A removed member still needs the ACL operation that removed it.
+        return is_acl(envelope) && state.cutoffs.contains_key(identity);
+    };
+    match &envelope.body {
+        body if let Some(sealed) = body.sealed()
+            && sealed.chain == Chain::Content =>
+        {
+            member.history == HistoryAccess::Full
+                || epochs
+                    .get(&sealed.epoch)
+                    .is_some_and(|recipients| member.reads_epoch(identity, recipients))
+        }
+        _ => true,
     }
 }
 

@@ -134,7 +134,17 @@ impl Node {
             .channels
             .get(source)
             .ok_or(crate::Error::UnknownChannel)?;
-        let keys = replica.held_keys(me);
+        if replica.is_archived()
+            && self.history_recipient(me, source).as_ref() != Some(recipient)
+            && self.locals[me].kem_public != *recipient
+        {
+            return Err(crate::Error::ArchivedChannel);
+        }
+        let keys: Vec<_> = replica
+            .held_keys(me)
+            .into_iter()
+            .filter(|(epoch, _)| replica.shares_archived_key(epoch))
+            .collect();
         if keys.is_empty() {
             return Err(
                 airc_proto::Error::Invalid("this identity holds no key of the channel").into(),
@@ -351,7 +361,10 @@ impl Node {
             .kem_secrets
             .get(&identity)
             .ok_or(crate::Error::UnknownIdentity)?;
-        let keys = manifest.open_keys(secret, &self.registry)?;
+        let mut keys = manifest.open_keys(secret, &self.registry)?;
+        if let Some(replica) = self.channels.get(&source) {
+            keys.retain(|(epoch, _)| replica.shares_archived_key(epoch));
+        }
         let id = self.registry.get(source.suite())?.hash(&[bytes]);
         let (stored, installed, unchecked) =
             self.import_archived(&source, &identity, &[], &keys)?;
@@ -396,7 +409,7 @@ impl Node {
         self.join(source);
         let before = self.held(source);
         for signed in envelopes {
-            self.on_envelope(signed.clone(), Arrival::Journal(None));
+            self.on_envelope(signed.clone(), Arrival::HistoryImport);
         }
         let stored = self.held(source).saturating_sub(before);
         let registry = self.registry.clone();
@@ -406,6 +419,9 @@ impl Node {
             .ok_or(crate::Error::UnknownChannel)?;
         let (mut installed, mut unchecked) = (0, 0);
         for (epoch, keys) in keys {
+            if !replica.shares_archived_key(epoch) {
+                continue;
+            }
             let (install, wait) = checked(replica, epoch, keys, &registry);
             if let Some(keys) = install
                 && replica.install_keys(identity, epoch, keys)

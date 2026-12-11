@@ -358,6 +358,7 @@ impl Node {
                     replica
                         .mailbox_registrations
                         .values()
+                        .filter(|record| replica.archive_allows_registration(&record.value))
                         .map(|record| (record, access.required_proof())),
                 );
             } else {
@@ -367,7 +368,10 @@ impl Node {
                     replica
                         .mailbox_registrations
                         .values()
-                        .filter(|record| record.value.endpoint == to.0)
+                        .filter(|record| {
+                            record.value.endpoint == to.0
+                                && replica.archive_allows_registration(&record.value)
+                        })
                         .filter_map(|record| match &record.value.address {
                             None => Some((record, None)),
                             Some(_) if self.transport == airc_proto::TransportKind::InMemory => {

@@ -549,6 +549,34 @@ impl AclGraph {
         self.ops.insert(id, entry);
     }
 
+    /// Reconstructs the held ACL before a migration cutover removed
+    /// operations, while keeping the known fork limits.
+    pub(crate) fn before_cutover(&self, forked: impl Fn(&PublicKey, u64) -> bool) -> Self {
+        let mut graph = Self::default();
+        for (id, entry) in self.ops.iter().chain(&self.archive) {
+            graph.ops.insert(id.clone(), entry.clone());
+        }
+        graph.ancestry = Ancestry::derive(&graph.ops, &graph.archive);
+        graph.remove_where(forked);
+        graph
+    }
+
+    /// Finds the unreferenced operations among a causally complete subset.
+    pub(crate) fn frontier_where(
+        &self,
+        includes: impl Fn(&MsgId, &AclEntry) -> bool,
+    ) -> Vec<MsgId> {
+        let mut held = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        for (id, entry) in &self.ops {
+            if includes(id, entry) {
+                held.insert(id);
+                parents.extend(&entry.auth);
+            }
+        }
+        held.difference(&parents).map(|id| (*id).clone()).collect()
+    }
+
     /// Drops the operations whose log position `outside` selects, keeping
     /// them in the archive. Used when a cutover closes the channel.
     pub fn remove_where(&mut self, outside: impl Fn(&PublicKey, u64) -> bool) {

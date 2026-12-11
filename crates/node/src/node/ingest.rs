@@ -10,13 +10,16 @@ use crate::channel::{Channel, EntrySource, Incoming};
 pub(super) enum Arrival<'a> {
     Network { from: &'a PeerId, now_ms: u64 },
     Journal(Option<u64>),
+    HistoryImport,
 }
 
 impl Node {
     pub(super) fn on_envelope(&mut self, signed: Signed<Envelope>, arrival: Arrival<'_>) {
+        let history_import = matches!(arrival, Arrival::HistoryImport);
         let (source, network) = match arrival {
             Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
             Arrival::Journal(arrived_ms) => (EntrySource::Journal(arrived_ms), None),
+            Arrival::HistoryImport => (EntrySource::Journal(None), None),
         };
         // A copy of an entry held with its signature changes nothing: it is
         // recognised by its ID before the costly signature check.
@@ -25,6 +28,13 @@ impl Node {
         };
         if self.require_not_deleted(&peeked.value().channel).is_err()
             || (network.is_some() && self.holds_signed(&peeked))
+            || (history_import
+                && self
+                    .channels
+                    .get(&peeked.value().channel)
+                    .is_some_and(|replica| {
+                        !replica.expects_archive_entry(&MsgId(peeked.id().clone()), peeked.value())
+                    }))
         {
             return;
         }
@@ -112,6 +122,7 @@ impl Node {
         {
             replica.note_mailbox_transfer(ingested.accepted.len() as u64, 0, now_ms);
         }
+        let archived_fork = replica.is_archived() && !ingested.forked.is_empty();
         // Only a stored entry uses up allowance: one that is refused or
         // held back can be sent again by anyone, at no cost to its author.
         if let Some((owner, bytes, now_ms)) = charge
@@ -120,7 +131,11 @@ impl Node {
             self.admit(&channel, &owner, bytes, now_ms, QuotaAction::Charge);
         }
         if network.is_some() {
-            self.record_readable_streams(&channel, ingested.readable);
+            if archived_fork {
+                self.invalidate_archive_streams(&channel);
+            } else {
+                self.record_readable_streams(&channel, ingested.readable);
+            }
         }
         let replay_peer;
         let from = match network {

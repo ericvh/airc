@@ -625,6 +625,7 @@ impl Shared {
         });
         core.history_export = multi.as_ref().map(|(manifest, _)| super::HeldExport {
             source: id.clone(),
+            archive_revision: core.node.archive_revision(&id),
             id: manifest.clone(),
             parts: export.parts,
             at_ms: super::now(),
@@ -662,7 +663,7 @@ impl Shared {
                     "export: not a multi-part archive this daemon still holds; export it again",
                 )
             })?;
-        if let Err(error) = core.node.require_not_deleted(&held.source) {
+        if let Err(error) = held.authorize(&core.node) {
             core.history_export = None;
             return Err(super::node_error(error));
         }

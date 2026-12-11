@@ -133,10 +133,12 @@ Feature: Record lifecycle decisions and authority evidence
       And the replica for Ben awaits history for "pending archive"
       When the network reconnects
       And the replicas synchronize
-      And Ben prepares receipt of "pending archive"
+      Then Ben reads no messages
+      When Ben prepares receipt of "pending archive"
       And the prepared receipt is replayed after commit
       Then the replica for Ben selects "pending archive"
       And the replica for Ben holds no pending archive
+      And Ben reads these messages: "Final report"
 
     Scenario: A pending archive uses current approval on promotion
       Given Alice creates a channel

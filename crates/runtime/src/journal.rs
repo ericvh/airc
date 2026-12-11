@@ -305,9 +305,9 @@ impl Journal {
                 .pending_records()
                 .iter()
                 .any(|entry| matches!(entry, Stored::Retention { .. }));
-            if prepared.retires_channel {
-                // After commit no old frame may enter the transport. Sync
-                // can regenerate frames if writing the receipt fails.
+            if prepared.changes_history {
+                // Revoke frames from the previous history before commit.
+                // Sync can regenerate them if the write fails.
                 node.invalidate_outbound();
             }
             self.append_records(

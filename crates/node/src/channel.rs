@@ -80,6 +80,9 @@ pub enum Reject {
     /// The envelope predates this replica's retention boundary.
     #[error("entry precedes the retained epochs")]
     OutsideRetention,
+    /// The envelope is outside the selected archive branch.
+    #[error("entry is outside the archived history")]
+    OutsideArchive,
     /// The body is not encrypted. Only ACL operations travel in the clear.
     #[error("body is not sealed")]
     Plaintext,
@@ -194,6 +197,12 @@ pub(crate) struct Channel {
     /// node's applied cutovers, which the checkpoint keeps.
     #[serde(skip)]
     boundary: Option<BTreeMap<PublicKey, u64>>,
+    /// Checked history of the selected archive receipt.
+    #[serde(skip)]
+    archive: Option<archive::AppliedArchive>,
+    /// A verified competing proof whose structural history is incomplete.
+    #[serde(skip)]
+    pending_archive: Option<Arc<airc_proto::migration::MigrationHistory>>,
     /// Retractions held, references among opened bodies, and bodies
     /// withheld under retractions. Rebuilt from the entries; not saved.
     #[serde(skip)]
@@ -333,6 +342,8 @@ impl Channel {
             failed: Vec::new(),
             watches: BTreeMap::new(),
             boundary: None,
+            archive: None,
+            pending_archive: None,
             revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
         }
@@ -508,6 +519,10 @@ impl Channel {
         self.acl
             .remove_where(|author, seq| heads.get(author).is_none_or(|last| seq > *last));
         self.boundary = Some(heads);
+        if self.is_archived() {
+            self.summary_changed();
+        }
+        self.refresh_archive_access();
         self.revisions.mark_recheck();
         self.subchannel_cache.clear();
         self.invalidate_addressing();
@@ -613,6 +628,10 @@ impl Channel {
     /// Whether a held entry currently counts. Validity can be withdrawn by a
     /// later revoke, demotion, or fork proof.
     pub fn is_valid(&mut self, id: &MsgId) -> bool {
+        self.archive_allows(id) && self.valid_before_archive(id)
+    }
+
+    fn valid_before_archive(&mut self, id: &MsgId) -> bool {
         // Borrows the held envelope while the ACL graph updates its caches:
         // cloning it, ciphertext included, cost more than the check.
         let Self {
@@ -630,14 +649,15 @@ impl Channel {
     }
 
     fn valid_envelope(&mut self, id: &MsgId, envelope: &Envelope) -> bool {
-        valid_envelope(
-            &mut self.acl,
-            &self.forks,
-            &self.boundary,
-            &self.direct,
-            id,
-            envelope,
-        )
+        self.archive_allows(id)
+            && valid_envelope(
+                &mut self.acl,
+                &self.forks,
+                &self.boundary,
+                &self.direct,
+                id,
+                envelope,
+            )
     }
 
     /// IDs of every valid entry.

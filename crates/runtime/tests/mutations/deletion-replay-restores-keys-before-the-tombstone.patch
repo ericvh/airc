@@ -1,9 +1,9 @@
 --- a/crates/node/src/node/checkpoint.rs
 +++ b/crates/node/src/node/checkpoint.rs
-@@ -527,10 +527,8 @@
-             self.retire_channel(&channel);
+@@ -540,10 +540,8 @@
+                 replica.set_pending_archive(Some(history.clone()));
+             }
          }
-         self.refresh_contact_bindings();
 -        for (id, replica) in &mut self.channels {
 -            if !self.replay_deletions.contains(id) {
 -                replica.restore_keys(&self.kem_secrets, &self.registry);
@@ -11,5 +11,5 @@
 +        for replica in self.channels.values_mut() {
 +            replica.restore_keys(&self.kem_secrets, &self.registry);
          }
-         for evidence in cutovers {
-             self.restore_cutover(evidence)?;
+         self.notices.clear();
+         for notice in clear_notices {

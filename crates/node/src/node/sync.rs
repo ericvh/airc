@@ -394,7 +394,9 @@ impl Node {
                     mailbox.required_proof()
                 };
                 for (author, fork) in replica.forks() {
-                    if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
+                    if !replica.is_archived()
+                        && summary.forks.get(author).is_none_or(|seq| *seq > fork.seq)
+                    {
                         out.push((
                             Wire::Fork {
                                 first: fork.first.clone(),
@@ -447,12 +449,16 @@ impl Node {
         let Some(replica) = self.channels.get_mut(&x.channel) else {
             return;
         };
-        if !replica.concerns(&x.author) {
+        if !replica.archived_position(&x.author, x.seq) || !replica.concerns(&x.author) {
             return;
         }
         if replica.record_fork(x.author.clone(), x.seq, first, second) {
             if source.is_some() {
-                self.addressing_pending.insert(x.channel.clone());
+                if replica.is_archived() {
+                    self.invalidate_archive_streams(&x.channel);
+                } else {
+                    self.addressing_pending.insert(x.channel.clone());
+                }
             }
             self.announce_fork(&x.channel, &x.author, source);
         }
@@ -538,14 +544,14 @@ impl Node {
                     || removes_mailbox
                     || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)));
                 if (ordinary || mailbox.is_active())
-                    && let Some(signed) = replica.entry(id).and_then(|entry| entry.signed.as_ref())
+                    && let Some(signed) = replica.archive_transfer(id)
                 {
                     let proof = if ordinary {
                         None
                     } else {
                         mailbox.required_proof()
                     };
-                    readable.push((signed.clone(), proof));
+                    readable.push((signed, proof));
                 }
             }
             out.extend(
@@ -577,6 +583,9 @@ impl Node {
         };
         self.stored
             .push(Stored::Fork(fork.first.clone(), fork.second.clone()));
+        if replica.is_archived() {
+            return;
+        }
         if self.mailbox
             && !replica.allows_authenticated_mailbox(
                 self.transport,

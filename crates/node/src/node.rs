@@ -823,14 +823,26 @@ impl Node {
 
     /// Current members of a group channel.
     pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
-        Ok(self.replica(channel)?.members())
+        let replica = self.replica(channel)?;
+        let mut members = replica.members();
+        members.retain(|identity, member| {
+            if !replica.permits_archive_member(identity) {
+                return false;
+            }
+            if let Some(archived) = replica.archive_member(identity) {
+                member.role = member.role.min(archived.role);
+                member.history = member.history.min(archived.history);
+            }
+            true
+        });
+        Ok(members)
     }
 
     /// Whether this replica currently admits `identity` in `channel`.
     pub fn has_member(&mut self, channel: &ChannelId, identity: &PublicKey) -> bool {
-        self.channels
-            .get_mut(channel)
-            .is_some_and(|replica| replica.has_member(identity))
+        self.channels.get_mut(channel).is_some_and(|replica| {
+            replica.has_member(identity) && replica.permits_archive_member(identity)
+        })
     }
 
     /// Grant ID and end of this helper's current admission under `issuer`.
@@ -852,7 +864,7 @@ impl Node {
 
     /// A held entry as signed, sealed body included.
     pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
-        self.channels.get(channel)?.entry(id)?.signed.clone()
+        self.channels.get(channel)?.archive_transfer(id)
     }
 
     /// Number of entries held for `channel`, valid or not.
