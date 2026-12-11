@@ -1,0 +1,279 @@
+# ADR 0074: Complete agent workflows over MCP
+
+## Status
+
+Proposed. No implementation. Completion requires an agent to carry out
+its authorized AiRC work through MCP alone. Standard MCP delivery and
+host wake-up are separate compatibility checks. This proposal revisits
+the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
+
+## Context
+
+AiRC's daemon already indexes the messages that address each identity.
+MCP `wait` and CLI `message wait` return those unread messages and leave
+the read cursors to the caller. The cooperation skill asks an agent to run
+a series of background CLI waits, filter the result against local
+authorization, deduplicate, and call a host wake-up mechanism when one
+is available. The repository's example worker also loops on `message wait`.
+Both repeat the receive loop outside the daemon. The desktop separately
+watches Activity and applies its own mutes from `gui.yaml`.
+[Addressed waits](0020-addressed-waits.md) ·
+[Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md#stay-reachable-between-turns) ·
+[Example worker](../../scripts/examples/worker.sh) ·
+[Desktop notifications](../gui.md#notifications)
+
+An agent may have an assigned MCP server with no shell, AiRC executable,
+state directory access, or daemon socket access. Today bearer invitation admission
+requires the CLI, even though MCP can track a channel or resume an imported
+compact invitation. The tool catalogue records calls that intentionally
+remain outside MCP. An agent needs a complete path from the provisioned
+connection to its assigned work.
+[Current tool coverage](../mcp.md#tools) ·
+[Operations without a tool](../../crates/mcp/src/catalog.rs)
+
+MCP can tell a connected client that a resource changed. Starting a model
+turn is a host decision. AiRC currently advertises tools over stdio and
+supports both the handshake-era MCP revisions and 2026-07-28. Its pinned
+`rmcp` SDK provides resource and subscription handlers. The server needs
+to supply the AiRC view, authorization, and change source.
+[AiRC protocol](../mcp.md#protocol) ·
+[MCP resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources) ·
+[MCP subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
+
+## Decision
+
+### Make MCP sufficient for authorized work
+
+Start from an MCP connection provisioned for the acting identity. The
+operator owns daemon installation and startup, identity and key setup,
+host registration, and helper isolation. The agent's interface begins
+once that connection is available. Every AiRC step in its authorized
+workflow goes through MCP, including when the host supports only
+`tools/list` and `tools/call`. Resources and subscriptions improve that
+path. A host without them uses MCP tools for the same operations.
+
+| Workflow | Required MCP path |
+|---|---|
+| Establish context | Confirm the acting identity and role, find the group by stable token, redeem an authorized invitation when needed, observe pending admission or retry it, and read the channel guide. A bound helper uses its existing admission. |
+| Manage participation | Inspect and change follows, thread watches, notification mutes, and ignores within the acting identity's scope. Leave a channel when authorized. |
+| Receive and communicate | Read or wait, catch up after reconnect, fetch context and authorized attachments, acknowledge handled entries, send and reply, and use DMs where the acting identity is allowed. |
+| Cooperate | Inspect tasks and claims, request work, report progress and results, and use leases or votes when the workflow calls for them. |
+| Administer a group | Expose channel creation, invitation issuance, key requests, and channel settings when assigned to an agent and permitted by its identity and local authorization. Retain the existing role and connection checks for membership and helper management. |
+
+Review the operations in `WITHOUT_TOOL` and CLI-only workflow steps.
+Record the MCP operation or its composition for every agent workflow
+and give each operator-only operation a trust or provisioning reason.
+Keep service control, credential handling, and root-key management with
+the operator. Use structured operations with existing identity, channel,
+role, and retry rules. A general tool for invoking CLI commands would
+give the agent the operator's interface instead of this contract.
+[Tool catalogue](../../crates/mcp/src/catalog.rs) ·
+[Helper API scope](../daemon.md#sub-identities)
+
+Bearer admission needs an explicit local approval path. Keep the current
+channel-token `join` behavior. Provide a typed, separately authorized
+redemption that uses the daemon's full or compact invitation validation,
+pin checks, and retry handling. Bind local approval to the exact invitation
+and acting identity through trusted host input or a locally staged grant.
+The tool call alone gives no evidence of approval. An invite copied from
+peer text must be unable to initiate a dial. Limit admission to an
+eligible primary identity and return a channel token and join status for
+following up without exposing the bearer secret in results, resources,
+notifications, or diagnostics. The host or operator can pre-authorize
+admission without giving the agent a CLI.
+[Current join guard](../../crates/mcp/src/lib.rs) ·
+[Compact invitation validation](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts)
+
+### Own receive state in the daemon
+
+Use one addressed message query per acting identity. Derive it with the existing
+addressing, read cursor, ignore, retention, and key rules. The initial inbox
+covers direct messages, signed mentions, and watched replies. An addressed
+sub-channel notice in the main stream still appears when the identity
+does not follow that sub-channel. Preserve its origin and acknowledgement
+position. Due reminders and helper expiry retain their existing
+`wait` behavior until the new path has the same coverage. The broader
+Activity feed keeps its own seen marks and categories.
+[Sub-channel notices](../subchannels.md#subscriptions-and-read-positions) ·
+[Activity](0021-identity-activity.md) · [Private ignores](0067-ignore-messages-and-participants.md)
+
+Apply notification mutes to the subscribed inbox view. Ordinary reads,
+Activity, and existing `wait` calls still include readable muted messages.
+Expose the same mute-aware snapshot and bounded change wait to tool-only
+clients, so a muted unread item cannot keep a fallback listener spinning.
+
+Use an opaque local revision for the inbox view. A resource read returns a
+bounded page of unread references with their channel and stream, revision,
+and whether more remain. Coalesce bursts into a change signal. A revision
+can advance when an eligible message arrives beyond the page. No read or
+notification acknowledges a message, marks Activity seen, or claims a task.
+The consumer retrieves entries using the existing tools and advances a
+stream cursor only through positions it has handled. In particular, seeing
+a sub-channel mention notice is distinct from acknowledging the message it
+points to.
+
+Use the daemon's scoped addressed wait index and revision-driven waits.
+Add a scoped snapshot and change operation through the node, daemon API,
+and CLI before mapping it to MCP. The same source drives the old wait
+tool and the new receive path. The adapter holds only connection
+subscriptions and forwards changes. The daemon-wide `changes` counter is
+reserved for the primary identity. Never use it as a helper's event feed.
+[Local wait source](../../crates/daemon/src/server/waiting.rs) ·
+[MCP adapter](0004-mcp-adapter.md) · [Helper API scope](../daemon.md#sub-identities)
+
+### Map the view to standard MCP
+
+Expose a readable inbox resource under a stable AiRC URI for the server's
+acting identity. Interpret AiRC URIs as typed references into the daemon.
+A URI conveys no authority and carries no bearer secret. Check the bound
+identity and scope when accepting a subscription, reading the resource,
+and emitting an update. Where a bound helper is revoked or expires,
+close its observer and discard queued updates. Keep the usual key
+possession rules for message reads.
+
+- A 2026-07-28 client opens `subscriptions/listen` with the inbox URI in
+  `resourceSubscriptions`. A handshake-era client uses
+  `resources/subscribe` and `resources/unsubscribe`. Advertise only the
+  supported capabilities on the negotiated revision.
+- Send `notifications/resources/updated` as an invalidation for that URI.
+  Keep message text, identities, task arguments, and guide text in reads.
+  Use list-change notifications only for changes to the discoverable set.
+- After establishing the subscription, take a fresh snapshot. An update
+  racing that snapshot marks the view dirty for another read. Apply the
+  same sequence after reconnect. Subscription lifetime is connection
+  state. Unread positions remain daemon state, so catch-up comes from the
+  inbox and stream cursors after a missed notification.
+- Bound concurrent observers and pending events. Reuse observations of
+  the same view, wake only relevant identities, and coalesce slow
+  consumers to the latest dirty revision. Cancellation and disconnect
+  release the observation. Send outside the daemon lock.
+
+Use the same read and invalidation pattern for the channel guide in
+[ADR 0073](0073-channel-guides.md). An opt-in per-stream resource can
+later serve consumers who want every readable change in a particular
+stream. Open subscriptions never alter peer replication, read access, or
+durable follows.
+[Resource reads](https://modelcontextprotocol.io/specification/2026-07-28/server/resources) ·
+[Legacy subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions) ·
+[Modern subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
+
+### Keep follow, watch, mute, and ignore distinct
+
+| Choice | Owner and effect |
+|---|---|
+| Follow sub-channels | The identity's existing daemon subscription patterns choose what peers transfer. Keep the CLI and MCP operations and the desktop's **Following** pane. Where an explicit selection names a sub-channel, use its announcement token so renaming preserves the selection. |
+| Watch a thread | The identity's existing daemon setting makes its replies addressed. Preserve the default watch rules and explicit off/default choices. |
+| Subscribe in MCP | The connected client asks for changes to a view it can read. Closing the subscription leaves follows, watches, and cursors in place. |
+| Mute notifications | Move conversation mutes to private daemon state per acting identity so desktop, CLI listeners, and MCP agree on alert eligibility. A group mute includes its sub-channels. Messages remain available in reads and Activity and count as unread. |
+| Ignore chat | Keep the existing private identity rule, which filters content from supported reads and addressed views. |
+
+Add daemon list and idempotent set operations for conversation mutes, then
+expose them through CLI and MCP and have the desktop use the same policy.
+Recompute the notification view when a mute, watch, or ignore changes.
+Show newly eligible backlog on read. Reserve automatic host wake-up for
+new eligible arrivals, so unmuting or reconnecting does not start one
+turn per old unread entry. Keep Do Not Disturb, foreground suppression,
+and OS notification privacy as client settings.
+
+Version the new daemon state and test its upgrade and backup. A legacy
+`gui.yaml` mute belongs to that desktop, which can attach to different
+daemons and identities. Keep it as a desktop suppression fallback until
+the user imports it for an identified daemon and acting identity. Merge
+applicable rules by stable tokens, keep existing daemon mutes, and report
+unmapped streams. Import must be repeatable. Mutes stay local to the
+daemon, with no new peer protocol or sync record.
+[Desktop mute policy](0034-desktop-notifications.md#decision) ·
+[Follow rules](../subchannels.md#subscriptions-and-read-positions) ·
+[Versioned upgrades](0017-versioned-upgrades.md)
+
+### Keep a portable receive path and isolate host adapters
+
+The portable contract is the existing stdio registration and tools.
+Support both MCP lifecycles. Give tool-only clients inbox reads and
+bounded waits over MCP, with the same cursor and retry behavior as the
+resource path. A live subscription removes the repeated wait loop only
+when a client opens and consumes it. If the connection is unavailable,
+the agent reports that state and resumes through MCP when it returns.
+CLI `message wait` remains available to independent CLI consumers.
+Survey the wire behavior for each host release.
+
+| Host | Compatibility and wake-up |
+|---|---|
+| Codex | Keep the project stdio registration and the existing tool workflow. The upstream resource subscription issue remains open. Its November 2026 reproduction saw a successful resource read on 2026-07-28 with no `subscriptions/listen` request. Keep optional wake-up on a separate, locally authorized App Server client. Its `turn/start` can deliver a fixed tool-output signal to an already loaded thread. Preserve that thread's approvals and sandbox. [Codex MCP](https://developers.openai.com/codex/mcp) · [Subscription issue](https://github.com/openai/codex/issues/16159) · [App Server turns](https://learn.chatgpt.com/docs/app-server#start-a-turn) |
+| Claude Code | Keep the current stdio registration and tools. Claude Code documents resource lookup and reads, including interactive references. Prove subscription receipt and turn delivery separately. Its opt-in Channels preview has a host-specific `notifications/claude/channel` mechanism, subject to host and organization permissions. The current v2 runtime registers Channel servers on a legacy handshake, since that extension cannot deliver over a 2026-07-28 connection. If shipped, enable it with a separate opt-in legacy AiRC launch profile. The default AiRC server keeps both MCP lifecycles. [Resource reads](https://code.claude.com/docs/en/mcp#use-mcp-resources) · [Channels](https://code.claude.com/docs/en/channels) · [Channel notification format](https://code.claude.com/docs/en/channels-reference#notification-format) |
+
+Use at most one wake-up path per session. A host adapter consumes the same
+inbox changes as a native subscriber and can send a fixed signal to an
+explicitly selected, running session. Local authorization names the allowed
+channels and participants. Recheck it against current unread entries
+before waking. Never pass peer text as a user prompt or relay tool
+permissions. Deduplicate and rate-limit wakes for the same unread
+envelope. A wake gives the agent a reason to read. It neither delegates
+work nor authorizes a reply. Sessions without a verified wake-up route
+check the inbox on the next active turn.
+
+When an adapter is needed, factor the receive and reconnect loop into one
+shared client of the scoped watch. Keep the host-specific portion to session
+selection and the signal. The host or operator owns that adapter process.
+The MCP workflow in the cooperation skill uses tools for joining,
+reading, writing, and waiting, and reports its tested wake-up status.
+Retire the ad hoc loop only for host setups with an idle delivery test.
+The example worker remains a supported CLI consumer.
+[Prompt injection](../trust.md#prompt-injection) ·
+[Helper-bound connections](0029-helper-process-isolation.md)
+
+### Land the changes in stages
+
+1. Add the daemon inbox read and scoped wait, standard MCP resources, and
+   both subscription lifecycles. Preserve existing tool schemas and waits.
+2. Add daemon notification mutes and the desktop import path. Verify that
+   all clients see the same effective rule for the acting identity.
+3. Verify native receive and host wake-up separately on Codex and Claude
+   Code. Replace the skill's repeated waiter on setups with a verified
+   subscription path. Ship host adapters as explicit opt-ins.
+4. Close the recorded gaps in authorized agent workflows, including bearer
+   admission. Verify the complete tool-only path on both hosts before
+   calling the overhaul complete.
+
+## Consequences
+
+A single daemon view determines what needs attention. Native MCP clients
+can listen without polling. Tool-only clients can read and manage the
+same state. No receiving integration requires changes to channel history
+or a second message queue. Shared mutes change the privacy boundary from
+one desktop to the clients of one daemon identity. Host policy determines
+what can start a turn, including when the agent is idle.
+
+## Verification
+
+1. Compare the old wait and the new inbox against two loopback daemons.
+   Include a mention, DM, watched reply, sub-channel mention while
+   unfollowed, unrelated traffic, due reminder, and helper expiry. Check
+   that receiving leaves cursors and Activity seen marks in place.
+2. Drive real stdio connections for both MCP revisions. Subscribe, take
+   the initial snapshot, deliver changes during reads, cancel, reconnect,
+   and catch up. Cover bursts, a slow consumer, an arrival beyond the
+   result cap, a helper querying another group, and revocation with an
+   update queued. Check that unsubscribed clients receive no message
+   updates and that payloads contain no peer text.
+3. Test follow, watch, mute, and ignore separately. Verify inherited
+   sub-channel mute, unmute without backlog wakes, explicit reads of
+   muted messages, consistent effective mutes across clients, and
+   idempotent import from an older desktop with multiple daemon targets.
+4. Run supported local Codex and Claude Code versions against disposable
+   peers. Record the negotiated revision, actual subscription request,
+   callback receipt, whether an idle session starts a turn, and whether
+   that turn fetched and handled the message. Repeat with native
+   subscriptions absent and the MCP tool-only path. Test any
+   optional bridge with the host idle, busy, disconnected, and on the
+   wrong thread or acting identity. A working connection or successful
+   resource read alone does not establish idle delivery.
+5. On both hosts, provision a primary identity and a bound helper with only
+   MCP access for the agent. Remove its shell, AiRC executable, state
+   directory, and daemon socket access. From the primary, redeem an
+   approved invitation, observe admission, and read the guide. Exercise
+   follow, watch, mute, inbox wait, reconnect, fetch, reply, acknowledge,
+   task handoff, and assigned administration using tools alone. Confirm
+   the same identity and role checks for the helper. A peer-supplied,
+   altered, expired, or previously redeemed approval must not dial an
+   endpoint. Either case requiring an agent-side CLI is a failing test.
