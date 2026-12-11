@@ -13,4 +13,5 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
 - Daemon behaviour features live in `tests/features/`. The offline migration
   target uses the public authority and journal. Its `cucumber` dependency
   names `airc-testing`. Select one scenario tag with `AIRC_DAEMON_SCENARIO`
-  on the `migration` target.
+  on the `migration` target. Select the same way in the library's
+  `state::saved::behaviour::scenarios` runner for saved-state upgrades.

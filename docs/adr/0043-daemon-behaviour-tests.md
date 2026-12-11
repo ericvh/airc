@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. Offline vote retries, moved-journal holds, and abandonment
-replay have executable scenarios. The remaining daemon families are pending.
+Proposed. Offline vote retries, moved-journal holds, abandonment replay,
+and saved-state upgrades have executable scenarios. The remaining
+daemon families are pending.
 
 ## Context
 
@@ -66,7 +67,7 @@ records which scenarios rely on that order.
 
 | Source | Disposition |
 |---|---|
-| `state/saved.rs`, 7 tests | Scenarios and outlines in `saved-state/upgrade.feature`: a row per version from legacy to 4 with the same observations in every row, and a malformed-body outline with the newer version as a row. |
+| `state/saved.rs`, 9 tests | Scenarios and outlines in `saved-state/upgrade.feature`. The unversioned fixture and versions 1–6 have the same upgrade observations. Separate cases cover malformed supported bodies, newer headers with unfamiliar bodies, and backup reuse or refusal. |
 | `state/subs.rs`, 1 test | Scenario in `helpers/removal.feature` with a step that makes the helper key file impossible to replace. |
 | `owner_contacts.rs`, 3 tests, and `refused_configuration_does_not_commit_a_partial_pin` | Outline in `owner-contacts/configuration.feature`: document and pins or reason. |
 | `tests/owner_contacts.rs`, other 5 tests | Scenarios in `owner-contacts/history.feature` and `identity/adoption.feature`, with an outline over the location of owner evidence: configuration, journal tail, or checkpoint. |

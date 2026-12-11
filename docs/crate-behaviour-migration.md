@@ -406,6 +406,28 @@ and 6.88 after it. The feature has 107 lines. The migration target has
 368 lines and shares the existing 81-line electorate and state fixture
 with the native migration tests.
 
+The saved-state feature replaces nine native tests. It passed 28
+scenarios and 212 steps on macOS in 0.32 seconds. Its 199 lines of
+feature text use 389 lines of bindings. Each supported earlier version
+has the same read-only, upgrade, private backup, and retry checks. The
+original unversioned fixture is exercised byte for byte. Expected
+values come from the input JSON and the file's empty defaults.
+[Feature](../crates/daemon/tests/features/saved-state/upgrade.feature) ·
+[Bindings](../crates/daemon/src/state/saved/behaviour.rs)
+
+| Native observation | Current observation |
+|---|---|
+| Unversioned and versions 1–6 preserve their saved values | The original values and empty defaults match before and after upgrade. The on-disk version, backup bytes and modes, and unchanged retry output are checked in each row. |
+| Helper cursor and notice, peer history, and peer pin round trip | Separate cases observe the completed upgrade before the next store. The helper's new positions and seen notice share one store and the primary's data remains intact. Each case reopens the file and checks its JSON. |
+| Empty state creates no file before the first store | Read and prepare both leave the absent directory alone. The first store writes empty state in the current format without a backup. |
+| Invalid state is refused exactly and stays on disk | Header cases cover missing JSON content, invalid version forms, duplicate fields, and a non-object root. Malformed cursor maps at every supported version return the correct path. A newer version with a changed cursor representation reports both versions. |
+| Backup path already exists | A matching private backup keeps its bytes and modification time. A conflicting backup causes a refusal and both files keep their original bytes. |
+
+Skipping the upgrade write failed at the current-version observation
+in `upgrade.feature:17`. Decoding before checking the version failed
+at the newer-version error observation in `upgrade.feature:127`.
+The production code was restored for the complete test run.
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on
