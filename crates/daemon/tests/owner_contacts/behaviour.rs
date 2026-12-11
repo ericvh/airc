@@ -1,6 +1,7 @@
 //! Socket and journal observations for configured owner histories.
 
 use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 use airc_api::{api::Request, client, text};
@@ -13,7 +14,7 @@ use airc_net::{Config, PeerAddr, Relays, iroh::Transport};
 use airc_node::{Node, OwnerResolution};
 use airc_proto::owner::{OwnerExchange, OwnerId, OwnerRecord};
 use airc_state::Paths;
-use cucumber::{World, given, then, when};
+use cucumber::{World, arguments::rows, gherkin::Step, given, then, when};
 use tokio::time;
 
 use super::{DEADLINE, Daemon, configure, directory, enroll, history_records, options};
@@ -22,6 +23,24 @@ struct Site {
     paths: Paths,
     daemon: Option<Daemon>,
     address: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Actor {
+    Provider,
+    Watcher,
+}
+
+impl FromStr for Actor {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "provider" => Ok(Self::Provider),
+            "watcher" => Ok(Self::Watcher),
+            _ => Err("name the provider or watcher"),
+        }
+    }
 }
 
 impl Site {
@@ -101,6 +120,20 @@ impl History {
         }
     }
 
+    fn site(&self, actor: Actor) -> &Site {
+        match actor {
+            Actor::Provider => &self.provider,
+            Actor::Watcher => &self.watcher,
+        }
+    }
+
+    fn site_mut(&mut self, actor: Actor) -> &mut Site {
+        match actor {
+            Actor::Provider => &mut self.provider,
+            Actor::Watcher => &mut self.watcher,
+        }
+    }
+
     fn owner_history(&self) -> &(OwnerId, [OwnerRecord; 2]) {
         self.history.as_ref().unwrap()
     }
@@ -133,9 +166,10 @@ fn owner_history(s: &mut History) {
     s.history = Some(enroll(&s.provider.paths));
 }
 
-#[given("the provider starts")]
-async fn start_provider(s: &mut History) {
-    s.provider.start().await;
+#[given(regex = r"^the (provider|watcher) starts$")]
+#[when(regex = r"^the (provider|watcher) starts$")]
+async fn start(s: &mut History, actor: Actor) {
+    s.site_mut(actor).start().await;
 }
 
 #[given("the watcher announces its endpoint before the pairing is installed")]
@@ -144,51 +178,36 @@ async fn get_watcher_endpoint(s: &mut History) {
     s.watcher.stop().await;
 }
 
-#[given("the provider is configured to share with the watcher's endpoint alone")]
-fn share_history(s: &mut History) {
+#[given(
+    regex = r"^the (provider|watcher) configures owner contacts with (the full history|the enrollment|the journal pin):$"
+)]
+#[when(
+    regex = r"^the (provider|watcher) configures owner contacts with (the full history|the enrollment|the journal pin):$"
+)]
+fn contact_routes(s: &mut History, actor: Actor, evidence: String, #[step] step: &Step) {
     let (owner, records) = s.owner_history();
-    configure(
-        &s.provider.paths,
-        owner,
-        records,
-        &[],
-        &[s.watcher.endpoint_only()],
-    );
-}
-
-#[given("the watcher is configured to share the full owner history with the provider")]
-fn invalid_share(s: &mut History) {
-    let (owner, records) = s.owner_history();
-    configure(
-        &s.watcher.paths,
-        owner,
-        records,
-        &[],
-        std::slice::from_ref(s.provider.address()),
-    );
-}
-
-#[given("the watcher is configured to watch the provider using only the enrollment")]
-fn watch_enrollment(s: &mut History) {
-    let (owner, records) = s.owner_history();
-    configure(
-        &s.watcher.paths,
-        owner,
-        &records[..1],
-        std::slice::from_ref(s.provider.address()),
-        &[],
-    );
-}
-
-#[when("the watcher is configured to watch the provider using the journal pin")]
-fn watch_pin(s: &mut History) {
-    configure(
-        &s.watcher.paths,
-        &s.owner_history().0,
-        &[],
-        std::slice::from_ref(s.provider.address()),
-        &[],
-    );
+    let records = match evidence.as_str() {
+        "the full history" => &records[..],
+        "the enrollment" => &records[..1],
+        "the journal pin" => &[],
+        _ => unreachable!("the evidence matches the step"),
+    };
+    let mut watch = Vec::new();
+    let mut share = Vec::new();
+    for [route, peer, address] in rows(step, ["route", "peer", "address"]) {
+        let peer = s.site(peer.parse().unwrap());
+        let token = match address.as_str() {
+            "advertised" => peer.address().clone(),
+            "endpoint only" => peer.endpoint_only(),
+            _ => panic!("unknown address form {address}"),
+        };
+        match route.as_str() {
+            "watch" => watch.push(token),
+            "share" => share.push(token),
+            _ => panic!("unknown route direction {route}"),
+        }
+    }
+    configure(&s.site(actor).paths, owner, records, &watch, &share);
 }
 
 #[when("the operator checks the watcher's owner contact file")]
@@ -272,11 +291,6 @@ fn without_share(s: &mut History) {
     configure(&s.watcher.paths, owner, records, &[], &[]);
 }
 
-#[when("the watcher starts")]
-async fn start_watcher(s: &mut History) {
-    s.watcher.start().await;
-}
-
 #[then("the watcher's journal holds the full owner history")]
 fn history_after_start(s: &mut History) {
     assert_eq!(s.committed_histories().last(), Some(&s.full_history()));
@@ -300,9 +314,9 @@ async fn receives_recovery(s: &mut History) {
     .expect("signed recovery did not reach the watcher");
 }
 
-#[when("the watcher stops")]
-async fn stop_watcher(s: &mut History) {
-    s.watcher.stop().await;
+#[when(regex = r"^the (provider|watcher) stops$")]
+async fn stop(s: &mut History, actor: Actor) {
+    s.site_mut(actor).stop().await;
 }
 
 #[when("the watcher saves the provider as an ordinary peer without route hints")]
@@ -476,14 +490,6 @@ async fn no_private_sync(s: &mut History) {
     assert_eq!(observed_contact_sync(s).await, None);
 }
 
-#[when("the watcher adds the contact as an ordinary peer")]
-async fn promote_contact(s: &mut History) {
-    let addr = text::peer_addr(&s.private_route.as_ref().unwrap().contact.addr());
-    client::call(&s.watcher.paths, &Request::PeerAdd { addr })
-        .await
-        .unwrap();
-}
-
 #[then("the contact receives a channel sync reply from the watcher")]
 async fn regular_sync_reply(s: &mut History) {
     let watcher = text::parse_peer_addr(s.watcher.address()).unwrap();
@@ -510,18 +516,22 @@ async fn regular_sync_observed(s: &mut History) {
     assert!(observed_contact_sync(s).await.is_some());
 }
 
-#[when("the watcher adds an ordinary peer")]
-async fn add_regular_peer(s: &mut History) {
+#[when("the provider starts as an ordinary peer")]
+async fn start_regular_peer(s: &mut History) {
     Keys::create(&s.provider.paths, None).unwrap();
     s.provider.start().await;
-    client::call(
-        &s.watcher.paths,
-        &Request::PeerAdd {
-            addr: s.provider.address().clone(),
-        },
-    )
-    .await
-    .unwrap();
+}
+
+#[when(regex = r"^the watcher adds the (provider|contact) as an ordinary peer$")]
+async fn add_regular_peer(s: &mut History, peer: String) {
+    let addr = match peer.as_str() {
+        "provider" => s.provider.address().clone(),
+        "contact" => text::peer_addr(&s.private_route.as_ref().unwrap().contact.addr()),
+        _ => unreachable!("the peer matches the step"),
+    };
+    client::call(&s.watcher.paths, &Request::PeerAdd { addr })
+        .await
+        .unwrap();
 }
 
 #[then("the watcher returns only the ordinary peer's endpoint")]

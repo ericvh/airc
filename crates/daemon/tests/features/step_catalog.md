@@ -8,74 +8,92 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `a provider and watcher with separate daemon identities` | [Owner contact sockets](../owner_contacts/behaviour.rs#L121) |
-| Given | `the provider starts` | [Owner contact sockets](../owner_contacts/behaviour.rs#L136) |
-| Given | `the watcher announces its endpoint before the pairing is installed` | [Owner contact sockets](../owner_contacts/behaviour.rs#L141) |
-| When | `the operator attempts to start the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L227) |
-| When | `the watcher starts` | [Owner contact sockets](../owner_contacts/behaviour.rs#L275) |
-| When | `the watcher stops` | [Owner contact sockets](../owner_contacts/behaviour.rs#L303) |
-| When | `both daemons stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L355) |
-| Given | `a watcher with an owner-only route to a contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L372) |
-| Given | `the watcher starts with ordinary peer discovery enabled` | [Owner contact sockets](../owner_contacts/behaviour.rs#L401) |
-| When | `the watcher and all test peers stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L544) |
+| Given | `a former owner, an active owner, and an agent with separate identities` | [Delegation adoption](../owner_contacts/adoption.rs#L147) |
+| Given | `the agent starts` | [Delegation adoption](../owner_contacts/adoption.rs#L208) |
+| When | `the agent stops` | [Delegation adoption](../owner_contacts/adoption.rs#L213) |
+| When | `the agent restarts` | [Delegation adoption](../owner_contacts/adoption.rs#L218) |
+| Given | `a provider and watcher with separate daemon identities` | [Owner contact sockets](../owner_contacts/behaviour.rs#L154) |
+| Given, When | `^the (provider\|watcher) starts$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L169) |
+| Given | `the watcher announces its endpoint before the pairing is installed` | [Owner contact sockets](../owner_contacts/behaviour.rs#L175) |
+| When | `the operator attempts to start the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L246) |
+| When | `^the (provider\|watcher) stops$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L317) |
+| When | `both daemons stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L369) |
+| Given | `a watcher with an owner-only route to a contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L386) |
+| Given | `the watcher starts with ordinary peer discovery enabled` | [Owner contact sockets](../owner_contacts/behaviour.rs#L415) |
+| When | `the provider starts as an ordinary peer` | [Owner contact sockets](../owner_contacts/behaviour.rs#L519) |
+| When | `the watcher and all test peers stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L554) |
 
 ## Read and validate owner contact settings
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^a version (\d+) owner contact file$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L84) |
-| Given | `owner-contacts.yaml contains` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L93) |
-| Given | `^its (watch\|share) list contains (a bare address\|an address mapping with a pin\|an address mapping without a pin\|an invalid address token\|a mapping with an invalid key\|a mapping with an unknown field)$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L103) |
-| When | `the daemon reads the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L126) |
-| When | `the daemon checks the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L131) |
-| Then | `^it reads (\d+) (watch\|share) routes? for the configured owner$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L136) |
-| Then | `the route supplies no peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L154) |
-| Then | `the daemon reads exactly the mapped endpoint's peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L159) |
-| Then | `it refuses the file because an address mapping requires version 2` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L167) |
-| Then | `^it reports a settings error containing "([^"]+)"$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L177) |
-| Then | `^it reports version (\d+) as newer than this build$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L187) |
-| Then | `the owner contact file stays byte for byte unchanged` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L197) |
-| Given | `the provider is configured to share with the watcher's endpoint alone` | [Owner contact sockets](../owner_contacts/behaviour.rs#L147) |
-| Given | `the watcher is configured to share the full owner history with the provider` | [Owner contact sockets](../owner_contacts/behaviour.rs#L159) |
-| Given | `the watcher is configured to watch the provider using only the enrollment` | [Owner contact sockets](../owner_contacts/behaviour.rs#L171) |
-| When | `the watcher is configured to watch the provider using the journal pin` | [Owner contact sockets](../owner_contacts/behaviour.rs#L183) |
-| When | `the operator checks the watcher's owner contact file` | [Owner contact sockets](../owner_contacts/behaviour.rs#L194) |
-| Given | `the watcher is configured with that history and a malformed watch address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L199) |
-| Then | `the offline check reports an invalid address in the first owner entry` | [Owner contact sockets](../owner_contacts/behaviour.rs#L211) |
-| Then | `the owner contact file passes the offline check` | [Owner contact sockets](../owner_contacts/behaviour.rs#L222) |
-| When | `the watcher keeps the signed history and removes the share route` | [Owner contact sockets](../owner_contacts/behaviour.rs#L269) |
+| Given | `^a version (\d+) owner contact file$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L93) |
+| Given | `owner-contacts.yaml contains` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L102) |
+| Given | `^its (watch\|share) list contains a bare address$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L112) |
+| Given | `^its (watch\|share) list contains an address mapping (with\|without) a pin$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L117) |
+| Given | `^its (watch\|share) list contains this route$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L127) |
+| When | `the daemon reads the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L136) |
+| When | `the daemon checks the owner contact file` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L141) |
+| Then | `^it reads (\d+) (watch\|share) routes? for the configured owner$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L146) |
+| Then | `the route supplies no peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L164) |
+| Then | `the daemon reads exactly the mapped endpoint's peer authentication pin` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L169) |
+| Then | `it refuses the file because an address mapping requires version 2` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L177) |
+| Then | `^it reports a settings error containing "([^"]+)"$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L187) |
+| Then | `^it reports version (\d+) as newer than this build$` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L197) |
+| Then | `the owner contact file stays byte for byte unchanged` | [Owner contact reader](../../src/owner_contacts/behaviour.rs#L207) |
+| Given, When | `^the (provider\|watcher) configures owner contacts with (the full history\|the enrollment\|the journal pin):$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L181) |
+| When | `the operator checks the watcher's owner contact file` | [Owner contact sockets](../owner_contacts/behaviour.rs#L213) |
+| Given | `the watcher is configured with that history and a malformed watch address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L218) |
+| Then | `the offline check reports an invalid address in the first owner entry` | [Owner contact sockets](../owner_contacts/behaviour.rs#L230) |
+| Then | `the owner contact file passes the offline check` | [Owner contact sockets](../owner_contacts/behaviour.rs#L241) |
+| When | `the watcher keeps the signed history and removes the share route` | [Owner contact sockets](../owner_contacts/behaviour.rs#L288) |
 
 ## Pin and exchange verified owner history
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `the provider has the owner's signed enrollment and recovery` | [Owner contact sockets](../owner_contacts/behaviour.rs#L131) |
-| Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L242) |
-| Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L253) |
-| Then | `the watcher's journal holds the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L280) |
-| Then | `both daemons have no joined channels` | [Owner contact sockets](../owner_contacts/behaviour.rs#L285) |
-| Then | `the watcher's journal receives the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L291) |
-| Then | `the watcher's journal still holds the full owner history in one record` | [Owner contact sockets](../owner_contacts/behaviour.rs#L361) |
-| Then | `the watcher's journal holds the enrollment followed by the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L366) |
+| Given | `the provider has the owner's signed enrollment and recovery` | [Owner contact sockets](../owner_contacts/behaviour.rs#L164) |
+| Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L261) |
+| Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L272) |
+| Then | `the watcher's journal holds the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L294) |
+| Then | `both daemons have no joined channels` | [Owner contact sockets](../owner_contacts/behaviour.rs#L299) |
+| Then | `the watcher's journal receives the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L305) |
+| Then | `the watcher's journal still holds the full owner history in one record` | [Owner contact sockets](../owner_contacts/behaviour.rs#L375) |
+| Then | `the watcher's journal holds the enrollment followed by the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L380) |
 
 ## Check peer routes, discovery, and sync
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the watcher saves the provider as an ordinary peer without route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L308) |
-| Then | `the saved peer entry has the provider's endpoint and no route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L315) |
-| Then | `the watcher's only listed peer has the provider's configured address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L328) |
-| Then | `the watcher reconnects to the provider with hybrid key exchange` | [Owner contact sockets](../owner_contacts/behaviour.rs#L337) |
-| When | `an unrelated peer requests the watcher's discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L412) |
-| Then | `the watcher returns no discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L424) |
-| When | `the contact sends a channel sync request to the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L430) |
-| Then | `the next two datagrams to the contact are owner history requests` | [Owner contact sockets](../owner_contacts/behaviour.rs#L446) |
-| Then | `the watcher has observed no channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L474) |
-| When | `the watcher adds the contact as an ordinary peer` | [Owner contact sockets](../owner_contacts/behaviour.rs#L479) |
-| Then | `the contact receives a channel sync reply from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L487) |
-| Then | `the watcher has observed channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L508) |
-| When | `the watcher adds an ordinary peer` | [Owner contact sockets](../owner_contacts/behaviour.rs#L513) |
-| Then | `the watcher returns only the ordinary peer's endpoint` | [Owner contact sockets](../owner_contacts/behaviour.rs#L527) |
+| When | `the watcher saves the provider as an ordinary peer without route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L322) |
+| Then | `the saved peer entry has the provider's endpoint and no route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L329) |
+| Then | `the watcher's only listed peer has the provider's configured address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L342) |
+| Then | `the watcher reconnects to the provider with hybrid key exchange` | [Owner contact sockets](../owner_contacts/behaviour.rs#L351) |
+| When | `an unrelated peer requests the watcher's discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L426) |
+| Then | `the watcher returns no discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L438) |
+| When | `the contact sends a channel sync request to the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L444) |
+| Then | `the next two datagrams to the contact are owner history requests` | [Owner contact sockets](../owner_contacts/behaviour.rs#L460) |
+| Then | `the watcher has observed no channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L488) |
+| Then | `the contact receives a channel sync reply from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L493) |
+| Then | `the watcher has observed channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L514) |
+| When | `^the watcher adds the (provider\|contact) as an ordinary peer$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L525) |
+| Then | `the watcher returns only the ordinary peer's endpoint` | [Owner contact sockets](../owner_contacts/behaviour.rs#L537) |
+
+## Issue and adopt delegations
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the (former\|active) owner issues a delegation to the agent$` | [Delegation adoption](../owner_contacts/adoption.rs#L154) |
+| Given | `the former owner records the signed recovery in its configuration` | [Delegation adoption](../owner_contacts/adoption.rs#L163) |
+| Given | `^the agent knows the former owner's recovery from (its configuration\|its journal tail\|its checkpoint)$` | [Delegation adoption](../owner_contacts/adoption.rs#L169) |
+| When | `^the agent asks to adopt the (former\|active) owner's delegation (over the local socket\|while stopped)$` | [Delegation adoption](../owner_contacts/adoption.rs#L224) |
+| Then | `the agent serves the active owner's delegation` | [Delegation adoption](../owner_contacts/adoption.rs#L244) |
+| Then | `adoption is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L260) |
+| Then | `the agent's active delegation file and contact stay unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L274) |
+| Then | `the agent leaves no delegation file` | [Delegation adoption](../owner_contacts/adoption.rs#L284) |
+| Then | `the agent's journal data stays unchanged` | [Delegation adoption](../owner_contacts/adoption.rs#L289) |
+| When | `the former owner tries to issue a new delegation to the agent` | [Delegation adoption](../owner_contacts/adoption.rs#L305) |
+| Then | `issuance is refused because the signer is retired` | [Delegation adoption](../owner_contacts/adoption.rs#L310) |
 
 ## Load, validate, and upgrade saved state
 

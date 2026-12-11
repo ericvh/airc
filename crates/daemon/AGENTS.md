@@ -18,4 +18,8 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
   `state::saved::behaviour::scenarios` runner for saved-state upgrades.
 - Owner contact file examples run in the library's
   `owner_contacts::behaviour::scenarios` runner. Owner contact startup and
-  exchange examples run on the `owner_contacts` integration target.
+  exchange examples run as `behaviour::scenarios` in the `owner_contacts`
+  integration target. Delegation adoption examples run as
+  `adoption::scenarios` in the same target. Use the runner's test filter
+  when selecting a scenario tag.
+  [Daemon step catalog](tests/features/step_catalog.md)

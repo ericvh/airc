@@ -3,8 +3,9 @@
 ## Status
 
 Proposed. Offline vote retries, moved-journal holds, abandonment replay,
-saved-state upgrades, backups, and owner contact configuration and exchange
-have executable scenarios. The remaining daemon families are pending.
+saved-state upgrades, backups, owner contact configuration and exchange,
+and delegation adoption have executable scenarios. The remaining daemon
+families are pending.
 
 ## Context
 
@@ -128,6 +129,7 @@ AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --li
 AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
 AIRC_DAEMON_SCENARIO=owner_contact_configuration cargo test --locked -p airc-daemon --lib owner_contacts::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=owner_contact_history cargo test --locked -p airc-daemon --test owner_contacts behaviour::scenarios
+AIRC_DAEMON_SCENARIO=delegation_adoption cargo test --locked -p airc-daemon --test owner_contacts adoption::scenarios
 ```
 
 The migration record maps the replaced assertions and records the

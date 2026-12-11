@@ -11,7 +11,9 @@ Feature: Startup and exchange of owner contact history
       Given a provider and watcher with separate daemon identities
       And the provider has the owner's signed enrollment and recovery
       And the provider starts
-      And the watcher is configured to share the full owner history with the provider
+      And the watcher configures owner contacts with the full history:
+        | route | peer     | address    |
+        | share | provider | advertised |
       When the operator checks the watcher's owner contact file
       Then the owner contact file passes the offline check
       When the operator attempts to start the watcher
@@ -36,16 +38,22 @@ Feature: Startup and exchange of owner contact history
       Given a provider and watcher with separate daemon identities
       And the provider has the owner's signed enrollment and recovery
       And the watcher announces its endpoint before the pairing is installed
-      And the provider is configured to share with the watcher's endpoint alone
+      And the provider configures owner contacts with the full history:
+        | route | peer    | address       |
+        | share | watcher | endpoint only |
       And the provider starts
-      And the watcher is configured to watch the provider using only the enrollment
+      And the watcher configures owner contacts with the enrollment:
+        | route | peer     | address    |
+        | watch | provider | advertised |
       When the watcher starts
       Then both daemons have no joined channels
       And the watcher's journal receives the full owner history
       When the watcher stops
       And the watcher saves the provider as an ordinary peer without route hints
       Then the saved peer entry has the provider's endpoint and no route hints
-      When the watcher is configured to watch the provider using the journal pin
+      When the watcher configures owner contacts with the journal pin:
+        | route | peer     | address    |
+        | watch | provider | advertised |
       And the watcher starts
       Then the watcher's only listed peer has the provider's configured address
       And the watcher reconnects to the provider with hybrid key exchange
@@ -64,7 +72,8 @@ Feature: Startup and exchange of owner contact history
       And the watcher has observed no channel sync from the contact
       When an unrelated peer requests the watcher's discovery addresses
       Then the watcher returns no discovery addresses
-      When the watcher adds an ordinary peer
+      When the provider starts as an ordinary peer
+      And the watcher adds the provider as an ordinary peer
       And an unrelated peer requests the watcher's discovery addresses
       Then the watcher returns only the ordinary peer's endpoint
       When the watcher adds the contact as an ordinary peer

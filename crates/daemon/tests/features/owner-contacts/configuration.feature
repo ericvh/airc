@@ -62,18 +62,21 @@ Feature: Reading owner contact configuration
 
   Rule: A file with an invalid version or route is refused
 
-    Scenario Outline: The daemon refuses a <route>
+    Scenario Outline: The daemon refuses <problem>
       Given a version 2 owner contact file
-      And its watch list contains <route>
+      And its watch list contains this route
+        """
+        <route>
+        """
       When the daemon checks the owner contact file
       Then it reports a settings error containing "<reason>"
       And the owner contact file stays byte for byte unchanged
 
       Examples:
-        | route                             | reason                         |
-        | an invalid address token          | owner entry 1: invalid peer address token |
-        | a mapping with an invalid key     | invalid peer authentication key |
-        | a mapping with an unknown field   | RouteToken                     |
+        | problem                  | route                                       | reason                                    |
+        | an invalid address token | "not a peer token"                          | owner entry 1: invalid peer address token |
+        | an invalid peer key      | {"addr":"{{address}}","peer_auth":"0003:00"} | invalid peer authentication key           |
+        | an unknown mapping field | {"addr":"{{address}}","other":1}            | RouteToken                                |
 
     Scenario Outline: The daemon refuses <problem>
       Given owner-contacts.yaml contains
@@ -92,7 +95,10 @@ Feature: Reading owner contact configuration
 
     Scenario: A newer file is refused before interpreting its routes
       Given a version 3 owner contact file
-      And its watch list contains a mapping with an unknown field
+      And its watch list contains this route
+        """
+        {"addr":"{{address}}","other":1}
+        """
       When the daemon reads the owner contact file
       Then it reports version 3 as newer than this build
       And the owner contact file stays byte for byte unchanged

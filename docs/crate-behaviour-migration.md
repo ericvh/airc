@@ -453,11 +453,13 @@ and fixtures.
 
 The owner contact migration replaces three native file tests and three
 native integration tests. The file reader passed 18 examples and 100
-steps. The real-daemon target passed four examples and 54 steps through
-loopback sockets and the journal. Owner adoption and migration signing
-after owner retirement still have native tests.
+steps. The owner contact history runner passed four examples and 55
+steps through loopback sockets and the journal. Its route table shares
+one step for watch and share routes, using the same terms as the
+configuration file.
 [File feature](../crates/daemon/tests/features/owner-contacts/configuration.feature) ·
-[History feature](../crates/daemon/tests/features/owner-contacts/history.feature)
+[History feature](../crates/daemon/tests/features/owner-contacts/history.feature) ·
+[Daemon step catalog](../crates/daemon/tests/features/step_catalog.md)
 
 | Native observation | Current observation |
 |---|---|
@@ -473,6 +475,20 @@ Skipping the version 1 route check failed at the mapping refusal in
 refused startup failed at the absent-pin observation in
 `history.feature:19`. The production code was restored for the full
 daemon suite.
+
+The delegation adoption runner passed five scenarios and 39 steps.
+Live adoption uses the local socket and checks the accepted chain and
+contact across refusal and restart. Stopped adoption isolates
+configuration, journal tail, and checkpoint evidence in separate
+examples. Each refusal leaves the delegation path absent and journal
+data unchanged. A former owner also tries to issue a new delegation
+after recording its recovery. Moving the delegation write ahead of
+verification failed the absent-file assertion in all three stopped
+examples at `adoption.feature:33`. The original order was restored
+before running the full daemon suite. Migration signing after owner
+retirement still has a native test.
+[Adoption feature](../crates/daemon/tests/features/identity/adoption.feature) ·
+[Bindings](../crates/daemon/tests/owner_contacts/adoption.rs)
 
 ### Protocol
 

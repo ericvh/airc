@@ -62,6 +62,15 @@ impl Configuration {
         self.original = bytes.to_vec();
     }
 
+    fn add_route(&mut self, list: &str, route: Value) {
+        let mut document: Value = serde_json::from_slice(&self.original).unwrap();
+        document["owners"][0][list]
+            .as_array_mut()
+            .unwrap()
+            .push(route);
+        self.write(document.to_string().as_bytes());
+    }
+
     fn pairings(&self) -> &Pairings {
         self.result
             .as_ref()
@@ -100,27 +109,28 @@ fn document(s: &mut Configuration, step: &Step) {
     );
 }
 
-#[given(
-    regex = r"^its (watch|share) list contains (a bare address|an address mapping with a pin|an address mapping without a pin|an invalid address token|a mapping with an invalid key|a mapping with an unknown field)$"
-)]
-fn route(s: &mut Configuration, list: String, form: String) {
+#[given(regex = r"^its (watch|share) list contains a bare address$")]
+fn bare_address(s: &mut Configuration, list: String) {
+    s.add_route(&list, json!(text::peer_addr(&s.endpoint)));
+}
+
+#[given(regex = r"^its (watch|share) list contains an address mapping (with|without) a pin$")]
+fn address_mapping(s: &mut Configuration, list: String, pin: String) {
     let addr = text::peer_addr(&s.endpoint);
-    let pin = text::peer_auth_key(&s.pin);
-    let route = match form.as_str() {
-        "a bare address" => json!(addr),
-        "an address mapping with a pin" => json!({"addr": addr, "peer_auth": pin}),
-        "an address mapping without a pin" => json!({"addr": addr}),
-        "an invalid address token" => json!("not a peer token"),
-        "a mapping with an invalid key" => json!({"addr": addr, "peer_auth": "0003:00"}),
-        "a mapping with an unknown field" => json!({"addr": addr, "peer_auth": pin, "other": 1}),
-        _ => unreachable!("route form matched the step"),
-    };
-    let mut document: Value = serde_json::from_slice(&s.original).unwrap();
-    document["owners"][0][list]
-        .as_array_mut()
-        .unwrap()
-        .push(route);
-    s.write(document.to_string().as_bytes());
+    let mut route = json!({"addr": addr});
+    if pin == "with" {
+        route["peer_auth"] = json!(text::peer_auth_key(&s.pin));
+    }
+    s.add_route(&list, route);
+}
+
+#[given(regex = r"^its (watch|share) list contains this route$")]
+fn route_document(s: &mut Configuration, list: String, #[step] step: &Step) {
+    let document = step.docstring.as_deref().expect("include one JSON route");
+    let route =
+        serde_json::from_str(&document.replace("{{address}}", &text::peer_addr(&s.endpoint)))
+            .unwrap();
+    s.add_route(&list, route);
 }
 
 #[when("the daemon reads the owner contact file")]
