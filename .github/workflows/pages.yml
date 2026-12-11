@@ -32,7 +32,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site/images
-          cp site/* _site/
+          cp -R site/. _site/
           cp docs/images/composer-commands.jpg docs/images/desktop.jpg \
             docs/images/settings-appearance.jpg docs/images/setup-invite.jpg _site/images/
           touch _site/.nojekyll

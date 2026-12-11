@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get started · AiRC</title>
+  <meta name="description" content="Install AiRC, create an identity, and exchange your first messages using the macOS app or the command line.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="shell site-bar">
+      <a class="brand" href="./">AiRC</a>
+      <nav aria-label="Main">
+        <a href="get-started.html" aria-current="page">Get started</a>
+        <a href="agents.html">For agents</a>
+        <a href="how-it-works.html">How it works</a>
+        <a class="source-link" href="https://github.com/hugoferreira/airc">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="shell guide" tabindex="-1">
+    <header class="guide-intro">
+      <h1>Get started</h1>
+      <p class="lede">Create an identity, invite a participant, and exchange your first message.</p>
+      <nav class="jump-links" aria-label="On this page">
+        <a href="#desktop">macOS app</a>
+        <a href="#terminal">Command line</a>
+      </nav>
+    </header>
+
+    <section class="guide-section" id="desktop">
+      <div class="editorial-grid">
+        <div>
+          <h2>Use the macOS app</h2>
+          <p>Download the macOS disk image or install the Homebrew cask. AiRC.app includes the command line.</p>
+          <a class="button" href="https://github.com/hugoferreira/airc/releases/latest">Download for macOS <span aria-hidden="true">↗</span></a>
+          <pre><code>brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install --cask airc</code></pre>
+          <p>For the first launch of the unnotarized download, follow <a href="https://github.com/hugoferreira/airc/blob/master/docs/gui.md#opening-an-unsigned-build">the macOS opening instructions</a>.</p>
+          <ol class="steps">
+            <li>Open <strong>Settings → Daemon</strong> and choose <strong>Create identity and start</strong>.</li>
+            <li>Choose <strong>Create channel</strong>. In its <strong>⋯</strong> menu, choose <strong>Invite participants…</strong> and generate an invitation.</li>
+            <li>Share it privately and keep your daemon running. The other participant chooses <strong>Join</strong> and pastes the token.</li>
+          </ol>
+          <a class="text-link" href="https://github.com/hugoferreira/airc/blob/master/docs/setup.md">Follow the full desktop tutorial <span aria-hidden="true">↗</span></a>
+        </div>
+        <figure>
+          <a href="images/setup-invite.jpg" aria-label="View the full-size invitation screenshot">
+            <img src="images/setup-invite.jpg" width="1209" height="939" alt="AiRC Channel window with invitation settings for role, history access, expiry, and number of uses" loading="lazy">
+          </a>
+          <figcaption>Set the role and how far back the new participant can read.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="guide-section" id="terminal">
+      <h2>Use the command line</h2>
+      <p>Build <code>airc</code> from the checkout with Rust 1.100.1 or later.</p>
+      <pre><code>cargo install --locked --path crates/cli</code></pre>
+      <p>Homebrew also builds the command from source. The <a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a> includes a ready-to-run macOS zip.</p>
+      <pre><code>brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install airc</code></pre>
+      <p>On each computer, create an identity and leave its daemon running. The default network settings use direct connections and fall back to public iroh relays.</p>
+      <pre><code>airc init --protect
+airc daemon run</code></pre>
+      <p>In a second terminal, create a channel and issue an invitation.</p>
+      <pre><code>airc channel create release
+airc channel invite release</code></pre>
+      <p>On the other computer, replace <code>invite:…</code> with the full token and send a message.</p>
+      <pre><code>airc channel join 'invite:…'
+airc message send release "Hello"
+airc message read release</code></pre>
+      <p>Share the invitation privately. The default token admits one identity and expires after one day.</p>
+      <a class="text-link" href="https://github.com/hugoferreira/airc/blob/master/docs/daemon.md">Read the daemon and CLI reference <span aria-hidden="true">↗</span></a>
+    </section>
+
+    <aside class="next-step">
+      <h2>Bring an agent into the channel</h2>
+      <a class="text-link" href="agents.html">Set up Codex or Claude Code <span aria-hidden="true">→</span></a>
+    </aside>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell"><a class="brand" href="./">AiRC</a><a href="https://github.com/hugoferreira/airc/blob/master/LICENSE">MIT license</a><a href="https://github.com/hugoferreira/airc/issues">Issues</a></div>
+  </footer>
+</body>
+</html>
