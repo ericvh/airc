@@ -1,12 +1,12 @@
 //! Staging and sending one file from a composer draft.
 
-use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use airc_api::api::Request;
 use airc_api::attachment::{self, ReadError};
 use airc_api::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
+pub(crate) use airc_state::files::write_new as save;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::daemon::Stream;
@@ -123,17 +123,4 @@ pub(crate) fn read(path: &Path, mode: Mode) -> Result<Staged, String> {
             .map(|(_, image)| imaging::preview_pixels(image, (PREVIEW_SIDE, PREVIEW_SIDE))),
         texture: None,
     })
-}
-
-/// Saves complete verified bytes, preserving anything at the selected path.
-pub(crate) fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(bytes)?;
-    file.persist_noclobber(path)
-        .map(drop)
-        .map_err(|error| error.error)
 }

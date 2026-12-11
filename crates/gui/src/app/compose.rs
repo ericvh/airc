@@ -303,7 +303,9 @@ impl Chat {
                 },
                 Some(path),
             ) => {
-                self.lookup(Query::SaveAttachment(channel, message, attachment, path));
+                if !self.lookup(Query::SaveAttachment(channel, message, attachment, path)) {
+                    self.app.note = Some(("Could not start saving the attachment.".into(), true));
+                }
             }
             (Picked::SaveAttachment { .. }, None) => {}
             (Picked::Attachment(destination), None) => {

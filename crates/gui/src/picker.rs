@@ -47,6 +47,13 @@ impl Pending {
             Err(TryRecvError::Disconnected) => Some(None),
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn chosen(path: PathBuf) -> Self {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(Some(path)).unwrap();
+        Self(receiver)
+    }
 }
 
 #[cfg(feature = "native")]

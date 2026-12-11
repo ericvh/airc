@@ -1089,13 +1089,35 @@ fn an_ordinary_attachment_saves_only_complete_original_bytes() {
 
     screen.chat.app.note = None;
     assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
-        channel,
-        message,
-        reference,
+        channel.clone(),
+        message.clone(),
+        reference.clone(),
         output.clone(),
     )));
     screen.until("Could not save the attachment:");
     assert_eq!(std::fs::read(output).unwrap(), b"existing content");
+
+    drop(screen.chat.worker.take());
+    let output = fixture.root.path().join("not saved.bin");
+    screen.chat.picking = Some((
+        super::Picked::SaveAttachment {
+            channel,
+            message,
+            attachment: reference,
+        },
+        crate::picker::Pending::chosen(output.clone()),
+    ));
+    screen.chat.poll_picker();
+    assert_eq!(
+        screen
+            .chat
+            .app
+            .note
+            .as_ref()
+            .map(|(text, error)| (text.as_str(), *error)),
+        Some(("Could not start saving the attachment.", true))
+    );
+    assert!(!output.exists());
 }
 
 #[test]
