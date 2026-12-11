@@ -794,11 +794,32 @@ the seat in the genesis. Each continuation follows the preceding
 commitment and names its successor as the former key. The transfer's
 commitment hashes the signed statement in the group's suite.
 
-The node will authenticate the genesis, resolve conflicting transfers,
-and check current authority before applying a decision. Lifecycle
-exchange and application are pending.
+### Portable channel lifecycle proofs
+
+A portable proof begins with version 1. In order it carries the detached
+statement, the canonical group genesis, optional detached archive heads,
+signed approvals, detached seat transfers, and detached owner records.
+The genesis contains public group terms and keys. The epoch wraps from
+the original Create envelope stay in the channel log. The total proof
+limit is 34 MiB. The decoder also bounds the genesis and each evidence
+list before decoding its entries.
+
+The expected group ID authenticates the genesis by its hash. Creator
+delegation links must verify and share a historical validity window.
+The proof includes one approval from the creating owner and, for
+deletion, one from every genesis observer seat. Approvals are ordered by
+authority with the owner first. Seat transfers are ordered by seat and
+preceding digest, starting with the genesis position. Each successor
+key and accepted rotation ID occurs at most once across these paths.
+Owner records follow predecessor order from enrollment and include the
+creating owner's genesis key on the verified path.
+
+A recipient compares the approval authority with its latest trusted
+owner and seat evidence before accepting a decision. For archive history
+it verifies the committed heads against the held author logs. Lifecycle
+exchange, durable application, and purge remain open.
 [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
-[Codec](../crates/proto/src/lifecycle.rs)
+[Proof codec](../crates/proto/src/lifecycle/proof.rs)
 
 ### Name advertisement frames
 

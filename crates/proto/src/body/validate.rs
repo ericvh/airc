@@ -456,7 +456,8 @@ impl crate::Genesis {
         if !self.observers.is_sorted_by(|a, b| a.identity < b.identity) {
             return Err(Error::Invalid("observers are not strictly ascending"));
         }
-        if self.creator_kem.suite != suite
+        if self.creator.suite != suite
+            || self.creator_kem.suite != suite
             || self.observers.iter().any(|o| {
                 o.identity.suite != suite || o.kem_key.suite != suite || o.identity == self.creator
             })

@@ -42,6 +42,11 @@ pub const MAX_LIFECYCLE_STATEMENT_BYTES: usize = 1024;
 pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
 /// Maximum encoded size of a detached lifecycle transfer with both signatures.
 pub const MAX_LIFECYCLE_TRANSFER_BYTES: usize = 32 * 1024;
+/// Most detached seat transfers in a group lifecycle proof.
+pub const MAX_LIFECYCLE_SEAT_TRANSFERS: usize = MAX_OWNER_TRANSFER_RECORDS;
+/// Total encoding budget for a lifecycle proof, including history and authorities.
+pub const MAX_LIFECYCLE_PROOF_BYTES: usize =
+    MAX_MIGRATION_HISTORY_BYTES + MAX_OWNER_TRANSFER_BYTES + 2 * 1024 * 1024;
 /// Maximum byte length of a migration policy file.
 pub const MAX_MIGRATION_POLICY_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of a migration approvals file.

@@ -11,8 +11,10 @@ use crate::migration::MigrationHistory;
 use crate::owner::OwnerRecordId;
 use crate::{ChannelId, Error, Result, Signable, Signed, limits};
 
+mod proof;
 mod transfer;
 
+pub use proof::{LifecycleEvidence, LifecycleProof};
 pub use transfer::{LifecycleSeatTransfer, SeatTransferStatement};
 
 const STATEMENT_DOMAIN: &str = "airc/channel-lifecycle-statement/v1";
@@ -188,7 +190,7 @@ fn check_group(channel: &ChannelId, registry: &Registry) -> Result<()> {
 }
 
 /// The authority claimed by a lifecycle endorsement.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum LifecycleApprover {
     /// The owner accountable for the creator seat.
     CreatingOwner,

@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed. Protocol verifies detached statements, approvals, and seat
-transfer evidence. A node with the group genesis verifies approvals
-against its trusted owner history and accepted permanent-seat rotations.
-Durable transitions, portable proof delivery, and purge remain open.
+Proposed. Protocol verifies detached statements and the authority evidence
+in portable lifecycle proofs. A node with the group genesis verifies approvals against its
+trusted owner history and accepted permanent-seat rotations, and can
+preview and check an archive boundary. Durable transitions, portable
+proof delivery, and purge remain open.
 
 ## Context
 
@@ -294,8 +295,8 @@ commitment and preserve the group, seat, and key continuity.
 The generated test exercises all three production suites. It changes a
 signed group, seat, rotation, or predecessor and renews only one signature
 at a time. It also checks canonical decoding and rejects a bad predecessor
-after both endpoints have signed. Node validation of the accepted rotation
-and conflicting transfer chains remains open.
+after both endpoints have signed. The replica authority check compares
+these transfers with the accepted permanent-seat rotations.
 [Transfer codec](../../crates/proto/src/lifecycle/transfer.rs) ·
 [Transfer test](../../crates/proto/tests/lifecycle_transfers.rs)
 
@@ -358,6 +359,26 @@ and strict Clippy. Eight mutation patches triggered their corresponding
 feature observations.
 [Node archive boundary scenarios](../../crates/node/tests/features/sim/lifecycle/archive.feature) ·
 [Node mutation patches](../../crates/node/tests/mutations)
+
+### Portable proof verification
+
+A recipient with the expected group ID can verify a versioned proof from
+public genesis, authority paths and approvals. The creating owner's
+genesis key may occur after enrollment on its verified owner history.
+Detached seat paths require fresh successors across all permanent seats.
+The proof carries the archive's exact committed history heads when the
+statement archives the group.
+
+This check establishes the carried authority paths. Receipt-time
+comparison with trusted local evidence, proof delivery, and journal
+transitions remain open.
+
+All 24 portable proof scenarios and their 125 steps passed, including
+Hybrid signatures. The Protocol and Node suites and strict Clippy passed.
+Seven mutation patches triggered their corresponding scenario checks.
+[Portable proof scenarios](../../crates/proto/tests/features/lifecycle/proof.feature) ·
+[Encoding](../protocol.md#portable-channel-lifecycle-proofs) ·
+[Proof mutation patches](../../crates/proto/tests/mutations)
 
 ## Consequences
 

@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle/proof/authority.rs
++++ b/crates/proto/src/lifecycle/proof/authority.rs
+@@ -125,5 +125,5 @@
+     }
+     if canonical {
+-        if !approvals.is_sorted_by(|left, right| left.0 < right.0) {
++        if approvals.is_empty() {
+             return Err(Error::NonCanonical);
+         }

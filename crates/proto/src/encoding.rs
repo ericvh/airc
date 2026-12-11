@@ -1,5 +1,5 @@
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
@@ -288,17 +288,17 @@ macro_rules! family {
 pub(crate) use family;
 
 /// Decodes one value from the front of `bytes`, returning what follows.
-pub(crate) fn take<T: DeserializeOwned>(bytes: &[u8]) -> Result<(T, &[u8])> {
+pub(crate) fn take<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<(T, &'a [u8])> {
     postcard::take_from_bytes(bytes).map_err(|error| Error::Decode(error.to_string()))
 }
 
 /// Decodes `count` values from the front of `bytes`. Postcard encodes a
 /// sequence as its length followed by its entries: read the length with
 /// [`take`] and bound it before calling this.
-pub(crate) fn take_seq<T: DeserializeOwned>(
-    mut bytes: &[u8],
+pub(crate) fn take_seq<'a, T: Deserialize<'a>>(
+    mut bytes: &'a [u8],
     count: usize,
-) -> Result<(Vec<T>, &[u8])> {
+) -> Result<(Vec<T>, &'a [u8])> {
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
         let (entry, rest) = take(bytes)?;

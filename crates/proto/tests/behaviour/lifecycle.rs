@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy, suites::Classic};
+use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy, SuiteId, suites::Classic};
 use airc_proto::lifecycle::{
     LifecycleAction, LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead,
     LifecycleStatement,
@@ -33,7 +33,7 @@ impl fmt::Debug for Case {
     }
 }
 
-fn boundary(
+pub(super) fn boundary(
     registry: &Registry,
     owner: &PublicKey,
     channel: &ChannelId,
@@ -48,33 +48,37 @@ fn boundary(
     MigrationHistory::new(channel.clone(), vec![head], registry).unwrap()
 }
 
-fn observer(registry: &Registry) -> (SecretKey, Observer) {
-    let suite = registry.get(Classic::ID).unwrap();
+pub(super) fn observer(registry: &Registry, suite: SuiteId) -> (SecretKey, Observer) {
+    let suite = registry.get(suite).unwrap();
     let mut entropy = SeededEntropy::new(b"observer seat");
     let (secret, identity) = suite.sig_keygen(&mut entropy).unwrap();
     let (_, kem_key) = suite.kem_keygen(&mut entropy).unwrap();
     (secret, Observer { identity, kem_key })
 }
 
-fn group(registry: &Registry, owner: &PublicKey, nonce: u8) -> ChannelId {
-    let suite = registry.get(Classic::ID).unwrap();
+pub(super) fn genesis(registry: &Registry, owner: &PublicKey, nonce: u8) -> Genesis {
+    let suite = registry.get(owner.suite).unwrap();
     let (_, creator_kem) = suite
         .kem_keygen(&mut SeededEntropy::new(b"genesis KEM"))
         .unwrap();
     Genesis {
-        suite: Classic::ID,
+        suite: owner.suite,
         creator: owner.clone(),
         creator_kem,
         creator_chain: vec![],
         name: "Group".into(),
         nonce: [nonce; 16],
-        observers: vec![observer(registry).1],
+        observers: vec![observer(registry, owner.suite).1],
         max_hops: limits::DEFAULT_MAX_HOPS,
         sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
         max_subs: limits::DEFAULT_MAX_SUBS,
     }
-    .channel_id(registry)
-    .unwrap()
+}
+
+fn group(registry: &Registry, owner: &PublicKey, nonce: u8) -> ChannelId {
+    genesis(registry, owner, nonce)
+        .channel_id(registry)
+        .unwrap()
 }
 
 #[given(regex = r"^the creating owner prepares (an archive|a deletion) statement$")]
@@ -174,7 +178,7 @@ fn changed_head(world: &mut Protocol) {
 fn observer_endorsement(world: &mut Protocol) {
     let case = world.lifecycle.as_mut().unwrap();
     let registry = &case.registry;
-    let (secret, seat) = observer(registry);
+    let (secret, seat) = observer(registry, Classic::ID);
     let observer = LifecycleApprover::Observer(seat.identity.clone());
     let signed = case.statement.endorse(
         observer.clone(),
@@ -194,7 +198,7 @@ fn observer_endorsement(world: &mut Protocol) {
 fn wrong_observer_signer(world: &mut Protocol) {
     let case = world.lifecycle.as_ref().unwrap();
     let registry = &case.registry;
-    let (_, seat) = observer(registry);
+    let (_, seat) = observer(registry, Classic::ID);
     let payload = encode(&(
         case.statement.commitment(registry).unwrap(),
         LifecycleApprover::Observer(seat.identity),

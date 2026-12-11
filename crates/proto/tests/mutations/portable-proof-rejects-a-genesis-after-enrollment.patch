@@ -1,0 +1,13 @@
+--- a/crates/proto/src/lifecycle/proof/authority.rs
++++ b/crates/proto/src/lifecycle/proof/authority.rs
+@@ -188,5 +188,9 @@
+     let pin = enrollment.change()?.enrollment_id(registry)?;
+     let history = VerifiedOwnerHistory::verify(&pin, records, registry)?;
+-    if !history.signing_keys().any(|key| key == owner) {
++    let enrollment = enrollment.change()?;
++    let crate::owner::OwnerChange::Enroll { keys, .. } = enrollment else {
++        unreachable!();
++    };
++    if &keys.signing != owner {
+         return Err(Error::Invalid(
+             "lifecycle owner history omits the genesis owner",
