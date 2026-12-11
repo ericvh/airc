@@ -448,7 +448,7 @@ the journal version and its private mode. Substituting a main-file-only
 copy failed at the checkpoint and first-message observation in
 `backup.feature:65`. The production copy was restored before the full
 daemon suite. The 65-line feature passed six scenarios and 38 steps
-on macOS in 0.26 seconds. Its integration target has 344 lines of bindings
+on macOS in 0.26 seconds. Its integration target has 347 lines of bindings
 and fixtures.
 
 ### Protocol

@@ -119,7 +119,14 @@ invariants, each for a reason named above. The crate gains `airc-testing` as a d
 
 `cargo test --locked -p airc-daemon` runs the daemon targets. The
 pre-migration run at `609ea18` passed 61 tests and ignored four.
-`AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration`
-selects the first feature. Its migration record maps the replaced
-assertions and records both negative checks.
+Select the migrated features with these commands.
+
+```sh
+AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration
+AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --lib state::saved::behaviour::scenarios
+AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
+```
+
+The migration record maps the replaced assertions and records the
+negative checks.
 [Daemon migration record](../crate-behaviour-migration.md#daemon)
