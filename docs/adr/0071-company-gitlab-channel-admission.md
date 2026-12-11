@@ -19,8 +19,8 @@ project before using the link. [Project request proposal](https://github.com/hug
 ### Vocabulary
 
 - **Admission request**. A submission for review that specifies a group
-  channel, a contact token for the identity seeking membership, and a
-  requested role. The submission carries no membership authority. A grant
+  channel, a full public contact token for the recipient, and a requested
+  role. The submission carries no membership authority. A grant
   establishes the admission. An invitation is a bearer token that asks
   the inviter's node to admit its holder.
 - **Admission identity provider**. An external service whose authenticated
@@ -37,15 +37,20 @@ project before using the link. [Project request proposal](https://github.com/hug
 
 ### Review and grant
 
-- A channel may use its GitLab forge as an admission identity provider when
-  a channel admin has set the forge and the company controls account
-  provisioning and access. The reviewer checks the issue author recorded by
-  GitLab, verifies the account's current access to the configured project,
-  and applies the admission criteria for that group channel. Access can be
-  inherited from a designated company group. Recheck the forge setting and
-  eligibility before approving a pending admission request. Each group
-  channel evaluates its own evidence.
+- A group admin opts into the intake and specifies who reviews requests and
+  which accounts qualify. The company controls account provisioning and
+  access on the configured GitLab instance. Use the group's own forge
+  setting as the scope of project evidence.
   [Channel forge](../forge.md#channel-forge)
+- In the intake project, use a distinct publishable label for each group.
+  The reviewer resolves the label to the exact group channel through the
+  intake configuration. Read the issue author's account ID from GitLab on
+  the configured instance. Resolve the forge project from the grantor's
+  current local channel state and verify that account's current access to
+  the project. If the policy requires membership of a designated company
+  group, check that membership directly. Effective project access can
+  include access through other groups.
+  [GitLab project membership](https://docs.gitlab.com/api/project_members/#retrieve-a-member-of-a-project)
 - Permission to create issues in the intake project lets the author submit
   an admission request. The configured forge project supplies evidence of
   GitLab project access, including when the intake project is separate.
@@ -55,13 +60,15 @@ project before using the link. [Project request proposal](https://github.com/hug
   [Invitations and grants](../daemon.md#bringing-two-parties-together)
 - The admission criteria specify whether an eligible account can designate
   an AiRC identity by submitting its contact token. Where they require proof
-  that the requester controls the identity, verify a fresh challenge tied to
-  the admission request, target group channel, and exact contact token.
-  Recheck the token before issuing the grant. If the channel requires
-  assurance that survives compromise of the GitLab account, confirm the
-  designation through an independently trusted route, such as a previously
-  verified AiRC identity. Keep the request pending if a required check cannot
-  be completed. [Contact token](../vocabulary.md#parties)
+  that the requester controls the identity, verify a one-use challenge
+  signed by the contact's signing key. Bind the challenge to its expiry,
+  the admission request, the exact group channel, and the full contact.
+  Before issuing the grant, re-read the issue and recheck the author,
+  submitted contact, current forge setting, and eligibility. If the channel
+  requires assurance that survives compromise of the GitLab account,
+  confirm the designation through an independently trusted route, such as
+  a previously verified AiRC identity. Keep the request pending if a
+  required check cannot be completed. [Contact token](../vocabulary.md#parties)
 - The channel operator or admin explicitly selects the recipient, role, and
   history access and issues the ordinary identity-specific grant. Start with
   `reader` and `--history new` unless the request warrants more access and the
@@ -117,9 +124,10 @@ of an explicit reader grant. The GitLab check submitted no issue.
   in group channels with and without a configured forge.
 - Check that an eligible author can designate a recipient when the channel
   allows it. Where proof is required, check that replacing the contact token
-  after verification requires a fresh proof. Model account compromise with
-  synthetic accounts and confirm that possession of a newly submitted key
-  cannot satisfy the independent confirmation rule.
+  after verification requires a fresh proof. Check that project access from
+  outside a required company group does not satisfy that policy. Model
+  account compromise with synthetic accounts and confirm that possession of
+  a newly submitted key cannot satisfy the independent confirmation rule.
 - Exercise denial and approval. Verify that a pending or denied request
   gives no access and that an approved recipient receives the selected role
   and history access. Remove its GitLab eligibility and verify that AiRC
