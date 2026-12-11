@@ -202,7 +202,7 @@ pub(crate) struct Channel {
     archive: Option<archive::AppliedArchive>,
     /// A verified competing proof whose structural history is incomplete.
     #[serde(skip)]
-    pending_archive: Option<Arc<airc_proto::migration::MigrationHistory>>,
+    pending_archive: Option<Arc<airc_proto::lifecycle::ArchiveBoundary>>,
     /// Retractions held, references among opened bodies, and bodies
     /// withheld under retractions. Rebuilt from the entries; not saved.
     #[serde(skip)]
@@ -424,6 +424,22 @@ impl Channel {
     pub fn removed(&mut self, identity: &PublicKey) -> bool {
         let current = self.acl.current();
         !current.members.contains_key(identity) && current.cutoffs.contains_key(identity)
+    }
+
+    /// Current and former verified holders may learn a lifecycle decision.
+    /// This does not grant history access.
+    pub(crate) fn lifecycle_member<'a>(
+        &mut self,
+        identities: impl IntoIterator<Item = &'a PublicKey>,
+    ) -> bool {
+        let current = self.acl.current();
+        identities
+            .into_iter()
+            .any(|identity| current.was_admitted(identity))
+    }
+
+    pub(crate) fn lifecycle_routing(&mut self) -> Arc<crate::acl::Resolution> {
+        self.acl.current()
     }
 
     /// The channel's hop limit.

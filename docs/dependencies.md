@@ -41,7 +41,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `rustix` 1.1 (`process`) | `airc-cli` on macOS | Real user ID for the launchd `gui/UID` domain | Running `/usr/bin/id -u` |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
-| `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
+| `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test), `airc-runtime` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
 | `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store` | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |

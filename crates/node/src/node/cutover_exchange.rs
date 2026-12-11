@@ -21,7 +21,7 @@ use airc_proto::migration::{
 use airc_proto::{ChannelId, decode_strict, encode, limits};
 
 use super::Node;
-use super::exchange::{PULL_TIMEOUT_MS, RateWindow};
+use super::exchange::{PULL_TIMEOUT_MS, RateWindow, evidence_page};
 use super::succession::CutoverEvidence;
 use super::sync::peer_signers;
 
@@ -144,7 +144,7 @@ impl Node {
                 let page = self
                     .served_evidence(&source, &cutover)
                     .and_then(|evidence| encode(&evidence).ok())
-                    .and_then(|bytes| page(&bytes, offset))
+                    .and_then(|bytes| evidence_page(&bytes, offset, limits::MIGRATION_PAGE_BYTES))
                     .unwrap_or((0, Vec::new()));
                 self.emit_migration(
                     from,
@@ -272,15 +272,4 @@ impl Node {
             self.send_bytes(to, bytes);
         }
     }
-}
-
-/// The page of `bytes` that starts at `offset`, with the total length.
-fn page(bytes: &[u8], offset: u32) -> Option<(u32, Vec<u8>)> {
-    let total = u32::try_from(bytes.len()).ok()?;
-    let start = offset as usize;
-    if start >= bytes.len() {
-        return None;
-    }
-    let end = (start + limits::MIGRATION_PAGE_BYTES).min(bytes.len());
-    Some((total, bytes[start..end].to_vec()))
 }

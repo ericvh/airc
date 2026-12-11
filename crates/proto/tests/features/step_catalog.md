@@ -52,11 +52,11 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^a portable (archive\|deletion) statement names a (self-owned\|delegated\|inconsistently delegated\|cross-suite\|hybrid) group( with two observers)?$` | [Protocol](../behaviour/lifecycle_proof.rs#L92) |
-| Given | `^the proof carries owner history (from\|through\|apart from) the genesis key$` | [Protocol](../behaviour/lifecycle_proof.rs#L177) |
-| Given | `^the proof carries (observer\|owner) seat consent to (\w+)(?: from (\w+))?$` | [Protocol](../behaviour/lifecycle_proof.rs#L227) |
-| Given | `^the (\w+) endorses the proof as (creating owner\|observer)(?: under (owner history\|a seat transfer))?( for another group)?$` | [Protocol](../behaviour/lifecycle_proof.rs#L262) |
-| When | `^a recipient verifies the proof(?: with (a substituted genesis\|a substituted boundary))?$` | [Protocol](../behaviour/lifecycle_proof.rs#L314) |
-| When | `^a recipient reads (a proof for another group\|a proof in a future version\|a proof with trailing bytes\|a proof larger than the limit\|a proof with reversed approvals\|a proof claiming too many approvals)$` | [Protocol](../behaviour/lifecycle_proof.rs#L334) |
-| Then | `the portable proof verifies` | [Protocol](../behaviour/lifecycle_proof.rs#L387) |
-| Then | `^portable proof verification refuses: "([^"]+)"$` | [Protocol](../behaviour/lifecycle_proof.rs#L392) |
+| Given | `^a portable (archive(?: with structural ranges)?\|deletion) statement names a (self-owned\|delegated\|inconsistently delegated\|cross-suite\|hybrid) group( with two observers)?$` | [Protocol](../behaviour/lifecycle_proof.rs#L93) |
+| Given | `^the proof carries owner history (from\|through\|apart from) the genesis key$` | [Protocol](../behaviour/lifecycle_proof.rs#L195) |
+| Given | `^the proof carries (observer\|owner) seat consent to (\w+)(?: from (\w+))?$` | [Protocol](../behaviour/lifecycle_proof.rs#L245) |
+| Given | `^the (\w+) endorses the proof as (creating owner\|observer)(?: under (owner history\|a seat transfer))?( for another group)?$` | [Protocol](../behaviour/lifecycle_proof.rs#L280) |
+| When | `^a recipient verifies the proof(?: with (a substituted genesis\|a substituted boundary\|stripped structural ranges))?$` | [Protocol](../behaviour/lifecycle_proof.rs#L332) |
+| When | `^a recipient reads (a proof for another group\|a proof in a future version\|a proof with trailing bytes\|a proof larger than the limit\|a proof with reversed approvals\|a proof claiming too many approvals)$` | [Protocol](../behaviour/lifecycle_proof.rs#L359) |
+| Then | `the portable proof verifies` | [Protocol](../behaviour/lifecycle_proof.rs#L412) |
+| Then | `^portable proof verification refuses: "([^"]+)"$` | [Protocol](../behaviour/lifecycle_proof.rs#L417) |

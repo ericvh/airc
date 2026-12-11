@@ -30,6 +30,9 @@ Feature: Keep shared history inside the selected archive
     And Ben can recover the excluded entry "Offline report" with file contents "Local notes"
     When the network reconnects
     And the replicas synchronize
+    And Cara records received lifecycle evidence
+    And the replicas synchronize
+    And Cara records received lifecycle evidence
     Then Cara reads these messages: "Shared report"
     When Ben restarts from the checkpoint
     Then Ben reads these messages: "Shared report"
@@ -76,10 +79,60 @@ Feature: Keep shared history inside the selected archive
     And the parties package the portable lifecycle proof as "archive"
     And Cara prepares receipt of "archive"
     And the prepared receipt is replayed after commit
-    Then Cara can use "Unseen" only as an archive dependency
+    Then Cara can use "Unseen" only as an archive dependency under the signed boundary
     And Cara reads these messages: "After revocation", "After readmission", "After readmission confirmed"
     When Cara restarts from the checkpoint
-    Then Cara can use "Unseen" only as an archive dependency
+    Then Cara can use "Unseen" only as an archive dependency under the signed boundary
+
+  Scenario: A signed structural position stays unreadable in either receipt order
+    Given Alice creates a channel
+    And Ben and Cara join as readers
+    And Alice sends "Background notes"
+    And Alice sends "Shared summary"
+    And the replicas synchronize
+    Then Ben reads these messages: "Background notes", "Shared summary"
+    Given the lifecycle statement archives the group as held by Alice using heads only
+    When Alice approves the lifecycle statement as the creating owner
+    And the parties package the portable lifecycle proof as "heads only"
+    Given the lifecycle statement archives the group as held by Alice keeping "Background notes" for ancestry only
+    When Alice approves the lifecycle statement as the creating owner
+    And the parties package the portable lifecycle proof as "archive"
+    And Ben prepares receipt of "heads only"
+    And the prepared receipt is replayed after commit
+    Then Ben reads these messages: "Background notes", "Shared summary"
+    When Ben prepares receipt of "archive"
+    And the prepared receipt is replayed after commit
+    And Cara prepares receipt of "archive"
+    And the prepared receipt is replayed after commit
+    And Cara prepares receipt of "heads only"
+    And the prepared receipt is replayed after commit
+    Then Ben and Cara read these messages: "Shared summary"
+    And Ben can use "Background notes" only as an archive dependency under the signed boundary
+    And Cara can use "Background notes" only as an archive dependency under the signed boundary
+    When Ben restarts from the checkpoint
+    Then Ben reads these messages: "Shared summary"
+    And Ben can use "Background notes" only as an archive dependency under the signed boundary
+
+  Scenario: A structural role grant cannot authorize a shared body
+    Given Alice creates a channel
+    And Ben and Cara join as readers
+    And the replicas synchronize
+    And Alice admits Cara as a writer
+    And the replicas synchronize
+    When Cara sends "Writer notes"
+    And Alice sends "Owner summary"
+    And the replicas synchronize
+    Then Ben reads these messages: "Writer notes", "Owner summary"
+    Given the lifecycle statement archives the group as held by Alice keeping the writer grant to Cara for ancestry only
+    When Alice approves the lifecycle statement as the creating owner
+    And the parties package the portable lifecycle proof as "archive"
+    And Ben prepares receipt of "archive"
+    And the prepared receipt is replayed after commit
+    Then Ben reads these messages: "Owner summary"
+    And Ben can use "Writer notes" only as an archive dependency
+    When Ben restarts from the checkpoint
+    Then Ben reads these messages: "Owner summary"
+    And Ben can use "Writer notes" only as an archive dependency
 
   Scenario: A certified cutover can be narrower than the archive
     Given Alice creates a channel

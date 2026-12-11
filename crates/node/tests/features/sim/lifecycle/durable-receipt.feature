@@ -45,7 +45,7 @@ Feature: Record lifecycle decisions and authority evidence
       When the prepared receipt is replayed after commit
       Then the replica for Alice selects "renewed"
 
-  Rule: Verified archives resolve by statement commitment and deletion takes precedence
+  Rule: Deletion takes precedence and archives prefer complete evidence
 
     Scenario: Two verified archive cuts give the same decision in either receipt order
       Given Alice creates a channel
@@ -113,11 +113,11 @@ Feature: Record lifecycle decisions and authority evidence
       And the replica for Ben selects "archive"
       And the replica for Ben holds no pending archive
 
-    Scenario: An incomplete lower archive leaves a verified archive selected until the boundary checks
+    Scenario: An incomplete preferred archive leaves a verified archive selected until the boundary checks
       Given Alice creates a channel
       And Ben joins as a reader
       And the replicas synchronize
-      And the lifecycle statement archives the group at genesis
+      And the lifecycle statement archives the group at genesis using heads only
       When Alice approves the lifecycle statement as the creating owner
       And the parties package the portable lifecycle proof as "initial archive"
       And Ben prepares receipt of "initial archive"

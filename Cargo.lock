@@ -468,6 +468,7 @@ dependencies = [
  "airc-state",
  "airc-store",
  "airc-testing",
+ "rusqlite",
  "tempfile",
  "tokio",
  "tracing",

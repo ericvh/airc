@@ -774,9 +774,12 @@ family during channel sync. Frame contents, limits, and pacing are in
 
 A detached channel lifecycle statement begins with version 1 followed
 by canonical postcard fields for the group ID and the transition.
-An archive includes the commitment of the ordered author heads used
-by cutover history. A deletion includes the group ID and its transition
-tag. The group suite hashes the versioned statement under
+The action tags are the original heads-only archive, deletion, and
+archive with structural ranges, in that order. Both archive actions
+commit to the exact ordered author heads used by cutover history. An
+archive with structural ranges also commits to the positions whose
+headers can establish ancestry without sharing their bodies or applying
+their ACL operations. The group suite hashes the versioned statement under
 `airc/channel-lifecycle-statement/v1`. A signed approval under
 `airc/channel-lifecycle-approval/v1` binds that digest, the claimed
 approver and authority head, and the signer. The statement is at most
@@ -797,12 +800,24 @@ commitment hashes the signed statement in the group's suite.
 ### Portable channel lifecycle proofs
 
 A portable proof begins with version 1. In order it carries the detached
-statement, the canonical group genesis, optional detached archive heads,
+statement, the canonical group genesis, optional detached archive boundary,
 signed approvals, detached seat transfers, and detached owner records.
 The genesis contains public group terms and keys. The epoch wraps from
 the original Create envelope stay in the channel log. The total proof
 limit is 34 MiB. The decoder also bounds the genesis and each evidence
 list before decoding its entries.
+
+The boundary field for a heads-only archive holds the unchanged cutover
+history encoding. An archive with structural ranges carries a version-1
+boundary with that history as a byte string followed by up to 65,536
+inclusive ranges. Each range gives a zero-based `u16` author index into
+the canonical heads and two `u64` sequence positions. Ranges are ordered
+by author and position. Ranges for one author cannot overlap or touch,
+and each lies within its head. The creator's genesis cannot be structural.
+The group's suite hashes the versioned boundary under
+`airc/channel-archive-boundary/v1`. The boundary has an 18 MiB limit within
+the proof's total limit. Readers distinguish an empty signed range list
+from a heads-only proof, which carries no signed range information.
 
 The expected group ID authenticates the genesis by its hash. Creator
 delegation links must verify and share a historical validity window.
@@ -817,10 +832,36 @@ creating owner's genesis key on the verified path.
 The node compares a received proof for a tracked group with its pinned
 owner paths and held seat evidence. It can check authority before the
 genesis envelope arrives. For archive history it verifies the committed
-heads against the held author logs. Lifecycle exchange, durable
-application, and purge remain open.
+heads against the held author logs before durably selecting it. A selected
+archive enforces its signed structural ranges even if the recipient lacks
+the source replica's evidence. Purge remains open.
 [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
 [Proof codec](../crates/proto/src/lifecycle/proof.rs)
+
+### Lifecycle exchange frames
+
+`00 41 49 52 43 08 01` precedes a canonical postcard payload with `Offer`,
+`Read`, `Page`, and `Known`, in that order. The group ID and a digest of the
+encoded proof under `airc/channel-lifecycle-proof/v1` identify one proof
+including its approvals. Renewal can change this digest while keeping the
+same statement. The new frame family leaves existing sync and envelope
+versions unchanged.
+
+`Read` and `Page` start at offsets aligned to the 1 MiB page size. The last
+page carries the remaining bytes. A complete proof is at most 34 MiB. One
+endpoint answers at most eight page requests a second. A node pulls one
+proof per endpoint and keeps at most two transfers across endpoints. An
+idle pull expires at one minute, a pull still in progress at two minutes.
+
+Only authenticated group routes carry offers, reads, pages, or receipt
+acknowledgements. A signed current or former member binding authorizes
+proof exchange. Sponsored mailbox routes require their transport key.
+A recipient sends `Known` only for a selected or pending durable receipt
+matching the offered digest. The acknowledgement permits ordinary archive
+backfill under the sender's existing history authorization. The exchange
+carries deletions and archives with signed structural ranges.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Frame codec](../crates/proto/src/lifecycle/exchange.rs)
 
 ### Name advertisement frames
 

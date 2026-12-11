@@ -1,6 +1,7 @@
 use airc_proto::lifecycle::{
-    LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence,
-    LifecycleProof, LifecycleSeatTransfer, LifecycleStatement, SeatTransferStatement,
+    ArchiveBoundary, ArchiveStructuralRange, LifecycleApproval, LifecycleApprover,
+    LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof, LifecycleSeatTransfer,
+    LifecycleStatement, SeatTransferStatement,
 };
 use airc_proto::migration::{MigrationHead, MigrationHistory};
 use airc_proto::owner::{OwnerChange, OwnerRecord, RecoveryPolicy, VerifiedOwnerHistory};
@@ -11,7 +12,7 @@ use super::*;
 pub(super) struct Example {
     statement: Option<LifecycleStatement>,
     genesis: Option<(airc_proto::Genesis, MigrationHead)>,
-    boundary: Option<MigrationHistory>,
+    boundary: Option<ArchiveBoundary>,
     approvals: Vec<Signed<LifecycleApproval>>,
     transfers: Vec<LifecycleSeatTransfer>,
     owner_path: Vec<OwnerRecord>,
@@ -24,9 +25,9 @@ pub(super) struct Example {
 }
 
 #[given(
-    regex = r"^the lifecycle statement (deletes the group|archives the group at genesis|archives the group as held by \w+)$"
+    regex = r#"^the lifecycle statement (deletes the group|archives the group at genesis|archives the group as held by \w+)(?: keeping ("[^"]+"|the \w+ grant to \w+) for ancestry only|( using heads only))?$"#
 )]
-fn lifecycle_statement(s: &mut Scenario, action: String) {
+fn lifecycle_statement(s: &mut Scenario, action: String, structural: String, legacy: String) {
     let c = s.channel.as_mut().unwrap();
     let registry = c.world.registry.clone();
     let (_, head) = s.lifecycle.genesis.get_or_insert_with(|| {
@@ -46,14 +47,61 @@ fn lifecycle_statement(s: &mut Scenario, action: String) {
             .node(&c.participants[replica].0)
             .preview_archive(&c.id)
             .unwrap();
-        (
-            preview.statement(false).unwrap().clone(),
-            Some(preview.boundary().clone()),
-        )
+        let statement = preview.statement(false).unwrap();
+        let history = preview.boundary().history();
+        if !legacy.is_empty() {
+            (
+                LifecycleStatement::archive(history, &registry).unwrap(),
+                Some(history.clone().into()),
+            )
+        } else if structural.is_empty() {
+            (statement.clone(), Some(preview.boundary().clone()))
+        } else {
+            let node = c.world.node(&c.participants[replica].0);
+            let id = if let Some((role, member)) = structural
+                .strip_prefix("the ")
+                .and_then(|grant| grant.split_once(" grant to "))
+            {
+                let identity = &c.participants[member].1;
+                let role = member_role(role);
+                node.valid_ids(&c.id)
+                    .unwrap()
+                    .into_iter()
+                    .find(|id| {
+                        node.export(&c.id, id).is_some_and(|signed| {
+                            matches!(Envelope::open(&signed, &registry).unwrap().envelope.body,
+                            Body::Acl(AclOp::Grant(grant)) if &grant.subject == identity && grant.role == role)
+                        })
+                    })
+                    .expect("the member was admitted")
+            } else {
+                c.messages[structural.trim_matches('"')].clone()
+            };
+            let entry = common::head_of(node, &c.id, &id, &registry);
+            let index = history
+                .heads()
+                .binary_search_by(|head| head.author.cmp(&entry.author))
+                .unwrap();
+            let range = ArchiveStructuralRange {
+                head: u16::try_from(index).unwrap(),
+                first: entry.seq,
+                last: entry.seq,
+            };
+            let boundary = ArchiveBoundary::new(history.clone(), vec![range]).unwrap();
+            (
+                LifecycleStatement::archive_boundary(&boundary, &registry).unwrap(),
+                Some(boundary),
+            )
+        }
     } else {
-        let boundary = MigrationHistory::new(c.id.clone(), vec![head.clone()], &registry).unwrap();
+        let history = MigrationHistory::new(c.id.clone(), vec![head.clone()], &registry).unwrap();
+        let boundary = if legacy.is_empty() {
+            ArchiveBoundary::new(history, Vec::new()).unwrap()
+        } else {
+            history.into()
+        };
         (
-            LifecycleStatement::archive(&boundary, &registry).unwrap(),
+            LifecycleStatement::archive_boundary(&boundary, &registry).unwrap(),
             Some(boundary),
         )
     };
@@ -324,6 +372,19 @@ fn package_lifecycle(s: &mut Scenario, include_history: String, label: String) {
         assert!(example.proofs.insert(label, bytes.clone()).is_none());
     }
     example.portable = Some(bytes);
+}
+
+#[when(regex = r"^(\w+) records received lifecycle evidence$")]
+fn record_lifecycle_evidence(s: &mut Scenario, actor: String) {
+    let c = s.channel();
+    let node = c.world.node(&c.participants[&actor].0);
+    while let Some((channel, proof)) = node.take_lifecycle_candidate() {
+        let receipt = node.prepare_lifecycle_receipt(&channel, &proof).unwrap();
+        receipt.authority.unwrap();
+        if let Some(record) = receipt.record {
+            node.restore(record).unwrap();
+        }
+    }
 }
 
 #[when(
@@ -857,8 +918,10 @@ fn excluded_entry_not_recoverable(s: &mut Scenario, actor: String, message: Stri
     );
 }
 
-#[then(regex = r#"^(\w+) can use "([^"]+)" only as an archive dependency$"#)]
-fn structural_archive_entry(s: &mut Scenario, actor: String, message: String) {
+#[then(
+    regex = r#"^(\w+) can use "([^"]+)" only as an archive dependency( under the signed boundary)?$"#
+)]
+fn structural_archive_entry(s: &mut Scenario, actor: String, message: String, signed: String) {
     let c = s.channel.as_mut().unwrap();
     let (peer, identity) = &c.participants[&actor];
     let id = &c.messages[&message];
@@ -878,12 +941,22 @@ fn structural_archive_entry(s: &mut Scenario, actor: String, message: String) {
             .unwrap()
             .is_none()
     );
-    if let Some(signed) = node.export(&c.id, id) {
+    if let Some(envelope) = node.export(&c.id, id) {
+        let envelope = Envelope::open(&envelope, &registry).unwrap().envelope;
+        assert!(!envelope.has_body());
+        if !signed.is_empty() {
+            assert!(
+                s.lifecycle
+                    .boundary
+                    .as_ref()
+                    .unwrap()
+                    .is_structural(&envelope.author, envelope.seq)
+            );
+        }
+    } else {
         assert!(
-            !Envelope::open(&signed, &registry)
-                .unwrap()
-                .envelope
-                .has_body()
+            signed.is_empty(),
+            "the signed structural header can still travel"
         );
     }
 }

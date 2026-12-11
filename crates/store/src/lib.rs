@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -330,6 +330,9 @@ fn step(
         // 33 adds lifecycle receipt records and checkpoint version 15.
         // The database layout and all records of version 32 stay readable.
         32 => Ok(()),
+        // 34 checkpoints can retain tombstone routing without retired rows.
+        // Version 33 remains readable and its next checkpoint writes version 16.
+        33 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

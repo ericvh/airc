@@ -13,8 +13,12 @@ history import and export, and decoded keys. Checkpoint and journal replay
 preserve this isolation and the proof authority evidence. Archives enforce
 their selected branch and the applied cutover, preserve locally known
 restrictions, and keep excluded entries available to their local authors.
-Portable evidence of voided structural positions, proof delivery, client
-integration, and purge remain open.
+New proofs also commit to the structural positions the preview retains.
+Bounded peer exchange delivers proofs on authenticated group routes and
+records them before archived backfill. Deleted replicas retain proof-only
+access after journal purge. The journal removes retired replica history
+and restarts reclamation when interrupted. Invitation replies, managed
+history files, backup admission, and client integration remain open.
 
 ## Context
 
@@ -93,7 +97,10 @@ exclude later entries it holds, including entries by other authors that
 depend on the gap. Previously held content can still establish
 continuity through its retained structural records. A voided position is
 included only where a valid entry needs its structural record as part of
-an author prefix or dependency.
+an author prefix or dependency. The owner's approval commits to those
+structural positions as well as the heads. A recipient uses signed structural
+positions for ancestry and keeps their bodies and ACL authority out of the
+archive. Local evidence of revocation or forks keeps restricting the archive.
 [Retention](../mailbox.md#choose-how-much-a-replica-keeps)
 
 Before signing, preview the exact boundary. Report known gaps and the
@@ -120,8 +127,9 @@ Archive keeps those local entries available for manual recovery and excludes
 them from shared history and transfer. A later delete purges them too.
 
 The group ID does not reopen. A fresh group can use the same name.
-A certified successor is governed by its own lifecycle. Concurrent accepted
-archive statements resolve by the lowest canonical statement digest.
+A certified successor is governed by its own lifecycle. Archives with
+signed structural ranges take precedence over heads-only archives.
+Within each format, the lowest canonical statement digest wins.
 Every resolved archive state is read-only.
 
 ### Preserve verified succession
@@ -350,7 +358,7 @@ A replica previews exact author heads, known log gaps, missing dependency
 IDs, and the count and ranges of held valid entries outside the cut.
 The creating owner approves the resulting statement. A partial preview
 requires explicit acceptance before it yields the unsigned statement
-committing to its heads. Verification distinguishes missing history from
+committing to its heads and structural ranges. Verification distinguishes missing history from
 a mismatch with held history. Retained structural records establish
 continuity after the replica prunes ciphertext.
 
@@ -360,10 +368,11 @@ evidence. A preferred pending proof permits bounded backfill without
 widening shared history before selection. A known voided legacy envelope
 with no detachable header cannot be served as a structural record.
 
-The proof commits to exact heads. A replica that lacks the ACL operation or
-fork evidence that voided a structural position still needs portable
-evidence of that exclusion. The daemon catch-up and confirmation flow
-also remains open. The preview reports missing IDs directly referenced by
+The portable boundary carries signed structural ranges. A replica applies
+them even when it lacks the revocation or fork evidence held by the signer.
+A heads-only receipt remains readable and relies on local evidence for
+structural positions. The daemon catch-up and confirmation flow remains
+open. The preview reports missing IDs directly referenced by
 valid excluded entries. Catch-up also needs to follow structural records
 that those entries depend on.
 Thirteen archive scenarios passed, along with the Node and Protocol suites
@@ -417,20 +426,20 @@ after a restart. They dispute new approvals while the selected proof
 keeps the authority verified at its original receipt.
 
 An archive whose history is missing can wait for backfill. The node
-keeps the lowest pending archive commitment, accepts renewed approvals
-for it, and checks current authority at promotion. Contradictory held
+keeps the preferred pending archive under the same format and digest
+ordering, accepts renewed approvals for it, and checks current authority
+at promotion. Contradictory held
 history clears that pending boundary. Once the archive checks its held
-history, it competes with other verified archives by lowest statement
-commitment. A deletion receipt takes precedence over both verified and
-pending archives.
+history, it competes with other verified archives under the same ordering.
+A deletion receipt takes precedence over both verified and pending archives.
 
 Journal version 33 and checkpoint version 15 carry receipts and conflict
 evidence. Earlier journals and checkpoints are readable. The shared
 runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
-Applying these receipts to authoring, reading, sync, purge and the
-operator-facing APIs remains open.
+Receipts close authoring and filter shared reads and transfers.
+Operator-facing APIs and managed-file cleanup remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -438,6 +447,57 @@ The Node, Protocol, Runtime and Store suites, the CLI runtime cases, and
 strict Clippy passed. Five mutation patches triggered scenario failures.
 [Durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
+
+### Peer delivery and durable backfill
+
+An authenticated current or former holder can receive a proof on an
+existing group route. A sponsored mailbox still proves its registered
+transport key. Held routing evidence permits proof exchange after
+retirement and replay. A deleted holder keeps sponsored mailbox routes
+when another live registration for that endpoint does not take precedence.
+The exchange serves the selected proof, and its digest includes renewed
+approvals. Heads-only archives remain readable locally. The peer exchange
+requires portable signed ranges before serving archived history.
+
+The recipient appends the receipt before acknowledging it. A durable
+pending archive can acknowledge the proof to request history while the
+replica verifies the boundary. Backfill, explicit history import, and
+restart can recheck a pending boundary. The sender waits for the exact
+receipt acknowledgement before ordinary archived history transfers.
+
+The Node scenarios exercise authentication, former holders, durable
+backfill acknowledgement and checkpoint promotion. The Runtime journal
+test reopens a keyless mailbox and verifies that it delivers the deletion
+with the owner offline in the in-memory transport. A sponsored reconnect
+through the real transport remains to be checked.
+
+[Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
+[Runtime journal](../../crates/runtime/src/journal.rs)
+
+### Live journal purge
+
+Journal format 34 writes checkpoint version 16. Version 15 checkpoints
+and earlier journals remain readable. A deletion marks journal reclamation
+pending before the checkpoint replaces the retired replica and its rows
+with the tombstone and proof-only routing and authority evidence. The
+checkpoint transaction also disposes of the tail it subsumes. Successful
+SQLite compaction truncates the old WAL before the driver clears the
+pending marker. A blocked reader delays reclamation while the deletion
+continues to close the group. Reopen resumes work from the marker or an
+unpurged retired replica.
+
+A purged holder can verify renewal under updated trusted owner history and
+previously recorded seat continuity. A new detached seat move whose source
+log has already been removed requires a holder with that evidence.
+
+The Runtime fixture opens a version 15 checkpoint with a pending deletion,
+restarts before checkpoint replacement and before compaction, and holds a
+SQLite reader across the checkpoint. It verifies that the marker survives
+the blocked compaction, the live database and WAL lose the retired chat
+ciphertext and genesis key wrap, and an unrelated group stays readable.
+The mailbox fixture serves a deletion after journal purge and restart.
+
+[Runtime purge and mailbox tests](../../crates/runtime/src/journal.rs)
 
 ## Consequences
 
@@ -473,8 +533,14 @@ The [archive enforcement scenarios](../../crates/node/tests/features/sim/lifecyc
 exercise authorized in-bound sync, excluded edits and attachments, both
 orders of boundary size, held revocations, and a competing fork branch.
 Recovery verifies the original attachment bytes after checkpoint replay.
-The Node, Runtime, Daemon, and Mailbox suites and strict Clippy passed.
-Four Node mutations and the Runtime replay mutation failed their expected checks.
+The scenarios also verify both receipt orders for legacy and portable
+proofs and keep bodies out of the archive when a structural role grant
+is their only authority. The protocol scenario checks that stripping
+signed ranges invalidates the proof.
+
+The Protocol, Node, Runtime, Daemon, and Mailbox suites and strict Clippy
+passed. Two further mutations failed the checks for portable proof
+precedence and structural role authority.
 
 Verify these cases before release.
 

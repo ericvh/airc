@@ -457,7 +457,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
     assert!(upgraded.holds_clear_notices());
     assert_eq!(upgraded.pending_notices(), world.node(a).pending_notices());
     let sealed = upgraded.checkpoint().unwrap();
-    assert_eq!(sealed.state.first(), Some(&15));
+    assert_eq!(sealed.state.first(), Some(&16));
     upgraded.checkpoint_written();
     assert!(!upgraded.holds_clear_notices());
     // Another identity's node cannot open the sealed notice.

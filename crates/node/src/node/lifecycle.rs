@@ -1,19 +1,20 @@
 //! Verify approvals against the replica's genesis, ACL, and trusted histories.
 
 mod durable;
+mod purge;
 mod receipt;
 
 pub use durable::PreparedLifecycleReceipt;
 pub(super) use durable::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef, journal_deletions};
+pub(super) use purge::PurgedGroups;
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
 use airc_crypto::{Digest, PublicKey, Registry};
 use airc_proto::lifecycle::{
-    LifecycleAction, LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead,
+    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead,
     LifecycleSeatTransfer, LifecycleStatement,
 };
-use airc_proto::migration::MigrationHistory;
 use airc_proto::owner::{OwnerRecordId, VerifiedOwnerHistory};
 use airc_proto::{ChannelId, Error as ProtocolError, MsgId, Signable, Signed};
 
@@ -143,14 +144,14 @@ impl Node {
     pub fn verify_archive_boundary(
         &self,
         statement: &LifecycleStatement,
-        boundary: &MigrationHistory,
+        boundary: &ArchiveBoundary,
     ) -> crate::Result<()> {
         self.require_not_deleted(statement.channel())?;
-        statement.check_boundary_commitment(boundary, &self.registry)?;
+        statement.check_archive_boundary(boundary, &self.registry)?;
         self.channels
             .get(statement.channel())
             .ok_or(Error::UnknownChannel)?
-            .verify_archive_history(boundary, MigrationStage::Applying)
+            .verify_archive_history(boundary.history(), MigrationStage::Applying)
     }
 
     /// Diagnoses a set of approvals against the held genesis, contacts, and

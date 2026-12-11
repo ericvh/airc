@@ -1,8 +1,6 @@
 --- a/crates/node/src/node/checkpoint.rs
 +++ b/crates/node/src/node/checkpoint.rs
-@@ -540,10 +540,8 @@
-                 replica.set_pending_archive(Some(history.clone()));
-             }
+@@ -548,6 +548,4 @@
          }
 -        for (id, replica) in &mut self.channels {
 -            if !self.replay_deletions.contains(id) {
@@ -11,5 +9,3 @@
 +        for replica in self.channels.values_mut() {
 +            replica.restore_keys(&self.kem_secrets, &self.registry);
          }
-         self.notices.clear();
-         for notice in clear_notices {

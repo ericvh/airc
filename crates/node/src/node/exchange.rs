@@ -34,6 +34,21 @@ impl RateWindow {
     }
 }
 
+/// A page beginning at `offset` together with its complete evidence length.
+pub(super) fn evidence_page(
+    bytes: &[u8],
+    offset: u32,
+    page_bytes: usize,
+) -> Option<(u32, Vec<u8>)> {
+    let total = u32::try_from(bytes.len()).ok()?;
+    let start = offset as usize;
+    if start >= bytes.len() {
+        return None;
+    }
+    let end = start.saturating_add(page_bytes).min(bytes.len());
+    Some((total, bytes[start..end].to_vec()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

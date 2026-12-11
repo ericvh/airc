@@ -1,7 +1,7 @@
 //! Key update validation, local keyrings, usable epochs, key requests,
 //! key entitlement, and KEM key confirmation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
@@ -10,6 +10,15 @@ use airc_proto::{
 
 use super::{Channel, Locals, Reject};
 use crate::acl::Member;
+
+// A second wrap can supply content for an epoch already held in control-only form.
+fn complete_epoch_key(held: &mut EpochKeys, delivered: EpochKeys) -> bool {
+    if held.content.is_some() || held.control != delivered.control {
+        return false;
+    }
+    held.content = delivered.content;
+    held.content.is_some()
+}
 
 impl Channel {
     /// Only the presence of a wrap can be checked here. Whether it decrypts
@@ -116,24 +125,18 @@ impl Channel {
                 self.failed.push((wrap.recipient.clone(), id.clone()));
                 continue;
             };
-            let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
             let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
             for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
-                if !self.epochs.contains_key(&epoch) {
+                if !self.epochs.contains_key(&epoch) || !self.shares_archived_key(&epoch) {
                     continue;
                 }
+                let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
                 match ring.get_mut(&epoch) {
                     None => {
                         opens_more |= epoch != *id;
                         ring.insert(epoch, delivered);
                     }
-                    // Keys already held are never replaced, only completed.
-                    Some(held) => {
-                        if held.content.is_none() && held.control == delivered.control {
-                            opens_more |= delivered.content.is_some();
-                            held.content = delivered.content;
-                        }
-                    }
+                    Some(held) => opens_more |= complete_epoch_key(held, delivered),
                 }
             }
         }
@@ -310,11 +313,7 @@ impl Channel {
                 ring.insert(epoch.clone(), keys);
                 true
             }
-            Some(held) if held.content.is_none() && held.control == keys.control => {
-                held.content = keys.content;
-                held.content.is_some()
-            }
-            Some(_) => false,
+            Some(held) => complete_epoch_key(held, keys),
         };
         if added {
             self.dirty.insert(me.clone());
@@ -363,7 +362,8 @@ impl Channel {
             {
                 if self.archive_allows(&id) {
                     self.absorb(&id, &envelope, keys, locals, registry);
-                } else {
+                }
+                if !recovery.is_empty() {
                     self.restore_excluded_keys(&id, &envelope, keys, locals, registry, &recovery);
                 }
             }
@@ -395,7 +395,14 @@ impl Channel {
                 .map(|key| (id.clone(), key));
             for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
                 if epochs.contains(&epoch) {
-                    ring.entry(epoch).or_insert(delivered);
+                    match ring.entry(epoch) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(delivered);
+                        }
+                        Entry::Occupied(mut entry) => {
+                            complete_epoch_key(entry.get_mut(), delivered);
+                        }
+                    }
                 }
             }
         }
