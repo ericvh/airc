@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use airc_crypto::{Digest, PublicKey, Registry};
 use airc_proto::lifecycle::{
-    LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleSeatTransfer,
+    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleSeatTransfer,
 };
-use airc_proto::migration::MigrationHistory;
 use airc_proto::owner::{OwnerRecord, VerifiedOwnerHistory};
 use airc_proto::{ChannelId, Error as ProtocolError};
 use serde::{Deserialize, Serialize};
@@ -43,37 +42,52 @@ pub(super) struct Received {
 struct Decision {
     bytes: Vec<u8>,
     action: LifecycleAction,
-    boundary: Option<Arc<MigrationHistory>>,
+    boundary: Option<Arc<ArchiveBoundary>>,
     approvals: Vec<LifecycleApproval>,
     digest: Digest,
 }
 
+// Prefer complete archive evidence to heads-only receipts from older builds.
+fn decision_order<'a>(action: &LifecycleAction, digest: &'a Digest) -> (u8, &'a Digest) {
+    let priority = match action {
+        LifecycleAction::Delete => 0,
+        LifecycleAction::ArchiveWithStructuralRanges { .. } => 1,
+        LifecycleAction::Archive { .. } => 2,
+    };
+    (priority, digest)
+}
+
 impl Decision {
+    fn order(&self) -> (u8, &Digest) {
+        decision_order(&self.action, &self.digest)
+    }
+
     fn replaced_by(
         &self,
         action: &LifecycleAction,
         approvals: &[LifecycleApproval],
         digest: &Digest,
     ) -> bool {
-        match (
-            self.action == LifecycleAction::Delete,
-            action == &LifecycleAction::Delete,
-        ) {
-            (true, false) => false,
-            (false, true) => true,
-            _ => digest < &self.digest || (digest == &self.digest && self.approvals != approvals),
-        }
+        let proposed = decision_order(action, digest);
+        let held = self.order();
+        proposed < held || (proposed == held && self.approvals != approvals)
     }
 }
 
 impl Received {
-    fn wants_pending(&self, digest: &Digest, approvals: &[LifecycleApproval]) -> bool {
-        self.decision.as_ref().is_none_or(|current| {
-            current.action != LifecycleAction::Delete && digest < &current.digest
-        }) && self.pending_archive.as_ref().is_none_or(|pending| {
-            digest < &pending.digest
-                || (digest == &pending.digest && pending.approvals != approvals)
-        })
+    fn wants_pending(
+        &self,
+        action: &LifecycleAction,
+        digest: &Digest,
+        approvals: &[LifecycleApproval],
+    ) -> bool {
+        self.decision
+            .as_ref()
+            .is_none_or(|current| decision_order(action, digest) < current.order())
+            && self
+                .pending_archive
+                .as_ref()
+                .is_none_or(|pending| pending.replaced_by(action, approvals, digest))
     }
 
     fn install(&mut self, decision: Option<Decision>, pending_archive: Option<Decision>) {
@@ -82,15 +96,17 @@ impl Received {
                 old.replaced_by(&decision.action, &decision.approvals, &decision.digest)
             })
         {
-            if self.pending_archive.as_ref().is_some_and(|pending| {
-                decision.action == LifecycleAction::Delete || decision.digest <= pending.digest
-            }) {
+            if self
+                .pending_archive
+                .as_ref()
+                .is_some_and(|pending| decision.order() <= pending.order())
+            {
                 self.pending_archive = None;
             }
             self.decision = Some(decision);
         }
         if let Some(pending) = pending_archive
-            && self.wants_pending(&pending.digest, &pending.approvals)
+            && self.wants_pending(&pending.action, &pending.digest, &pending.approvals)
         {
             self.pending_archive = Some(pending);
         }
@@ -220,7 +236,7 @@ impl LifecycleReceipts {
     pub(in crate::node) fn archive_boundaries(
         &self,
         pending: bool,
-    ) -> impl Iterator<Item = (&ChannelId, &Arc<MigrationHistory>)> {
+    ) -> impl Iterator<Item = (&ChannelId, &Arc<ArchiveBoundary>)> {
         self.0.iter().filter_map(move |(id, group)| {
             let decision = if pending {
                 &group.pending_archive
@@ -393,7 +409,10 @@ impl Node {
     /// Checks whether a selected lifecycle receipt forbids new channel writes.
     pub fn require_lifecycle_writable(&self, channel: &ChannelId) -> Result<()> {
         match self.lifecycle_action(channel) {
-            Some(LifecycleAction::Archive { .. }) => Err(crate::Error::ArchivedChannel),
+            Some(
+                LifecycleAction::Archive { .. }
+                | LifecycleAction::ArchiveWithStructuralRanges { .. },
+            ) => Err(crate::Error::ArchivedChannel),
             Some(LifecycleAction::Delete) => Err(crate::Error::DeletedChannel),
             None => Ok(()),
         }
@@ -475,7 +494,9 @@ impl Node {
                 .is_none_or(|old| old.digest != digest);
         let pending = admitted
             && missing_history
-            && group.is_none_or(|group| group.wants_pending(&digest, proof.approvals()));
+            && group.is_none_or(|group| {
+                group.wants_pending(proof.statement().action(), &digest, proof.approvals())
+            });
         let scoped = group.map(|group| &group.owners);
         let owner_history = match proof.creating_owner_history() {
             Some(history)

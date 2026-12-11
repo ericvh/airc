@@ -5,6 +5,16 @@ Feature: Portable group lifecycle proof
   verifies the decision from the public genesis and signed evidence.
   The exchange requires no channel keys or key wraps.
 
+  Rule: The portable archive commits to which positions retain only structure
+
+    Scenario: A proof carries the signed structural ranges
+      Given a portable archive with structural ranges statement names a hybrid group
+      And the owner endorses the proof as creating owner
+      When a recipient verifies the proof
+      Then the portable proof verifies
+      When a recipient verifies the proof with stripped structural ranges
+      Then portable proof verification refuses: "archive boundary does not match the statement"
+
   Rule: The creating owner's authority is rooted in the genesis
 
     Scenario Outline: The owner can archive a group created on its behalf

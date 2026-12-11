@@ -13,8 +13,8 @@ history import and export, and decoded keys. Checkpoint and journal replay
 preserve this isolation and the proof authority evidence. Archives enforce
 their selected branch and the applied cutover, preserve locally known
 restrictions, and keep excluded entries available to their local authors.
-Portable evidence of voided structural positions, proof delivery, client
-integration, and purge remain open.
+New proofs also commit to the structural positions the preview retains.
+Proof delivery, client integration, and purge remain open.
 
 ## Context
 
@@ -93,7 +93,10 @@ exclude later entries it holds, including entries by other authors that
 depend on the gap. Previously held content can still establish
 continuity through its retained structural records. A voided position is
 included only where a valid entry needs its structural record as part of
-an author prefix or dependency.
+an author prefix or dependency. The owner's approval commits to those
+structural positions as well as the heads. A recipient uses signed structural
+positions for ancestry and keeps their bodies and ACL authority out of the
+archive. Local evidence of revocation or forks keeps restricting the archive.
 [Retention](../mailbox.md#choose-how-much-a-replica-keeps)
 
 Before signing, preview the exact boundary. Report known gaps and the
@@ -120,8 +123,9 @@ Archive keeps those local entries available for manual recovery and excludes
 them from shared history and transfer. A later delete purges them too.
 
 The group ID does not reopen. A fresh group can use the same name.
-A certified successor is governed by its own lifecycle. Concurrent accepted
-archive statements resolve by the lowest canonical statement digest.
+A certified successor is governed by its own lifecycle. Archives with
+signed structural ranges take precedence over heads-only archives.
+Within each format, the lowest canonical statement digest wins.
 Every resolved archive state is read-only.
 
 ### Preserve verified succession
@@ -350,7 +354,7 @@ A replica previews exact author heads, known log gaps, missing dependency
 IDs, and the count and ranges of held valid entries outside the cut.
 The creating owner approves the resulting statement. A partial preview
 requires explicit acceptance before it yields the unsigned statement
-committing to its heads. Verification distinguishes missing history from
+committing to its heads and structural ranges. Verification distinguishes missing history from
 a mismatch with held history. Retained structural records establish
 continuity after the replica prunes ciphertext.
 
@@ -360,10 +364,11 @@ evidence. A preferred pending proof permits bounded backfill without
 widening shared history before selection. A known voided legacy envelope
 with no detachable header cannot be served as a structural record.
 
-The proof commits to exact heads. A replica that lacks the ACL operation or
-fork evidence that voided a structural position still needs portable
-evidence of that exclusion. The daemon catch-up and confirmation flow
-also remains open. The preview reports missing IDs directly referenced by
+The portable boundary carries signed structural ranges. A replica applies
+them even when it lacks the revocation or fork evidence held by the signer.
+A heads-only receipt remains readable and relies on local evidence for
+structural positions. The daemon catch-up and confirmation flow remains
+open. The preview reports missing IDs directly referenced by
 valid excluded entries. Catch-up also needs to follow structural records
 that those entries depend on.
 Thirteen archive scenarios passed, along with the Node and Protocol suites
@@ -417,20 +422,20 @@ after a restart. They dispute new approvals while the selected proof
 keeps the authority verified at its original receipt.
 
 An archive whose history is missing can wait for backfill. The node
-keeps the lowest pending archive commitment, accepts renewed approvals
-for it, and checks current authority at promotion. Contradictory held
+keeps the preferred pending archive under the same format and digest
+ordering, accepts renewed approvals for it, and checks current authority
+at promotion. Contradictory held
 history clears that pending boundary. Once the archive checks its held
-history, it competes with other verified archives by lowest statement
-commitment. A deletion receipt takes precedence over both verified and
-pending archives.
+history, it competes with other verified archives under the same ordering.
+A deletion receipt takes precedence over both verified and pending archives.
 
 Journal version 33 and checkpoint version 15 carry receipts and conflict
 evidence. Earlier journals and checkpoints are readable. The shared
 runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
-Applying these receipts to authoring, reading, sync, purge and the
-operator-facing APIs remains open.
+Receipts close authoring and filter shared reads and transfers. Purge,
+peer exchange of receipts, and operator-facing APIs remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -473,8 +478,14 @@ The [archive enforcement scenarios](../../crates/node/tests/features/sim/lifecyc
 exercise authorized in-bound sync, excluded edits and attachments, both
 orders of boundary size, held revocations, and a competing fork branch.
 Recovery verifies the original attachment bytes after checkpoint replay.
-The Node, Runtime, Daemon, and Mailbox suites and strict Clippy passed.
-Four Node mutations and the Runtime replay mutation failed their expected checks.
+The scenarios also verify both receipt orders for legacy and portable
+proofs and keep bodies out of the archive when a structural role grant
+is their only authority. The protocol scenario checks that stripping
+signed ranges invalidates the proof.
+
+The Protocol, Node, Runtime, Daemon, and Mailbox suites and strict Clippy
+passed. Two further mutations failed the checks for portable proof
+precedence and structural role authority.
 
 Verify these cases before release.
 

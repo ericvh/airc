@@ -3,8 +3,9 @@ use std::fmt;
 use airc_crypto::suites::{Classic, Hybrid};
 use airc_crypto::{Registry, SecretKey, SeededEntropy, SuiteId};
 use airc_proto::lifecycle::{
-    LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
-    LifecycleSeatTransfer, LifecycleStatement, SeatTransferStatement,
+    ArchiveBoundary, ArchiveStructuralRange, LifecycleApprover, LifecycleAuthorityHead,
+    LifecycleEvidence, LifecycleProof, LifecycleSeatTransfer, LifecycleStatement,
+    SeatTransferStatement,
 };
 use airc_proto::owner::{OwnerChange, OwnerKeys, OwnerLink, OwnerRecord, RecoveryPolicy};
 use airc_proto::{
@@ -90,7 +91,7 @@ impl Case {
 }
 
 #[given(
-    regex = r"^a portable (archive|deletion) statement names a (self-owned|delegated|inconsistently delegated|cross-suite|hybrid) group( with two observers)?$"
+    regex = r"^a portable (archive(?: with structural ranges)?|deletion) statement names a (self-owned|delegated|inconsistently delegated|cross-suite|hybrid) group( with two observers)?$"
 )]
 fn prepare_proof(world: &mut Protocol, action: String, group: String, extra: String) {
     let registry = Registry::default();
@@ -153,10 +154,27 @@ fn prepare_proof(world: &mut Protocol, action: String, group: String, extra: Str
             .sort_unstable_by(|a, b| a.identity.cmp(&b.identity));
     }
     let channel = genesis.channel_id(&registry).unwrap();
-    let boundary = (action == "archive")
-        .then(|| lifecycle::boundary(&registry, &genesis.creator, &channel, 2));
+    let boundary = if action == "deletion" {
+        None
+    } else {
+        let history = lifecycle::boundary(&registry, &genesis.creator, &channel, 2);
+        let boundary = if action == "archive with structural ranges" {
+            ArchiveBoundary::new(
+                history,
+                vec![ArchiveStructuralRange {
+                    head: 0,
+                    first: 1,
+                    last: 1,
+                }],
+            )
+            .unwrap()
+        } else {
+            history.into()
+        };
+        Some(boundary)
+    };
     let statement = match &boundary {
-        Some(history) => LifecycleStatement::archive(history, &registry),
+        Some(boundary) => LifecycleStatement::archive_boundary(boundary, &registry),
         None => LifecycleStatement::delete(channel, &registry),
     }
     .unwrap();
@@ -312,19 +330,26 @@ fn endorse_proof(
 }
 
 #[when(
-    regex = r"^a recipient verifies the proof(?: with (a substituted genesis|a substituted boundary))?$"
+    regex = r"^a recipient verifies the proof(?: with (a substituted genesis|a substituted boundary|stripped structural ranges))?$"
 )]
 fn verify_proof(world: &mut Protocol, altered: String) {
     let case = world.proof.as_mut().unwrap();
     match altered.as_str() {
         "a substituted genesis" => case.evidence.genesis.nonce[0] ^= 1,
         "a substituted boundary" => {
-            case.evidence.boundary = Some(lifecycle::boundary(
-                &case.registry,
-                &case.evidence.genesis.creator,
-                case.statement.channel(),
-                3,
-            ));
+            case.evidence.boundary = Some(
+                lifecycle::boundary(
+                    &case.registry,
+                    &case.evidence.genesis.creator,
+                    case.statement.channel(),
+                    3,
+                )
+                .into(),
+            );
+        }
+        "stripped structural ranges" => {
+            let history = case.evidence.boundary.take().unwrap().history().clone();
+            case.evidence.boundary = Some(ArchiveBoundary::new(history, Vec::new()).unwrap());
         }
         _ => {}
     }

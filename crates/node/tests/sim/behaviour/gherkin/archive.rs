@@ -1,5 +1,5 @@
 use airc_node::{ArchivePreview, ArchiveRange};
-use airc_proto::lifecycle::LifecycleStatement;
+use airc_proto::lifecycle::{ArchiveBoundary, LifecycleStatement};
 use airc_proto::migration::MigrationHistory;
 
 use super::*;
@@ -7,7 +7,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Example {
     preview: Option<Result<ArchivePreview, Error>>,
-    statement: Option<(LifecycleStatement, MigrationHistory)>,
+    statement: Option<(LifecycleStatement, ArchiveBoundary)>,
     verification: Option<Result<(), Error>>,
 }
 
@@ -130,14 +130,14 @@ fn archive_history(s: &mut Scenario, step: &cucumber::gherkin::Step) -> Migratio
 #[then("the archive preview has these heads:")]
 fn archive_heads(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let expected = archive_history(s, step);
-    assert_eq!(s.archive.preview().boundary(), &expected);
+    assert_eq!(s.archive.preview().boundary().history(), &expected);
 }
 
 #[when("an archive statement commits to these heads:")]
 fn candidate_heads(s: &mut Scenario, #[step] step: &cucumber::gherkin::Step) {
     let boundary = archive_history(s, step);
     let statement = LifecycleStatement::archive(&boundary, &s.channel().world.registry).unwrap();
-    s.archive.statement = Some((statement, boundary));
+    s.archive.statement = Some((statement, boundary.into()));
 }
 
 #[when(regex = r"^the caller accepts the (partial|complete) archive preview$")]

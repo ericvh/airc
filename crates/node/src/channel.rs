@@ -202,7 +202,7 @@ pub(crate) struct Channel {
     archive: Option<archive::AppliedArchive>,
     /// A verified competing proof whose structural history is incomplete.
     #[serde(skip)]
-    pending_archive: Option<Arc<airc_proto::migration::MigrationHistory>>,
+    pending_archive: Option<Arc<airc_proto::lifecycle::ArchiveBoundary>>,
     /// Retractions held, references among opened bodies, and bodies
     /// withheld under retractions. Rebuilt from the entries; not saved.
     #[serde(skip)]

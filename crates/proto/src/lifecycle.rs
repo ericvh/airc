@@ -11,9 +11,11 @@ use crate::migration::MigrationHistory;
 use crate::owner::OwnerRecordId;
 use crate::{ChannelId, Error, Result, Signable, Signed, limits};
 
+mod archive;
 mod proof;
 mod transfer;
 
+pub use archive::{ArchiveBoundary, ArchiveStructuralRange};
 pub use proof::{LifecycleEvidence, LifecycleProof};
 pub use transfer::{LifecycleSeatTransfer, SeatTransferStatement};
 
@@ -32,6 +34,11 @@ pub enum LifecycleAction {
     },
     /// Permanently retire the group ID.
     Delete,
+    /// Close the group at exact heads with signed structural ranges.
+    ArchiveWithStructuralRanges {
+        /// Commitment to the heads and structural ranges.
+        boundary: Digest,
+    },
 }
 
 /// A group transition whose identity stays the same when authorities
@@ -43,13 +50,23 @@ pub struct LifecycleStatement {
 }
 
 impl LifecycleStatement {
-    /// Commits to the group and exact author-log heads in the archive preview.
+    /// Commits to exact archive heads in the original heads-only format.
     pub fn archive(boundary: &MigrationHistory, registry: &Registry) -> Result<Self> {
         let statement = Self {
             channel: boundary.source().clone(),
             action: LifecycleAction::Archive {
                 boundary: boundary.commitment(registry)?,
             },
+        };
+        statement.validate(registry)?;
+        Ok(statement)
+    }
+
+    /// Commits to the exact author-log heads and structural ranges.
+    pub fn archive_boundary(boundary: &ArchiveBoundary, registry: &Registry) -> Result<Self> {
+        let statement = Self {
+            channel: boundary.history().source().clone(),
+            action: boundary.action(registry)?,
         };
         statement.validate(registry)?;
         Ok(statement)
@@ -117,6 +134,22 @@ impl LifecycleStatement {
         ))
     }
 
+    /// Checks the exact archive evidence against its signed commitment.
+    pub fn check_archive_boundary(
+        &self,
+        evidence: &ArchiveBoundary,
+        registry: &Registry,
+    ) -> Result<()> {
+        self.validate(registry)?;
+        if evidence.history().source() == &self.channel && evidence.action(registry)? == self.action
+        {
+            return Ok(());
+        }
+        Err(Error::Invalid(
+            "archive boundary does not match the statement",
+        ))
+    }
+
     /// Signs this statement as an authority candidate under its claimed head.
     pub fn endorse(
         &self,
@@ -157,7 +190,9 @@ impl LifecycleStatement {
 
     fn validate(&self, registry: &Registry) -> Result<()> {
         check_group(&self.channel, registry)?;
-        if let LifecycleAction::Archive { boundary } = &self.action {
+        if let LifecycleAction::Archive { boundary }
+        | LifecycleAction::ArchiveWithStructuralRanges { boundary } = &self.action
+        {
             if boundary.suite != self.channel.suite() {
                 return Err(Error::Invalid("archive boundary uses the wrong suite"));
             }

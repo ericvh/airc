@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::lifecycle::LifecycleStatement;
+use airc_proto::lifecycle::{ArchiveBoundary, ArchiveStructuralRange, LifecycleStatement};
 use airc_proto::migration::{MigrationHead, MigrationHistory};
 use airc_proto::{AclOp, Body, Envelope, Error as ProtocolError, MsgId, Signed};
 
@@ -14,7 +14,7 @@ use crate::acl::Resolution;
 use crate::{Error, Result};
 
 pub(super) struct AppliedArchive {
-    history: Arc<MigrationHistory>,
+    boundary: Arc<ArchiveBoundary>,
     voids: BTreeSet<MsgId>,
     revision: u64,
     pub(super) access: Arc<Resolution>,
@@ -41,7 +41,7 @@ pub struct ArchiveRange {
 /// The exact archive boundary prepared from one replica's held history.
 #[derive(Clone, Debug)]
 pub struct ArchivePreview {
-    boundary: MigrationHistory,
+    boundary: ArchiveBoundary,
     statement: LifecycleStatement,
     gaps: Vec<ArchiveRange>,
     missing_dependencies: Vec<MsgId>,
@@ -50,8 +50,8 @@ pub struct ArchivePreview {
 }
 
 impl ArchivePreview {
-    /// Canonical author-log heads and head IDs inside this boundary.
-    pub fn boundary(&self) -> &MigrationHistory {
+    /// Exact heads and signed structural positions inside this boundary.
+    pub fn boundary(&self) -> &ArchiveBoundary {
         &self.boundary
     }
 
@@ -93,19 +93,18 @@ impl ArchivePreview {
 impl Channel {
     /// Applies the already verified boundary without rewriting the ACL
     /// used to validate signed history and later cutovers.
-    pub(crate) fn apply_archive(&mut self, history: Arc<MigrationHistory>) -> bool {
+    pub(crate) fn apply_archive(&mut self, boundary: Arc<ArchiveBoundary>) -> bool {
         if self
             .archive
             .as_ref()
-            .is_some_and(|held| held.history == history)
+            .is_some_and(|held| held.boundary == boundary)
         {
             return false;
         }
-        let access = self.archive_access_at(&history);
-        let voids = self.known_archive_voids(&history);
+        let (access, voids) = self.archive_restrictions(&boundary);
         let revision = self.archive_revision().unwrap_or_default() + 1;
         self.archive = Some(AppliedArchive {
-            history,
+            boundary,
             voids,
             revision,
             access,
@@ -149,17 +148,53 @@ impl Channel {
             .collect()
     }
 
-    fn archive_access_at(&mut self, history: &MigrationHistory) -> Arc<Resolution> {
+    fn archive_restrictions(
+        &mut self,
+        archive: &ArchiveBoundary,
+    ) -> (Arc<Resolution>, BTreeSet<MsgId>) {
+        let history = archive.history();
+        let mut voids = self.known_archive_voids(history);
+        if archive
+            .structural()
+            .is_some_and(|ranges| !ranges.is_empty())
+        {
+            let mut acl = self.acl.before_cutover(|author, seq| {
+                !position_in(history, author, seq)
+                    || archive.is_structural(author, seq)
+                    || outside(&self.boundary, author, seq)
+                    || self.forks.get(author).is_some_and(|fork| seq >= fork.seq)
+            });
+            voids.extend(self.slots.iter().filter_map(|((author, seq), id)| {
+                if !position_in(history, author, *seq) {
+                    return None;
+                }
+                let envelope = &self.entries[id].envelope;
+                (archive.is_structural(author, *seq)
+                    || !valid_envelope(
+                        &mut acl,
+                        &self.forks,
+                        &self.boundary,
+                        &self.direct,
+                        id,
+                        envelope,
+                    ))
+                .then(|| id.clone())
+            }));
+            return (acl.current(), voids);
+        }
         let frontier = self
             .acl
             .frontier_where(|_, op| position_in(history, &op.author, op.seq));
-        self.acl.state_at(&frontier)
+        (self.acl.state_at(&frontier), voids)
     }
 
     pub(super) fn refresh_archive_access(&mut self) {
-        if let Some(history) = self.archive.as_ref().map(|archive| archive.history.clone()) {
-            let access = self.archive_access_at(&history);
-            let voids = self.known_archive_voids(&history);
+        if let Some(boundary) = self
+            .archive
+            .as_ref()
+            .map(|archive| archive.boundary.clone())
+        {
+            let (access, voids) = self.archive_restrictions(&boundary);
             let archive = self.archive.as_mut().expect("archive exists");
             archive.access = access;
             archive.voids = voids;
@@ -214,8 +249,8 @@ impl Channel {
         self.archive.is_some()
     }
 
-    pub(crate) fn set_pending_archive(&mut self, history: Option<Arc<MigrationHistory>>) {
-        self.pending_archive = history;
+    pub(crate) fn set_pending_archive(&mut self, boundary: Option<Arc<ArchiveBoundary>>) {
+        self.pending_archive = boundary;
     }
 
     /// Permits incomplete candidate evidence to be held without making it
@@ -234,7 +269,7 @@ impl Channel {
         let Some(pending) = &self.pending_archive else {
             return false;
         };
-        let heads = pending.heads();
+        let heads = pending.history().heads();
         heads
             .binary_search_by(|head| head.author.cmp(&envelope.author))
             .is_ok_and(|index| {
@@ -246,7 +281,7 @@ impl Channel {
     pub(crate) fn archived_position(&self, author: &PublicKey, seq: u64) -> bool {
         self.archive
             .as_ref()
-            .is_none_or(|archive| position_in(&archive.history, author, seq))
+            .is_none_or(|archive| position_in(archive.boundary.history(), author, seq))
     }
 
     /// Slots of the checked prefixes never replace their original IDs.
@@ -273,6 +308,11 @@ impl Channel {
                     self.forks
                         .get(&entry.envelope.author)
                         .is_some_and(|fork| entry.envelope.seq >= fork.seq)
+                        || entry
+                            .envelope
+                            .body
+                            .sealed()
+                            .is_some_and(|sealed| archive.voids.contains(&sealed.epoch))
                 })
         })
     }
@@ -377,17 +417,55 @@ impl Channel {
             return Err(ProtocolError::Invalid("archive boundary requires the genesis").into());
         }
 
-        let boundary = MigrationHistory::new(self.id.clone(), heads, registry)?;
-        self.verify_archive_history(&boundary, MigrationStage::Voting)?;
-        let statement = LifecycleStatement::archive(&boundary, registry)?;
+        let missing_dependencies = missing_dependencies.into_iter().cloned().collect();
+        let history = MigrationHistory::new(self.id.clone(), heads, registry)?;
+        self.verify_archive_history(&history, MigrationStage::Voting)?;
+        let structural = self.archive_structural_ranges(&history);
+        let boundary = ArchiveBoundary::new(history, structural)?;
+        let statement = LifecycleStatement::archive_boundary(&boundary, registry)?;
         Ok(ArchivePreview {
             boundary,
             statement,
             gaps,
-            missing_dependencies: missing_dependencies.into_iter().cloned().collect(),
+            missing_dependencies,
             excluded,
             excluded_entries,
         })
+    }
+
+    fn archive_structural_ranges(
+        &mut self,
+        history: &MigrationHistory,
+    ) -> Vec<ArchiveStructuralRange> {
+        let voids = self.known_archive_voids(history);
+        if voids.is_empty() {
+            return Vec::new();
+        }
+        let mut ranges: Vec<ArchiveStructuralRange> = Vec::new();
+        for (index, head) in history.heads().iter().enumerate() {
+            let ordinal = u16::try_from(index).expect("history head count is bounded");
+            for ((_, seq), id) in self
+                .slots
+                .range((head.author.clone(), 0)..=(head.author.clone(), head.seq))
+            {
+                if !voids.contains(id) {
+                    continue;
+                }
+                if let Some(last) = ranges.last_mut()
+                    && last.head == ordinal
+                    && last.last + 1 == *seq
+                {
+                    last.last = *seq;
+                } else {
+                    ranges.push(ArchiveStructuralRange {
+                        head: ordinal,
+                        first: *seq,
+                        last: *seq,
+                    });
+                }
+            }
+        }
+        ranges
     }
 
     /// Keeps voided entries only where a valid entry's prefix or

@@ -44,6 +44,10 @@ pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
 pub const MAX_LIFECYCLE_TRANSFER_BYTES: usize = 32 * 1024;
 /// Most detached seat transfers in a group lifecycle proof.
 pub const MAX_LIFECYCLE_SEAT_TRANSFERS: usize = MAX_OWNER_TRANSFER_RECORDS;
+/// Maximum number of structural position ranges in one archive boundary.
+pub const MAX_ARCHIVE_STRUCTURAL_RANGES: usize = 64 * 1024;
+/// Maximum size of exact heads and structural ranges in an archive proof.
+pub const MAX_ARCHIVE_BOUNDARY_BYTES: usize = MAX_MIGRATION_HISTORY_BYTES + 2 * 1024 * 1024;
 /// Total encoding budget for a lifecycle proof, including history and authorities.
 pub const MAX_LIFECYCLE_PROOF_BYTES: usize =
     MAX_MIGRATION_HISTORY_BYTES + MAX_OWNER_TRANSFER_BYTES + 2 * 1024 * 1024;

@@ -21,9 +21,9 @@ include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progre
 is in development. The protocol verifies detached lifecycle proofs. The
 node checks them against scoped authority evidence. A durable receipt
 closes writes and admission and preserves applied cutovers. Deletion
-isolates retained history before purge. Archive boundaries limit shared history under the
-replica's held authority evidence. Portable exclusion evidence, proof
-delivery, client integration, and purge recovery remain open.
+isolates retained history before purge. Archive boundaries limit shared
+history using signed structural positions and held authority evidence.
+Proof delivery, client integration, and purge recovery remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

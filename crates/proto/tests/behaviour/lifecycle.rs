@@ -39,7 +39,7 @@ pub(super) fn boundary(
     channel: &ChannelId,
     seq: u64,
 ) -> MigrationHistory {
-    let suite = registry.get(Classic::ID).unwrap();
+    let suite = registry.get(channel.suite()).unwrap();
     let head = MigrationHead {
         author: owner.clone(),
         seq,

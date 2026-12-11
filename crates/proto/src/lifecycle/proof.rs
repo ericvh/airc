@@ -5,10 +5,11 @@ mod authority;
 use airc_crypto::{PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
-use super::{LifecycleAction, LifecycleApproval, LifecycleSeatTransfer, LifecycleStatement};
+use super::{
+    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleSeatTransfer, LifecycleStatement,
+};
 use crate::delegation::verify_historical_chain;
 use crate::encoding::{check_max, detached, take, take_seq};
-use crate::migration::MigrationHistory;
 use crate::owner::{OwnerRecord, VerifiedOwnerHistory};
 use crate::{ChannelId, Error, Genesis, Result, Signed, decode_strict, encode, limits};
 
@@ -21,8 +22,8 @@ detached! {
 pub struct LifecycleEvidence {
     /// Public group genesis that determines the channel ID.
     pub genesis: Genesis,
-    /// Exact committed heads for an archive.
-    pub boundary: Option<MigrationHistory>,
+    /// Exact committed archive boundary.
+    pub boundary: Option<ArchiveBoundary>,
     /// Signed approvals of the same statement.
     pub approvals: Vec<Signed<LifecycleApproval>>,
     /// Detached transfers along the permanent seats' authority paths.
@@ -111,7 +112,7 @@ impl LifecycleProof {
         let evidence = LifecycleEvidence {
             genesis,
             boundary: boundary
-                .map(|bytes| MigrationHistory::from_bytes(bytes, registry))
+                .map(|bytes| ArchiveBoundary::from_bytes(bytes, statement.action(), registry))
                 .transpose()?,
             approvals,
             seat_transfers: transfers
@@ -147,7 +148,7 @@ impl LifecycleProof {
         let boundary = evidence
             .boundary
             .as_ref()
-            .map(MigrationHistory::to_bytes)
+            .map(ArchiveBoundary::to_bytes)
             .transpose()?;
         let transfers: Vec<_> = evidence
             .seat_transfers
@@ -203,12 +204,18 @@ impl LifecycleProof {
         registry: &Registry,
     ) -> Result<Self> {
         match (statement.action(), &evidence.boundary) {
-            (LifecycleAction::Archive { .. }, Some(boundary)) => {
-                statement.check_boundary_commitment(boundary, registry)?;
-                if !boundary
-                    .heads()
-                    .iter()
-                    .any(|head| head.author == evidence.genesis.creator)
+            (
+                LifecycleAction::Archive { .. }
+                | LifecycleAction::ArchiveWithStructuralRanges { .. },
+                Some(boundary),
+            ) => {
+                statement.check_archive_boundary(boundary, registry)?;
+                if boundary.is_structural(&evidence.genesis.creator, 0)
+                    || !boundary
+                        .history()
+                        .heads()
+                        .iter()
+                        .any(|head| head.author == evidence.genesis.creator)
                 {
                     return Err(Error::Invalid("archive boundary requires the genesis"));
                 }
