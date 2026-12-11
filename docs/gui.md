@@ -557,7 +557,11 @@ identity from the credential store. This is not verified.
   checklist item not started, in progress, or done. In the timeline and
   threads a glyph replaces its bullet: a dashed ring, the same ring with
   its first half in the accent, or a disc with a check mark, and
-  the text of a finished item is muted. A plain bulleted item of a list
+  the text of a finished item is muted. A list with at least two checklist
+  items shows a progress bar and its completed and in-progress counts above
+  the list. Nested lists count their own items. Copying a message preserves
+  its Markdown source.
+  A plain bulleted item of a list
   with a checklist item has its bullet under those glyphs and its text
   under theirs. A quoted reply shows `☐` or `☑`
   after the bullet and leaves `[~]` and `[/]` as written.

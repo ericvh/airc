@@ -77,6 +77,14 @@ pub(crate) enum Part {
     Text(Text),
     Code(LayoutJob, Code),
     Table(Table),
+    Progress(ChecklistProgress, usize),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChecklistProgress {
+    pub done: usize,
+    pub active: usize,
+    pub total: usize,
 }
 
 #[derive(Clone)]
@@ -259,35 +267,40 @@ impl TextRun {
 
 #[derive(Default)]
 struct Checklists {
-    /// For each list in opening order, whether it contains a checklist item.
-    lists: Vec<bool>,
+    /// Counts of each list's own checklist items, in opening order.
+    lists: Vec<ChecklistProgress>,
     /// The source offset and spelling of each recognized progress mark.
     progress: Vec<(usize, &'static str)>,
 }
 
 fn checklists(text: &str, options: Options) -> Checklists {
     let mut found = Checklists::default();
-    let mut open = Vec::new();
+    let mut open = Vec::<usize>::new();
     let mut item_start = false;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        let task = match event {
+        let state = match event {
             Event::Start(Tag::Paragraph) if item_start => continue,
-            Event::TaskListMarker(_) => true,
-            Event::Text(_) if item_start => {
-                let mark = active_mark(text, range.start);
-                found.progress.extend(mark.map(|mark| (range.start, mark)));
-                mark.is_some()
-            }
-            _ => false,
+            Event::TaskListMarker(true) => Some(CheckState::Done),
+            Event::TaskListMarker(false) => Some(CheckState::Open),
+            Event::Text(_) if item_start => active_mark(text, range.start).map(|mark| {
+                found.progress.push((range.start, mark));
+                CheckState::Active
+            }),
+            _ => None,
         };
-        if task && let Some(&list) = open.last() {
-            found.lists[list] = true;
+        if let Some(state) = state
+            && let Some(&list) = open.last()
+        {
+            let counts = &mut found.lists[list];
+            counts.total += 1;
+            counts.done += usize::from(state == CheckState::Done);
+            counts.active += usize::from(state == CheckState::Active);
         }
         item_start = matches!(event, Event::Start(Tag::Item));
         match event {
             Event::Start(Tag::List(_)) => {
                 open.push(found.lists.len());
-                found.lists.push(false);
+                found.lists.push(ChecklistProgress::default());
             }
             Event::End(TagEnd::List(_)) => {
                 open.pop();
@@ -332,9 +345,8 @@ struct Renderer<'a> {
     heading: Option<HeadingLevel>,
     quote: usize,
     lists: Vec<Option<u64>>,
-    /// For each list of the text in the order they open, whether one of
-    /// its own items is a checklist item. Empty where marks are characters.
-    checklists: Vec<bool>,
+    /// Checklist counts in opening order. Empty where marks are characters.
+    checklists: Vec<ChecklistProgress>,
     /// The lists opened so far.
     opened: usize,
     /// For each open list, innermost last, its entry of `checklists`.
@@ -378,9 +390,20 @@ impl<'a> Renderer<'a> {
             }
             Tag::List(start) => {
                 self.line_break(1);
+                let counts = self
+                    .checklists
+                    .get(self.opened)
+                    .copied()
+                    .unwrap_or_default();
+                if counts.total >= 2 {
+                    if self.marker.is_some() {
+                        self.flush_break();
+                    }
+                    self.finish_text();
+                    self.parts.push(Part::Progress(counts, self.lists.len()));
+                }
                 self.lists.push(start);
-                self.checklist
-                    .push(self.checklists.get(self.opened).copied().unwrap_or(false));
+                self.checklist.push(counts.total > 0);
                 self.opened += 1;
             }
             Tag::Item => {
@@ -959,9 +982,17 @@ mod tests {
             &Typography::default(),
             &[],
         );
-        let [Part::Text(text)] = layout.parts.as_slice() else {
-            panic!("expected one text part");
+        let [Part::Progress(counts, 0), Part::Text(text)] = layout.parts.as_slice() else {
+            panic!("expected checklist progress and text");
         };
+        assert_eq!(
+            *counts,
+            ChecklistProgress {
+                done: 1,
+                active: 2,
+                total: 4
+            }
+        );
         let lines = text.job.text.lines().collect::<Vec<_>>();
         let item = |label: &str| format!("{ICON_SPACE}  {label}");
         assert_eq!(
@@ -1014,6 +1045,57 @@ mod tests {
         assert_eq!(color("Build"), TEXT);
         assert_eq!(color("Publish"), TEXT);
         assert_eq!(color("A plain"), TEXT);
+    }
+
+    #[test]
+    fn nested_checklist_progress_counts_only_its_own_items() {
+        let ctx = egui::Context::default();
+        let source = "- [x] First\n- Parent\n  - [~] Nested\n  - [ ] Other nested\n- [ ] Last";
+        let render =
+            |source| layout_message(&ctx, None, None, source, 400.0, &Typography::default(), &[]);
+        let layout = render(source);
+        let [
+            Part::Progress(parent, 0),
+            Part::Text(before),
+            Part::Progress(nested, 1),
+            Part::Text(after),
+        ] = layout.parts.as_slice()
+        else {
+            panic!("expected separate progress for the outer and nested lists");
+        };
+        assert_eq!(
+            *parent,
+            ChecklistProgress {
+                done: 1,
+                active: 0,
+                total: 2
+            }
+        );
+        assert_eq!(
+            *nested,
+            ChecklistProgress {
+                done: 0,
+                active: 1,
+                total: 2
+            }
+        );
+        assert!(before.job.text.contains("Parent"));
+        assert!(after.job.text.contains("Last"));
+        assert!(!after.job.text.contains(" / "));
+
+        let edited = source.replace("[~] Nested", "[x] Nested");
+        let edited = render(&edited);
+        assert!(matches!(
+            edited.parts[2],
+            Part::Progress(
+                ChecklistProgress {
+                    done: 1,
+                    active: 0,
+                    total: 2
+                },
+                1
+            )
+        ));
     }
 
     #[test]
