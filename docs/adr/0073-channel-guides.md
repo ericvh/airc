@@ -201,10 +201,22 @@ remained unreadable.
 
 The node tests cover admission without earlier chat, administrator
 authority, a stale expected revision, a clear, and a missing guide
-referenced by a later message from a demoted administrator. The stdio
-fixture reads the guide as a bound helper on both MCP lifecycles, checks
-revision-only reads and provenance, and refuses a different group
-without moving the helper's read cursor.
+referenced by a later message from a demoted administrator. During a
+partition, two administrators edit the same revision. Both replicas
+read the two signed replacements and select the lower revision ID
+after reconnecting. One replica repeats the check after journal replay.
+The removal case observes the administrator's replacement at a third
+replica. After revocation that replica returns the prior guide, and
+the former administrator loses read access.
+
+All four guide scenarios and the full Node suite passed. Choosing the
+higher revision ID failed the convergence assertion. Skipping the
+membership check failed the revoked administrator's read assertion.
+[Node guide mutations](../../crates/node/tests/mutations)
+
+The stdio fixture reads the guide as a bound helper on both MCP
+lifecycles, checks revision-only reads and provenance, and refuses a
+different group without moving the helper's read cursor.
 [Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
 [Stdio test](../../crates/cli/tests/mcp/channel_guides.rs)
 
@@ -239,9 +251,6 @@ the helper fetched the guide with no `known_revision` and reported
 the tag from the new Markdown.
 [Claude Code compaction](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up)
 
-- Verify admin-only publication and clearing, deterministic convergence
-  with concurrent edits, and recomputation after a fork or removal voids
-  a revision. Exercise a stale local edit, invalid UTF-8, and oversized text.
 - Admit a from-admission member and a bound helper after publication. Both
   can fetch the same current revision after the control keys arrive.
   Neither gains earlier chat. Exercise pending admission, delayed keys,

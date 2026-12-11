@@ -53,7 +53,7 @@ struct Scenario {
     votes: BTreeMap<String, MsgId>,
     contracts: BTreeMap<String, MsgId>,
     subchannels: BTreeMap<String, MsgId>,
-    guides: BTreeMap<String, MsgId>,
+    guides: BTreeMap<String, (MsgId, String)>,
     thread_roots: BTreeMap<u64, String>,
 }
 

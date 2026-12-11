@@ -179,11 +179,13 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^(\w+) publishes the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L20) |
-| When | `^(\w+) tries to publish the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L26) |
-| When | `^(\w+) tries to replace the stale guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L34) |
-| When | `^(\w+) clears the channel guide$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L43) |
-| Then | `^(\w+) reads the channel guide "([^"]*)" signed by (\w+)$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L49) |
+| Given, When | `^(\w+) publishes the channel guide "([^"]+)"(?: over "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L21) |
+| When | `^(\w+) tries to publish the channel guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L30) |
+| When | `^(\w+) tries to replace the stale guide "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L38) |
+| When | `^(\w+) clears the channel guide$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L47) |
+| Then | `^(\w+) reads the channel guide "([^"]*)" signed by (\w+)$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L53) |
+| Then | `^(\w+(?:, \w+)* and \w+) hold both revisions and read the guide with the lower revision ID of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L58) |
+| Then | `^(\w+) cannot read the channel guide after revocation$` | [Simulator](../sim/behaviour/gherkin/guides.rs#L103) |
 
 ## Acquire and renew leases, and resolve votes
 
