@@ -306,7 +306,7 @@ identity from the credential store. This is not verified.
   | `/search [words]` | Opens the message search, and searches for the words |
   | `/details` | Shows or hides the channel details |
   | `/read` | Marks the conversation as read |
-  | `/attach` | Chooses an image for the draft the command was typed in |
+  | `/attach` | Chooses a file for the draft the command was typed in |
   | `/token` | Copies the channel token |
   | `/status [text]` | Sets the profile's status to the text, with no emoji and no expiry. Without text, opens the settings window at **Status** |
   | `/countdown [time [text]]` | Starts a [countdown](#countdowns) to the time, for oneself or for the members the text addresses. Alone, lists the running countdowns |
@@ -516,17 +516,16 @@ identity from the credential store. This is not verified.
   card counts the remaining reactors. Counts are per signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. A rendered link shows its destination
-  as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
-  shows a thumbnail and the filename of the selected image; hovering over
-  either shows the image at up to 320 pixels a side. Remove it with
-  **Remove attachment**, or send it
-  with an optional caption in a channel, sub-channel, or thread. The send
-  control turns green once the draft has text or a loaded image.
+  as literal text beside its label. Use **Attach file…** to choose one
+  file up to 4 MiB. The composer shows the filename and previews supported
+  images at up to 320 pixels a side. Use **Remove attachment** to clear it,
+  or send it with an optional caption in a channel, sub-channel, or thread.
+  **Save original…** on a received attachment writes its verified bytes to
+  the selected destination and preserves existing files.
 - Dragging a file onto the window outlines the composer that will take it:
   the one under the pointer, else the thread composer when it has focus,
-  else the conversation's composer. Dropping the file stages it as
-  **Attach an image** does, with the same size limit, formats, and
-  refusals. A message carries one image; of several dropped files the
+  else the conversation's composer. The drop path stages images subject
+  to the size and image decoding limits. A message carries one image; of several dropped files the
   first is staged. With no conversation open, a read-only conversation, an
   open pane, or a send or image load in progress, the window shows the
   reason instead and nothing is staged.

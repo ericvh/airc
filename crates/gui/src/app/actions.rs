@@ -339,6 +339,25 @@ impl Chat {
             Action::Message(message::Action::Patch(diff)) => {
                 self.app.patch = Some(crate::patch::Pane::new(None, Some(Ok(diff))));
             }
+            Action::Message(message::Action::SaveAttachment {
+                message,
+                attachment,
+            }) => {
+                if self.app.online
+                    && self.picking.is_none()
+                    && let Some(stream) = &self.app.stream
+                    && let Some(pending) = Pending::save(&self.ctx)
+                {
+                    self.picking = Some((
+                        Picked::SaveAttachment {
+                            channel: stream.channel.clone(),
+                            message,
+                            attachment,
+                        },
+                        pending,
+                    ));
+                }
+            }
             Action::Message(message::Action::PatchAttachment {
                 message,
                 attachment,

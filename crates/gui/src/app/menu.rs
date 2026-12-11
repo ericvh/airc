@@ -25,7 +25,7 @@ impl Chat {
             || self.app.reaction_menu.is_some()
     }
 
-    /// Whether this composer can attach an image.
+    /// Whether this composer can attach a file.
     pub(super) fn attachment_enabled(&self, destination: &Destination) -> bool {
         !self.has_overlay()
             && self.app.can_write()
@@ -128,7 +128,7 @@ impl Chat {
                 let Some(destination) = self.composer_destination() else {
                     return;
                 };
-                Action::Composer(destination, composer::Action::PickImage)
+                Action::Composer(destination, composer::Action::PickFile)
             }
             Command::Search => Action::OpenSearch,
             Command::Filter => {

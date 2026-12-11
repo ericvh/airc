@@ -187,6 +187,10 @@ pub(crate) enum Action {
         message: String,
         attachment: airc_api::api::AttachmentRef,
     },
+    SaveAttachment {
+        message: String,
+        attachment: airc_api::api::AttachmentRef,
+    },
     Reply(String),
     Inspect(String),
     /// Hides this thread or the author's chat in the selected scope.
@@ -661,9 +665,15 @@ impl Row {
             self.attachments
                 .show(ui, pos2(start.x, footer), message, previews)
         {
-            patch_action = Some(Action::PatchAttachment {
-                message: message.id.clone(),
-                attachment,
+            patch_action = Some(match attachment {
+                crate::previews::AttachmentAction::Patch(attachment) => Action::PatchAttachment {
+                    message: message.id.clone(),
+                    attachment,
+                },
+                crate::previews::AttachmentAction::Save(attachment) => Action::SaveAttachment {
+                    message: message.id.clone(),
+                    attachment,
+                },
             });
         }
         action = patch_action.or(action);

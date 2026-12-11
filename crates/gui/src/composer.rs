@@ -12,7 +12,7 @@ use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, SURFACE, TEXT, caption, lit
 pub(crate) const PANE_INSET: i8 = 19;
 
 pub(crate) enum Action {
-    PickImage,
+    PickFile,
     Send,
 }
 
@@ -389,7 +389,7 @@ pub(crate) fn show(
             }
             ui.data_mut(|data| data.insert_temp(memory, suggesting));
             if let Some(staged) = &mut draft.image {
-                let name = literal(&staged.image.name, false);
+                let name = literal(&staged.file.name, false);
                 let preview = staged
                     .preview(ui.ctx())
                     .map(|texture| (texture.id(), texture.resolution_vec2()));
@@ -455,7 +455,7 @@ pub(crate) fn show(
                 }
             }
             if draft.loading_image {
-                ui.label(caption("Loading image…"));
+                ui.label(caption("Loading attachment…"));
             }
             let valid =
                 !draft.loading_image && (draft.image.is_some() || !draft.text.trim().is_empty());
@@ -466,13 +466,7 @@ pub(crate) fn show(
                     .add_enabled_ui(
                         enabled && !draft.loading_image && cfg!(feature = "native"),
                         |ui| {
-                            Icon::Picture.button(
-                                ui,
-                                id.with("attach"),
-                                "Attach an image",
-                                true,
-                                false,
-                            )
+                            Icon::Folder.button(ui, id.with("attach"), "Attach file…", true, false)
                         },
                     )
                     .inner
@@ -494,7 +488,7 @@ pub(crate) fn show(
                     })
                     .inner;
                 if pick {
-                    Some(Action::PickImage)
+                    Some(Action::PickFile)
                 } else {
                     send.then_some(Action::Send)
                 }

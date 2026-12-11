@@ -101,8 +101,8 @@ commands! {
     Join => "join" in "File" as "Join Channel…" chord shift(J) symbol "arrow.right.to.line";
     /// Invite a participant to the current group.
     Invite => "invite" in "File" as "Invite Participants…" symbol "person.badge.plus";
-    /// Choose an image for the current draft.
-    Attach => "attach" in "File" as "Attach Image…" symbol "photo";
+    /// Choose a file for the current draft.
+    Attach => "attach" in "File" as "Attach File…" symbol "paperclip";
     /// Undo an edit in the focused field.
     Undo => "undo" in "Edit" as "Undo" chord key(Z);
     /// Redo an edit in the focused field.

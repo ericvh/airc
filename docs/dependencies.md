@@ -43,7 +43,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
-| `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store` | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
+| `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-gui`, `airc-store` | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
 | `serde_yaml_ng` 0.10 | `airc-state` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
 | `etcetera` 0.11 | `airc-state`, `airc-api` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
@@ -94,7 +94,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 |---|---|---|---|
 | `assert_cmd` 2 | `airc-cli` tests | Locating the built binary and asserting on status and output | Hand-written assertions |
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
-| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-mailbox`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
+| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-mailbox` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
 | `cucumber` 0.23 | `airc-testing`, a development dependency of `airc-node`, `airc-cli`, `airc-store`, and `airc-proto` | Execute behaviour examples in Gherkin at the owning test boundary | Compared with typed Rust tables in the [legibility experiment](test-legibility-review.md) |

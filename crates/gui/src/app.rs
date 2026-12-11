@@ -74,8 +74,14 @@ pub struct Chat {
 
 /// What an open file chooser picks.
 enum Picked {
-    /// An image to attach to this draft.
+    /// A file to attach to this draft.
     Attachment(Destination),
+    /// A destination for an original attachment.
+    SaveAttachment {
+        channel: String,
+        message: String,
+        attachment: airc_api::api::AttachmentRef,
+    },
     /// The profile picture.
     Picture,
 }

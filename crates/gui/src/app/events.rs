@@ -472,6 +472,18 @@ impl Chat {
                     form.picture_ready(&self.ctx, result);
                 }
             }
+            Event::AttachmentSaved(result) => {
+                self.app.note = Some(match result {
+                    Ok(path) => (
+                        format!(
+                            "Saved original to {}",
+                            crate::theme::literal(&path.display().to_string(), false)
+                        ),
+                        false,
+                    ),
+                    Err(reason) => (crate::theme::literal(&reason, false), true),
+                });
+            }
             Event::AttachmentLoaded(destination, result) => {
                 if let Some(draft) = self.app.drafts.get_mut(&destination) {
                     draft.loading_image = false;

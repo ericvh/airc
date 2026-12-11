@@ -36,6 +36,7 @@ serde.workspace = true
 serde_json.workspace = true
 url = "2.5"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+tempfile = "3"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # OpenGL, which needs no Vulkan or Direct3D 12.
@@ -73,5 +74,4 @@ futures-timer = { version = "3", optional = true }
 [dev-dependencies]
 airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
-tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }

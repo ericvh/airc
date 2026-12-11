@@ -1030,6 +1030,74 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
 }
 
 #[test]
+fn an_ordinary_attachment_saves_only_complete_original_bytes() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let api = fixture.start(&paths);
+    let channel = api.create("Files");
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Files");
+    let source = fixture.root.path().join("original.bin");
+    let bytes = b"attachment\0with binary data";
+    std::fs::write(&source, bytes).unwrap();
+    screen.chat.stage_attachment(
+        Destination {
+            stream: Stream::main(channel.clone()),
+            reply_to: None,
+        },
+        source,
+        crate::attachment::Mode::File,
+    );
+    screen.until("original.bin");
+    screen.click_control(Id::unique("send-message"));
+    let (message, reference) = screen.wait_for("the binary attachment on the timeline", |screen| {
+        let item = screen
+            .chat
+            .app
+            .timeline
+            .page
+            .as_ref()?
+            .items
+            .iter()
+            .find(|item| !item.attachments.is_empty())?;
+        Some((item.id.clone(), item.attachments[0].clone()))
+    });
+    assert_eq!(reference.name.as_deref(), Some("original.bin"));
+
+    let output = fixture.root.path().join("saved.bin");
+    let mut wrong_length = reference.clone();
+    wrong_length.size += 1;
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel.clone(),
+        message.clone(),
+        wrong_length,
+        output.clone(),
+    )));
+    screen.until("Could not read a verified copy of the attachment.");
+    assert!(!output.exists());
+
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel.clone(),
+        message.clone(),
+        reference.clone(),
+        output.clone(),
+    )));
+    screen.until("Saved original to");
+    assert_eq!(std::fs::read(&output).unwrap(), bytes);
+    std::fs::write(&output, b"existing content").unwrap();
+
+    screen.chat.app.note = None;
+    assert!(screen.chat.lookup(crate::daemon::Query::SaveAttachment(
+        channel,
+        message,
+        reference,
+        output.clone(),
+    )));
+    screen.until("Could not save the attachment:");
+    assert_eq!(std::fs::read(output).unwrap(), b"existing content");
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

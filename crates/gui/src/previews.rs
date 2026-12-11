@@ -34,6 +34,7 @@ const HEADER: f32 = 25.0;
 const GAP: f32 = 7.0;
 const DISCLOSURE_WIDTH: f32 = 16.0;
 const PATCH_BUTTON_WIDTH: f32 = 62.0;
+const SAVE_BUTTON_WIDTH: f32 = 25.0;
 const COMPACT_PATCH_BUTTON_WIDTH: f32 = 25.0;
 const CACHE_ENTRIES: usize = 48;
 const CACHE_BYTES: usize = 96 * 1024 * 1024;
@@ -464,6 +465,11 @@ pub(crate) fn estimated_height(attachments: &[AttachmentRef], width: f32) -> f32
         .sum()
 }
 
+pub(crate) enum AttachmentAction {
+    Patch(AttachmentRef),
+    Save(AttachmentRef),
+}
+
 impl Layout {
     pub(crate) fn new(ui: &Ui, attachments: &[AttachmentRef], width: f32) -> Self {
         let width = preview_width(width);
@@ -481,7 +487,7 @@ impl Layout {
                 let patch_width =
                     if image_height > 0.0 || attachment.size > crate::patch::MAX_BYTES as u64 {
                         0.0
-                    } else if width < 112.0 {
+                    } else if width < 112.0 + SAVE_BUTTON_WIDTH {
                         COMPACT_PATCH_BUTTON_WIDTH
                     } else {
                         PATCH_BUTTON_WIDTH
@@ -491,7 +497,8 @@ impl Layout {
                 } else {
                     0.0
                 };
-                label.wrap.max_width = (width - 14.0 - patch_width - disclosure).max(1.0);
+                label.wrap.max_width =
+                    (width - 14.0 - patch_width - disclosure - SAVE_BUTTON_WIDTH).max(1.0);
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
                 height += HEADER + image_height + GAP;
@@ -558,14 +565,15 @@ impl Layout {
         mut origin: Pos2,
         message: &Message,
         mut view: Option<&mut View<'_>>,
-    ) -> Option<AttachmentRef> {
+    ) -> Option<AttachmentAction> {
         let mut selected = None;
         for (index, (slot, attachment)) in self.entries.iter().zip(&message.attachments).enumerate()
         {
             let widget = ui.make_persistent_id((&message.id, index, "attachment"));
             let header = Rect::from_min_size(origin, vec2(self.width, HEADER));
             if header.intersects(ui.clip_rect()) {
-                let split = header.right() - slot.patch_width;
+                let save_left = header.right() - SAVE_BUTTON_WIDTH;
+                let split = save_left - slot.patch_width;
                 let title = Rect::from_min_max(header.min, pos2(split, header.bottom()));
                 if slot.show_title(ui, title, attachment, widget, view.is_some())
                     && let Some(view) = view.as_deref_mut()
@@ -581,7 +589,10 @@ impl Layout {
                     });
                 }
                 if slot.patch_width > 0.0 {
-                    let button = Rect::from_min_max(pos2(split, header.top()), header.max);
+                    let button = Rect::from_min_max(
+                        pos2(split, header.top()),
+                        pos2(save_left, header.bottom()),
+                    );
                     let response = ui.interact(button, widget.with("patch"), Sense::click());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
@@ -607,7 +618,25 @@ impl Layout {
                         .on_hover_text("Preview as a unified diff")
                         .clicked()
                     {
-                        selected = Some(attachment.clone());
+                        selected = Some(AttachmentAction::Patch(attachment.clone()));
+                    }
+                }
+                if view.is_some() && cfg!(feature = "native") {
+                    let button = Rect::from_min_max(pos2(save_left, header.top()), header.max);
+                    if Icon::ArrowDown
+                        .control(
+                            ui,
+                            button,
+                            crate::icons::Control {
+                                id: widget.with("save"),
+                                label: "Save original…",
+                                visible: true,
+                                selected: false,
+                            },
+                        )
+                        .clicked()
+                    {
+                        selected = Some(AttachmentAction::Save(attachment.clone()));
                     }
                 }
             }

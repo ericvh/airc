@@ -160,7 +160,7 @@ Command line: `airc channel join 'invite:…'`.
 ![The release channel with nested sub-channels, a checklist, a countdown, and a diff preview](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
-  composer inserts Markdown. The picture control attaches an image.
+  composer inserts Markdown. The attachment control chooses a file.
 - `@` followed by letters lists members to address. An addressed member
   sees the message under **Mentions**.
 - `/` followed by letters lists commands. Use `/search words` to search or

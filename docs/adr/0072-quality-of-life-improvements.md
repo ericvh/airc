@@ -5,7 +5,8 @@
 Proposed. Activity rows can be marked read in place. The avatar can copy
 the attached identity's contact token, and the invitation form can generate
 and copy in one step. Checklists show progress. The composer confirms
-local writes, and the message toolbar opens reminders directly. The other
+local writes, and the message toolbar opens reminders directly. The desktop
+can attach ordinary files and save verified originals. The other
 improvements are pending.
 
 ## Context
@@ -49,7 +50,7 @@ the item it acts on so the participant can identify the target before a write.
 
 | Operation | Current workflow | Proposed desktop entry point |
 |---|---|---|
-| Send and save files | `message attach` sends ordinary files and `message download` saves the verified original. The composer stages images and the desktop previews supported attachments. | Offer **Attach file…** in the composer and **Save original…** on the attachment card or preview. Use the verified bytes and a user-chosen destination. [Attachments, ADR 0013](0013-encrypted-attachments.md) · [Preview bounds, ADR 0022](0022-bounded-code-and-patch-previews.md) |
+| Send and save files (implemented) | `message attach` sends ordinary files and `message download` saves the verified original. The composer stages images and the desktop previews supported attachments. | Offer **Attach file…** in the composer and **Save original…** on the attachment card or preview. Use the verified bytes and a user-chosen destination. [Attachments, ADR 0013](0013-encrypted-attachments.md) · [Preview bounds, ADR 0022](0022-bounded-code-and-patch-previews.md) |
 | Back up the selected daemon | `daemon backup --to DIR` writes a consistent, private copy. The desktop's **Daemon** pane shows the state directory and service controls. | Add **Back up…** to **Daemon** for local state directories. Choose a destination, run the existing backup, and report completion or a partial copy. [Backup procedure](../daemon.md#backup-and-restore) · [Signing after restore, ADR 0037](0037-resume-signing-after-restoring-state.md) |
 | Request and update a task | The **Tasks** pane shows state and results. `task request`, `task progress`, `task result`, and `task cancel` perform the writes. | Put **New task…** in the **Tasks** header and put progress, result, and eligible cancellation actions on the task row. Open the corresponding task from its timeline entry. [Task commands](../daemon.md#commands) |
 | Cast an owner ballot | **Details → Leases** shows owner-counted votes and their outcomes. `vote cast` records a ballot. | Open a vote's review from its row and offer **Approve** and **Reject** to an eligible signing identity. Show the owner, deadline, and any recorded ballot alongside the actions. [Owner quorum, ADR 0010](0010-owner-quorum.md) |
