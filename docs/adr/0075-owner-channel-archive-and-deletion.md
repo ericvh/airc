@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. The detached statement and approval checks are implemented in
-Protocol. Replica authority, transitions, distribution, and purge remain open.
+Proposed. Protocol verifies detached statements, approvals, and seat
+transfer evidence. Replica authority, transitions, distribution, and
+purge remain open.
 
 ## Context
 
@@ -277,6 +278,26 @@ their refusal checks. Ignoring the body of the archive commitment or
 accepting another signer as the genesis observer each failed its
 specific refusal check.
 [Mutation patches](../../crates/proto/tests/mutations)
+
+## Detached seat transfers
+
+Both endpoint keys sign a versioned group, original seat, accepted
+rotation ID, preceding transfer commitment, and the former and successor
+keys. The codec bounds incoming data before decoding. The first transfer
+starts with the original seat key. A continuation must name the preceding
+commitment and preserve the group, seat, and key continuity.
+
+The generated test exercises all three production suites. It changes a
+signed group, seat, rotation, or predecessor and renews only one signature
+at a time. It also checks canonical decoding and rejects a bad predecessor
+after both endpoints have signed. Node validation of the accepted rotation
+and conflicting transfer chains remains open.
+[Transfer codec](../../crates/proto/src/lifecycle/transfer.rs) ·
+[Transfer test](../../crates/proto/tests/lifecycle_transfers.rs)
+
+The Protocol suite and strict Clippy passed. The generated test failed
+with each signature check removed independently.
+[Transfer mutations](../../crates/proto/tests/mutations)
 
 ## Consequences
 

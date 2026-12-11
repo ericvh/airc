@@ -784,8 +784,18 @@ approver and authority head, and the signer. The statement is at most
 
 A genesis observer approval must be signed by the original seat key
 and name a deletion. A successor observer key uses the same suite and
-cites a seat transfer. The node will authenticate the genesis, seat
-continuity, and current authority before applying a decision. Lifecycle
+cites a seat transfer.
+
+A detached seat transfer is bounded to 32 KiB. The former and successor
+keys sign the versioned group ID, original seat, rotation ID, preceding
+transfer commitment, and both keys under
+`airc/channel-lifecycle-seat-transfer/v1`. The first transfer starts at
+the seat in the genesis. Each continuation follows the preceding
+commitment and names its successor as the former key. The transfer's
+commitment hashes the signed statement in the group's suite.
+
+The node will authenticate the genesis, resolve conflicting transfers,
+and check current authority before applying a decision. Lifecycle
 exchange and application are pending.
 [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
 [Codec](../crates/proto/src/lifecycle.rs)

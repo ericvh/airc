@@ -19,10 +19,10 @@ include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progre
 
 The roadmap branch is implementing [owner-controlled group archives
 and deletion](adr/0075-owner-channel-archive-and-deletion.md). The
-detached lifecycle statements and approvals are implemented. Replica
-authority, proof delivery, and purge recovery remain open. The
-[channel guide ADR](adr/0073-channel-guides.md) is accepted. Its checks
-include staged MCP admission, delayed control keys, mixed builds, and
+detached lifecycle statements, approvals, and seat transfers are
+implemented. Replica authority, proof delivery, and purge recovery
+remain open. The accepted [channel guide ADR](adr/0073-channel-guides.md)
+covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.
 
 Close out the implemented proposals during this work. Review

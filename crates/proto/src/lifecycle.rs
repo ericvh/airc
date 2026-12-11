@@ -11,6 +11,10 @@ use crate::migration::MigrationHistory;
 use crate::owner::OwnerRecordId;
 use crate::{ChannelId, Error, Result, Signable, Signed, limits};
 
+mod transfer;
+
+pub use transfer::{LifecycleSeatTransfer, SeatTransferStatement};
+
 const STATEMENT_DOMAIN: &str = "airc/channel-lifecycle-statement/v1";
 detached! {
     STATEMENT: "channel lifecycle statement", 1, limits::MAX_LIFECYCLE_STATEMENT_BYTES;
@@ -150,16 +154,7 @@ impl LifecycleStatement {
     }
 
     fn validate(&self, registry: &Registry) -> Result<()> {
-        if self.channel.is_direct() {
-            return Err(Error::Invalid(
-                "channel lifecycle decisions require a group",
-            ));
-        }
-        validate_digest(
-            self.channel.digest(),
-            registry,
-            "invalid lifecycle channel digest",
-        )?;
+        check_group(&self.channel, registry)?;
         if let LifecycleAction::Archive { boundary } = &self.action {
             if boundary.suite != self.channel.suite() {
                 return Err(Error::Invalid("archive boundary uses the wrong suite"));
@@ -177,6 +172,19 @@ impl LifecycleStatement {
         }
         Ok(())
     }
+}
+
+fn check_group(channel: &ChannelId, registry: &Registry) -> Result<()> {
+    if channel.is_direct() {
+        return Err(Error::Invalid(
+            "channel lifecycle decisions require a group",
+        ));
+    }
+    validate_digest(
+        channel.digest(),
+        registry,
+        "invalid lifecycle channel digest",
+    )
 }
 
 /// The authority claimed by a lifecycle endorsement.
@@ -259,6 +267,11 @@ impl Signable for LifecycleApproval {
                 validate_digest(&record.0, registry, "invalid lifecycle owner history head")
             }
             LifecycleAuthorityHead::SeatTransfer(digest) => {
+                if digest.suite != self.statement.suite {
+                    return Err(Error::Invalid(
+                        "lifecycle seat transfer head uses the wrong suite",
+                    ));
+                }
                 validate_digest(digest, registry, "invalid lifecycle seat transfer head")
             }
         }
