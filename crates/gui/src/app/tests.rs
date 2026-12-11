@@ -1243,6 +1243,55 @@ fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
 }
 
 #[test]
+fn join_explains_expiry_and_an_unreachable_inviter() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("issuer");
+    let reader = fixture.state("joiner");
+    let issuer = fixture.start(&owner);
+    let _reader = fixture.start(&reader);
+    let channel = issuer.create("Invited");
+    let invite: Invite = issuer
+        .call_as(&Request::ChannelInvite {
+            channel,
+            role: api::Role::Writer,
+            history: api::History::New,
+            ttl_ms: 120_000,
+            uses: 1,
+            name: false,
+        })
+        .unwrap();
+    let usable = loopback_ticket(&invite);
+    let mut ticket = airc_api::text::parse_invite(&usable).unwrap();
+    ticket.expires_ms = 1;
+    let expired = airc_api::text::invite(&ticket);
+    let mut screen = Screen::new(&reader);
+    screen.until("Connected");
+    screen.click_control(Id::unique(panels::JOIN));
+    screen.click("invite:…");
+    screen.input(&expired);
+    screen.click("Join channel");
+    screen.until("Ask the inviter for a new one.");
+    let error = screen
+        .chat
+        .app
+        .modal
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap();
+    assert!(!error.contains(&expired));
+    screen.click("Cancel");
+
+    issuer.call(&Request::Stop).unwrap();
+    screen.click_control(Id::unique(panels::JOIN));
+    screen.click("invite:…");
+    screen.input(&usable);
+    screen.click("Join channel");
+    screen.until("The inviter could not be reached.");
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

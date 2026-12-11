@@ -56,8 +56,8 @@ pub use activity::{
 };
 pub use channels::{
     Channel, ChannelKind, ChannelPolicy, CompactContactIssued, CompactContactResolved, Forge,
-    ForgeProvider, History, HistoryArchivePart, HistoryExport, HistoryImport, Invite, Member,
-    Retention, Role, Subchannel, Subscriptions,
+    ForgeProvider, History, HistoryArchivePart, HistoryExport, HistoryImport, Invite, JoinStage,
+    Member, Retention, Role, Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,

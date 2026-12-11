@@ -685,6 +685,12 @@ impl Chat {
                     });
                 });
         }
+        if self.app.online
+            && let Some(channel) = self.app.channel()
+            && let Some(stage) = channel.join_stage
+        {
+            ui.label(caption(stage.message()));
+        }
         self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {
             ui.label(caption(

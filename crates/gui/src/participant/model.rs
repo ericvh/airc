@@ -217,6 +217,7 @@ mod tests {
             name: Some(name.into()),
             peer: None,
             member,
+            join_stage: None,
             cursor: 0,
             unread: 0,
             successor: None,

@@ -180,7 +180,17 @@ impl Chat {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                let error = revision_error(&error).unwrap_or_else(|| error_text(&error));
+                let joining = self
+                    .app
+                    .modal
+                    .as_ref()
+                    .is_some_and(|dialog| matches!(dialog.content, Content::Join { .. }));
+                let error = if joining {
+                    join_error(&error)
+                } else {
+                    revision_error(&error)
+                }
+                .unwrap_or_else(|| error_text(&error));
                 if let Some(dialog) = &mut self.app.modal {
                     dialog.error = Some(error);
                 } else if matches!(target, PendingWrite::Direct(_)) {
@@ -312,6 +322,28 @@ impl Chat {
             self.detail_poll.invalidate();
         }
     }
+}
+
+fn join_error(error: &airc_api::client::Error) -> Option<String> {
+    let airc_api::client::Error::Api(error) = error else {
+        return None;
+    };
+    let message = match error.code.as_str() {
+        "invitation_expired" => airc_api::api::JoinStage::Expired.message(),
+        "compact_exchange" => {
+            "The inviter did not complete the exchange. Check that their daemon is running and that you have a route to it."
+        }
+        "compact_route" => {
+            "No route to the inviter is configured. Ask for an invitation with a reachable address."
+        }
+        "compact_pending" => "The daemon is still working on this invitation.",
+        "compact_refused" => "The inviter refused this invitation. Ask them for a new one.",
+        "peer_auth_failed" => {
+            "The inviter could not prove the expected key. Confirm the invitation with the issuer."
+        }
+        _ => return None,
+    };
+    Some(message.to_owned())
 }
 
 /// The words for a refused edit or retraction.

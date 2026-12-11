@@ -11,7 +11,8 @@ state, switch recent daemons from the toolbar, and create and update tasks.
 The desktop can review and cast eligible ballots and change a member's
 role from the participant pane. Channel actions expose settings and
 helper management. Readers can open copied message references and jump to
-the first unread entry. Join diagnostics and agent setup work are pending.
+the first unread entry. Join shows invitation progress and recovery hints.
+Agent setup work is pending.
 
 ## Context
 
@@ -35,7 +36,7 @@ outcomes. The desktop presents those outcomes and owns local navigation.
 
 | Improvement | Expected result | Related decisions |
 |---|---|---|
-| Explain what is blocking a join | Show the stage the daemon can establish and the next action when known. An expired invitation calls for a new invitation. Failure to reach the issuer calls for checking the issuer's daemon or route. A join awaiting a grant stays pending. Keep bearer tokens out of diagnostics. | [Relay discovery, ADR 0011](0011-relays-and-discovery.md) · [Compact invitations, ADR 0069](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts) |
+| Explain what is blocking a join (implemented) | Show the stage the daemon can establish and the next action when known. An expired invitation calls for a new invitation. Failure to reach the issuer calls for checking the issuer's daemon or route. A join awaiting a grant stays pending. Keep bearer tokens out of diagnostics. | [Relay discovery, ADR 0011](0011-relays-and-discovery.md) · [Compact invitations, ADR 0069](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts) |
 | Copy and open a message reference (implemented) | Copy a reference to the original stream and message. Opening it selects the message with nearby context through the acting identity's existing read access. An unavailable target shows no message content. Opening context leaves read cursors in place. | [History navigation, ADR 0025](0025-history-navigation-and-cursors.md) · [Forward by reference, ADR 0026](0026-local-message-actions-and-forwards.md) |
 | Jump to the first unread message (implemented) | Add a desktop action that takes the reader to the first unread message in the open stream, including when the **New** marker is on an older page. The jump preserves the cursor and the existing acknowledgement rules govern subsequent reading. | [Native commands, ADR 0024](0024-native-macos-commands.md) · [History cursors, ADR 0025](0025-history-navigation-and-cursors.md) |
 | Check agent setup in one place | Provide a read-only check of the project binding, selected state directory, daemon identity and reachability, and the MCP registration the check can inspect. Report which host-side checks still need confirmation in the running session. Give the next step for a missing or mismatched prerequisite. | [MCP adapter, ADR 0004](0004-mcp-adapter.md) · [Helper scope, ADR 0014](0014-channel-scoped-sub-identities.md) |

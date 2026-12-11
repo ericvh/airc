@@ -220,6 +220,9 @@ identity from the credential store. This is not verified.
   channel. The inviter's name is the display name of a card read in a
   channel, else the signed name in the token marked **from the token,
   unverified** ([ADR 0036](adr/0036-advertised-peer-names.md)).
+  The dialog offers a next step on expiry or an exchange failure. The
+  channel shows whether its pending invitation is still trying to reach
+  the issuer or waiting for the grant.
 - **Channel actions → Grant access** admits a member by contact token, and
   names the contact as **Join a channel** names an inviter. Admins
   can grant elevated roles and full history. Operators can grant Reader and

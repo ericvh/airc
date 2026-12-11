@@ -151,9 +151,12 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 value,
                 channel.channel.clone(),
                 format!(
-                    "Tracking channel {}{}",
+                    "Tracking channel {}{}{}",
                     channel.channel,
-                    inviter.unwrap_or_default()
+                    inviter.unwrap_or_default(),
+                    channel
+                        .join_stage
+                        .map_or_else(String::new, |stage| format!("\n{}", stage.message()))
                 ),
             ))
         }

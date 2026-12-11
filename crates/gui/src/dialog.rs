@@ -246,6 +246,9 @@ impl Dialog {
                     }
                     if pending {
                         ui.spinner();
+                        if matches!(&self.content, Content::Join { token } if token.trim_start().starts_with("invite:")) {
+                            ui.label(caption("Contacting the inviter…"));
+                        }
                     }
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
                         .clicked()

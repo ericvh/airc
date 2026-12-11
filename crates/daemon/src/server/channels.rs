@@ -471,16 +471,40 @@ impl Shared {
             .ok()
             .and_then(|settings| settings.forge)
             .map(Into::into);
+        let member = if id.is_direct() {
+            peer.is_some()
+        } else {
+            node.members(id)
+                .is_ok_and(|members| members.contains_key(&self.me))
+        };
+        let join_stage = if member {
+            None
+        } else {
+            core.saved
+                .joins
+                .iter()
+                .rev()
+                .filter_map(|token| text::parse_invite(token))
+                .find(|invite| &invite.channel == id)
+                .map(|invite| {
+                    let (active, contact) = self.transport.peer_state(&invite.addr.peer);
+                    if invite.expires_ms <= now() {
+                        api::JoinStage::Expired
+                    } else if active.is_some() {
+                        api::JoinStage::AwaitingGrant
+                    } else if contact.failing_since_ms.is_some() {
+                        api::JoinStage::IssuerUnreachable
+                    } else {
+                        api::JoinStage::ContactingIssuer
+                    }
+                })
+        };
         api::Channel {
             channel: text::channel(id),
             kind: api::ChannelKind::of(id),
             name,
-            member: match id.is_direct() {
-                true => peer.is_some(),
-                false => node
-                    .members(id)
-                    .is_ok_and(|members| members.contains_key(&self.me)),
-            },
+            member,
+            join_stage,
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,

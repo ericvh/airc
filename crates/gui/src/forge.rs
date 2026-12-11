@@ -332,6 +332,7 @@ mod tests {
             name: Some("one".to_owned()),
             peer: None,
             member: true,
+            join_stage: None,
             cursor: 0,
             unread: 0,
             successor: None,
