@@ -3,7 +3,7 @@
 ## Status
 
 Proposed. Offline vote retries, moved-journal holds, abandonment replay,
-and saved-state upgrades have executable scenarios. The remaining
+saved-state upgrades, and backups have executable scenarios. The remaining
 daemon families are pending.
 
 ## Context
@@ -71,7 +71,7 @@ records which scenarios rely on that order.
 | `state/subs.rs`, 1 test | Scenario in `helpers/removal.feature` with a step that makes the helper key file impossible to replace. |
 | `owner_contacts.rs`, 3 tests, and `refused_configuration_does_not_commit_a_partial_pin` | Outline in `owner-contacts/configuration.feature`: document and pins or reason. |
 | `tests/owner_contacts.rs`, other 5 tests | Scenarios in `owner-contacts/history.feature` and `identity/adoption.feature`, with an outline over the location of owner evidence: configuration, journal tail, or checkpoint. |
-| `backup.rs`, 2 tests | Outline in `backup/backup.feature` over the destination. |
+| `backup.rs`, 2 tests | Destination outlines and a live journal snapshot in `backup/backup.feature`. |
 | `program.rs`, 9 tests | Scenarios with a table of program files seen by successive checks and a table of outcomes, and outlines for `--version` and `daemon check` output, in `program/replacement.feature`. The two subprocess scenarios are tagged `@unix`. |
 | `server/profile.rs`: `expired_and_cleared_statuses_are_not_current` | Outline in `profile/status.feature`. |
 | `state/signing/tests.rs`, 9 tests | Scenarios and an outline over the journal change (same, older, copied, remounted) giving the hold reason, in `signing/marker.feature`. |

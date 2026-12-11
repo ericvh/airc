@@ -428,6 +428,29 @@ in `upgrade.feature:17`. Decoding before checking the version failed
 at the newer-version error observation in `upgrade.feature:127`.
 The production code was restored for the complete test run.
 
+The backup feature replaces the two native backup tests. Its destination
+outlines check an absent path, an empty directory, a non-empty directory,
+and a file. The result lists the copied files in order. The exact
+directory inventory and byte comparisons verify that upgrade copies and
+unrelated archive files stay out of the backup. The Unix mode checks
+cover the files, the root, and the history directory. The empty-directory
+fixture starts at mode 0755, and backup hardens it to 0700. A source
+without keys leaves an absent destination alone.
+[Feature](../crates/daemon/tests/features/backup/backup.feature) ·
+[Bindings](../crates/daemon/tests/backup.rs)
+
+The journal scenario checkpoints a node and commits a chat message with
+the writer open. A main-database-only control has the checkpoint and
+lacks the committed message. The actual backup has both. The source
+commits another message before the copy is reopened, and the reopened
+copy still has its original checkpoint and tail. The check also covers
+the journal version and its private mode. Substituting a main-file-only
+copy failed at the checkpoint and first-message observation in
+`backup.feature:65`. The production copy was restored before the full
+daemon suite. The 65-line feature passed six scenarios and 38 steps
+on macOS in 0.26 seconds. Its integration target has 344 lines of bindings
+and fixtures.
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on

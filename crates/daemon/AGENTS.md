@@ -11,7 +11,8 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
 - The key file is [airc-keys](../keys/AGENTS.md); the journal and the event driver are [airc-runtime](../runtime/AGENTS.md).
 - Diagnostics go through `tracing`.
 - Daemon behaviour features live in `tests/features/`. The offline migration
-  target uses the public authority and journal. Its `cucumber` dependency
-  names `airc-testing`. Select one scenario tag with `AIRC_DAEMON_SCENARIO`
-  on the `migration` target. Select the same way in the library's
+  and backup targets use public daemon and journal operations. Their
+  `cucumber` dependency names `airc-testing`. Select one scenario tag with
+  `AIRC_DAEMON_SCENARIO` on the `migration` or `backup` target.
+  Select the same way in the library's
   `state::saved::behaviour::scenarios` runner for saved-state upgrades.
