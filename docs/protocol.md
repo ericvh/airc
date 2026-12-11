@@ -40,15 +40,22 @@ checked against its signed version after decryption. (stateless)
 |---|---|---|
 | 15 | Bodies before forwards and operators | No; read only |
 | 16 | `Forward` | No; read only |
-| 17 | Every body except `Demote`, `HistoryKeys`, and those versions 20 and 21 added. Added operators and KEM confirmation | Yes |
+| 17 | Every body except `Demote`, `HistoryKeys`, and those reserved to 20 and 21. Added operators and KEM confirmation | Yes |
 | 18 | `Acl(Demote)` | Yes |
 | 19 | `HistoryKeys` | Yes |
-| 20 | `Subchannel` entries that set a forge: `SubOp::Channel` and `SubChange::Forge` | Yes |
+| 20 | `Subchannel` entries that set a forge or publish a channel guide: `SubOp::Channel` and `SubChange::Forge` | Yes |
 | 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
 
 Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
 `BlobChunk` stay readable and valid. This build writes those bodies in
 version 21.
+
+Protocol revision 22 adds the encrypted `ChannelChange::Guide` body.
+The signed envelope stays at version 20 and uses the control key. Builds
+that predate the guide can retain and forward the signed envelope and
+track its log position. A guide reader decodes the inner change after
+decrypting it. The highest supported envelope version remains 21, and
+the sync encoding is unchanged.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)

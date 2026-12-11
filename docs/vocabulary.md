@@ -66,6 +66,7 @@ The documents that state the rules are linked from each section.
 | Operator (role) | A member that can manage keys and some membership, below admin | `Role::Operator` |
 | History access | Whether a new member reads from its admission (`new`) or from the start (`full`) | `History` |
 | Observer | A party named in the genesis that receives every key, permanently | `observers` |
+| Channel guide | Peer-authored Markdown conventions for a group, published in its signed encrypted control log by an administrator | `ChannelChange::Guide`, `ChannelGuide`, `GuideRevision`, `channel_guide`, `channel_guide_set`, `airc channel guide`, MCP `channel_guide` |
 | Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:`, MCP `invite` and `invite_compact` |
 | Invitation approval | A local, single-use permission for the receiving daemon's primary identity to redeem an exact invitation | `InvitationApproval`, `ApprovedJoin`, `invite-ref:`, `channel_join_stage`, `channel_join_approved`, MCP `join_approved` |
 | Key request | A signed entry asking operators and admins to resend channel keys the requester is entitled to | `KeyRequest`, `channel_request_keys`, `airc channel request-keys`, MCP `request_keys` |

@@ -18,6 +18,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_direct": "Channel",
     "channel_forge": "Written",
     "channel_grant": "Written",
+    "channel_guide": "ChannelGuide",
+    "channel_guide_set": "Written",
     "channel_invite": "Invite",
     "channel_invite_compact": "Invite",
     "channel_join": "Channel",
@@ -2220,6 +2222,72 @@ source: crates/cli/tests/cli/output.rs
               "string",
               "null"
             ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads a group's guide and its provenance. Result: [`ChannelGuide`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "known_revision": {
+            "description": "Omit Markdown if the selected revision matches this envelope token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_guide",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Publishes or clears the guide as a group admin. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "expected_revision": {
+            "description": "Refuse the write if this supplied revision is no longer current.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "markdown": {
+            "default": null,
+            "description": "The complete guide, or absent to clear it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_guide_set",
+            "type": "string"
           }
         },
         "required": [
@@ -6382,6 +6450,76 @@ source: crates/cli/tests/cli/output.rs
         "unread"
       ],
       "title": "Channel",
+      "type": "object"
+    },
+    "ChannelGuide": {
+      "$defs": {
+        "ChannelGuideStatus": {
+          "description": "What a daemon can establish about the group guide.",
+          "oneOf": [
+            {
+              "const": "pending",
+              "description": "Admission, keys, or a known control dependency are still pending.",
+              "type": "string"
+            },
+            {
+              "const": "no_guide",
+              "description": "The replica resolves no guide or an explicit clear.",
+              "type": "string"
+            },
+            {
+              "const": "available",
+              "description": "The replica can read the selected guide.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Guide and provenance as seen by the acting identity.",
+      "properties": {
+        "author": {
+          "description": "Signing identity of the selected publication.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "description": "Stable group channel token.",
+          "type": "string"
+        },
+        "markdown": {
+          "description": "Peer-authored text when available and not already known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Owner accountable for that signing identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Envelope token of a selected publication or clear.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ChannelGuideStatus",
+          "description": "Outcome at the current replica."
+        }
+      },
+      "required": [
+        "channel",
+        "status"
+      ],
+      "title": "ChannelGuide",
       "type": "object"
     },
     "ChannelPolicy": {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use airc_node::Subscription;
+use airc_node::{ChannelGuide, Error, Reject, Subscription};
 use airc_proto::{ChannelChange, SubChange};
 use serde_json::{Value, json};
 
@@ -23,6 +23,56 @@ fn subscription_out(patterns: BTreeSet<Subscription>) -> api::Subscriptions {
 }
 
 impl Shared {
+    fn channel_guide(
+        &self,
+        token: &str,
+        known_revision: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        use api::ChannelGuideStatus::{Available, NoGuide, Pending};
+
+        let id = channel(token)?;
+        let known = optional_message(known_revision)?;
+        let mut core = self.core();
+        let guide = match core.node.channel_guide(&self.me, &id) {
+            Ok(guide) => guide,
+            Err(Error::UnknownChannel | Error::Rejected(Reject::NotMember))
+                if self.join_stage(&core, &id).is_some_and(|stage| {
+                    !matches!(
+                        stage,
+                        api::JoinStage::Expired | api::JoinStage::InvitationRequired
+                    )
+                }) =>
+            {
+                ChannelGuide::Pending
+            }
+            Err(error) => return Err(super::node_error(error)),
+        };
+        let mut view = api::ChannelGuide {
+            channel: text::channel(&id),
+            status: NoGuide,
+            revision: None,
+            author: None,
+            owner: None,
+            markdown: None,
+        };
+        match guide {
+            ChannelGuide::Absent => {}
+            ChannelGuide::Pending => view.status = Pending,
+            ChannelGuide::Revision(guide) => {
+                if guide.markdown.is_some() {
+                    view.status = Available;
+                }
+                view.revision = Some(text::message(&guide.revision));
+                view.author = Some(text::identity(&guide.author));
+                view.owner = Some(text::identity(&guide.owner));
+                if known.as_ref() != Some(&guide.revision) {
+                    view.markdown = guide.markdown;
+                }
+            }
+        }
+        result(view)
+    }
+
     pub(super) fn handle_subchannel(&self, request: Request) -> Result<Value, api::Error> {
         let me = &self.me;
         match request {
@@ -113,6 +163,22 @@ impl Shared {
                             .map_err(super::node_error)
                     }),
                 }
+            }
+            Request::ChannelGuide {
+                channel,
+                known_revision,
+            } => self.channel_guide(&channel, known_revision.as_deref()),
+            Request::ChannelGuideSet {
+                channel,
+                markdown,
+                expected_revision,
+                idem,
+            } => {
+                let expected = optional_message(expected_revision.as_deref())?;
+                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                    node.set_channel_guide(me, id, markdown, expected.as_ref(), key, at)
+                        .map_err(super::node_error)
+                })
             }
             Request::SubchannelSubscribe {
                 channel: token,

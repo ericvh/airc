@@ -21,7 +21,8 @@ mod testing;
 
 pub use acl::{Member, Policy};
 pub use channel::{
-    CardChange, Edited, Reject, Retention, Retraction, RetractionKind, Revision, RevisionText,
+    CardChange, ChannelGuide, Edited, GuideRevision, Reject, Retention, Retraction, RetractionKind,
+    Revision, RevisionText,
 };
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use error::Error;

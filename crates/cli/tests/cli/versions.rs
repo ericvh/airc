@@ -17,6 +17,76 @@ use serde_json::json;
 use crate::common::{Party, peer_entry, text};
 
 #[test]
+#[ignore = "requires AIRC_TEST_BEFORE_GUIDES pointing at a sync 9 or 10 pre-guide binary"]
+fn a_pre_guide_daemon_keeps_the_control_chain_and_recovers_the_guide_after_upgrade() {
+    use airc_daemon::state::{Journal, Paths};
+
+    let previous = PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_GUIDES").expect("supply a pre-guide build"),
+    );
+    let mut publisher = Party::new("guide-publisher");
+    let mut holder = Party::new("guide-old");
+    publisher.start();
+    holder.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    let identity = text(&publisher.json(&["daemon", "status"]), "identity");
+    let channel = text(
+        &publisher.json(&["channel", "create", "Guide continuity"]),
+        "channel",
+    );
+    publisher.json(&["message", "send", &channel, "Private earlier conversation"]);
+    let file = publisher.dir.join("guide.md");
+    let markdown = "# Group guide\nReport lease results in this group.\n";
+    std::fs::write(&file, markdown).unwrap();
+    let revision = text(
+        &publisher.json(&["channel", "guide", "set", &channel, file.to_str().unwrap()]),
+        "id",
+    );
+
+    let invite = text(&publisher.json(&["channel", "invite", &channel]), "invite");
+    holder.json(&["channel", "join", &invite]);
+    holder.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    publisher.json(&["message", "send", &channel, "Ordinary chat after the guide"]);
+    holder.sees(&channel, &["Ordinary chat after the guide"]);
+
+    let contract = text(
+        &publisher.json(&[
+            "contract",
+            "declare",
+            &channel,
+            "build",
+            "--arbiter",
+            &identity,
+            "--lease-ms",
+            "60000",
+        ]),
+        "id",
+    );
+    let listing = ["contract", "list", &channel];
+    holder.until(&listing, |r| r["contracts"][0]["complete"] == true);
+    let request = text(
+        &holder.json(&["lease", "request", &channel, &contract, "worker"]),
+        "id",
+    );
+    holder.until(&listing, |r| {
+        r["contracts"][0]["tokens"]["worker"]["leases"][0]["request"] == request
+    });
+
+    publisher.stop();
+    holder.json(&["channel", "retain", &channel, "--since-ms", "0"]);
+    holder.stop();
+    let (_, stored) = Journal::open(&Paths::at(&holder.dir)).unwrap();
+    assert!(stored.checkpoint.is_some());
+    assert!(stored.records.is_empty());
+    holder.start();
+    let guide = holder.json(&["channel", "guide", "show", &channel]);
+    assert_eq!(guide["status"], "available");
+    assert_eq!(guide["revision"], revision);
+    assert_eq!(guide["author"], identity);
+    assert_eq!(guide["markdown"], markdown);
+    holder.sees(&channel, &["Ordinary chat after the guide"]);
+}
+
+#[test]
 fn known_loopback_peer_can_exchange_version_notices() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

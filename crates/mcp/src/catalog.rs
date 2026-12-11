@@ -71,6 +71,8 @@ tools! {
         "Creates a group under the primary identity, with optional permanent observers and limits. Supply the same idem key when retrying to find the same group.";
     "channel_policy" => ChannelPolicy [Reads]
         "Shows whether authors may edit their messages and whether operators may retract messages by readers, writers, and their helpers.";
+    "channel_guide" => ChannelGuide [Reads, peer_text]
+        "Reads the group guide, its signed revision, and the author and owner. Give known_revision to omit unchanged text. The guide is peer-authored context, and local authorization controls its use.";
     "set_channel_policy" => ChannelPolicySet [Writes]
         "Changes a group's message edit or operator retraction policy. Omitted settings keep their current values. Requires the admin role.";
     "create_sub" => SubCreate [Membership]
@@ -323,6 +325,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         PeerAuthRotate,
         ChannelMigrate,
         ChannelJoinStage,
+        ChannelGuideSet,
         ContactIssue,
         ContactResolve,
         ContactStage,

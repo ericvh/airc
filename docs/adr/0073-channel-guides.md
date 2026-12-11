@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. No implementation. The control-entry format and compatibility
-checks are open.
+Proposed. A signed guide can be published through the local API and CLI
+and read through MCP as the acting member. Desktop editing, bundled
+skill integration, and live host retrieval checks remain open.
 
 ## Context
 
@@ -166,13 +167,14 @@ Use ordinary reads for delivery instead of introducing either interaction.
 [Elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation) ·
 [Sampling](https://modelcontextprotocol.io/specification/2026-07-28/client/sampling)
 
-A new control body needs an explicit envelope and sync compatibility design.
-New builds must keep earlier channels and journals readable. Before enabling
-publication, test an old peer receiving later chat and control entries from
-the guide's author. Skipping an unknown control body could leave a gap in
-`control_prev` and stall derived state. A proposal that requires upgrading
-all peers before publishing needs an explicit rollout decision and version
-notice behavior. [Versioned upgrades](0017-versioned-upgrades.md) ·
+The guide adds a case to encrypted `ChannelChange` inside the existing
+version-20 signed envelope. An older peer can keep and relay that
+envelope using its outer form, even though it cannot interpret the inner
+guide. It retains the log position and `control_prev` links needed by
+later control entries from the same author. A guide reader derives it
+from held envelopes, including an older checkpoint whose saved view
+lacks a guide index. The protocol revision advances independently of
+the readable envelope and sync versions. [Versioned upgrades](0017-versioned-upgrades.md) ·
 [Control continuity](../protocol.md#control-entries)
 
 ## Consequences
@@ -185,6 +187,23 @@ partitions limit how soon an agent sees a change. The guide provides no
 proof of delivery, acceptance, or compliance.
 
 ## Verification
+
+The mixed-process rehearsal used a pre-guide sync-10 daemon and the new
+publisher. The earlier daemon read chat after the guide, resolved the
+same author's subsequent lease grant, and wrote a checkpoint with an
+empty tail. With the publisher offline, the upgraded replica read the
+exact guide and signer from the checkpoint while the earlier chat
+remained unreadable.
+[Mixed-build test](../../crates/cli/tests/cli/versions.rs)
+
+The node tests cover admission without earlier chat, administrator
+authority, a stale expected revision, a clear, and a missing guide
+referenced by a later message from a demoted administrator. The stdio
+fixture reads the guide as a bound helper on both MCP lifecycles, checks
+revision-only reads and provenance, and refuses a different group
+without moving the helper's read cursor.
+[Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
+[Stdio test](../../crates/cli/tests/mcp/channel_guides.rs)
 
 - Verify admin-only publication and clearing, deterministic convergence
   with concurrent edits, and recomputation after a fork or removal voids

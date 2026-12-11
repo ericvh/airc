@@ -27,6 +27,8 @@ pub enum ChannelChange {
     /// Set or clear the forge whose references the main stream and its
     /// sub-channels link.
     Forge(Option<ForgeLink>),
+    /// Publish the whole channel guide, or clear it with `None`.
+    Guide(Option<String>),
 }
 
 /// A forge hosting service.
@@ -203,6 +205,11 @@ impl SubOp {
                     ChannelChange::Forge(forge) => {
                         forge.iter().try_for_each(ForgeLink::validate)?;
                     }
+                    ChannelChange::Guide(text) => check_max(
+                        "channel guide",
+                        limits::MAX_CHANNEL_GUIDE_BYTES,
+                        text.as_ref().map_or(0, String::len),
+                    )?,
                 }
                 [previous.as_ref(), None]
             }

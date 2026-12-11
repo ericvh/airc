@@ -171,6 +171,43 @@ impl ChannelKind {
     }
 }
 
+/// What a daemon can establish about the group guide.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelGuideStatus {
+    /// Admission, keys, or a known control dependency are still pending.
+    Pending,
+    /// The replica resolves no guide or an explicit clear.
+    NoGuide,
+    /// The replica can read the selected guide.
+    Available,
+    /// A status reported by a newer build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+/// Guide and provenance as seen by the acting identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChannelGuide {
+    /// Stable group channel token.
+    pub channel: String,
+    /// Outcome at the current replica.
+    pub status: ChannelGuideStatus,
+    /// Envelope token of a selected publication or clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// Signing identity of the selected publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Owner accountable for that signing identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Peer-authored text when available and not already known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+}
+
 /// What a daemon can establish about an invitation's local join attempt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

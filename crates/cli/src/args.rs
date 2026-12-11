@@ -13,7 +13,9 @@ mod recovery;
 mod runtime;
 
 pub(crate) use activity::{ActivityArgs, ActivityCommand};
-pub(crate) use channels::{ChannelCommand, ContactCommand, HistoryCommand, SubchannelCommand};
+pub(crate) use channels::{
+    ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand, SubchannelCommand,
+};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
     AttachArgs, Batch, DownloadArgs, IgnoreArgs, IgnoreCommand, MessageCommand, MuteCommand,

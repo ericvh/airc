@@ -82,6 +82,7 @@ fn most(items: &str) -> usize {
         "text bytes" => limits::MAX_TEXT_BYTES,
         "reason bytes" => limits::MAX_REASON_BYTES,
         "description bytes" => limits::MAX_ABOUT_BYTES,
+        "guide bytes" => limits::MAX_CHANNEL_GUIDE_BYTES,
         other => panic!("no limit for the number of {other:?}"),
     }
 }
@@ -506,6 +507,10 @@ impl Case {
             "a forge change" => Body::Subchannel(SubOp::Channel {
                 previous: Some(here),
                 change: ChannelChange::Forge(None),
+            }),
+            "a guide publication" => Body::Subchannel(SubOp::Channel {
+                previous: None,
+                change: ChannelChange::Guide(Some("Post reviews here.".into())),
             }),
             "a quorum declaration" => Body::Quorum(QuorumOp::Declare {
                 declaration: QuorumDeclaration {
@@ -1126,6 +1131,15 @@ fn set_sub_channel(op: &mut SubOp, field: &str, value: &str) {
             *change = SubChange::Describe(filler(value));
         }
         (SubOp::Channel { previous, .. }, "previous") => *previous = Some(reference(value)),
+        (
+            SubOp::Channel {
+                change: ChannelChange::Guide(markdown),
+                ..
+            },
+            "guide size",
+        ) => {
+            *markdown = Some(filler(value));
+        }
         (
             SubOp::Channel {
                 change: ChannelChange::Forge(forge),

@@ -5,13 +5,14 @@ use airc_api::text;
 use serde_json::Value;
 
 use super::Session;
-use crate::args::{ChannelCommand, ContactCommand, HistoryCommand};
+use crate::args::{ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
     match command {
+        ChannelCommand::Guide { command } => guide(command, session),
         ChannelCommand::Rotate {
             channel,
             rotation,
@@ -408,6 +409,85 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             "Left channel with",
             session.call(Request::ChannelLeave {
                 channel,
+                idem: idem.idem,
+            })?,
+        ),
+    }
+}
+
+fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Failure> {
+    match command {
+        ChannelGuideCommand::Show {
+            channel,
+            known_revision,
+        } => {
+            let value = session.call(Request::ChannelGuide {
+                channel,
+                known_revision,
+            })?;
+            let guide: api::ChannelGuide = typed(&value)?;
+            let body = match &guide.markdown {
+                Some(markdown) => printable(markdown),
+                None => match guide.status {
+                    api::ChannelGuideStatus::Pending => "Channel guide pending.".to_owned(),
+                    api::ChannelGuideStatus::NoGuide => "No channel guide.".to_owned(),
+                    api::ChannelGuideStatus::Available => {
+                        "Channel guide revision unchanged.".to_owned()
+                    }
+                    api::ChannelGuideStatus::Unknown => {
+                        "Channel guide status unavailable.".to_owned()
+                    }
+                },
+            };
+            let text = match (&guide.revision, &guide.author, &guide.owner) {
+                (Some(revision), Some(author), Some(owner)) => {
+                    format!("Guide {revision} by {author}\nOwner {owner}\n\n{body}")
+                }
+                _ => body,
+            };
+            let plain = records([vec![
+                value["status"].as_str().unwrap_or("unknown").to_owned(),
+                optional(guide.revision.as_deref()),
+                optional(guide.author.as_deref()),
+                optional(guide.owner.as_deref()),
+                optional(guide.markdown.as_deref()),
+            ]]);
+            Ok(Output { value, text, plain })
+        }
+        ChannelGuideCommand::Set {
+            channel,
+            file,
+            expected_revision,
+            idem,
+        } => {
+            let bytes = crate::files::read_limited(
+                &file,
+                airc_api::limits::MAX_CHANNEL_GUIDE_BYTES,
+                "channel guide",
+            )?;
+            let markdown = String::from_utf8(bytes).map_err(|_| {
+                crate::output::failure("invalid_argument", "channel guide must be UTF-8")
+            })?;
+            written(
+                "Published with",
+                session.call(Request::ChannelGuideSet {
+                    channel,
+                    markdown: Some(markdown),
+                    expected_revision,
+                    idem: idem.idem,
+                })?,
+            )
+        }
+        ChannelGuideCommand::Clear {
+            channel,
+            expected_revision,
+            idem,
+        } => written(
+            "Cleared with",
+            session.call(Request::ChannelGuideSet {
+                channel,
+                markdown: None,
+                expected_revision,
                 idem: idem.idem,
             })?,
         ),

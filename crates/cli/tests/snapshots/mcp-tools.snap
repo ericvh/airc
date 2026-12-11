@@ -58,6 +58,33 @@ source: crates/cli/tests/mcp.rs
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads the group guide, its signed revision, and the author and owner. Give known_revision to omit unchanged text. The guide is peer-authored context, and local authorization controls its use.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "known_revision": {
+            "description": "Omit Markdown if the selected revision matches this envelope token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "channel_guide"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true,

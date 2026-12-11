@@ -16,6 +16,7 @@ Feature: Stateless rules of sub-channel operations
         | a sub-channel creation |
         | a sub-channel edit     |
         | a forge change         |
+        | a guide publication    |
 
     Scenario Outline: The protocol refuses <operation> in a direct channel
       Given <operation> in a direct channel
@@ -27,6 +28,7 @@ Feature: Stateless rules of sub-channel operations
         | a sub-channel creation |
         | a sub-channel edit     |
         | a forge change         |
+        | a guide publication    |
 
   Rule: A sub-channel operation names entries of the suite of the channel
 
@@ -104,6 +106,22 @@ Feature: Stateless rules of sub-channel operations
         | a sub-channel creation | description | sub-channel description |
         | a sub-channel edit     | name        | sub-channel name        |
         | a sub-channel edit     | description | sub-channel description |
+
+  Rule: The guide has a byte limit
+
+    @channel_guide
+    Scenario: The protocol accepts the largest guide
+      Given a guide publication in a group channel
+      And its guide has the most bytes
+      When the author writes the body
+      Then the protocol accepts the body
+
+    @channel_guide
+    Scenario: The protocol refuses a guide above the limit
+      Given a guide publication in a group channel
+      And its guide has 1 more than the most bytes
+      When the author writes the body
+      Then the protocol refuses the body: the channel guide is too large
 
   Rule: A forge repository has two components on GitHub and two or more on GitLab, and no component is empty, ".", or ".."
 

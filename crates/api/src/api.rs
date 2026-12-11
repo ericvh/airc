@@ -56,10 +56,10 @@ pub use activity::{
     ActivityRead,
 };
 pub use channels::{
-    ApprovedJoin, Channel, ChannelKind, ChannelPolicy, CompactContactIssued,
-    CompactContactResolved, ContactReference, Forge, ForgeProvider, History, HistoryArchivePart,
-    HistoryExport, HistoryImport, InvitationApproval, Invite, JoinStage, Member, Retention, Role,
-    Subchannel, Subscriptions,
+    ApprovedJoin, Channel, ChannelGuide, ChannelGuideStatus, ChannelKind, ChannelPolicy,
+    CompactContactIssued, CompactContactResolved, ContactReference, Forge, ForgeProvider, History,
+    HistoryArchivePart, HistoryExport, HistoryImport, InvitationApproval, Invite, JoinStage,
+    Member, Retention, Role, Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,

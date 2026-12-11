@@ -655,6 +655,28 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Reads a group's guide and its provenance. Result: [`ChannelGuide`].
+    ChannelGuide {
+        /// The group channel.
+        channel: String,
+        /// Omit Markdown if the selected revision matches this envelope token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known_revision: Option<String>,
+    },
+    /// Publishes or clears the guide as a group admin. Result: [`Written`].
+    ChannelGuideSet {
+        /// The group channel.
+        channel: String,
+        /// The complete guide, or absent to clear it.
+        #[serde(default)]
+        markdown: Option<String>,
+        /// Refuse the write if this supplied revision is no longer current.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_revision: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Replaces subscriptions. Result: [`Subscriptions`].
     SubchannelSubscribe {
         /// Group channel token.

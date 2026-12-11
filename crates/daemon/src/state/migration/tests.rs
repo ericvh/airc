@@ -38,7 +38,7 @@ impl Fixture {
             acl: vec![MsgId(suite.hash(&[b"source acl"]))],
             history: suite.hash(&[b"accepted history"]),
             successor: ChannelId::Group(suite.hash(&[b"successor"])),
-            successor_version: airc_proto::PROTOCOL_VERSION,
+            successor_version: airc_proto::MAX_ENVELOPE_VERSION,
             roster: suite.hash(&[b"successor roster"]),
         };
         Self {

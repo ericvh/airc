@@ -7,6 +7,7 @@ mod activity;
 mod cutover;
 mod delivery;
 mod direct_recovery;
+mod guides;
 mod leases;
 mod membership;
 mod notices;
@@ -52,6 +53,7 @@ struct Scenario {
     votes: BTreeMap<String, MsgId>,
     contracts: BTreeMap<String, MsgId>,
     subchannels: BTreeMap<String, MsgId>,
+    guides: BTreeMap<String, MsgId>,
     thread_roots: BTreeMap<u64, String>,
 }
 

@@ -575,7 +575,7 @@ mod tests {
             acl: vec![airc_proto::MsgId(suite.hash(&[b"legacy ACL"]))],
             history: suite.hash(&[b"legacy history"]),
             successor: ChannelId::Group(suite.hash(&[b"successor"])),
-            successor_version: airc_proto::PROTOCOL_VERSION,
+            successor_version: airc_proto::MAX_ENVELOPE_VERSION,
             roster: suite.hash(&[b"successor roster"]),
         };
         let pin = node

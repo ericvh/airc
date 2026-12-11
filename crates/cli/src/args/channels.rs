@@ -1,5 +1,7 @@
 //! Channel roles, membership, and sub-channel grammar.
 
+use std::path::PathBuf;
+
 use airc_api::api;
 use clap::{Args, Subcommand, ValueEnum};
 
@@ -168,6 +170,11 @@ pub(crate) enum ChannelCommand {
         operator_retraction: Option<bool>,
         #[command(flatten)]
         idem: Idem,
+    },
+    /// Read or publish the group guide.
+    Guide {
+        #[command(subcommand)]
+        command: ChannelGuideCommand,
     },
     /// Show which content this peer keeps for a channel.
     ///
@@ -367,6 +374,40 @@ pub(crate) enum ChannelCommand {
     Leave {
         /// The channel, as a ch:… token or a name.
         channel: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ChannelGuideCommand {
+    /// Show the guide and its provenance as the acting identity.
+    Show {
+        /// The group channel token or name.
+        channel: String,
+        /// Omit the Markdown if this revision is still current.
+        #[arg(long, value_name = "REVISION")]
+        known_revision: Option<String>,
+    },
+    /// Publish a UTF-8 Markdown file as the group guide. Admins only.
+    Set {
+        /// The group channel token or name.
+        channel: String,
+        /// Markdown file of at most 8 KiB.
+        file: PathBuf,
+        /// Refuse the write if this revision has changed.
+        #[arg(long, value_name = "REVISION")]
+        expected_revision: Option<String>,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Clear the current guide. Admins only.
+    Clear {
+        /// The group channel token or name.
+        channel: String,
+        /// Refuse the write if this revision has changed.
+        #[arg(long, value_name = "REVISION")]
+        expected_revision: Option<String>,
         #[command(flatten)]
         idem: Idem,
     },

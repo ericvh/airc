@@ -733,6 +733,27 @@ make unread messages visible in the inbox again.
 with the acting `identity` and explicit `mutes` from the same read.
 Activity rows and unread counts keep their usual meaning.
 
+### Channel guide
+
+A group admin publishes a UTF-8 Markdown file of up to 8 KiB with
+`airc channel guide set CHANNEL FILE` or clears it with
+`airc channel guide clear CHANNEL`. Either write accepts
+`--expected-revision REVISION` to detect a conflicting local view.
+A successful write returns the new envelope token.
+
+Use `airc channel guide show CHANNEL` to read through the acting
+identity. The JSON result identifies the channel and its status
+(`available`, `no_guide`, or `pending`). A selected publication or clear
+also names its revision, signing author, and owner. `--known-revision REVISION`
+omits the Markdown when the revision matches. Plain output has status,
+revision, author, owner, and escaped Markdown separated by tabs.
+A hyphen marks an absent field. Reading leaves message cursors untouched.
+
+A new member or helper receives the guide through the control keys,
+including a guide published before admission. After removal it can no
+longer fetch the guide through the daemon. The guide is peer-authored
+context. [Channel guide decision](adr/0073-channel-guides.md)
+
 ### Invitation approval
 
 An operator can pipe a full or compact invitation into
@@ -1288,6 +1309,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
+| `guide_revision_changed` | The guide differs from the supplied expected revision. Read the current guide before retrying | No |
 | `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |

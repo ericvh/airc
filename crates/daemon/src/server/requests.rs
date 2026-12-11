@@ -153,6 +153,8 @@ requests! {
     SubchannelDescribe { channel } => [Channel(channel)] handle_subchannel;
     SubchannelArchive { channel } => [Channel(channel)] handle_subchannel;
     ChannelForge { channel } => [Channel(channel)] handle_subchannel;
+    ChannelGuide { channel } => [Channel(channel)] handle_subchannel;
+    ChannelGuideSet { channel } => [Channel(channel)] handle_subchannel;
     SubchannelSubscribe { channel } => [Channel(channel), local] handle_subchannel;
     SubchannelSubscriptions { channel } => [Channel(channel)] handle_subchannel;
 

@@ -1,6 +1,6 @@
 //! Validate signed cutover boundaries against the normal replica log.
 
-use airc_proto::PROTOCOL_VERSION;
+use airc_proto::MAX_ENVELOPE_VERSION;
 use airc_proto::migration::{
     MigrationCertificate, MigrationHead, MigrationHistory, MigrationOwner, MigrationPolicy,
     MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
@@ -71,7 +71,7 @@ fn proposal(
         acl,
         history: history.commitment(&world.registry).unwrap(),
         successor,
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"successor roster"]),
     }
 }
@@ -2702,7 +2702,7 @@ fn an_unlock_refuses_to_abandon_a_proposal_that_reached_its_threshold() {
         acl: vec![MsgId(suite.hash(&[b"acl"]))],
         history: suite.hash(&[label]),
         successor: ChannelId::Group(suite.hash(&[b"successor", label])),
-        successor_version: PROTOCOL_VERSION,
+        successor_version: MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"roster", label]),
     };
     let (first, second) = (candidate(b"first"), candidate(b"second"));

@@ -1,5 +1,89 @@
 use super::*;
-use airc_node::Subscription;
+use airc_node::{ChannelGuide, MemberRoleChange, MemberRoleUpdate, Subscription};
+
+// Deliver exact envelope slots out of order. Network synchronization would
+// also deliver the missing guide and hide the intermediate read outcome.
+#[test]
+fn a_demoted_administrators_later_message_exposes_a_missing_guide() {
+    let mut world = World::new(733);
+    let (channel, parties) = shared_channel(&mut world, &["creator", "admin", "reader"]);
+    let [(a, creator), (b, admin), (c, reader)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(
+        a,
+        creator,
+        &channel,
+        admin,
+        Role::Admin,
+        HistoryAccess::Full,
+    );
+    world.settle();
+    world
+        .net
+        .partition(std::slice::from_ref(c), &[a.clone(), b.clone()]);
+
+    let guide = world
+        .node(b)
+        .set_channel_guide(
+            admin,
+            &channel,
+            Some("Review new changes".to_owned()),
+            None,
+            idem(7331),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let demotion = world
+        .node(a)
+        .change_member_role(
+            creator,
+            &channel,
+            MemberRoleUpdate {
+                subject: admin,
+                role: Role::Writer,
+                change: MemberRoleChange::Demote {
+                    previous: Role::Admin,
+                },
+            },
+            idem(7332),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let witness = world
+        .node(b)
+        .author(
+            admin,
+            &channel,
+            Body::Chat {
+                content: Content::text("After demotion"),
+                reply_to: None,
+            },
+            Some(idem(7333)),
+            NOW,
+        )
+        .unwrap();
+    let signed_demotion = world.node(a).export(&channel, &demotion).unwrap();
+    let signed_witness = world.node(b).export(&channel, &witness).unwrap();
+    world.inject(
+        a,
+        c,
+        &Wire::Envelopes(vec![signed_demotion, signed_witness]),
+    );
+    assert_eq!(
+        world.node(c).channel_guide(reader, &channel).unwrap(),
+        ChannelGuide::Pending
+    );
+    let signed_guide = world.node(b).export(&channel, &guide).unwrap();
+    world.inject(b, c, &Wire::Envelopes(vec![signed_guide]));
+    let ChannelGuide::Revision(found) = world.node(c).channel_guide(reader, &channel).unwrap()
+    else {
+        panic!("the earlier administrator's guide should resolve");
+    };
+    assert_eq!(found.revision, guide);
+}
 
 #[test]
 fn tagged_addressing_converges_when_the_parent_arrives_after_its_reply() {

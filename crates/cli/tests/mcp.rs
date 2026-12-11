@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "mcp/channel_guides.rs"]
+mod channel_guides;
 mod common;
 #[path = "mcp/group_administration.rs"]
 mod group_administration;
@@ -695,6 +697,7 @@ fn the_server_follows_the_protocol() {
             "status",
             "channels",
             "channel_policy",
+            "channel_guide",
             "create_sub",
             "renew_sub",
             "subs",

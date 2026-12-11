@@ -349,6 +349,7 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::UnknownChannel => ("unknown_channel", false),
         E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
         E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
+        E::GuideRevisionChanged => ("guide_revision_changed", false),
         // Both clear once more of the channel has arrived.
         E::NotSynced => ("not_synced", true),
         // The member's first entry in a shared channel clears it.

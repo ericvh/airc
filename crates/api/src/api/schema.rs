@@ -135,6 +135,8 @@ operation_results! {
     SubchannelDescribe = "subchannel_describe" => Written,
     SubchannelArchive = "subchannel_archive" => Written,
     ChannelForge = "channel_forge" => Written,
+    ChannelGuide = "channel_guide" => ChannelGuide,
+    ChannelGuideSet = "channel_guide_set" => Written,
     SubchannelSubscribe = "subchannel_subscribe" => Subscriptions,
     SubchannelSubscriptions = "subchannel_subscriptions" => Subscriptions,
     MessageSend = "message_send" => Written,

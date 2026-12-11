@@ -474,7 +474,7 @@ fn migration_signing_honors_and_persists_configured_retirement() {
         acl: vec![MsgId(suite.hash(&[b"latest ACL"]))],
         history: suite.hash(&[b"history"]),
         successor: ChannelId::Group(suite.hash(&[b"successor"])),
-        successor_version: airc_proto::PROTOCOL_VERSION,
+        successor_version: airc_proto::MAX_ENVELOPE_VERSION,
         roster: suite.hash(&[b"roster"]),
     };
 

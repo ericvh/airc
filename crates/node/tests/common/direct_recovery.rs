@@ -7,7 +7,7 @@ use airc_proto::migration::{
     MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
 };
 use airc_proto::owner::{OwnerId, OwnerKeys};
-use airc_proto::{ChannelId, Content, IdemKey, MsgId, PROTOCOL_VERSION};
+use airc_proto::{ChannelId, Content, IdemKey, MAX_ENVELOPE_VERSION, MsgId};
 
 use super::{Enrollment, Identity, certify, device, head_of, settle};
 
@@ -210,7 +210,7 @@ impl DirectCase {
             acl: vec![],
             history: history.commitment(registry).unwrap(),
             successor: roster.successor().clone(),
-            successor_version: PROTOCOL_VERSION,
+            successor_version: MAX_ENVELOPE_VERSION,
             roster: roster.commitment(registry).unwrap(),
         };
         let certificate = certify(
