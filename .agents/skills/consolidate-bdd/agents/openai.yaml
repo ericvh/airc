@@ -1,0 +1,4 @@
+interface:
+  display_name: "Consolidate BDD Tests"
+  short_description: "Reduce distinct Gherkin matchers and Rust fixture code"
+  default_prompt: "Use $consolidate-bdd to refactor one component’s features and Rust tests together, measure both reductions, and verify coverage."
