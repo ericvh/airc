@@ -34,7 +34,7 @@ pub(crate) enum IdentityCommand {
         #[arg(long)]
         no_name: bool,
     },
-    /// Sign a version 1 admission challenge for this identity's exact contact, without a daemon.
+    /// Sign a versioned admission challenge for this identity's exact contact, without a daemon.
     SignAdmission {
         /// Admission challenge JSON file. Review its project, channel and role before signing.
         challenge: PathBuf,

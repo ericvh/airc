@@ -239,6 +239,7 @@ on native Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) Â
 | macOS menus | Complete the remaining packaged `AiRC.app` menu checks, including Emoji & Symbols insertion. A packaged run verified clipboard operations in the composer, search, and filter, plus workspace and conversation commands. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
 | Notification privacy | Check that the packaged app's generic notification shows no author, location, or text on the lock screen. [Desktop notification decision](adr/0034-desktop-notifications.md#verification) |
 | Forge bridge | Verify authenticated polling and configured actions on both providers. Anonymous live polling and local publication passed for GitHub and GitLab. [Bridge verification](adr/0023-forge-bridge.md#verification) |
+| GitLab admission | Rehearse browser submission, confidential visibility, and approval, denial, and revocation with the reference workflow in a disposable private project on the deployment instance. [Admission verification](adr/0071-company-gitlab-channel-admission.md#verification) |
 
 ### Library and performance review
 

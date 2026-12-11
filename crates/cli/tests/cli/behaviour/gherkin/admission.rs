@@ -31,11 +31,25 @@ impl Exchange {
         path.into_os_string().into_string().unwrap()
     }
 
-    fn sign(&mut self) {
+    fn sign(&mut self, format: &str) {
         let file = self.save(&self.challenge);
-        let result = self.requester.json(&["identity", "sign-admission", &file]);
-        let signature = text(&result, "signature");
-        assert_eq!(result, json!({"signature": signature}));
+        let mut args = format_flags(format).to_vec();
+        args.extend(["identity", "sign-admission", &file]);
+        let output = self.requester.run(&args);
+        let signature = if format == "JSON" {
+            let result = succeeded(parse_answer(&output), "sign-admission");
+            let signature = text(&result, "signature");
+            assert_eq!(result, json!({"signature": signature}));
+            signature
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            stdout
+                .strip_suffix('\n')
+                .expect("one signature line")
+                .to_owned()
+        };
         assert!(!token::unhex(&signature).unwrap().is_empty());
         self.signature = Some(signature);
     }
@@ -56,51 +70,65 @@ fn group_channel(byte: u8) -> String {
     )))
 }
 
-#[given(regex = r"^Rae has a fresh challenge for Rae's (classic|post-quantum|hybrid) contact$")]
-fn challenge(s: &mut Scenario, suite: String) {
+#[given(
+    regex = r"^Rae has a fresh version (1|2) challenge for Rae's (classic|post-quantum|hybrid) contact$"
+)]
+fn challenge(s: &mut Scenario, version: u8, suite: String) {
     let requester = Party::uninitialized("requester");
     let contact = requester.json(&["init", "--suite", &suite])["contact"].clone();
     let now = token::now_ms() / 1000;
+    let mut challenge = json!({
+        "version": version,
+        "forge_project": 2,
+        "intake_project": 3,
+        "issue": 4,
+        "requester": 5,
+        "channel": group_channel(1),
+        "contact": contact,
+        "role": "reader",
+        "history": "new",
+        "issued": now - 60,
+        "expires": now + 600,
+        "nonce": "12".repeat(32),
+    });
+    if version == 1 {
+        challenge["host"] = json!("git.example");
+    } else {
+        challenge["instance"] = json!("https://git.example/gitlab");
+    }
     s.admission = Some(Exchange {
         requester,
         verifier: Party::uninitialized("public-verifier"),
         files: tempfile::tempdir().unwrap(),
-        challenge: json!({
-            "version": 1,
-            "host": "git.example",
-            "forge_project": 2,
-            "intake_project": 3,
-            "issue": 4,
-            "requester": 5,
-            "channel": group_channel(1),
-            "contact": contact,
-            "role": "reader",
-            "history": "new",
-            "issued": now - 60,
-            "expires": now + 600,
-            "nonce": "12".repeat(32),
-        }),
+        challenge,
         signature: None,
         answer: None,
     });
 }
 
 #[given("Rae has signed the challenge")]
-#[when("Rae signs the challenge")]
-fn sign(s: &mut Scenario) {
-    s.admission().sign();
+fn signed_challenge(s: &mut Scenario) {
+    s.admission().sign("JSON");
 }
 
-#[when(regex = r"^Noor verifies the signature in (JSON|plain|text) mode$")]
-fn verify(s: &mut Scenario, format: String) {
-    let flags: &[_] = match format.as_str() {
+#[when(regex = r"^Rae signs the challenge in (JSON|plain|text) mode$")]
+fn sign(s: &mut Scenario, format: String) {
+    s.admission().sign(&format);
+}
+
+fn format_flags(format: &str) -> &[&str] {
+    match format {
         "JSON" => &["--json"],
         "plain" => &["--plain"],
         "text" => &[],
         _ => unreachable!(),
-    };
+    }
+}
+
+#[when(regex = r"^Noor verifies the signature in (JSON|plain|text) mode$")]
+fn verify(s: &mut Scenario, format: String) {
     let exchange = s.admission();
-    exchange.answer = Some(exchange.verify(flags, &exchange.challenge));
+    exchange.answer = Some(exchange.verify(format_flags(&format), &exchange.challenge));
 }
 
 #[then(regex = r"^the CLI reports a verified signature in (JSON|plain|text) mode$")]
@@ -124,13 +152,13 @@ fn verified(s: &mut Scenario, format: String) {
 }
 
 #[when(
-    regex = r"^Noor verifies the signature with a different (forge host|forge project|intake project|issue|requester|channel|contact token|role|expiry|nonce)$"
+    regex = r"^Noor verifies the signature with a different (GitLab instance path|forge project|intake project|issue|requester|channel|contact token|role|expiry|nonce)$"
 )]
 fn verify_changed(s: &mut Scenario, field: String) {
     let exchange = s.admission();
     let mut challenge = exchange.challenge.clone();
     let (key, value) = match field.as_str() {
-        "forge host" => ("host", json!("other.example")),
+        "GitLab instance path" => ("instance", json!("https://git.example/other")),
         "forge project" => ("forge_project", json!(12)),
         "intake project" => ("intake_project", json!(13)),
         "issue" => ("issue", json!(14)),

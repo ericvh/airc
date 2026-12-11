@@ -10,9 +10,9 @@ class AdmissionRequestTest(unittest.TestCase):
                "issues_access_level": "private"}
 
     def test_shareable_link_prefills_confidential_form_without_identity_or_invitation(self):
-        with patch.object(pilot, "get", return_value=self.project) as get:
+        with patch.object(pilot, "gitlab", return_value=self.project) as get:
             url = pilot.request_link(self.project["web_url"], "design-review")
-        get.assert_called_once_with("git.example", "projects/team%2Fintake")
+        get.assert_called_once_with("https://git.example", "projects/team%2Fintake")
         form = urlsplit(url)
         self.assertEqual(form.path, "/team/intake/-/work_items/new")
         query = parse_qs(form.query)
@@ -25,7 +25,7 @@ class AdmissionRequestTest(unittest.TestCase):
     def test_retry_returns_own_open_confidential_issue(self):
         almost = {"iid": 21, "title": "AiRC access request for design-tools", "confidential": True}
         match = {"iid": 92, "title": "AiRC access request for design", "confidential": True}
-        with patch.object(pilot, "get", side_effect=[self.project, [almost] * 100, [match]]) as get:
+        with patch.object(pilot, "gitlab", side_effect=[self.project, [almost] * 100, [match]]) as get:
             url = pilot.request_link(self.project["web_url"], "design", resume=True)
         self.assertEqual(url, self.project["web_url"] + "/-/issues/92")
         for page, call in enumerate(get.call_args_list[1:], 1):
@@ -36,19 +36,19 @@ class AdmissionRequestTest(unittest.TestCase):
             self.assertEqual(query["page"], [str(page)])
 
     def test_no_pending_request_returns_form(self):
-        with patch.object(pilot, "get", side_effect=[self.project, []]):
+        with patch.object(pilot, "gitlab", side_effect=[self.project, []]):
             url = pilot.request_link(self.project["web_url"], "design", resume=True)
         self.assertTrue(url.startswith(self.project["web_url"] + "/-/work_items/new?"))
 
     def test_inaccessible_intake_refuses_to_return_a_form(self):
-        with patch.object(pilot, "get", side_effect=ValueError("Access denied")):
+        with patch.object(pilot, "gitlab", side_effect=ValueError("Access denied")):
             with self.assertRaisesRegex(ValueError, "Access denied"):
                 pilot.request_link(self.project["web_url"], "design")
 
     def test_intake_visibility_and_issue_availability(self):
         for change in ({"visibility": "public"}, {"visibility": "internal"},
                        {"issues_access_level": "disabled"}, {"issues_enabled": False}):
-            with self.subTest(change=change), patch.object(pilot, "get", return_value={**self.project, **change}):
+            with self.subTest(change=change), patch.object(pilot, "gitlab", return_value={**self.project, **change}):
                 with self.assertRaisesRegex(ValueError, "private GitLab project with issues"):
                     pilot.request_link(self.project["web_url"], "design")
 
@@ -56,10 +56,38 @@ class AdmissionRequestTest(unittest.TestCase):
         for url, channel in ((self.project["web_url"], "invite:example"),
                              ("https://user:password@git.example/team/intake", "design"),
                              (self.project["web_url"] + "?token=example", "design")):
-            with self.subTest(url=url, channel=channel), patch.object(pilot, "get") as get:
+            with self.subTest(url=url, channel=channel), patch.object(pilot, "gitlab") as get:
                 with self.assertRaises(ValueError):
                     pilot.request_link(url, channel)
                 get.assert_not_called()
+
+    def test_the_deployment_prefix_is_separate_from_the_repository(self):
+        instance = "https://git.example/gitlab"
+        project = {**self.project, "web_url": instance + "/team/intake"}
+        with patch.object(pilot, "gitlab", return_value=project) as get:
+            link = pilot.request_link(project["web_url"], "design", instance=instance)
+        get.assert_called_once_with(instance, "projects/team%2Fintake")
+        self.assertEqual(urlsplit(link).path, "/gitlab/team/intake/-/work_items/new")
+
+    def test_api_request_uses_the_full_instance_base(self):
+        instance = "https://git.example:8443/gitlab"
+        with patch.dict("os.environ", {"AIRC_GITLAB_TOKEN": "fixture", "AIRC_GITLAB_INSTANCE": instance}), \
+             patch.object(pilot, "build_opener") as build:
+            opener = build.return_value
+            opener.open.return_value.__enter__.return_value.read.return_value = b'{"id":20}'
+            self.assertEqual(pilot.gitlab(instance, "user"), {"id": 20})
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, instance + "/api/v4/user")
+        self.assertEqual(request.get_header("Private-token"), "fixture")
+        self.assertIsInstance(build.call_args.args[0], pilot.NoRedirect)
+
+    def test_credentials_are_bound_to_the_exact_instance_path(self):
+        instance = "https://git.example/gitlab"
+        with patch.dict("os.environ", {"AIRC_GITLAB_TOKEN": "fixture", "AIRC_GITLAB_INSTANCE": instance}), \
+             patch.object(pilot, "build_opener") as opener:
+            with self.assertRaisesRegex(ValueError, "exact GitLab instance"):
+                pilot.gitlab("https://git.example/another", "user")
+        opener.assert_not_called()
 
 
 if __name__ == "__main__":

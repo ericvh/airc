@@ -105,3 +105,44 @@ fn malformed_or_unsupported_challenges_are_refused() {
     }
     check_failure(b"", ISSUED, invalid_json);
 }
+
+#[test]
+fn v2_pins_the_instance_path_in_its_own_signing_domain() {
+    let mut value = challenge();
+    value["version"] = json!(2);
+    value.as_object_mut().unwrap().remove("host");
+    value["instance"] = json!("https://git.example:8443/gitlab");
+    let (channel, contact) = group_contact();
+    let expected = format!(
+        concat!(
+            r#"{{"version":2,"instance":"https://git.example:8443/gitlab","forge_project":12,"intake_project":33,"#,
+            r#""issue":4,"requester":5,"channel":"{}","contact":"{}","role":"reader","history":"new","#,
+            r#""issued":1700000000,"expires":1700000900,"nonce":"{}"}}"#,
+        ),
+        channel,
+        contact,
+        "ab".repeat(32),
+    );
+    let checked = check_at(value.to_string().as_bytes(), ISSUED)
+        .ok()
+        .expect("valid version 2 challenge");
+    assert_eq!(
+        checked.bytes,
+        signing_input("airc/admission/gitlab/v2", expected.as_bytes())
+    );
+    for bad in [
+        "http://git.example/gitlab",
+        "https://git.example:65536/gitlab",
+        "https://git.example/gitlab/",
+        "https://git.example/../gitlab",
+        "https://user@git.example/gitlab",
+        "https://git.example/gitlab?query=1",
+    ] {
+        value["instance"] = json!(bad);
+        check_failure(
+            value.to_string().as_bytes(),
+            ISSUED,
+            "invalid admission context",
+        );
+    }
+}

@@ -12,12 +12,15 @@ use super::Passphrases;
 use crate::files::read_limited;
 use crate::output::{Failure, Output, failure, now_ms};
 
-/// Field order is part of the v1 signing representation.
+/// Field order is part of both signing representations.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Challenge {
     version: u8,
-    host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
     forge_project: u64,
     intake_project: u64,
     issue: u64,
@@ -45,17 +48,55 @@ fn check(path: &Path) -> Result<Checked, Failure> {
     check_at(&data, now_ms() / 1000)
 }
 
+fn valid_instance(instance: &str) -> bool {
+    let Some(rest) = instance.strip_prefix("https://") else {
+        return false;
+    };
+    let mut segments = rest.split('/');
+    let authority = segments.next().unwrap_or_default();
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    let valid_host = host.len() <= 253
+        && host
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b));
+    let valid_port = !authority.contains(':')
+        || (port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port > 0));
+    valid_host
+        && valid_port
+        && instance.len() <= airc_proto::limits::MAX_FORGE_URL_BYTES
+        && segments.all(|segment| {
+            segment
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        })
+}
+
 fn check_at(data: &[u8], now: u64) -> Result<Checked, Failure> {
     let c: Challenge =
         serde_json::from_slice(data).map_err(|_| invalid("invalid admission challenge JSON"))?;
-    if c.version != 1
-        || c.host.is_empty()
-        || c.host.len() > 253
-        || !c
-            .host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
-        || [c.forge_project, c.intake_project, c.issue, c.requester].contains(&0)
+    let domain = match (c.version, c.host.as_deref(), c.instance.as_deref()) {
+        (1, Some(host), None)
+            if !host.is_empty()
+                && host.len() <= 253
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b)) =>
+        {
+            "airc/admission/gitlab/v1"
+        }
+        (2, None, Some(instance)) if valid_instance(instance) => "airc/admission/gitlab/v2",
+        _ => return Err(invalid("invalid admission context")),
+    };
+    if [c.forge_project, c.intake_project, c.issue, c.requester].contains(&0)
         || !matches!(c.role.as_str(), "reader" | "writer")
         || c.history != "new"
         || !text::parse_channel(&c.channel).is_some_and(|id| !id.is_direct())
@@ -73,7 +114,7 @@ fn check_at(data: &[u8], now: u64) -> Result<Checked, Failure> {
         serde_json::to_vec(&c).map_err(|_| invalid("cannot encode admission challenge"))?;
     Ok(Checked {
         contact,
-        bytes: airc_proto::signing_input("airc/admission/gitlab/v1", &payload),
+        bytes: airc_proto::signing_input(domain, &payload),
     })
 }
 

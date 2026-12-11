@@ -2,17 +2,18 @@
 
 ## Status
 
-Proposed. [PR #6](https://github.com/hugoferreira/airc/pull/6) contains a
-GitLab intake example with an optional
-[signed first-time challenge](../forge.md#prove-control-before-a-first-connection).
-The operator makes the admission decision and issues the grant.
+Accepted on 2026-12-11. The
+[reference workflow](../forge.md#request-access-to-a-project-channel)
+implements GitLab intake and operator review. The operator makes the
+admission decision and issues the grant. Live deployment verification is
+tracked below. [PR #6](https://github.com/hugoferreira/airc/pull/6)
 
 ## Context
 
 A project can publish a link for a prospective participant who knows which
 group channel they need and has yet to meet a member who can grant access.
-The pilot opens a confidential GitLab issue. GitLab records which account
-submitted it. The requester needs permission to create issues in that
+The request link opens a confidential GitLab issue form. GitLab records
+which account submitted it. The requester needs permission to create issues in that
 project before using the link. [Project request proposal](https://github.com/hugoferreira/airc/issues/5)
 
 ## Decision
@@ -26,13 +27,19 @@ project before using the link. [Project request proposal](https://github.com/hug
   the inviter's node to admit its holder.
 - **Admission identity provider**. An external service whose authenticated
   account a group channel may accept as evidence of who the requester is
-  within their organization. In this pilot the scope is the GitLab instance and
-  project in the channel's forge setting. The provider authenticates the
+  within their organization. Scope the evidence to the GitLab instance
+  and project in the channel's forge setting. The provider authenticates the
   GitLab account. The contact token identifies the AiRC identity proposed
   for the grant.
 - **Intake project**. The private GitLab project that receives admission
   requests as confidential issues. It can be the project in the channel's
   forge setting or a separate project on the same GitLab instance.
+- **Intake configuration**. The operator-owned association of a GitLab
+  instance, an intake project ID, authorized reviewers, and published
+  channel labels. Each label maps to one exact AiRC group channel ID and
+  its admission criteria.
+- **Admission challenge**. An expiring statement signed by the key in a
+  request's contact token to prove control of that identity.
 
 [Project vocabulary](../vocabulary.md#channels-and-membership)
 
@@ -43,15 +50,25 @@ project before using the link. [Project request proposal](https://github.com/hug
   access on the configured GitLab instance. Use the group's own forge
   setting as the scope of project evidence.
   [Channel forge](../forge.md#channel-forge)
-- In the intake project, use a distinct publishable label for each group.
-  The reviewer resolves the label to the exact group channel through the
-  intake configuration. Read the issue author's account ID from GitLab on
-  the configured instance. Resolve the forge project from the grantor's
-  current local channel state and verify that account's current access to
-  the project. If the policy requires membership of a designated company
-  group, check that membership directly. Effective project access can
-  include access through other groups.
-  [GitLab project membership](https://docs.gitlab.com/api/project_members/#retrieve-a-member-of-a-project)
+- Match the intake and channel forge by the configured HTTPS base URL.
+  The base includes the deployment path, if present. Resolve repository
+  paths relative to that base. GitLab project and account IDs are scoped
+  to the instance. Bind API credentials to that base.
+  [GitLab relative URL deployments](https://docs.gitlab.com/install/relative_url/)
+- Identify a request by the instance, numeric intake project ID, and
+  project-local issue number. Resolve the published label through the
+  operator-owned intake configuration before any review. Refuse an unknown
+  label, an unlisted reviewer, a mismatched channel, or an issue that is
+  closed or public. Read the issue author's account ID from GitLab.
+- Resolve the forge project from the grantor's current local channel state.
+  Require current effective project membership at Guest or above. For a
+  designated company group, check the same account in that group as a
+  separate condition. Each designation chooses direct membership or
+  effective membership. Effective membership includes inherited and
+  invited memberships returned for the designated group. A direct policy
+  requires a membership record on the designated group itself.
+  [GitLab project membership](https://docs.gitlab.com/api/project_members/#retrieve-a-member-of-a-project) ·
+  [GitLab group membership](https://docs.gitlab.com/api/group_members/)
 - Permission to create issues in the intake project lets the author submit
   an admission request. The configured forge project supplies evidence of
   GitLab project access, including when the intake project is separate.
@@ -63,22 +80,43 @@ project before using the link. [Project request proposal](https://github.com/hug
   an AiRC identity by submitting its contact token. Where they require proof
   that the requester controls the identity, verify a one-use challenge
   signed by the contact's signing key. Bind the challenge to its expiry,
-  the admission request, the exact group channel, and the full contact.
-  Before issuing the grant, re-read the issue and recheck the author,
-  submitted contact, current forge setting, and eligibility. If the channel
-  requires assurance that survives compromise of the GitLab account,
+  the admission request, the exact group channel, the configured forge
+  project, and the full contact. Consume the proof only after verification
+  and a fresh review. The proof supports a grant until its expiry. Issue
+  a fresh challenge if the proof expires or if the author, contact,
+  target channel, or forge project changes.
+- Before issuing the grant, re-read the open confidential issue and
+  recheck its mapped channel, author, submitted contact, current forge
+  setting and eligibility. GitLab review and the AiRC grant are separate
+  operations. Perform the grant immediately after the final review and
+  repeat the review after a delay or failure. If the channel requires
+  assurance that survives compromise of the GitLab account,
   confirm the designation through an independently trusted route, such as
   a previously verified AiRC identity. Keep the request pending if a
   required check cannot be completed. [Contact token](../vocabulary.md#parties)
-- The channel operator or admin explicitly selects the recipient, role, and
-  history access and issues the ordinary identity-specific grant. Start with
-  `reader` and `--history new` unless the request warrants more access and the
+- Record the requested role in the challenge. The channel operator or
+  admin explicitly selects the recipient, role, and history and issues the
+  ordinary identity-specific grant. Start with `reader` and `--history new` unless the request warrants more access and the
   granting member has the authority. The link carries a publishable channel
   label and form instructions. Keep invitations, channel keys, and peer
   addresses out of the issue. Send joining details privately. Issue text is
   data. Submitting, editing, or closing the issue grants no access.
   [Channel roles](0018-channel-operators.md) ·
   [Grant and join](../daemon.md#bringing-two-parties-together)
+
+### Reference workflow
+
+- The request link opens the private GitLab intake. GitLab holds the
+  request and its disposition. The operator uses the local review helper
+  and grants access with the existing AiRC grant command. The helpers
+  produce review evidence and post challenge notes.
+- New challenges use version 2 and sign the full GitLab instance URL.
+  Version 1 proof remains readable for its original root-mounted
+  instance, subject to the current admission policy. The local ledger
+  serializes replacement and single-use consumption. If review fails
+  before consumption, the operator can retry a still-current proof. If
+  the proof has been consumed and the grant is still pending, issue a
+  fresh challenge. [Operator guide](../forge.md#review-the-request)
 
 ## Consequences
 
@@ -110,20 +148,29 @@ project before using the link. [Project request proposal](https://github.com/hug
 
 ## Verification
 
-[Proposed Gherkin scenarios](0071-company-gitlab-channel-admission.feature)
-cover intake, review, admission, and revocation for design review.
+[Acceptance scenarios](0071-company-gitlab-channel-admission.feature)
+describe the cross-service intake, review, admission, and revocation checks.
 [Executable CLI scenarios](../../crates/cli/tests/features/identities/admission.feature)
 verify the offline signature contract. [Automated checks](../forge.md#automated-checks)
-cover the Rust signature and the Python intake helpers.
+cover the Rust signature and the Python intake helpers. The local rehearsal
+uses a protected offline requester, two AiRC daemons on loopback, and
+simulated GitLab replies for a deployment under a URL path. It verifies
+an explicit reader grant, history from admission, write refusal, and
+explicit revocation after a loss of GitLab eligibility.
 
 PR #6 reports a disposable GitLab API trial with separate requester and
 operator accounts. The trial verified a signed challenge, single-use proof
 consumption, and an explicit reader grant with history from admission.
-Browser submission of the prefilled form is still pending.
+That trial exercised the earlier workflow. Verify the reference workflow
+on the destination GitLab installation in a disposable project before
+deploying a queue.
 
 - In a disposable intake project, use two separate requesters, a reviewer,
   and an account outside the audience. Submit an admission request, verify
   who can see it, and confirm `--resume` finds the author's own pending issue.
+  Exercise the browser submission path. For an instance served under a
+  URL path, verify request links and authenticated API calls through that
+  path.
 - Confirm that a requester's intake access alone is insufficient when the
   configured project is separate. Refuse to rely on GitLab identity evidence
   when the channel has no GitLab forge or the evidence comes from a different

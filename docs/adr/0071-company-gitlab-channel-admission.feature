@@ -1,6 +1,6 @@
 Feature: Admission requests through a GitLab forge
 
-  Proposed behaviour for ADR 0071.
+  Acceptance scenarios for ADR 0071.
   The requester submits an admission request through an authenticated GitLab account.
   Rae is a requester, Kai is the AiRC identity proposed for the grant, and Noor reviews the request.
   The scenarios cover GitLab intake, admission review, and group channel membership.
@@ -41,6 +41,14 @@ Feature: Admission requests through a GitLab forge
       And Rae has a closed admission request for "design-review"
       When Rae runs the intake helper with "--resume" for "design-review"
       Then the helper returns Rae's pending issue
+
+  Rule: The intake configuration maps each published label to one group channel
+
+    Scenario: A request for one channel cannot be reviewed for a different channel
+      Given the intake configuration maps "design-review" to the design group channel
+      And Rae submits an admission request for "design-review"
+      When Noor selects the release group channel for review
+      Then the helper refuses the review
 
   Rule: The reviewer checks eligibility against the current group channel forge
 
@@ -134,6 +142,12 @@ Feature: Admission requests through a GitLab forge
       And Rae submits an admission request with Kai's contact token
       When Rae confirms the designation using "Rae-work"
       Then Noor can verify the required independent confirmation
+      And the group channel has no grant to Kai
+
+    Scenario: A verified proof expires before the grant
+      Given Noor verifies a challenge for Rae's request with Kai's contact token
+      When the challenge expires before Noor grants access
+      Then the request stays pending until Noor verifies a fresh challenge
       And the group channel has no grant to Kai
 
   Rule: An admission request needs an AiRC grant to admit the designated identity
