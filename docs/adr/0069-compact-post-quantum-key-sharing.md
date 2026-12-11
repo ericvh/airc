@@ -112,6 +112,10 @@ offer full-format export as an explicit choice.
 [Transport proof and pin policy](../protocol.md#peer-authentication) ·
 [TLS early data and replay](https://www.rfc-editor.org/rfc/rfc8446.html#section-8)
 
+AiRC configures its iroh peer endpoint to decline TLS early data in
+both directions. TLS session tickets and the client session cache
+remain enabled. This applies to the shared ordinary and compact listener.
+
 ### Pin scope and changes
 
 Bind an explicitly shared peer authentication fingerprint to the
@@ -313,6 +317,29 @@ before the private update commits. The issuer stops, its record
 count and private capability are unchanged, and a retry after restart
 consumes one use.
 
+The compact authentication tests observe both ends of the exchange.
+The holder opens no request stream when the issuer omits its proof.
+The issuer dispatches no request when the new connection omits its
+proof, even while an ordinary connection has verified that endpoint's
+key. A fresh compact exchange then succeeds. A proof created on one
+real compact handshake does not verify against the next handshake's
+exporter. Each side rejects classical QUIC on the compact protocol.
+Unpinning a holder closes its queued request and suppresses the reply.
+The TLS fixture compares a listener that negotiates early data with
+the AiRC listener, which declines it. Both peers in the fixture wait
+for the handshake before sending application bytes.
+[Compact authentication tests](../../crates/net/src/iroh/compact/tests/authentication.rs) ·
+[Peer proof verification](../../crates/net/src/iroh/peer_auth.rs)
+
+The token and fingerprint fixtures fix the canonical encodings and
+verify that the invitation and contact secret verifiers differ. They
+check suite tags and key bytes, the 320-character no-hint target, and
+the 1,024-character input limit. The legacy text fixtures cover
+full invitations and contacts. The process upgrade test covers full
+invitations.
+[Compact text fixtures](../../crates/api/src/text/compact.rs) ·
+[Legacy text fixtures](../../crates/api/src/text.rs)
+
 Two process tests stop the issuer immediately before the journal
 transaction and immediately after it commits, with no reply sent in
 either case. Before commit, the journal remains unchanged. After
@@ -390,26 +417,18 @@ Ordinary resolution does not consult that table for
 routes. The CLI tests restart the holder and check that only the path
 used to authenticate admission was saved.
 
-The remaining acceptance checks cover the transport, node, and CLI
-boundaries.
+The remaining acceptance checks cover route measurement and client parity.
 
-- Fix encoding and fingerprint test vectors. Check cross-purpose
-  separation, exact key and suite matching, both size limits, legacy
-  parsing, and refusal of newer or noncanonical token forms.
-- Observe dispatch at both ends of the exchange. Refuse compact
-  requests and replies on unverified connections, including in
-  compatibility mode and when the same endpoint has a second verified
-  connection. Cover early data, reconnect, a proof for another session,
-  a classical-only peer, and an `airc/2` peer without compact support.
-  Verify both sides' required pin checks and that a matching hybrid
-  exchange succeeds. Change and remove pins during a queued operation.
 - Measure token length and connection traffic for default, direct-only,
-  and custom relay routes. Refuse an unapproved route before dialing
-  and confirm that a failed exchange leaves the address book and
-  discovery state intact.
-- Resolve a contact, verify its grant and direct-message paths, and
-  reuse it after its issuer goes offline. Verify refusal of unsolicited
-  disclosure and error parity in the CLI, MCP, and desktop.
+  and custom relay routes. Verify that an unapproved route produces no
+  dial and that failed exchanges leave the address book and discovery
+  state intact.
+- Verify that a fully authenticated lookup without a matching live
+  issuance returns no contact bundle. The CLI already verifies grants
+  and direct messages using a resolved contact after its issuer stops.
+- Test the same compact failures through the CLI, MCP, and desktop.
+  The MCP catalog still needs a path to resolve contacts through
+  expiring daemon-local references.
 
 [Executable behaviour guide](../bdd-best-practices.md) ·
 [Network rehearsal](../network-test.md)

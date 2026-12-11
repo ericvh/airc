@@ -19,11 +19,16 @@ the override is required. The
 classical ring preset also carries a deprecation lint exception for
 callers that explicitly use that optional provider.
 
+AiRC uses `Endpoint::builder(...).early_data(false)` to disable TLS
+early data while keeping the usual session cache and ticket handling.
+
 When upgrading iroh, refresh this directory from the pinned upstream
 package and carry the small changes in `src/endpoint.rs`,
 `src/endpoint/connection.rs`, `src/endpoint/presets.rs`, `src/socket.rs`,
-and `src/socket/remote_map/remote_state/path_watcher.rs`. If upstream
-provides an equivalent fixed-path API, remove this override and use it.
+`src/socket/remote_map/remote_state/path_watcher.rs`, and `src/tls.rs`.
+Use upstream APIs when they provide equivalent fixed-path dialing and
+control of TLS early data. Retire the override after the remaining
+changes are upstream or no longer needed.
 Run the `airc-net` tests with all features and the compact CLI scenarios
 to verify direct, relay, refusal, cancellation, and ordinary-route
 behavior before advancing the pin.

@@ -3,6 +3,8 @@ use airc_crypto::CompactSecret;
 use super::super::{Config, Relays, now_ms};
 use super::*;
 
+mod authentication;
+
 async fn endpoint() -> Transport {
     Transport::bind(Config {
         relays: Relays::Disabled,

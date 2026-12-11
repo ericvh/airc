@@ -44,6 +44,7 @@ pub(crate) const DEFAULT_MAX_TLS_TICKETS: usize = 8 * 32;
 #[derive(Debug)]
 pub(crate) struct TlsConfig {
     pub(crate) secret_key: SecretKey,
+    pub(crate) early_data: bool,
     cert_resolver: Arc<ResolveRawPublicKeyCert>,
     server_verifier: Arc<verifier::ServerCertificateVerifier>,
     client_verifier: Arc<verifier::ClientCertificateVerifier>,
@@ -66,6 +67,7 @@ impl TlsConfig {
             )),
             crypto_provider,
             secret_key,
+            early_data: true,
         }
     }
 
@@ -84,9 +86,8 @@ impl TlsConfig {
             .with_custom_certificate_verifier(self.server_verifier.clone())
             .with_client_cert_resolver(self.cert_resolver.clone());
 
-        // TODO: enable/disable 0-RTT/storing tickets
         crypto.resumption = rustls::client::Resumption::store(self.session_store.clone());
-        crypto.enable_early_data = true;
+        crypto.enable_early_data = self.early_data;
 
         // The synthetic server name is used locally to select the expected endpoint ID
         // and to partition the session cache. Iroh servers do not use SNI, so do not
@@ -122,7 +123,9 @@ impl TlsConfig {
 
         // must be u32::MAX or 0 (the default). Any other value panics with QUIC
         // This is specified in RFC 9001: https://www.rfc-editor.org/rfc/rfc9001#section-4.6.1
-        crypto.max_early_data_size = u32::MAX;
+        if self.early_data {
+            crypto.max_early_data_size = u32::MAX;
+        }
         let quic = QuicServerConfig::try_from(crypto)?;
         Ok(quic)
     }

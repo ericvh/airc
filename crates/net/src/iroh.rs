@@ -648,6 +648,7 @@ impl Transport {
         let mut builder = Endpoint::builder(presets::Empty)
             .crypto_provider(tls::provider())
             .alpns(alpns)
+            .early_data(false)
             .relay_mode(relay_mode);
         if config.direct && config.discover_lan {
             builder = builder.address_lookup(

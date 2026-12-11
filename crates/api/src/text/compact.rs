@@ -287,8 +287,11 @@ mod tests {
             capability: capability(),
             bundle: KeyFingerprint::from_bytes([6; 48]),
         };
-        assert_eq!(invitation(&invite).as_deref(), Some(INVITATION));
-        assert_eq!(contact(&lookup).as_deref(), Some(CONTACT_TOKEN));
+        let encoded_invite = invitation(&invite).unwrap();
+        let encoded_contact = contact(&lookup).unwrap();
+        assert_eq!(encoded_invite, INVITATION);
+        assert_eq!(encoded_contact, CONTACT_TOKEN);
+        assert!(encoded_invite.len() <= 320 && encoded_contact.len() <= 320);
         assert_eq!(parse_invitation(INVITATION), Some(invite));
         assert_eq!(parse_contact(CONTACT_TOKEN), Some(lookup));
         assert!(parse_invitation(CONTACT_TOKEN).is_none());
@@ -330,5 +333,30 @@ mod tests {
         assert!(over.len() > MAX_TOKEN_BYTES);
         assert!(parse_contact(&over).is_none());
         assert!(contact(&lookup).is_none());
+    }
+
+    #[test]
+    fn an_invitation_fits_exactly_at_the_compact_input_limit() {
+        let mut invite = Invitation {
+            channel: ChannelId::Group(Digest::from_slice(Hybrid::ID, &[5; 48])),
+            capability: capability(),
+        };
+        let raw_limit = (MAX_TOKEN_BYTES - INVITE.len()) * 3 / 4;
+        let relay = "https://relay.example/";
+        let hint_len = raw_limit - encode(&invite).unwrap().len() - 2; // the hint's length prefix
+        invite
+            .capability
+            .relays
+            .push(format!("{relay}{}", "a".repeat(hint_len - relay.len())));
+        let within = invitation(&invite).unwrap();
+        assert_eq!(within.len(), MAX_TOKEN_BYTES);
+        assert_eq!(parse_invitation(&within), Some(invite.clone()));
+        invite.capability.relays[0].push('a');
+        assert!(invitation(&invite).is_none());
+        let over = format!(
+            "{INVITE}{}",
+            URL_SAFE_NO_PAD.encode(encode(&invite).unwrap())
+        );
+        assert!(parse_invitation(&over).is_none());
     }
 }

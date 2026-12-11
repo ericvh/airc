@@ -133,6 +133,7 @@ pub struct Builder {
     alpn_protocols: Vec<Vec<u8>>,
     transport_config: QuicTransportConfig,
     keylog: bool,
+    early_data: bool,
     address_lookup: Vec<Box<dyn DynAddressLookupBuilder>>,
     address_lookup_user_data: Option<UserData>,
     /// Default address filter applied to all address lookup services added via
@@ -204,6 +205,7 @@ impl Builder {
             alpn_protocols: Default::default(),
             transport_config: QuicTransportConfig::default(),
             keylog: Default::default(),
+            early_data: true,
             address_lookup: Default::default(),
             address_lookup_user_data: Default::default(),
             addr_filter: None,
@@ -241,11 +243,12 @@ impl Builder {
             RustlsTokenKey::new(&mut rand::rng(), &crypto_provider)
                 .ok_or_else(|| e!(BindError::InvalidCryptoProvider))?,
         );
-        let tls_config = tls::TlsConfig::new(
+        let mut tls_config = tls::TlsConfig::new(
             secret_key.clone(),
             self.max_tls_tickets,
             crypto_provider.clone(),
         );
+        tls_config.early_data = self.early_data;
         let static_config = StaticConfig {
             server_config: tls_config.make_server_config(self.keylog)?,
             client_config: tls_config.make_client_config(self.keylog)?,
@@ -693,6 +696,15 @@ impl Builder {
     }
 
     // # Methods for more specialist customisation.
+
+    /// Controls TLS early data on incoming and outgoing peer connections.
+    ///
+    /// Disable this when the application uses only streams from completed handshakes.
+    /// Session resumption remains available. The default allows early data.
+    pub fn early_data(mut self, enabled: bool) -> Self {
+        self.early_data = enabled;
+        self
+    }
 
     /// Sets a custom [`QuicTransportConfig`] for this endpoint.
     ///

@@ -223,6 +223,22 @@ impl Session {
         Ok(())
     }
 
+    fn dispatch(
+        &self,
+        key: KeyFingerprint,
+        needs_pin: bool,
+        incoming: &mpsc::Sender<IncomingCompact>,
+        request: IncomingCompact,
+    ) -> Result<(), Error> {
+        let state = self.shared.compact.lock().expect("lock");
+        if !self.allowed(&state, key, needs_pin) {
+            return Err(Error::PeerAuthUnpinned);
+        }
+        incoming
+            .try_send(request)
+            .map_err(|_| Error::CompactExchange)
+    }
+
     async fn write(
         &self,
         send: &mut SendStream,
@@ -343,17 +359,17 @@ impl Shared {
                 .await
                 .map_err(|_| Error::CompactExchange)?;
             let request = decode_strict(&bytes).map_err(|_| Error::CompactExchange)?;
-            if !session.allows(fingerprint, self.require_peer_auth) {
-                return Err(Error::PeerAuthUnpinned);
-            }
             let (reply, response) = oneshot::channel();
-            incoming
-                .try_send(IncomingCompact {
+            session.dispatch(
+                fingerprint,
+                self.require_peer_auth,
+                &incoming,
+                IncomingCompact {
                     request,
                     connection: connection.clone(),
                     reply,
-                })
-                .map_err(|_| Error::CompactExchange)?;
+                },
+            )?;
             let response = response.await.map_err(|_| Error::CompactExchange)?;
             let bytes = encode(&response).map_err(|_| Error::CompactExchange)?;
             if bytes.len() > MAX_COMPACT_EXCHANGE_BYTES {
