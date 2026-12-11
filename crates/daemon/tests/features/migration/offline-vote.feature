@@ -88,7 +88,7 @@ Feature: Offline migration voting
       When the authority tries to endorse the competing proposal
       Then the authority returns the same vote
 
-  Rule: Replacing the journal with a copy holds new votes
+  Rule: Replacing the journal with a copy holds new votes until the owner releases the hold
 
     Scenario: Reopening the original journal leaves a first vote available
       Given the operator opens the offline authority
@@ -109,21 +109,30 @@ Feature: Offline migration voting
       When the operator reopens the offline authority
       And the authority tries to endorse the original proposal
       Then the authority refuses the vote because signing is held
+      When the operator closes the offline authority
+      And the owner releases the whole signing hold through the daemon
+      Then the daemon reports that the whole hold ended
+      When the operator opens the offline authority
+      And the authority tries to endorse the original proposal
+      Then the authority signs its first vote
 
-    @unix
-    Scenario: A held authority can repeat its recorded vote
+    Scenario: An authority that replays a signing hold can repeat its recorded vote
       Given the operator opens the offline authority
       And the operator pins the authenticated original policy
       And the operator pins an authenticated policy for a second source
       When the authority tries to endorse the original proposal
       Then the authority signs its first vote
       When the operator closes the offline authority
-      And the operator replaces the journal with a copy at the same path
+      And a signing hold is recorded in the journal
       And the operator opens the offline authority
       And the authority tries to endorse the second source's proposal
       Then the authority refuses the vote because signing is held
+      When the authority tries to endorse the competing proposal
+      Then the authority refuses to replace its recorded vote
       When the authority tries to endorse the original proposal
       Then the authority returns the same vote
+      When the operator closes the offline authority
+      Then the journal tail holds just the original vote lock
 
     @unix
     Scenario: A signing hold allows policy pinning and abandonment

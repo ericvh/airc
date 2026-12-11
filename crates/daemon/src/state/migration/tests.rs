@@ -109,7 +109,7 @@ fn a_pending_pin_and_record_replay_refuse_a_replacement_policy() {
 
 #[test]
 fn checkpoint_version_six_refuses_a_replayed_bootstrap_lock() {
-    let (_directory, paths) = initialized("migration-bootstrap");
+    let (_directory, paths) = initialized(tempfile::tempdir().unwrap(), "migration-bootstrap");
     let (_, bootstrap) = Bootstrap::commit(&paths);
     let (_, contents) = Journal::open(&paths).unwrap();
     let restarted = restore_journal(bootstrap.node(), contents);
@@ -118,39 +118,4 @@ fn checkpoint_version_six_refuses_a_replayed_bootstrap_lock() {
         Some(airc_proto::Error::Invalid("version 6 cannot store bootstrap locks").into()),
     );
     restarted.checkpoint_at_version(7).unwrap();
-}
-
-#[test]
-fn a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one() {
-    use airc_node::HoldReason;
-
-    let f = Fixture::new();
-    let mut node = f.node();
-    let pin = f.pin_record(&mut node);
-    node.restore(pin).unwrap();
-    node.hold_signing(HoldReason::Moved, [], 1);
-    assert_eq!(
-        node.prepare_migration_vote(&f.proposal, &f.authority),
-        Err(airc_node::Error::SigningHeld)
-    );
-    node.release_signing(None);
-    let record = node
-        .prepare_migration_vote(&f.proposal, &f.authority)
-        .unwrap()
-        .unwrap();
-    node.restore(record).unwrap();
-
-    // The lock the store holds decides: the same proposal can be signed
-    // again under a hold, another cannot be.
-    node.hold_signing(HoldReason::Moved, [], 2);
-    assert!(
-        node.prepare_migration_vote(&f.proposal, &f.authority)
-            .unwrap()
-            .is_none()
-    );
-    node.endorse_migration(&f.proposal, &f.authority).unwrap();
-    assert!(
-        node.prepare_migration_vote(&f.competing(), &f.authority)
-            .is_err()
-    );
 }

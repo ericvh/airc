@@ -162,8 +162,7 @@ pub(super) fn restore_journal(mut node: Node, contents: JournalContents) -> Node
     node
 }
 
-pub(super) fn initialized(name: &str) -> (tempfile::TempDir, Paths) {
-    let dir = tempfile::tempdir().unwrap();
+pub(super) fn initialized(dir: tempfile::TempDir, name: &str) -> (tempfile::TempDir, Paths) {
     let paths = Paths::at(dir.path().join(name));
     create_state_dir(&paths.dir).unwrap();
     Keys::create(&paths, None).unwrap();

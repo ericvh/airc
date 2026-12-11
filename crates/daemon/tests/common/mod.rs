@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use airc_api::{api::Request, client};
 use airc_daemon::{Options, run};
 use airc_net::Relays;
 use airc_state::Paths;
@@ -42,6 +43,16 @@ impl Daemon {
             panic!("daemon startup timed out");
         }
         Self { task, paths }
+    }
+
+    /// Stops the daemon through its socket and waits for shutdown.
+    pub async fn stop(mut self) {
+        time::timeout(Duration::from_secs(15), async {
+            client::call(&self.paths, &Request::Stop).await.unwrap();
+            (&mut self.task).await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
     }
 }
 

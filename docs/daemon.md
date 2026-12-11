@@ -98,14 +98,15 @@ and places the hold when `journal.db` is another file than the one recorded,
 by its inode (`moved`: the state directory was copied, restored into new
 files, restored from `airc daemon backup`, or moved to another device), or
 holds an earlier own position in a tracked channel than recorded
-(`older_journal`). The device number is not compared: remounting a volume
-can change it. Without `signing.json`, as on the first start of a build
+(`older_journal`). If both conditions apply, the daemon reports `moved`.
+The device number can change when a volume is remounted, so the check
+compares the inode. Without `signing.json`, as on the first start of a build
 that writes it, it places no hold. The daemon writes the file at startup,
 after the hold is journaled, and then after successful journal flushes:
 every minute while positions change, and at shutdown. A release rewrites
 the released positions to what the node holds.
 `airc migration vote` on a stopped daemon compares the journal's location
-only.
+and preserves the recorded positions for the next daemon startup.
 
 - `daemon status` reports `signing_hold` with `reason`, `since_ms`, and
   `held`, the identities and channels still held; text output adds a

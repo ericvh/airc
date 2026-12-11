@@ -54,6 +54,8 @@ restored, the daemon places the hold when:
 - `older_journal`: the journal holds an earlier own position in a tracked
   channel than recorded.
 
+The daemon reports `moved` when both conditions apply.
+
 Without `signing.json`, as on the first start of a build that writes it, the
 daemon places no hold and writes the file. A node that was never restored
 behaves as before.
@@ -80,8 +82,8 @@ them. A vote for the proposal that a restored lock already names stays
 allowed, since a lock is permanent per source and owner.
 
 The offline migration authority (`airc migration vote`) restores the hold
-from the journal and compares the journal's location with `signing.json`;
-it has no replicas to compare positions with.
+from the journal and compares the journal's location with `signing.json`.
+It preserves the recorded positions for the next daemon startup.
 
 Invariants:
 
@@ -136,14 +138,14 @@ Recorded on 2026-12-09:
   floor above what peers hold keeps the hold until the owner's release; a
   node that was never held writes and journals nothing new; the hold
   survives a checkpoint.
-- Daemon (`crates/daemon/src/state/signing/tests.rs`): no hold on a first
-  start or a current journal; `older_journal` with the recorded floor and a
-  release per channel; `moved` after the journal is replaced by a copy, and
-  no second hold on the next start; positions follow the node; a newer
-  marker version is refused. `crates/daemon/src/state/migration/tests.rs`:
-  a hold refuses a new vote lock and allows the proposal the lock names; an
-  offline authority whose journal is a copy refuses a new vote, also after
-  reopening.
+- Daemon: no hold on a first start or a current journal, `older_journal`
+  with the recorded floor, channel release, and `moved` after file
+  replacement. The next start keeps the hold without adding a second
+  record. Positions follow the node and a newer marker version is refused.
+  The offline authority refuses a new vote during a hold and allows an
+  exact retry of the proposal the lock names.
+  [Signing marker](../../crates/daemon/tests/features/signing/marker.feature) ·
+  [Offline migration votes](../../crates/daemon/tests/features/migration/offline-vote.feature)
 - CLI process test (`crates/cli/tests/cli/signing.rs`): status and text
   output of a `moved` hold, `signing_held` on `message send`, release per
   channel and of the whole hold, retries, `unknown_channel`, and no new hold
@@ -158,10 +160,11 @@ Recorded on 2026-12-09 after an independent review:
   whose ID its retry key fixes; a `moved` hold in a group stays with one
   member endpoint reporting and ends with two; a channel release covers an
   identity added afterwards.
-- `crates/daemon/src/state/signing/tests.rs`: a device number that alone
-  changes places no hold; a release over an older journal, recorded with
-  `lower`, places no hold on the next start; the hold record is produced
-  before the marker is written.
+- Daemon signing marker: a change in device number alone places no
+  hold. A release over an older journal lowers the marker and the next
+  start places no new hold. The checker produces the hold record before
+  the marker is written.
+  [Signing marker](../../crates/daemon/tests/features/signing/marker.feature)
 
 Not yet checked: a restore from a Time Machine or `rsync` copy, and a move
 to another machine, by hand.

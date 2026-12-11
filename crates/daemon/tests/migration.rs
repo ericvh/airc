@@ -1,5 +1,6 @@
 //! Offline migration features at the authority and journal boundaries.
 
+mod common;
 #[path = "common/migration.rs"]
 mod fixture;
 #[path = "common/owner_history.rs"]
@@ -8,12 +9,16 @@ mod owner_history;
 use std::fmt;
 use std::io::ErrorKind;
 
+use airc_api::{
+    api::{Request, SigningRelease, Status},
+    client,
+};
 use airc_daemon::Error;
 use airc_daemon::state::{
     Error as StateError, Journal, JournalContents, Keys, MigrationAuthority, Paths,
     create_state_dir,
 };
-use airc_node::{Node, Stored};
+use airc_node::{HoldReason, Node, Stored};
 use airc_proto::migration::{
     AbandonmentSignature, MigrationAbandonment, MigrationBootstrap, MigrationCertificate,
     MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId, MigrationProposal,
@@ -36,6 +41,7 @@ struct Scenario {
     replica: Option<Box<Node>>,
     authority: Option<MigrationAuthority>,
     open_error: Option<Error>,
+    signing_release: Option<SigningRelease>,
     pin: Option<Result<(), Error>>,
     endorsement: Option<(MigrationProposal, Result<MigrationVote, Error>)>,
     first: Option<(MigrationProposal, MigrationVote)>,
@@ -58,7 +64,7 @@ impl fmt::Debug for Scenario {
 
 impl Scenario {
     fn new() -> Self {
-        let (directory, paths) = initialized("migration");
+        let (directory, paths) = initialized(common::directory("airc-migration-"), "voter");
         Self {
             paths,
             fixture: Fixture::new(),
@@ -67,6 +73,7 @@ impl Scenario {
             replica: None,
             authority: None,
             open_error: None,
+            signing_release: None,
             pin: None,
             endorsement: None,
             first: None,
@@ -102,6 +109,15 @@ impl Scenario {
             self.fixture.authority.clone(),
             b"second voting source",
         )
+    }
+
+    fn first_vote_lock(&self) -> Stored {
+        let (proposal, _) = self.first.as_ref().unwrap();
+        Stored::MigrationVoteLock {
+            source: proposal.source.clone(),
+            owner: self.fixture.policy.voters()[0].owner.clone(),
+            proposal: proposal.id(&self.fixture.registry).unwrap(),
+        }
     }
 
     fn proposals(&self) -> Vec<MigrationId> {
@@ -403,20 +419,26 @@ fn same_vote(scenario: &mut Scenario) {
 #[then("the journal tail holds only the policy pin and first vote lock")]
 fn journal_records(scenario: &mut Scenario) {
     let (_, contents) = Journal::open(&scenario.paths).unwrap();
-    let (proposal, _) = scenario.first.as_ref().unwrap();
-    let id = proposal.id(&scenario.fixture.registry).unwrap();
-    assert!(
-        matches!(
-            contents.records.as_slice(),
-            [Stored::MigrationPolicy { policy }, Stored::MigrationVoteLock { source, owner, proposal: locked }]
-                if policy == &scenario.fixture.policy
-                    && source == &proposal.source
-                    && owner == &policy.voters()[0].owner
-                    && locked == &id
-        ),
-        "expected one pin and one lock for the first vote, got {:?}",
-        contents.records
+    assert_eq!(
+        contents.records,
+        [
+            Stored::MigrationPolicy {
+                policy: scenario.fixture.policy.clone(),
+            },
+            scenario.first_vote_lock(),
+        ],
     );
+}
+
+#[then("the journal tail holds just the original vote lock")]
+fn only_first_lock(scenario: &mut Scenario) {
+    let (_, contents) = Journal::open(&scenario.paths).unwrap();
+    let locks = contents
+        .records
+        .into_iter()
+        .filter(|record| matches!(record, Stored::MigrationVoteLock { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(locks, [scenario.first_vote_lock()]);
 }
 
 #[when("the operator checkpoints and compacts the journal")]
@@ -464,6 +486,15 @@ fn copy_journal(scenario: &mut Scenario) {
     std::fs::rename(copy, scenario.paths.journal()).unwrap();
 }
 
+#[when("a signing hold is recorded in the journal")]
+fn journal_hold(scenario: &mut Scenario) {
+    assert!(scenario.authority.is_none());
+    let mut node = scenario.fixture.node();
+    node.hold_signing(HoldReason::OlderJournal, [], 1);
+    let (mut journal, _) = Journal::open(&scenario.paths).unwrap();
+    journal.append(&node.take_stored()).unwrap();
+}
+
 #[then("the authority refuses the vote because signing is held")]
 fn held_vote(scenario: &mut Scenario) {
     let (_, vote) = scenario.endorsement.take().unwrap();
@@ -472,6 +503,39 @@ fn held_vote(scenario: &mut Scenario) {
         matches!(error, Error::Node(airc_node::Error::SigningHeld)),
         "{error}"
     );
+}
+
+#[then("the authority refuses to replace its recorded vote")]
+fn refuses_held_replacement(scenario: &mut Scenario) {
+    let (_, vote) = scenario.endorsement.take().unwrap();
+    let error = vote.unwrap_err();
+    if !matches!(error, Error::Node(airc_node::Error::SigningHeld)) {
+        refused(&error, "owner already locked a different channel migration");
+    }
+}
+
+#[when("the owner releases the whole signing hold through the daemon")]
+async fn release_signing(scenario: &mut Scenario) {
+    assert!(scenario.authority.is_none());
+    let daemon = common::Daemon::start(&scenario.paths).await;
+    let status = client::call(&scenario.paths, &Request::Status)
+        .await
+        .unwrap();
+    let status: Status = serde_json::from_value(status).unwrap();
+    assert!(
+        status.signing_hold.is_some(),
+        "daemon opens with the offline hold"
+    );
+    let released = client::call(&scenario.paths, &Request::SigningRelease { channel: None })
+        .await
+        .unwrap();
+    scenario.signing_release = Some(serde_json::from_value(released).unwrap());
+    daemon.stop().await;
+}
+
+#[then("the daemon reports that the whole hold ended")]
+fn signing_released(scenario: &mut Scenario) {
+    assert!(scenario.signing_release.take().unwrap().ended);
 }
 
 #[when("the authority tries to abandon both proposals")]
@@ -562,11 +626,12 @@ fn same_abandonment(scenario: &mut Scenario) {
     assert_eq!(&abandonment, scenario.first_abandonment.as_ref().unwrap());
 }
 
-#[test]
-fn scenarios() {
+#[tokio::test]
+async fn scenarios() {
     cucumber::Features::<Scenario>::new(
         "AIRC_DAEMON_SCENARIO",
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/features/migration"),
     )
-    .run_blocking();
+    .run()
+    .await;
 }

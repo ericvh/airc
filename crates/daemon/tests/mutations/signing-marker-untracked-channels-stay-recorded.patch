@@ -1,0 +1,10 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -255,7 +255,6 @@
+         let held = heads.entry(key).or_insert(seq);
+         *held = (*held).max(seq);
+     }
+-    heads.retain(|(_, channel), _| node.tracks(channel));
+     let digest = serde_json::to_vec(
+         &heads
+             .iter()

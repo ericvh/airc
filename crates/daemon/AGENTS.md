@@ -15,7 +15,8 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
   `cucumber` dependency names `airc-testing`. Select one scenario tag with
   `AIRC_DAEMON_SCENARIO` on the `migration` or `backup` target.
   Select the same way in the library's
-  `state::saved::behaviour::scenarios` runner for saved-state upgrades.
+  `state::saved::behaviour::scenarios` runner for saved-state upgrades
+  and in `state::signing::behaviour::scenarios` for signing markers.
 - Owner contact file examples run in the library's
   `owner_contacts::behaviour::scenarios` runner. Owner contact startup and
   exchange examples run as `behaviour::scenarios` in the `owner_contacts`

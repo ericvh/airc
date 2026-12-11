@@ -382,11 +382,11 @@ valid under the policy. A durable first vote makes the other fail.
 | Repeated pin and endorsement leave two journal records | The tail contains exactly the configured policy and first proposal's lock, with the expected source and voter. |
 | Reopen and compaction preserve the first decision | Both reloads reject the competing vote and return the original vote byte for byte. The first signature verifies against the authenticated policy. |
 | The full node refuses a blank checkpoint after replay | The retained Rust test loads the blank checkpoint into a fresh node, then checks the exact refusal on the node holding the replayed pin and lock. |
-| Replacing the journal with a copy holds votes on both opens | The Unix scenario replaces the closed journal's file and reopens the same state directory twice. Both attempts fail with `SigningHeld`. A first vote succeeds after the same reopen with the original journal. |
+| Replacing the journal with a copy holds votes on both opens | The Unix scenario replaces the closed journal's file and reopens the same state directory twice. Both attempts fail with `SigningHeld`. The daemon reports the replayed hold over its local socket. After whole release and shutdown, the reopened offline authority signs a first vote. The unchanged-journal control also signs a first vote. |
 | Abandonment needs a pin and survives compaction | The scenario checks the refusal before pinning, both vote refusals after abandonment, the committed record for both proposals, and the refusal after compaction. Retrying returns the same declaration and signature with an empty journal tail. |
 | An independently authenticated policy cannot replace the first pin | The replacement has a valid digest for the same source. The first policy remains readable before and after reopening and still authorizes a vote. Pending reservations and a conflicting direct replay stay in Rust. |
 | A bootstrap lock survives replay and compaction | The source replica refuses the competing approval after replay and produces a verifiable approval of the original. After compaction the offline authority refuses the conflicting pin and accepts the original. The native checkpoint test identifies the version 6 refusal exactly and encodes the same lock with version 7. |
-| A signing hold keeps existing votes and blocks new votes | The second source has an authenticated policy and no vote lock. Its otherwise eligible vote fails with `SigningHeld`, while the first source returns its recorded vote. The direct Node release assertion stays in Rust. |
+| A signing hold keeps existing votes and blocks new votes | A portable scenario starts with a journaled hold. An otherwise eligible second source fails with `SigningHeld`. The locked source refuses a competing proposal, returns the original vote, and leaves exactly one vote lock in the journal. |
 | A hold still allows pinning and abandonment | The authority pins after placing a hold, proves a new vote is held, and signs a verifiable abandonment. The journal contains the abandonment after close, and reopening returns the same signature. |
 | Owner recovery retires an enrolled voter | An enrolled owner first signs a valid vote. The same vote returns `UnavailableSigner` after signed recovery is configured and again after reopening with the configuration removed. |
 
@@ -404,16 +404,42 @@ failed the WAL truncation assertions.
 The six offline migration patches cover false success on a different pin,
 the loss of a checkpointed bootstrap lock, ignored journaled retirement,
 an unrelated vote escaping a signing hold, and a hold incorrectly
-blocking either policy pinning or abandonment. The rerun command is
+blocking either policy pinning or abandonment.
+Run all daemon patches with
 `cargo xtask mutate airc-daemon crates/daemon/tests/mutations/*.patch`.
 [Mutation patches](../crates/daemon/tests/mutations)
 
 On macOS the native baseline passed 61 tests with four ignored.
-The current daemon suite passed 45 tests with four ignored. The offline
-runner passed 12 scenarios and 139 steps. The integration bindings and
+The offline migration runner passed 12 scenarios and 149 steps. The integration bindings and
 the remaining native tests share the electorate and bootstrap fixtures.
 The owner-contact and offline migration targets share the signed owner
 enrollment and recovery fixture.
+
+The signing marker feature replaces seven native tests. It uses journal
+snapshots with real stored entries and reopens the database for each
+check. The full check restores channel entries and holds. The offline
+check restores a hold without channel replicas. The fixture verifies
+the file identity and journal position independently of the marker
+comparison. The marker cases passed 15 scenarios and 150 steps on macOS.
+[Feature](../crates/daemon/tests/features/signing/marker.feature) ·
+[Bindings](../crates/daemon/src/state/signing/behaviour.rs)
+
+| Native observation | Current observation |
+|---|---|
+| First startup and an unchanged journal place no hold | The first check records the channel position. On reopen the check appends neither a hold nor a release record, and a new message advances the replayed journal. |
+| An older journal or a different file places a hold | The outline compares both readers after an in-place rollback, a new file at either position, and a device-number change. In a moved and older file the full check reports `moved`. The offline check keeps the marked positions and uses the file identity. |
+| A moved hold is kept on reopen without a second placement | The offline check commits the hold and updates the marker's inode. The following full check places no new hold, and the replayed hold refuses a message. |
+| Releasing a channel allows writes there and preserves the rest of the hold | The released position lowers to the older journal. The second channel retains its recorded position and refuses writes. Whole release in a separate scenario lowers the marker and survives reopening. |
+| Recorded positions advance and removed channels disappear | A second call to the writer advances a cached position after a committed message. A recording with no tracked channels clears the positions. |
+| Startup refuses a newer marker | The refusal includes the file and both versions. The file retains its original bytes. |
+
+The checker scenarios exercise marker comparison and the persisted
+results. Production startup orders the journal append and the marker
+write in the driver. The seven signing-marker mutation patches target
+the device comparison, hold replay, marker version, offline position
+retention, reason precedence, release lowering, and pruning untracked
+positions.
+[Mutation patches](../crates/daemon/tests/mutations)
 
 The saved-state feature replaces nine native tests. It passed 28
 scenarios and 212 steps on macOS in 0.32 seconds. Its 199 lines of

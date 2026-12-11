@@ -3,10 +3,10 @@
 ## Status
 
 Proposed. Offline migration policy pins, bootstrap locks, vote retries,
-signing holds, abandonment, and retired voting keys have executable
-scenarios. Saved-state upgrades, backups, owner contact configuration
-and exchange, and delegation adoption also have scenarios. The
-remaining daemon families are pending.
+signing holds and release, abandonment, and retired voting keys have
+executable scenarios. Signing markers, saved-state upgrades, backups,
+owner contact configuration and exchange, and delegation adoption also
+have scenarios. The remaining daemon families are pending.
 
 ## Context
 
@@ -34,12 +34,11 @@ these coverage gaps.
   test upgrades when the backup path already exists.
 - `owner-contacts.yaml` has no row for version 0, a missing version, or
   a non-integer version, which `state.json` tests have.
-- Signing holds are tested under one scope each: another journal file
-  under the location scope, an older journal under the full scope. The
-  location rule that keeps recorded positions has no test, and the
-  precedence of hold reasons for a copied and older journal is
-  unspecified. The device-number test passes without checking anything
-  on a platform where the marker's journal identity is absent.
+- The original signing-hold tests covered a new journal file under the
+  location scope and an earlier position under the full scope. They
+  did not cover offline position retention or a journal that is both
+  a new file and older. The device-number test passed without a check
+  on platforms that supply no journal identity.
 - An offline authority under a signing hold is tested for `endorse`
   only, not for `pin_policy` or `abandon`.
 - Backup never runs with a journal present.
@@ -77,9 +76,9 @@ records which scenarios rely on that order.
 | `backup.rs`, 2 tests | Destination outlines and a live journal snapshot in `backup/backup.feature`. |
 | `program.rs`, 9 tests | Scenarios with a table of program files seen by successive checks and a table of outcomes, and outlines for `--version` and `daemon check` output, in `program/replacement.feature`. The two subprocess scenarios are tagged `@unix`. |
 | `server/profile.rs`: `expired_and_cleared_statuses_are_not_current` | Outline in `profile/status.feature`. |
-| `state/signing/tests.rs`, 9 tests | Scenarios and an outline over the journal change (same, older, copied, remounted) giving the hold reason, in `signing/marker.feature`. |
+| `state/signing/tests.rs`, 7 tests | Scenarios in `signing/marker.feature` compare journal location and position, replay a durable hold, distinguish channel and whole release, and check marker records and versions. |
 | `state/migration/tests.rs`: `offline_migration_votes_survive_restart_and_compaction` | Split. The vote, reopen, compaction, and identical retry become a scenario in `migration/offline-vote.feature`. A full node refusing to restore the authority's checkpoint stays in Rust: an internal replay call with no caller action. |
-| `a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one` | The offline scenario covers new votes and exact retries during a hold. The direct Node test also verifies that releasing the hold allows a first lock. |
+| `a_signing_hold_refuses_a_new_vote_lock_and_keeps_an_existing_one` | The portable offline scenario replays a hold, refuses new and conflicting votes, and verifies that a matching retry keeps one lock. The copied-journal scenario releases the hold over the local socket and verifies that a first vote succeeds after reopening. |
 | `an_offline_authority_whose_journal_is_another_file_holds_new_votes`, `an_offline_abandonment_survives_restart_and_compaction`, and `migration_signing_honors_and_persists_configured_retirement` | Scenarios in `migration/offline-vote.feature`. |
 | `a_trusted_migration_policy_cannot_be_replaced` | Split. The offline scenario checks the refused second policy and reads back the original before and after reopening. The native test covers pending reservations and direct record replay. |
 | `migration_bootstrap_lock_survives_journal_replay_and_compaction` | Split. The scenario checks replica approval after replay and offline pinning after compaction. The native test checks that checkpoint version 6 refuses the lock and version 7 accepts it. |
@@ -128,6 +127,7 @@ Select the migrated features with these commands.
 
 ```sh
 AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration
+AIRC_DAEMON_SCENARIO=signing_marker cargo test --locked -p airc-daemon --lib state::signing::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --lib state::saved::behaviour::scenarios
 AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
 AIRC_DAEMON_SCENARIO=owner_contact_configuration cargo test --locked -p airc-daemon --lib owner_contacts::behaviour::scenarios

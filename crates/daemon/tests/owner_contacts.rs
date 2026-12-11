@@ -20,7 +20,6 @@ use airc_proto::owner::OwnerId;
 use airc_state::Paths;
 use common::{Daemon, options};
 use owner_history::{configure, enroll};
-use tokio::time;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -33,15 +32,6 @@ impl Daemon {
     async fn peers(&self) -> Vec<Peer> {
         let mut result = client::call(&self.paths, &Request::PeerList).await.unwrap();
         serde_json::from_value(result["peers"].take()).unwrap()
-    }
-
-    async fn stop(mut self) {
-        time::timeout(DEADLINE, async {
-            client::call(&self.paths, &Request::Stop).await.unwrap();
-            (&mut self.task).await.unwrap().unwrap();
-        })
-        .await
-        .unwrap();
     }
 }
 

@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/signing.rs
++++ b/crates/daemon/src/state/signing.rs
+@@ -174,7 +174,7 @@
+     let marker = read(paths)?;
+     let current = node_heads(node);
+     let mut heads = match (&marker, scope) {
+-        (Some((_, recorded)), Scope::Location) => recorded.clone(),
++        (Some(_), Scope::Location) => current.clone(),
+         _ => current.clone(),
+     };
+     let mut restored = false;
