@@ -676,6 +676,17 @@ versions, and relay handling. All 15 patches failed at the corresponding
 observation. The four runners passed 73 scenarios and 279 steps on macOS.
 [Mutation patches](../crates/state/tests/mutations)
 
+### Runtime
+
+The first family covers FIFO admission, reuse of a single freed place,
+a zero limit, timeout, and clearing a queue with an active send. The
+one-place scenario reuses the two-place scenario's steps. A paused
+clock and transport acknowledgements give distinct observations of
+admission, completion, and cancellation. The original outbox test
+moved to this feature. The journal tests still run in Rust.
+[Outbox feature](../crates/runtime/tests/features/outbox/admission.feature) ·
+[ADR 0045 evidence](adr/0045-runtime-behaviour-tests.md#outbox-evidence)
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on

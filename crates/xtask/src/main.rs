@@ -96,6 +96,12 @@ const FEATURES: &[Features] = &[
         package: "airc-state",
         test: &["--test", "behaviour", "settings::scenarios"],
     },
+    Features {
+        name: "runtime-outbox",
+        selector: "AIRC_RUNTIME_SCENARIO",
+        package: "airc-runtime",
+        test: &["--test", "behaviour", "outbox::scenarios"],
+    },
     daemon("daemon-migration", &["--test", "migration", "scenarios"]),
     daemon(
         "daemon-signing",

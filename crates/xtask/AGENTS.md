@@ -3,7 +3,7 @@
 Development tasks of the workspace, run as `cargo xtask <task>` through the alias in `.cargo/config.toml`. No release contains this crate, and no other crate depends on it. Decision: [ADR 0055](../../docs/adr/0055-cargo-aliases-and-xtask.md).
 
 - `check`: the format check, clippy with warnings as errors, the build of all targets, and all tests, up to the first that fails.
-- `scenario <target> [tag]`: the executable features of `store`, `proto`, `node`, `relay`, `cli`, or one of the State or Daemon runners listed by `cargo xtask`. Supply a tag to select only its scenarios. Register each new runner with its package, selector, and test arguments in `FEATURES` in `src/main.rs`.
+- `scenario <target> [tag]`: the executable features of `store`, `proto`, `node`, `relay`, `cli`, or one of the State, Runtime, or Daemon runners listed by `cargo xtask`. Supply a tag to select only its scenarios. Register each new runner with its package, selector, and test arguments in `FEATURES` in `src/main.rs`.
 - `step-usage [target]`: list compiled step definitions and distinct authored
   uses as TSV. Without a target it includes all registered runners. Use
   `testing` to include the runner's own fixtures. The ignored discovery

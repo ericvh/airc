@@ -1,0 +1,8 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -124,4 +124,5 @@
+     pub fn clear(&mut self) {
+         self.pending.clear();
++        self.sends.abort_all();
+     }
+ }
