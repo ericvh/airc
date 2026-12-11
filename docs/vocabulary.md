@@ -58,6 +58,7 @@ The documents that state the rules are linked from each section.
 | Seat | A member's place in a group channel, which `Rotate` moves to a successor key; permanent for the creator and observers | `Rotate` |
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
 | Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive` (proposed) |
+| Archive preview | The exact archive boundary prepared by one replica, with known log gaps, missing dependencies, and held valid entries outside the cut | `ArchivePreview`, `ArchiveRange`, `preview_archive` |
 | Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed) |
 | Channel lifecycle statement | Detached commitment to a group, its archive or deletion decision, and the archive boundary if present | `LifecycleStatement`, `LifecycleAction` |
 | Lifecycle approval | The signature of a claimed creating owner or permanent observer over a statement and the authority head it recognizes | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead` |

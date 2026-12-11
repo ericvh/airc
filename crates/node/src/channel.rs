@@ -12,6 +12,7 @@ use airc_proto::{
 mod activity_feed;
 mod addressing;
 mod admission;
+pub(crate) mod archive;
 mod attachments;
 mod checkpoint;
 mod contracts;

@@ -7,11 +7,14 @@ use airc_proto::lifecycle::{
     LifecycleAction, LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead,
     LifecycleSeatTransfer, LifecycleStatement,
 };
-use airc_proto::{Error as ProtocolError, MsgId, Signable, Signed};
+use airc_proto::migration::MigrationHistory;
+use airc_proto::{ChannelId, Error as ProtocolError, MsgId, Signable, Signed};
 
 use super::contacts::Contacts;
 use super::{Error, Node};
+use crate::ArchivePreview;
 use crate::acl::Op;
+use crate::channel::MigrationStage;
 
 type Rotations = BTreeMap<PublicKey, (PublicKey, MsgId)>;
 type TransferPosition = (PublicKey, Option<Digest>, PublicKey);
@@ -112,6 +115,35 @@ impl<'a> Transfers<'a> {
 }
 
 impl Node {
+    /// Prepares the exact boundary of the held group history, with known
+    /// gaps and held entries a decision at that boundary would exclude.
+    pub fn preview_archive(&mut self, channel: &ChannelId) -> crate::Result<ArchivePreview> {
+        if channel.is_direct() {
+            return Err(
+                ProtocolError::Invalid("channel lifecycle decisions require a group").into(),
+            );
+        }
+        self.channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?
+            .preview_archive(&self.registry)
+    }
+
+    /// Checks that the statement commits to an exact, causally closed branch
+    /// this replica holds, including its genesis. Retained structural
+    /// envelopes suffice. Authority is checked separately.
+    pub fn verify_archive_boundary(
+        &self,
+        statement: &LifecycleStatement,
+        boundary: &MigrationHistory,
+    ) -> crate::Result<()> {
+        statement.check_boundary_commitment(boundary, &self.registry)?;
+        self.channels
+            .get(statement.channel())
+            .ok_or(Error::UnknownChannel)?
+            .verify_archive_history(boundary, MigrationStage::Applying)
+    }
+
     /// Verifies all lifecycle approvals using this group's authenticated
     /// genesis, latest trusted owner history and accepted seat rotations.
     /// This checks authority at receipt. Accepting a decision durably also

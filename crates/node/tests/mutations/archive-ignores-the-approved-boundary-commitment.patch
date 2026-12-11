@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/lifecycle.rs
++++ b/crates/node/src/node/lifecycle.rs
+@@ -137,7 +137,7 @@
+         statement: &LifecycleStatement,
+         boundary: &MigrationHistory,
+     ) -> crate::Result<()> {
+-        statement.check_boundary_commitment(boundary, &self.registry)?;
++        let _ = statement.check_boundary_commitment(boundary, &self.registry);
+         self.channels
+             .get(statement.channel())
+             .ok_or(Error::UnknownChannel)?

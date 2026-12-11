@@ -78,10 +78,13 @@ per-author heads, including the head IDs. The owner's node builds it from
 the valid history it holds, within the bounds of the
 [certified cutover](../succession.md#source-boundary) history model. The
 boundary comprises contiguous author prefixes that together include all
-causal dependencies. A position the owner replica never fetched can
+causal dependencies, including signed sub-channel announcement and control
+predecessor references. A position the owner replica never fetched can
 exclude later entries it holds, including entries by other authors that
 depend on the gap. Previously held content can still establish
-continuity through its retained structural records.
+continuity through its retained structural records. A voided position is
+included only where a valid entry needs its structural record as part of
+an author prefix or dependency.
 [Retention](../mailbox.md#choose-how-much-a-replica-keeps)
 
 Before signing, preview the exact boundary. Report known gaps and the
@@ -331,6 +334,30 @@ Protocol suites and strict Clippy passed. Omitting a required observer,
 ignoring conflicting recovery, or using an ordinary rotation for the
 permanent seat each failed its corresponding feature observation.
 [Authority mutation patches](../../crates/node/tests/mutations)
+
+### Archive boundary preview and held-history verification
+
+A replica previews exact author heads, known log gaps, missing dependency
+IDs, and the count and ranges of held valid entries outside the cut.
+The creating owner approves the resulting statement. A partial preview
+requires explicit acceptance before it yields the unsigned statement
+committing to its heads. Verification distinguishes missing history from
+a mismatch with held history. Retained structural records establish
+continuity after the replica prunes ciphertext.
+
+The daemon catch-up and confirmation flow, verification during durable
+archive application, and history serving inside both the archive and
+cutover boundaries remain open. Before serving, a replica must establish
+which retained positions are valid, even when the ACL operation or fork
+evidence that voided a structural position falls outside the archive
+heads. The preview reports missing IDs directly referenced by valid
+excluded entries. Catch-up also needs to follow structural records that
+those entries depend on.
+Thirteen archive scenarios passed, along with the Node and Protocol suites
+and strict Clippy. Eight mutation patches triggered their corresponding
+feature observations.
+[Node archive boundary scenarios](../../crates/node/tests/features/sim/lifecycle/archive.feature) ·
+[Node mutation patches](../../crates/node/tests/mutations)
 
 ## Consequences
 

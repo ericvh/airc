@@ -10,9 +10,9 @@ with a link to the Rust binding for each runner.
 |---|---|---|
 | Given | `^(.+) uses? the relay$` | [Relay](../iroh.rs#L235) |
 | Given | `^(.+) knows? (\w+)'s relay address$` | [Relay](../iroh.rs#L251) |
-| Given, When | `^the replicas synchronize(?: at (\d+) seconds? after setup)?$` | [Simulator](../sim/behaviour/gherkin.rs#L283) |
-| When | `^(.+) loses? contact with the other replicas$` | [Simulator](../sim/behaviour/gherkin.rs#L293) |
-| When | `the network reconnects` | [Simulator](../sim/behaviour/gherkin.rs#L313) |
+| Given, When | `^the replicas synchronize(?: at (\d+) seconds? after setup)?$` | [Simulator](../sim/behaviour/gherkin.rs#L285) |
+| When | `^(.+) loses? contact with the other replicas$` | [Simulator](../sim/behaviour/gherkin.rs#L295) |
+| When | `the network reconnects` | [Simulator](../sim/behaviour/gherkin.rs#L315) |
 | When | `the upgrade replicas synchronize` | [Simulator](../sim/behaviour/gherkin/cutover.rs#L103) |
 | When | `the older replica restarts with Hybrid support` | [Simulator](../sim/behaviour/gherkin/cutover.rs#L132) |
 | When | `^(\w+) goes offline$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L60) |
@@ -29,8 +29,8 @@ with a link to the Rust binding for each runner.
 | Given | `^(\w+) creates a channel with (\w+) as an observer$` | [Relay](../iroh.rs#L259) |
 | When | `^(.+) follows? the channel$` | [Relay](../iroh.rs#L324) |
 | Then | `^the replicas for (.+) have no channels$` | [Relay](../iroh.rs#L496) |
-| Given | `^(\w+) creates a channel(?: with a reply limit of (\d+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L99) |
-| Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs#L239) |
+| Given | `^(\w+) creates a channel(?: with a reply limit of (\d+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L101) |
+| Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs#L241) |
 | Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L102) |
 | Given | `^(\w+) creates a channel with (\w+ as a permanent observer\|\w+(?:, \w+)* and \w+ as permanent observers)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L124) |
 | Given | `^(\w+)'s agent (\w+) creates a channel$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L275) |
@@ -43,9 +43,9 @@ with a link to the Rust binding for each runner.
 | Keyword | Step or matcher | Binding |
 |---|---|---|
 | Given | `^(\w+) admits (\w+) as a writer with access to new messages$` | [Relay](../iroh.rs#L301) |
-| Given | `these participants join the channel:` | [Simulator](../sim/behaviour/gherkin.rs#L119) |
-| Given, When | `^(.+) joins? as (?:an? )?(reader\|writer\|operator\|admin)s?( with access to new messages)?$` | [Simulator](../sim/behaviour/gherkin.rs#L128) |
-| Then | `^the node rejects the (send request\|revocation\|policy change) because of the role$` | [Simulator](../sim/behaviour/gherkin.rs#L500) |
+| Given | `these participants join the channel:` | [Simulator](../sim/behaviour/gherkin.rs#L121) |
+| Given, When | `^(.+) joins? as (?:an? )?(reader\|writer\|operator\|admin)s?( with access to new messages)?$` | [Simulator](../sim/behaviour/gherkin.rs#L130) |
+| Then | `^the node rejects the (send request\|revocation\|policy change) because of the role$` | [Simulator](../sim/behaviour/gherkin.rs#L502) |
 | Then | `the node cannot confirm the recipient's key` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L11) |
 | Given | `^(\w+) admits (\w+) as (?:an? )?(reader\|writer\|operator\|admin)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L3) |
 | When | `^(\w+) gives (\w+) (the writer role with )?access to the full history$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L18) |
@@ -73,10 +73,10 @@ with a link to the Rust binding for each runner.
 | Then | `^(\w+) sees the original owner key$` | [Relay](../iroh.rs#L458) |
 | When | `^(\w+) watches the owner's history at (\w+)'s endpoint$` | [Relay](../iroh.rs#L465) |
 | Then | `^(\w+) learns the recovered owner key$` | [Relay](../iroh.rs#L477) |
-| Given | `^(\w+) gives (\w+) authority to act as an agent$` | [Simulator](../sim/behaviour/gherkin.rs#L146) |
-| Given, When | `^(\w+) transfers the seat to (\w+)$` | [Simulator](../sim/behaviour/gherkin.rs#L151) |
-| When | `^(\w+) tries to transfer the seat to (\w+)$` | [Simulator](../sim/behaviour/gherkin.rs#L158) |
-| Then | `^the node refuses the transfer because (the arbiter has a live contract\|the active vote needs its signer)$` | [Simulator](../sim/behaviour/gherkin.rs#L164) |
+| Given | `^(\w+) gives (\w+) authority to act as an agent$` | [Simulator](../sim/behaviour/gherkin.rs#L148) |
+| Given, When | `^(\w+) transfers the seat to (\w+)$` | [Simulator](../sim/behaviour/gherkin.rs#L153) |
+| When | `^(\w+) tries to transfer the seat to (\w+)$` | [Simulator](../sim/behaviour/gherkin.rs#L160) |
+| Then | `^the node refuses the transfer because (the arbiter has a live contract\|the active vote needs its signer)$` | [Simulator](../sim/behaviour/gherkin.rs#L166) |
 | When | `Alice recovers to a new owner key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L30) |
 | Given | `^a device holds the recovered key for a certified cutover (with\|without) pinned owner history$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L64) |
 | Given | `a delegate belongs to a channel under the original owner key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L250) |
@@ -97,6 +97,29 @@ with a link to the Rust binding for each runner.
 | When | `^(\w+) checks the lifecycle approvals(?: for the group named "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L190) |
 | Then | `^the lifecycle authority check (accepts the approvals\|refuses the signer\|requires every approval\|refuses a different statement\|requires the detached transfer\|needs the accepted rotation\|refuses the rotation\|refuses an unrequired observer approval)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L208) |
 
+## Preview and verify archive boundaries
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^(\w+) previews an archive of the (group\|direct channel)$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L54) |
+| Then | `the archive preview is complete` | [Simulator](../sim/behaviour/gherkin/archive.rs#L67) |
+| Then | `^the archive preview excludes (\d+) held entr(?:y\|ies) and reports these ranges:$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L77) |
+| Then | `the partial archive preview requires explicit acceptance` | [Simulator](../sim/behaviour/gherkin/archive.rs#L104) |
+| Then | `the archive preview has these heads:` | [Simulator](../sim/behaviour/gherkin/archive.rs#L130) |
+| When | `an archive statement commits to these heads:` | [Simulator](../sim/behaviour/gherkin/archive.rs#L136) |
+| When | `^the caller accepts the (partial\|complete) archive preview$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L143) |
+| When | `^(\w+) checks the archive statement against (its original\|the latest) boundary$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L152) |
+| Then | `^the archive check (accepts the exact boundary\|needs more history\|refuses a different commitment\|refuses a different branch\|refuses a cut with a dependency outside it)$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L168) |
+| Then | `^archive preview (needs the genesis\|requires a group)$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L186) |
+| Then | `^the archive preview reports the missing (announcement\|guide) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L217) |
+
+## Deliver selected envelopes to replicas
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^(\w+) (receives\|replays) only "([^"]+)" from (\w+)( without optional causal parents)?$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L20) |
+| When | `^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/archive.rs#L198) |
+
 ## Send and read chat in channels or direct conversations
 
 | Keyword | Step or matcher | Binding |
@@ -106,16 +129,16 @@ with a link to the Rust binding for each runner.
 | When | `^(\w+) sends "([^"]+)" directly to (\w+)$` | [Relay](../iroh.rs#L346) |
 | Then | `^(\w+) reads "([^"]+)" in the direct channel$` | [Relay](../iroh.rs#L372) |
 | Then | `^the replica for (\w+) has no copy of the direct channel$` | [Relay](../iroh.rs#L379) |
-| Then | `^(\w+) reads "([^"]*)" in "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L324) |
-| Given, When | `^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"\| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$` | [Simulator](../sim/behaviour/gherkin.rs#L370) |
-| Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L402) |
-| Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs#L430) |
-| Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs#L438) |
-| Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in (channel\|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs#L466) |
-| When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs#L526) |
-| Then | `the node rejects the reply because the chain reached its limit` | [Simulator](../sim/behaviour/gherkin.rs#L538) |
-| Given | `^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$` | [Simulator](../sim/behaviour/gherkin.rs#L546) |
-| Then | `^(\w+) reads (\d+) messages$` | [Simulator](../sim/behaviour/gherkin.rs#L558) |
+| Then | `^(\w+) reads "([^"]*)" in "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L326) |
+| Given, When | `^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)"\| to thread (\d+))?(?: with a mention of (\w+))?(?: (\d+) minutes after admission)?$` | [Simulator](../sim/behaviour/gherkin.rs#L372) |
+| Given, When | `^(\w+) sends "([^"]+)" in (channel\|sub-channel) "([^"]+)"(?: as a reply to "([^"]+)")?(?: with a mention of (\w+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L404) |
+| Given | `these participants send messages:` | [Simulator](../sim/behaviour/gherkin.rs#L432) |
+| Given, When | `^(\w+) sends these messages(?: to thread (\d+))?:$` | [Simulator](../sim/behaviour/gherkin.rs#L440) |
+| Then | `^(.+) reads? (no messages\|these messages(?: in order)?)(?: in (channel\|sub-channel) "([^"]+)")?(?::(?: (.+))?)?$` | [Simulator](../sim/behaviour/gherkin.rs#L468) |
+| When | `^(\w+) tries to send "([^"]+)"(?: as a reply to "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin.rs#L528) |
+| Then | `the node rejects the reply because the chain reached its limit` | [Simulator](../sim/behaviour/gherkin.rs#L540) |
+| Given | `^(\w+) accepts (\d+) messages immediately and (\d+) per second from each owner$` | [Simulator](../sim/behaviour/gherkin.rs#L548) |
+| Then | `^(\w+) reads (\d+) messages$` | [Simulator](../sim/behaviour/gherkin.rs#L560) |
 | When | `^(\w+) tries to open a direct channel with (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L3) |
 | Then | `the node opens the direct channel` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L16) |
 | When | `^(\w+) sends "(.*?)" directly to (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L22) |
@@ -153,12 +176,12 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^(\w+) asks the node to (retract\|hide) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L181) |
-| Then | `^the node (rejects the retraction request(?: because there is no usable key)?\|reports moderation\|reports a self retraction)$` | [Simulator](../sim/behaviour/gherkin.rs#L187) |
-| When | `these participants make retraction requests and get these results:` | [Simulator](../sim/behaviour/gherkin.rs#L227) |
-| When | `^(\w+) changes the text of "([^"]+)" to "([^"]*)"$` | [Simulator](../sim/behaviour/gherkin.rs#L318) |
-| Then | `^the node (?:accepts the edit\|rejects the edit because (of the retraction\|only the author can edit\|the channel policy disables edits))$` | [Simulator](../sim/behaviour/gherkin.rs#L329) |
-| When | `^(\w+) (enables\|disables\|tries to disable) (edits\|operator retraction)$` | [Simulator](../sim/behaviour/gherkin.rs#L346) |
+| When | `^(\w+) asks the node to (retract\|hide) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L183) |
+| Then | `^the node (rejects the retraction request(?: because there is no usable key)?\|reports moderation\|reports a self retraction)$` | [Simulator](../sim/behaviour/gherkin.rs#L189) |
+| When | `these participants make retraction requests and get these results:` | [Simulator](../sim/behaviour/gherkin.rs#L229) |
+| When | `^(\w+) changes the text of "([^"]+)" to "([^"]*)"$` | [Simulator](../sim/behaviour/gherkin.rs#L320) |
+| Then | `^the node (?:accepts the edit\|rejects the edit because (of the retraction\|only the author can edit\|the channel policy disables edits))$` | [Simulator](../sim/behaviour/gherkin.rs#L331) |
+| When | `^(\w+) (enables\|disables\|tries to disable) (edits\|operator retraction)$` | [Simulator](../sim/behaviour/gherkin.rs#L348) |
 | Then | `^(\w+) receives a moderation notice from (\w+) for "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/notices.rs#L3) |
 | Then | `^the node for (\w+) keeps a pending notice for (\w+) about "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/notices.rs#L25) |
 | When | `^(\w+) processes pending notices$` | [Simulator](../sim/behaviour/gherkin/notices.rs#L45) |
@@ -239,8 +262,8 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Then | `^the (?:mailbox\|replica for (\w+)) (?:holds (the header and body\|only the header) of\|does not hold) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L247) |
-| Then | `the replicas hold these parts of the messages:` | [Simulator](../sim/behaviour/gherkin.rs#L269) |
+| Then | `^the (?:mailbox\|replica for (\w+)) (?:holds (the header and body\|only the header) of\|does not hold) "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin.rs#L249) |
+| Then | `the replicas hold these parts of the messages:` | [Simulator](../sim/behaviour/gherkin.rs#L271) |
 | Then | `^(Alice and Ben\|Alice\|Ben) reads? (no messages\|these messages in order) in the direct (source\|successor)(?: with her (original\|recovered) key)?:?$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L103) |
 | When | `Ben delivers the source history keys to Alice's recovered key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L145) |
 | Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L222) |
@@ -254,6 +277,7 @@ with a link to the Rust binding for each runner.
 | Given | `^(\w+) keeps history from (\d+) seconds after setup$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L3) |
 | When | `^(\w+) requests "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L17) |
 | Then | `^(\w+) reads "([^"]+)" from the history request$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L29) |
+| Then | `^the replica for (\w+) retains "([^"]+)" without its body$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L45) |
 
 ## Resend pending entries and recover attachments
 

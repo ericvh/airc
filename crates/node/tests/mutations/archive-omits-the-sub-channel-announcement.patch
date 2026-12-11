@@ -1,0 +1,11 @@
+--- a/crates/node/src/channel/migration.rs
++++ b/crates/node/src/channel/migration.rs
+@@ -337,7 +337,7 @@
+     pub(super) fn references(self, envelope: &Envelope) -> impl Iterator<Item = &MsgId> {
+         let epoch = envelope.body.sealed().map(|body| &body.epoch);
+         let (sub, control_prev) = match self {
+-            Self::Archive => (envelope.sub.as_ref(), envelope.control_prev.as_ref()),
++            Self::Archive => (None, envelope.control_prev.as_ref()),
+             Self::Migration => (None, None),
+         };
+         envelope

@@ -41,3 +41,19 @@ fn fetched(s: &mut Scenario, reader: String, message: String) {
     assert_eq!(&returned.id, id);
     assert!(matches!(returned.body, Body::Chat { content, .. } if content.text == message));
 }
+
+#[then(regex = r#"^the replica for (\w+) retains "([^"]+)" without its body$"#)]
+fn structural_entry(s: &mut Scenario, actor: String, message: String) {
+    let c = s.channel();
+    let peer = &c.participants[&actor].0;
+    let id = &c.messages[&message];
+    let registry = c.world.registry.clone();
+    let node = c.world.node(peer);
+    assert!(node.export(&c.id, id).is_none_or(|signed| {
+        !Envelope::open(&signed, &registry)
+            .unwrap()
+            .envelope
+            .has_body()
+    }));
+    assert!(node.valid_ids(&c.id).unwrap().contains(id));
+}

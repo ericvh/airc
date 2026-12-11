@@ -20,6 +20,7 @@ mod subchannel;
 mod testing;
 
 pub use acl::{Member, Policy};
+pub use channel::archive::{ArchivePreview, ArchiveRange};
 pub use channel::{
     CardChange, ChannelGuide, Edited, GuideRevision, Reject, Retention, Retraction, RetractionKind,
     Revision, RevisionText,

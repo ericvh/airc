@@ -4,6 +4,7 @@ use cucumber::{given, then, when};
 use std::fmt;
 
 mod activity;
+mod archive;
 mod cutover;
 mod delivery;
 mod direct_recovery;
@@ -33,6 +34,7 @@ enum Request {
 #[derive(cucumber::World, Default)]
 struct Scenario {
     channel: Option<Channel>,
+    archive: archive::Example,
     lifecycle: lifecycle::Example,
     seat_rotations: BTreeMap<String, MsgId>,
     mailbox: Option<PeerId>,
