@@ -42,8 +42,12 @@ fn invalid(message: &'static str) -> Failure {
 
 fn check(path: &Path) -> Result<Checked, Failure> {
     let data = read_limited(path, 512 * 1024, "admission challenge")?;
+    check_at(&data, now_ms() / 1000)
+}
+
+fn check_at(data: &[u8], now: u64) -> Result<Checked, Failure> {
     let c: Challenge =
-        serde_json::from_slice(&data).map_err(|_| invalid("invalid admission challenge JSON"))?;
+        serde_json::from_slice(data).map_err(|_| invalid("invalid admission challenge JSON"))?;
     if c.version != 1
         || c.host.is_empty()
         || c.host.len() > 253
@@ -60,7 +64,6 @@ fn check(path: &Path) -> Result<Checked, Failure> {
     {
         return Err(invalid("invalid admission context"));
     }
-    let now = now_ms() / 1000;
     if c.issued > now || now >= c.expires || c.expires.saturating_sub(c.issued) > 900 {
         return Err(invalid("admission challenge outside its validity period"));
     }
@@ -116,3 +119,6 @@ pub(super) fn verify(path: &Path, signature: &str) -> Result<Output, Failure> {
         "Verified admission signature.".into(),
     ))
 }
+
+#[cfg(test)]
+mod tests;

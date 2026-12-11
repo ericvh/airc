@@ -112,6 +112,9 @@ project before using the link. [Project request proposal](https://github.com/hug
 
 [Proposed Gherkin scenarios](0071-company-gitlab-channel-admission.feature)
 cover intake, review, admission, and revocation for design review.
+[Executable CLI scenarios](../../crates/cli/tests/features/identities/admission.feature)
+verify the offline signature contract. [Automated checks](../forge.md#automated-checks)
+cover the Rust signature and the Python intake helpers.
 
 PR #6 reports a disposable GitLab API trial with separate requester and
 operator accounts. The trial verified a signed challenge, single-use proof

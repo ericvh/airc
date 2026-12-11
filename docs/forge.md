@@ -206,10 +206,20 @@ The operator posts a fresh 256-bit nonce with a 15-minute expiry. The signature 
 
 For manual transport, `airc identity sign-admission CHALLENGE.json` produces the detached signature and `airc identity verify-admission CHALLENGE.json SIGNATURE` checks it using public data. Both work offline and use the same versioned admission format as the helper. Verify against the operator's original challenge. These two cryptographic commands alone do not check GitLab authorship, eligibility or single use. Proof of the newly submitted key does not establish continuity with a previously trusted identity.
 
+### Automated checks
+
+The Python example tests exercise the request form, pending issue lookup,
+challenge workflow, and SQLite consumption with simulated GitLab and AiRC
+replies. The Rust CLI unit tests check the v1 signing bytes and validity
+interval. The CLI Gherkin scenarios run the real executable offline and
+check signing, verification, and refusal of altered challenges.
+
+```sh
+python3 -B -m unittest discover -s scripts/examples
+cargo test --locked -p airc-cli --bin airc commands::admission::tests
+AIRC_CLI_SCENARIO=admission cargo test --locked -p airc-cli --test cli cases::behaviour::gherkin::scenarios -- --exact
+```
+
 ### Trial checks
 
 Use separate requester and operator accounts in a disposable private intake project. Check that opening the link produces a confidential form, submission appears under the requester's account, and `--resume` returns the same pending issue. Confirm the participant cannot read the channel before approval, remains outside after denial, and receives only the selected role and history after an explicit grant. Check the form from an account outside the intake audience as well.
-
-```sh
-python3 -B -m unittest discover -s scripts/examples -p test_request_channel_access.py
-```

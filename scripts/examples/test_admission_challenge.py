@@ -89,3 +89,44 @@ class AdmissionProofTest(unittest.TestCase):
     def test_note_round_trip(self):
         doc = {"v": 1, "role": "reader"}
         self.assertEqual(pilot.note_data({"body":pilot.note_body(pilot.CHALLENGE,doc),"created_at":"T","updated_at":"T"},pilot.CHALLENGE),doc)
+
+
+class ConfiguredProjectTest(unittest.TestCase):
+    context = {"host": "git.example", "channel": "ch:abc", "requester": 20}
+    channel = {
+        "channel": "ch:abc",
+        "kind": "group",
+        "member": True,
+        "forge": {
+            "provider": "gitlab",
+            "base_url": "https://git.example",
+            "repository": "group/design",
+        },
+    }
+
+    def test_checks_membership_in_the_channels_project(self):
+        project = {"id": 45}
+        member = {"id": 20, "state": "active", "access_level": 10}
+        with patch.object(pilot, "airc", return_value={"channels": [self.channel]}), \
+             patch.object(pilot, "gitlab", side_effect=[project, member]) as api:
+            self.assertEqual(pilot.configured_project(self.context), 45)
+        self.assertEqual([call.args for call in api.call_args_list], [
+            ("git.example", "projects/group%2Fdesign"),
+            ("git.example", "projects/45/members/all/20"),
+        ])
+
+    def test_refuses_membership_from_a_different_host(self):
+        with patch.object(pilot, "airc", return_value={"channels": [self.channel]}), \
+             patch.object(pilot, "gitlab") as api:
+            with self.assertRaisesRegex(ValueError, "must use the same host"):
+                pilot.configured_project({**self.context, "host": "other.example"})
+        api.assert_not_called()
+
+    def test_refuses_an_inactive_or_ineligible_member(self):
+        valid = {"id": 20, "state": "active", "access_level": 10}
+        for changed in ({"id": 21}, {"state": "blocked"}, {"access_level": 5}):
+            with self.subTest(changed=changed), \
+                 patch.object(pilot, "airc", return_value={"channels": [self.channel]}), \
+                 patch.object(pilot, "gitlab", side_effect=[{"id": 45}, {**valid, **changed}]):
+                with self.assertRaisesRegex(ValueError, "lacks current access"):
+                    pilot.configured_project(self.context)
