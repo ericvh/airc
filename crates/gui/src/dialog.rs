@@ -699,7 +699,7 @@ impl Retry {
         | Request::TaskProgress { idem: key, .. }
         | Request::TaskResult { idem: key, .. }
         | Request::TaskCancel { idem: key, .. }
-        | Request::VoteCast { idem: key, .. }
+        | Request::VoteCastInEpoch { idem: key, .. }
         | Request::ChannelPolicySet { idem: key, .. }
         | Request::ChannelForge { idem: key, .. }
         | Request::SubCreate { idem: key, .. }

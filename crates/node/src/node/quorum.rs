@@ -14,6 +14,16 @@ use crate::quorum::Evaluation;
 
 const CLOCK_SAMPLE_MS: u64 = 1_000;
 
+/// A ballot and the electorate epoch the signer reviewed, if supplied.
+pub struct Ballot<'a> {
+    /// Vote declaration.
+    pub contract: &'a MsgId,
+    /// Expected electorate epoch.
+    pub epoch: Option<&'a MsgId>,
+    /// Whether the signer approves the proposal.
+    pub approve: bool,
+}
+
 /// A quorum lease operation and its local renewal policy.
 pub struct QuorumLeaseRequest<'a> {
     /// Quorum contract controlling the lease.
@@ -95,18 +105,26 @@ impl Node {
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        contract: &MsgId,
-        approve: bool,
+        ballot: Ballot<'_>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
         if let Some(id) = self.existing(me, channel, Some(idem))? {
             return Ok(id);
         }
-        let evaluation = self.quorum(me, channel, contract)?;
+        let evaluation = self.quorum(me, channel, ballot.contract)?;
         let QuorumKind::Vote { deadline_ms } = evaluation.state.declaration.kind else {
             return Err(Error::UnknownContract);
         };
+        if ballot
+            .epoch
+            .is_some_and(|epoch| epoch != &evaluation.state.position.epoch)
+        {
+            return Err(airc_proto::Error::Invalid(
+                "the electorate changed. Reopen and review the vote.",
+            )
+            .into());
+        }
         let owner = evaluation.voters.get(me).ok_or(Reject::Role)?;
         if now_ms >= deadline_ms || evaluation.state.outcome.is_some() {
             return Err(airc_proto::Error::Invalid("the ballot is closed").into());
@@ -121,7 +139,7 @@ impl Node {
             channel,
             &evaluation.state.position,
             now_ms,
-            QuorumClaim::Ballot(approve),
+            QuorumClaim::Ballot(ballot.approve),
             Some(idem),
         )
     }

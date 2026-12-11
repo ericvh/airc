@@ -65,7 +65,7 @@ pub use leases::LeaseRequest;
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
-pub use quorum::QuorumLeaseRequest;
+pub use quorum::{Ballot, QuorumLeaseRequest};
 pub use reading::{SearchMatch, SearchPage};
 pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
 pub use signing_hold::{HoldReason, SigningHold};

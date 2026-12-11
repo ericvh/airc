@@ -126,7 +126,8 @@ The documents that state the rules are linked from each section.
 | Arbiter | The member whose log orders a contract's grants | `arbiter` |
 | Quorum | A contract or vote decided by acknowledgements of eligible owners | `Quorum`, `QuorumKind` |
 | Vote | A proposal, an electorate, a threshold, and a deadline | `QuorumKind::Vote`, `vote_list` |
-| Electorate | The owners eligible to decide a vote, a quorum, or a migration, frozen when declared | `electorate` |
+| Ballot | A signing identity's approval or rejection on behalf of one owner in a vote's electorate epoch | `Ballot`, `vote_cast`, `vote_cast_in_epoch` |
+| Electorate | The owners eligible to decide in one quorum epoch or on one migration proposal | `electorate` |
 | Quorum certificate | The acknowledgements that prove a quorum decision to any node | signed `QuorumStatement`s |
 | Task | A request for work and its progress, result, or cancellation | `Task` |
 

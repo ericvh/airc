@@ -2642,6 +2642,48 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": false
       },
+      "description": "Casts an owner's ballot only if the supplied electorate epoch is still current.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "description": "Whether to approve the proposal.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Declaration token.",
+            "type": "string"
+          },
+          "epoch": {
+            "description": "Electorate epoch reviewed by the signer.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "epoch",
+          "approve"
+        ],
+        "type": "object"
+      },
+      "name": "cast_vote_in_epoch"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
       "description": "Declares a quorum lease contract.",
       "inputSchema": {
         "additionalProperties": false,

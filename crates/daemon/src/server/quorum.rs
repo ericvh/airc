@@ -95,6 +95,8 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
             QuorumKind::Vote { deadline_ms } => Some(deadline_ms),
             QuorumKind::Leases { .. } => None,
         },
+        vote_review_epoch: (kind == api::QuorumKind::Vote)
+            .then(|| text::message(&state.position.epoch)),
         epoch: text::message(&state.position.epoch),
         parent: text::message(&state.position.parent),
         owners: state.owners.iter().map(text::identity).collect(),
@@ -153,6 +155,27 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
 }
 
 impl Shared {
+    fn cast_ballot(
+        &self,
+        channel: &str,
+        contract: &str,
+        epoch: Option<&str>,
+        approve: bool,
+        idem: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, idem, |node, me, id, key, at| {
+            let contract = message(contract)?;
+            let epoch = epoch.map(message).transpose()?;
+            let ballot = airc_node::Ballot {
+                contract: &contract,
+                epoch: epoch.as_ref(),
+                approve,
+            };
+            node.cast_ballot(me, id, ballot, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
     pub(super) fn handle_quorum(&self, request: Request) -> Result<Value, api::Error> {
         let request_lease =
             |token: &str, contract: &str, request, auto_renew, key: Option<&str>| {
@@ -208,11 +231,14 @@ impl Shared {
                 contract,
                 approve,
                 idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let contract = message(&contract)?;
-                node.cast_ballot(me, id, &contract, approve, key, at)
-                    .map_err(super::node_error)
-            }),
+            } => self.cast_ballot(&channel, &contract, None, approve, idem.as_deref()),
+            Request::VoteCastInEpoch {
+                channel,
+                contract,
+                epoch,
+                approve,
+                idem,
+            } => self.cast_ballot(&channel, &contract, Some(&epoch), approve, idem.as_deref()),
             request @ (Request::QuorumList { .. } | Request::VoteList { .. }) => {
                 let (token, votes) = match request {
                     Request::VoteList { channel } => (channel, true),

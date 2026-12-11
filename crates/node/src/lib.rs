@@ -29,7 +29,7 @@ pub use node::activity_feed::{
     ActivityEntry, ActivityKind, ActivityOrder, ActivityPreview, ActivityReaction,
 };
 pub use node::{
-    Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, ContractPrecondition,
+    Activity, Attachment, AttachmentUpload, Ballot, ChannelTerms, Checkpoint, ContractPrecondition,
     CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest,
     MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange, MemberRoleUpdate,
     MigrationDraft, Node, OutboundDatagram, QuorumLeaseRequest, Quota, Reaction, ReactionUpdate,

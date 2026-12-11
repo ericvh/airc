@@ -308,3 +308,48 @@ fn showing_a_task_reveals_it_beyond_the_visible_inspector_rows() {
         label == "Earlier task to reveal" && position.x > 905.0
     });
 }
+
+#[test]
+fn a_ballot_review_cannot_write_into_a_new_electorate() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("vote-owner");
+    let guest = fixture.state("new-voter");
+    let daemon = fixture.start(&owner);
+    let joining = fixture.start(&guest);
+    let channel = daemon.create("Electorate change");
+    let vote: Written = daemon
+        .call_as(&Request::VoteDeclare {
+            channel: channel.clone(),
+            name: "Review before membership changes".into(),
+            deadline_ms: airc_api::text::now_ms() + 90_000,
+            options: api::QuorumOptions::default(),
+            idem: None,
+        })
+        .unwrap();
+    let list = Request::VoteList {
+        channel: channel.clone(),
+    };
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Electorate change");
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Leases");
+    screen.click("Review before membership changes");
+    screen.click("Approve");
+
+    daemon.share(&joining, &channel);
+    joining.send(&channel, "The new voter joined", &[]);
+    screen.wait_for("the electorate advances", |_| {
+        let votes = daemon.call(&list).unwrap();
+        (votes["quorums"][0]["epoch"] != vote.id).then_some(())
+    });
+    screen.click("Cast ballot");
+    screen.until("the electorate changed. Reopen and review the vote.");
+    let after = daemon.call(&list).unwrap();
+    assert!(
+        after["quorums"][0]["ballots"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -1302,6 +1302,20 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Submits the owner's ballot in the reviewed electorate epoch. Result: [`Written`].
+    VoteCastInEpoch {
+        /// Channel token.
+        channel: String,
+        /// Declaration token.
+        contract: String,
+        /// Electorate epoch reviewed by the signer.
+        epoch: String,
+        /// Whether to approve the proposal.
+        approve: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Declares a quorum lease contract. Result: [`Written`].
     QuorumDeclare {
         /// Channel token.

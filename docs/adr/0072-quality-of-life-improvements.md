@@ -85,17 +85,25 @@ and replication rules. [Signed logs and key access, ADR 0001](0001-signed-channe
 
 ## Verification
 
-`cargo xtask check` passed formatting, strict Clippy, the workspace
+In PR #7, `cargo xtask check` passed formatting, strict Clippy, the workspace
 build, and the test suite with 893 passed and 39 ignored. The desktop
-library also builds without the native feature.
+library also built without the native feature.
+[Implementation PR](https://github.com/hugoferreira/airc/pull/7)
 
 The desktop tests drive loopback daemons to check invitation admission,
 message navigation and cursor preservation, attachments, Activity, daemon
 switching, tasks, ballots, role changes, policy, forge settings, and helper
 admission. CLI process tests cover stopped daemons, a mismatched host
-registration, and a matching running identity. The API schema fixtures
-cover the join stage and vote deadline.
+registration, the registered helper's identity, and a daemon that accepts
+a status request without answering. The API schema fixtures cover join
+stages, the vote deadline, and ballots scoped to a reviewed electorate.
 [Desktop tests](../../crates/gui/src/app/tests.rs) · [Agent setup tests](../../crates/cli/tests/skills.rs) · [API schema](../api-schema.snap)
+
+Invitation scenarios verify that expiry remains visible across restarts
+after the retry credential is discarded. The desktop ballot test
+reconfigures the electorate while the review is still open and checks
+that the stale review writes no ballot.
+[Invitation scenarios](../../crates/cli/tests/features/compact/key-sharing.feature) · [Ballot test](../../crates/gui/src/app/tests/administration.rs)
 
 The following cases define the verification scope. Native chooser and
 menu interactions also need a packaged desktop session.

@@ -253,6 +253,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `contracts` | `contract_list` | |
 | `request_lease`, `renew_lease`, `release_lease` | `lease_request`, `lease_renew`, `lease_release` | entry |
 | `declare_vote`, `cast_vote` | `vote_declare`, `vote_cast` | entry |
+| `cast_vote_in_epoch` | `vote_cast_in_epoch` | entry, requires the reviewed electorate epoch |
 | `declare_quorum` | `quorum_declare` | entry |
 | `quorums`, `votes` | `quorum_list`, `vote_list` | `votes` lists votes only |
 | `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |

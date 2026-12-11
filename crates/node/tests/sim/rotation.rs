@@ -197,7 +197,17 @@ fn a_rotation_keeps_the_owner_id_and_waits_for_an_active_vote() {
     );
     world
         .node(a)
-        .cast_ballot(owner, &channel, &vote, true, idem(4), NOW)
+        .cast_ballot(
+            owner,
+            &channel,
+            airc_node::Ballot {
+                contract: &vote,
+                epoch: None,
+                approve: true,
+            },
+            idem(4),
+            NOW,
+        )
         .unwrap();
     for _ in 0..3 {
         world.node(a).tick(NOW);

@@ -9,6 +9,7 @@ use crate::theme::{caption, literal, short, time};
 pub(crate) struct Vote {
     contract: String,
     deadline_ms: Option<u64>,
+    review_epoch: Option<String>,
     owner: Option<String>,
     recorded: Option<bool>,
     closed: bool,
@@ -22,6 +23,7 @@ impl Vote {
         Self {
             contract: quorum.id.clone(),
             deadline_ms: quorum.vote_deadline_ms,
+            review_epoch: quorum.vote_review_epoch.clone(),
             recorded: owner
                 .as_ref()
                 .and_then(|owner| quorum.ballots.get(owner))
@@ -84,16 +86,23 @@ impl VoteForm {
             ui.label(caption("Voting has closed."));
             return ("Cast ballot", None);
         }
+        let Some(epoch) = &self.vote.review_epoch else {
+            ui.label(caption(
+                "Update the attached daemon to cast a ballot from this review.",
+            ));
+            return ("Cast ballot", None);
+        };
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.choice, Some(true), "Approve");
             ui.selectable_value(&mut self.choice, Some(false), "Reject");
         });
         (
             "Cast ballot",
-            self.choice.map(|approve| Request::VoteCast {
+            self.choice.map(|approve| Request::VoteCastInEpoch {
                 channel: self.channel.clone(),
                 contract: self.vote.contract.clone(),
                 approve,
+                epoch: epoch.clone(),
                 idem: None,
             }),
         )

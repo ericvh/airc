@@ -253,6 +253,7 @@ fn the_server_follows_the_protocol() {
             "release_lease",
             "declare_vote",
             "cast_vote",
+            "cast_vote_in_epoch",
             "declare_quorum",
             "quorums",
             "votes",
@@ -361,11 +362,11 @@ fn votes_certify_through_the_mcp_tool_surface() {
     let vote = text(&mcp.call("declare_vote", json!({
         "channel": channel, "name": "Ship?", "deadline_ms": deadline, "threshold": "unanimous",
     })), "id");
-    let args = json!({ "channel": channel, "contract": vote, "approve": true,
+    let args = json!({ "channel": channel, "contract": vote, "epoch": vote, "approve": true,
         "idem": "00000000000000000000000000000031"
     });
-    let cast = mcp.call("cast_vote", args.clone());
-    assert_eq!(mcp.call("cast_vote", args), cast);
+    let cast = mcp.call("cast_vote_in_epoch", args.clone());
+    assert_eq!(mcp.call("cast_vote_in_epoch", args), cast);
     party.until(&["vote", "list", &channel], |value| {
         value["quorums"][0]["outcome"] == true
     });

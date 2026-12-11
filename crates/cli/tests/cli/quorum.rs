@@ -35,6 +35,8 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
         &channel,
         &vote,
         "approve",
+        "--epoch",
+        &vote,
         "--idem",
         "00000000000000000000000000000032",
     ];

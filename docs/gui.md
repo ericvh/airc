@@ -352,7 +352,8 @@ identity from the credential store. This is not verified.
   task message's menu scrolls that pane to the task.
 - **Details → Leases** opens an owner vote for review. The review shows
   the deadline and any recorded ballot. An eligible signing identity may
-  approve or reject an open vote.
+  approve or reject an open vote. Reopen the review if the electorate
+  changes before submission.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.

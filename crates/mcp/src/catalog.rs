@@ -226,6 +226,8 @@ tools! {
         "Opens a binary vote counted per owner.";
     "cast_vote" => VoteCast [Writes]
         "Casts one ballot for the owner in this electorate epoch.";
+    "cast_vote_in_epoch" => VoteCastInEpoch [Writes]
+        "Casts an owner's ballot only if the supplied electorate epoch is still current.";
     "declare_quorum" => QuorumDeclare [Writes]
         "Declares a quorum lease contract.";
     "quorums" => QuorumList [Reads, peer_text]

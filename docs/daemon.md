@@ -808,7 +808,7 @@ shapes used by JSON clients.
 | `task cancel CHANNEL TASK` | Withdraw a task this identity requested |
 | `task list CHANNEL [--state open\|succeeded\|failed\|cancelled]` | Tasks, oldest first |
 | `vote declare CHANNEL NAME --deadline-ms TIME` | Open an owner-counted vote with an optional explicit electorate and threshold |
-| `vote cast CHANNEL VOTE approve\|reject` | Cast the owner's ballot |
+| `vote cast CHANNEL VOTE approve\|reject [--epoch EPOCH]` | Cast the owner's ballot, optionally requiring the electorate epoch reported by `vote list` |
 | `vote list CHANNEL` | Show votes, ballots, and their certificates |
 | `quorum declare CHANNEL NAME --lease-ms MS [--slots N] [--margin-ms MS]` | Declare a quorum lease contract |
 | `quorum list CHANNEL` | Show all quorum contracts and transferable evidence |

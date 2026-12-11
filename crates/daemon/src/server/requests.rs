@@ -193,6 +193,7 @@ requests! {
 
     VoteDeclare { channel } => [Channel(channel)] handle_quorum;
     VoteCast { channel } => [Channel(channel)] handle_quorum;
+    VoteCastInEpoch { channel } => [Channel(channel)] handle_quorum;
     QuorumDeclare { channel } => [Channel(channel)] handle_quorum;
     QuorumList { channel } => [Channel(channel)] handle_quorum;
     VoteList { channel } => [Channel(channel)] handle_quorum;

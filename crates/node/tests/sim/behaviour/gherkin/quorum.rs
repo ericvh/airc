@@ -40,7 +40,17 @@ fn ballot(s: &mut Scenario, actor: String, decision: String, name: String) {
     let now = c.world.now_ms;
     c.world
         .node(peer)
-        .cast_ballot(key, &c.id, &vote, decision == "yes", retry, now)
+        .cast_ballot(
+            key,
+            &c.id,
+            airc_node::Ballot {
+                contract: &vote,
+                epoch: None,
+                approve: decision == "yes",
+            },
+            retry,
+            now,
+        )
         .unwrap();
 }
 

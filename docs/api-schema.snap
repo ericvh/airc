@@ -135,6 +135,7 @@ source: crates/cli/tests/cli/output.rs
     "task_request": "Written",
     "task_result": "Written",
     "vote_cast": "Written",
+    "vote_cast_in_epoch": "Written",
     "vote_declare": "Written",
     "vote_list": "{quorums: [Quorum]}"
   },
@@ -4121,6 +4122,47 @@ source: crates/cli/tests/cli/output.rs
           "op",
           "channel",
           "contract",
+          "approve"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Submits the owner's ballot in the reviewed electorate epoch. Result: [`Written`].",
+        "properties": {
+          "approve": {
+            "description": "Whether to approve the proposal.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Declaration token.",
+            "type": "string"
+          },
+          "epoch": {
+            "description": "Electorate epoch reviewed by the signer.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "vote_cast_in_epoch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "epoch",
           "approve"
         ],
         "type": "object"
@@ -12111,6 +12153,13 @@ source: crates/cli/tests/cli/output.rs
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "vote_review_epoch": {
+          "description": "Electorate epoch to submit with a ballot from a review. Present for\nvotes when the daemon can enforce this precondition.",
+          "type": [
+            "string",
             "null"
           ]
         }

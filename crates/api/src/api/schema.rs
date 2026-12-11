@@ -177,6 +177,7 @@ operation_results! {
     LeaseRelease = "lease_release" => Written,
     VoteDeclare = "vote_declare" => Written,
     VoteCast = "vote_cast" => Written,
+    VoteCastInEpoch = "vote_cast_in_epoch" => Written,
     QuorumDeclare = "quorum_declare" => Written,
     QuorumList = "quorum_list" => "{quorums: [Quorum]}" [Quorum],
     VoteList = "vote_list" => "{quorums: [Quorum]}" [Quorum],
