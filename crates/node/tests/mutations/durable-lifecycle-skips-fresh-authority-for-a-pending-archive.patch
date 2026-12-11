@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -361,5 +361,5 @@
+             .pending_lifecycle_archive(expected)
+             .is_some_and(|pending| pending == bytes);
+-        let mut authority = self.check_lifecycle_receipt(expected, &proof);
++        let mut authority = if previously_pending { Ok(()) } else { self.check_lifecycle_receipt(expected, &proof) };
+         let admitted = authority.is_ok();
+         let learnable = if admitted {

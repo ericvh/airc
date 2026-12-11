@@ -1,7 +1,7 @@
 --- a/crates/node/src/node/lifecycle/receipt.rs
 +++ b/crates/node/src/node/lifecycle/receipt.rs
-@@ -135,6 +135,6 @@
-             }
+@@ -273,6 +273,6 @@
+             let supplied = transfer.map(LifecycleSeatTransfer::statement);
              match (self.held.get(current), supplied) {
 -                (Some((successor, id)), Some(transfer)) => {
 -                    if successor != &transfer.successor || id != &transfer.rotation {

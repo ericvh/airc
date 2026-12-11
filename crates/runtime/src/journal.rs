@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, Node, Stored};
-use airc_proto::{decode_strict, encode};
+use airc_proto::{ChannelId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
 
@@ -17,6 +17,17 @@ pub struct JournalContents {
     pub checkpoint: Option<airc_node::Checkpoint>,
     /// Records written after the checkpoint.
     pub records: Vec<Stored>,
+}
+
+/// The result of checking a proof and committing any receipt evidence.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LifecycleReceiptOutcome {
+    /// The proof established authority now or already had a durable receipt.
+    Authorized,
+    /// The archive still needs its history boundary checked.
+    AwaitingHistory,
+    /// The proof did not establish the requested decision. Conflict evidence may have committed.
+    Refused(airc_node::Error),
 }
 
 /// What [`Journal::rehearse`] found.
@@ -253,18 +264,68 @@ impl Journal {
         records: &[Stored],
         private: impl IntoIterator<Item = airc_store::Change<'state>>,
     ) -> Result<(), Error> {
+        self.append_records(records, private)
+    }
+
+    fn append_records<'record, 'state>(
+        &mut self,
+        records: impl IntoIterator<Item = &'record Stored>,
+        private: impl IntoIterator<Item = airc_store::Change<'state>>,
+    ) -> Result<(), Error> {
+        let mut records = records.into_iter().peekable();
         let mut private = private.into_iter().peekable();
-        if records.is_empty() && private.peek().is_none() {
+        if records.peek().is_none() && private.peek().is_none() {
             return Ok(());
         }
         let encoded = records
-            .iter()
             .map(|record| encode(record).map_err(|_| Error::Malformed(self.path.clone())))
             .collect::<Result<Vec<Vec<u8>>, Error>>()?;
         self.log()
             .append_with_private(encoded.iter().map(Vec::as_slice), private)?;
-        self.tail_len = self.tail_len.saturating_add(records.len());
+        self.tail_len = self.tail_len.saturating_add(encoded.len());
         Ok(())
+    }
+
+    /// Records a lifecycle receipt after the node's earlier queued records
+    /// in the same transaction. A refused proof can still contribute
+    /// conflict evidence. A failed append leaves the queued records and
+    /// the receipt state available for recovery.
+    pub fn record_lifecycle_receipt(
+        &mut self,
+        node: &mut Node,
+        channel: &ChannelId,
+        proof: &[u8],
+    ) -> Result<LifecycleReceiptOutcome, Error> {
+        let prepared = match node.prepare_lifecycle_receipt(channel, proof) {
+            Ok(prepared) => prepared,
+            Err(error) => return Ok(LifecycleReceiptOutcome::Refused(error)),
+        };
+        if let Some(record) = prepared.record {
+            let retention_changed = node
+                .pending_records()
+                .iter()
+                .any(|entry| matches!(entry, Stored::Retention { .. }));
+            self.append_records(
+                node.pending_records()
+                    .iter()
+                    .chain(std::iter::once(&record)),
+                None,
+            )?;
+            node.take_stored();
+            node.restore(record)
+                .map_err(|_| Error::Malformed(self.path.clone()))?;
+            if node.take_compaction_request() || retention_changed {
+                self.checkpoint(node)?;
+            } else {
+                self.checkpoint_if_due(node)?;
+            }
+            self.compact_if_due();
+        }
+        Ok(match prepared.authority {
+            Ok(()) if prepared.waiting_for_history => LifecycleReceiptOutcome::AwaitingHistory,
+            Ok(()) => LifecycleReceiptOutcome::Authorized,
+            Err(error) => LifecycleReceiptOutcome::Refused(error),
+        })
     }
 
     /// Looks up state held alongside the journal for its local driver.
@@ -439,6 +500,127 @@ mod tests {
     use airc_proto::Content;
 
     #[test]
+    fn lifecycle_receipt_commits_after_queued_entries_and_survives_checkpoint() {
+        use airc_crypto::SeededEntropy;
+        use airc_proto::lifecycle::{
+            LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
+            LifecycleStatement,
+        };
+        use airc_proto::{AclOp, Body, Envelope};
+
+        for retention_changed in [false, true] {
+            let (_directory, paths) = scratch("lifecycle-receipt");
+            fs::create_dir_all(&paths.dir).unwrap();
+            let seed = b"lifecycle receipt";
+            let (mut node, me) = seeded_node(seed);
+            let channel = node
+                .create_channel(&me, "Lifecycle", &[], retry_key(1), 1)
+                .unwrap();
+            if retention_changed {
+                node.set_retention(&channel, Some(1), retry_key(2)).unwrap();
+            }
+            let registry = node.registry();
+            let genesis_entry = node
+                .pending_records()
+                .iter()
+                .find_map(Stored::envelope)
+                .unwrap();
+            let Body::Acl(AclOp::Create(genesis, _)) = Envelope::open(genesis_entry, registry)
+                .unwrap()
+                .envelope
+                .body
+            else {
+                panic!("expected the group genesis")
+            };
+            let statement = LifecycleStatement::delete(channel.clone(), registry).unwrap();
+            let (secret, _) = registry
+                .get(Classic::ID)
+                .unwrap()
+                .sig_keygen(&mut SeededEntropy::new(seed))
+                .unwrap();
+            let approval = statement
+                .endorse(
+                    LifecycleApprover::CreatingOwner,
+                    LifecycleAuthorityHead::Genesis,
+                    &secret,
+                    registry,
+                )
+                .unwrap();
+            let proof = LifecycleProof::new(
+                statement,
+                LifecycleEvidence {
+                    genesis,
+                    boundary: None,
+                    approvals: vec![approval],
+                    seat_transfers: Vec::new(),
+                    owner_history: Vec::new(),
+                },
+                registry,
+            )
+            .unwrap()
+            .to_bytes(registry)
+            .unwrap();
+            let (mut journal, _) = Journal::open(&paths).unwrap();
+            assert_eq!(node.lifecycle_proof(&channel), None);
+            let pending = node.pending_records().to_vec();
+            assert!(
+                node.prepare_lifecycle_receipt(&channel, &proof)
+                    .unwrap()
+                    .record
+                    .is_some()
+            );
+            assert_eq!(node.lifecycle_proof(&channel), None);
+            assert_eq!(node.pending_records(), pending);
+            assert_eq!(
+                journal
+                    .record_lifecycle_receipt(&mut node, &channel, &proof)
+                    .unwrap(),
+                LifecycleReceiptOutcome::Authorized,
+            );
+            assert!(node.pending_records().is_empty());
+            assert_eq!(node.lifecycle_proof(&channel), Some(proof.as_slice()));
+            drop(journal);
+
+            let (mut journal, contents) = Journal::open(&paths).unwrap();
+            let (mut replayed, _) = seeded_node(seed);
+            if retention_changed {
+                replayed
+                    .restore_checkpoint(&contents.checkpoint.unwrap())
+                    .unwrap();
+                assert!(contents.records.is_empty());
+            } else {
+                assert!(contents.checkpoint.is_none());
+                assert_eq!(contents.records[..pending.len()], pending);
+                assert!(matches!(
+                    contents.records.last(),
+                    Some(Stored::LifecycleReceipt { .. })
+                ));
+                for record in contents.records {
+                    replayed.restore(record).unwrap();
+                }
+            }
+            assert_eq!(replayed.lifecycle_proof(&channel), Some(proof.as_slice()));
+            assert!(
+                replayed
+                    .prepare_lifecycle_receipt(&channel, &proof)
+                    .unwrap()
+                    .record
+                    .is_none()
+            );
+            journal.checkpoint(&mut replayed).unwrap();
+            drop(journal);
+
+            let (_, contents) = Journal::open(&paths).unwrap();
+            let (mut restored, _) = seeded_node(seed);
+            restored
+                .restore_checkpoint(&contents.checkpoint.unwrap())
+                .unwrap();
+            assert!(contents.records.is_empty());
+            assert_eq!(restored.lifecycle_proof(&channel), Some(proof.as_slice()));
+        }
+    }
+
+    #[test]
     fn previous_migration_journals_keep_checkpoints_and_tail() {
         for (version, checkpoint_version) in [
             (22, 5),
@@ -450,6 +632,7 @@ mod tests {
             (28, 11),
             (29, 12),
             (30, 13),
+            (32, 14),
         ] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
@@ -525,7 +708,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&14));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&15));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -899,7 +1082,7 @@ mod tests {
         let (journal, contents) = Journal::open(&paths).unwrap();
         assert!(contents.records.is_empty());
         let checkpoint = contents.checkpoint.unwrap();
-        assert_eq!(checkpoint.state.first(), Some(&14));
+        assert_eq!(checkpoint.state.first(), Some(&15));
         assert!(
             !checkpoint
                 .state
@@ -1166,7 +1349,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&14)
+            Some(&15)
         );
         let restarted = load(contents);
         assert!(

@@ -63,6 +63,7 @@ pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
+pub use lifecycle::PreparedLifecycleReceipt;
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
@@ -163,6 +164,7 @@ pub struct Node {
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
+    lifecycle: lifecycle::LifecycleReceipts,
     /// Imports of multi-part history archives, by manifest ID.
     archive_imports: history_archive::ArchiveImports,
     /// Moderation notices that wait for their direct channel.
@@ -248,6 +250,7 @@ impl Node {
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
+            lifecycle: lifecycle::LifecycleReceipts::default(),
             archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),
             clear_notices: false,
@@ -524,6 +527,11 @@ impl Node {
             self.require_current_signer(&observer.identity)?;
         }
         Ok(())
+    }
+
+    /// Records queued for the driver, in the order they must be journaled.
+    pub fn pending_records(&self) -> &[Stored] {
+        &self.stored
     }
 
     /// Records applied since the last call: envelopes, fork proofs, owner

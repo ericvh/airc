@@ -1,6 +1,10 @@
 //! Verify approvals against the replica's genesis, ACL, and trusted histories.
 
+mod durable;
 mod receipt;
+
+pub use durable::PreparedLifecycleReceipt;
+pub(super) use durable::{LifecycleReceipts, SavedLifecycle, SavedLifecycleRef};
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -147,10 +151,9 @@ impl Node {
             .verify_archive_history(boundary, MigrationStage::Applying)
     }
 
-    /// Verifies all lifecycle approvals using this group's authenticated
-    /// genesis, latest trusted owner history and accepted seat rotations.
-    /// This checks authority at receipt. Accepting a decision durably also
-    /// requires checking its history boundary and journaling the proof.
+    /// Diagnoses a set of approvals against the held genesis, contacts, and
+    /// accepted ACL rotations. The portable receipt path applies
+    /// channel-scoped authority evidence and prepares durable records.
     pub fn verify_lifecycle_approvals(
         &mut self,
         statement: &LifecycleStatement,

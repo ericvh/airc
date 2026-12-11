@@ -17,7 +17,7 @@ with a link to the Rust binding for each runner.
 | When | `the older replica restarts with Hybrid support` | [Simulator](../sim/behaviour/gherkin/cutover.rs#L132) |
 | When | `^(\w+) goes offline$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L60) |
 | When | `^(\w+) comes online$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L71) |
-| When | `^(\w+) restarts from the journal$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L83) |
+| When | `^(\w+) restarts from the (journal\|checkpoint)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L83) |
 | When | `the direct replicas synchronize` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L97) |
 | When | `the recovery replicas synchronize` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L94) |
 | When | `the recovered device restarts from its journal` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L212) |
@@ -31,7 +31,7 @@ with a link to the Rust binding for each runner.
 | Then | `^the replicas for (.+) have no channels$` | [Relay](../iroh.rs#L496) |
 | Given | `^(\w+) creates a channel(?: with a reply limit of (\d+))?$` | [Simulator](../sim/behaviour/gherkin.rs#L101) |
 | Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs#L241) |
-| Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L102) |
+| Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L108) |
 | Given | `^(\w+) creates a channel with (\w+ as a permanent observer\|\w+(?:, \w+)* and \w+ as permanent observers)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L124) |
 | Given | `^(\w+)'s agent (\w+) creates a channel$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L275) |
 | When | `^(\w+) follows the channel without a grant$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L298) |
@@ -89,23 +89,34 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^the lifecycle statement (deletes the group\|archives the group at genesis)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L20) |
-| Given | `^the replica(?: for (\w+))? pins (\w+)'s owner enrollment with (\w+) as recovery signer$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L56) |
-| Given | `^the replica(?: for (\w+))? learns that (\w+) (rotated\|recovered) owner signing authority to (\w+)( from enrollment)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L82) |
-| When | `^(\w+) approves the lifecycle statement as (the creating owner\|observer \w+)(?: under (the owner enrollment\|the latest owner history\|the seat transfer to \w+))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L124) |
-| Given | `^(\w+) and (\w+) endorse (matching\|conflicting) lifecycle evidence for (\w+)'s seat$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L171) |
-| When | `^(\w+) checks the lifecycle approvals(?: for the group named "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L218) |
-| Then | `^the lifecycle authority check (accepts the approvals\|refuses the signer\|requires every approval\|refuses a different statement\|requires the detached transfer\|needs the accepted rotation\|refuses the rotation\|refuses an unrequired observer approval)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L236) |
+| Given | `^the lifecycle statement (deletes the group\|archives the group at genesis\|archives the group as held by \w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L23) |
+| Given | `^the replica(?: for (\w+))? pins (\w+)'s owner enrollment with (\w+) as recovery signer$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L77) |
+| Given | `^the replica(?: for (\w+))? learns that (\w+) (rotated\|recovered) owner signing authority to (\w+)( from enrollment)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L103) |
+| When | `^(\w+) approves the lifecycle statement as (the creating owner\|observer \w+)(?: under (the owner enrollment\|the latest owner history\|the seat transfer to \w+))?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L145) |
+| Given | `^(\w+) and (\w+) endorse (matching\|conflicting) lifecycle evidence for (\w+)'s seat$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L192) |
+| When | `^(\w+) checks the lifecycle approvals(?: for the group named "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L239) |
+| Then | `^the lifecycle authority check (accepts the approvals\|refuses the signer\|requires every approval\|refuses a different statement\|requires the detached transfer\|needs the accepted rotation\|refuses the rotation\|refuses an unrequired observer approval)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L257) |
 
 ## Check carried lifecycle proofs against known authority
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^the parties package the portable lifecycle proof( with owner history)?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L270) |
-| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L305) |
-| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L332) |
-| When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L352) |
-| Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L396) |
+| When | `^the parties package the portable lifecycle proof( with owner history)?(?: as "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L291) |
+| When | `^(\w+\|the mailbox\|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L324) |
+| Then | `^the receipt check (succeeds\|refuses the signer\|finds conflicting owner pins\|refuses the held rotation\|refuses the held archive history\|requires a known group)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L357) |
+| When | `^(\w+) learns of a competing rotation from (\w+) to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L381) |
+| Then | `^the replica for (\w+) knows (\w+)'s log has forked$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L425) |
+
+## Record lifecycle decisions and authority evidence
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `^(\w+) prepares receipt of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L433) |
+| When | `the prepared receipt is replayed after commit` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L447) |
+| Then | `the retry prepares no new receipt record` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L459) |
+| Then | `^the replica for (\w+) (holds no selected lifecycle proof\|selects "([^"]+)"\|awaits history for "([^"]+)"\|holds no pending archive)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L464) |
+| Then | `^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L485) |
+| Given | `the earlier detached lifecycle transfers are set aside` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs#L509) |
 
 ## Preview and verify archive boundaries
 
@@ -154,9 +165,9 @@ with a link to the Rust binding for each runner.
 | When | `^(\w+) sends "(.*?)" directly to (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L22) |
 | Then | `^(.+) reads? these direct messages:$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L42) |
 | Then | `^the replica for (\w+) has no copy of the direct channel$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L52) |
-| When | `^(\w+) forwards "([^"]+)"(?: from channel "([^"]+)")? with the comment "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L117) |
-| Then | `^(\w+) reads the forward "([^"]+)" for "([^"]+)" from channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L145) |
-| Then | `^(\w+) cannot open "([^"]+)" in channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L168) |
+| When | `^(\w+) forwards "([^"]+)"(?: from channel "([^"]+)")? with the comment "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L123) |
+| Then | `^(\w+) reads the forward "([^"]+)" for "([^"]+)" from channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L151) |
+| Then | `^(\w+) cannot open "([^"]+)" in channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L174) |
 | Given | `^Alice and Ben exchange "([^"]+)" and "([^"]+)" in a direct channel$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L17) |
 | When | `^Alice sends "([^"]+)" with the recovered key$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L67) |
 | Given | `^the delegate sends "([^"]+)" before recovery$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L291) |

@@ -2,7 +2,7 @@ Feature: Copies before an upgrade
 
   The store keeps a log in one SQLite database. The caller is the program that uses the store.
   The log gives its checkpoint, rows, and records when the caller opens it.
-  The version is the version of the database layout and of the records in it. The current version is 32; the oldest version that an upgrade accepts is 17.
+  The version is the version of the database layout and of the records in it. The current version is 33; the oldest version that an upgrade accepts is 17.
   Before the first step, the upgrade copies the database beside itself, under its name and the suffix ".v" and the version, for example "journal.db.v17".
   The store never removes the copy.
   A matching copy is a regular file, readable by the user only, that is not the database itself and has its version, checkpoint, rows, and records.
@@ -44,8 +44,9 @@ Feature: Copies before an upgrade
         | 29      |
         | 30      |
         | 31      |
+        | 32      |
 
-    Scenario: The upgrade of a database of version 32 has no step and makes no copy
+    Scenario: The upgrade of a database of version 33 has no step and makes no copy
       Given the caller opens a new log
       When the caller upgrades the log
       Then the store makes no copy

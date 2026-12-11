@@ -10,29 +10,50 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Example {
     statement: Option<LifecycleStatement>,
+    boundary: Option<MigrationHistory>,
     approvals: Vec<Signed<LifecycleApproval>>,
     transfers: Vec<LifecycleSeatTransfer>,
     owner_path: Vec<OwnerRecord>,
     portable: Option<Vec<u8>>,
+    proofs: BTreeMap<String, Vec<u8>>,
+    prepared: Option<(String, Option<Stored>)>,
     outcome: Option<Result<(), Error>>,
 }
 
-#[given(regex = r"^the lifecycle statement (deletes the group|archives the group at genesis)$")]
+#[given(
+    regex = r"^the lifecycle statement (deletes the group|archives the group at genesis|archives the group as held by \w+)$"
+)]
 fn lifecycle_statement(s: &mut Scenario, action: String) {
     let c = s.channel();
     let registry = c.world.registry.clone();
-    let statement = if action == "deletes the group" {
-        LifecycleStatement::delete(c.id.clone(), &registry)
+    let (statement, boundary) = if action == "deletes the group" {
+        (
+            LifecycleStatement::delete(c.id.clone(), &registry).unwrap(),
+            None,
+        )
+    } else if let Some(replica) = action.strip_prefix("archives the group as held by ") {
+        let preview = c
+            .world
+            .node(&c.participants[replica].0)
+            .preview_archive(&c.id)
+            .unwrap();
+        (
+            preview.statement(false).unwrap().clone(),
+            Some(preview.boundary().clone()),
+        )
     } else {
         let node = c.world.node(&c.admin.0);
         let (genesis, _) = group_genesis(node, &c.id, &registry);
         let head = common::head_of(node, &c.id, &genesis, &registry);
-        LifecycleStatement::archive(
-            &MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap(),
-            &registry,
+        let boundary = MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap();
+        (
+            LifecycleStatement::archive(&boundary, &registry).unwrap(),
+            Some(boundary),
         )
     };
-    s.lifecycle.statement = Some(statement.unwrap());
+    s.lifecycle.statement = Some(statement);
+    s.lifecycle.boundary = boundary;
+    s.lifecycle.approvals.clear();
 }
 
 fn group_genesis(
@@ -267,27 +288,21 @@ fn lifecycle_authority(s: &mut Scenario, outcome: String) {
     assert_eq!(s.lifecycle.outcome.take().unwrap(), expected);
 }
 
-#[when(regex = r"^the parties package the portable lifecycle proof( with owner history)?$")]
-fn package_lifecycle(s: &mut Scenario, include_history: String) {
+#[when(
+    regex = r#"^the parties package the portable lifecycle proof( with owner history)?(?: as "([^"]+)")?$"#
+)]
+fn package_lifecycle(s: &mut Scenario, include_history: String, label: String) {
     let c = s.channel.as_mut().unwrap();
     let example = &mut s.lifecycle;
     let registry = c.world.registry.clone();
     let statement = example.statement.as_ref().unwrap();
     let node = c.world.node(&c.admin.0);
-    let (genesis_id, genesis) = group_genesis(node, &c.id, &registry);
-    let boundary = matches!(
-        statement.action(),
-        airc_proto::lifecycle::LifecycleAction::Archive { .. }
-    )
-    .then(|| {
-        let head = common::head_of(node, &c.id, &genesis_id, &registry);
-        MigrationHistory::new(c.id.clone(), vec![head], &registry).unwrap()
-    });
+    let (_, genesis) = group_genesis(node, &c.id, &registry);
     let proof = LifecycleProof::new(
         statement.clone(),
         LifecycleEvidence {
             genesis,
-            boundary,
+            boundary: example.boundary.clone(),
             approvals: example.approvals.clone(),
             seat_transfers: example.transfers.clone(),
             owner_history: if include_history.is_empty() {
@@ -299,14 +314,24 @@ fn package_lifecycle(s: &mut Scenario, include_history: String) {
         &registry,
     )
     .unwrap();
-    example.portable = Some(proof.to_bytes(&registry).unwrap());
+    let bytes = proof.to_bytes(&registry).unwrap();
+    if !label.is_empty() {
+        assert!(example.proofs.insert(label, bytes.clone()).is_none());
+    }
+    example.portable = Some(bytes);
 }
 
-#[when(regex = r"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof$")]
-fn portable_receipt(s: &mut Scenario, replica: String) {
+#[when(
+    regex = r#"^(\w+|the mailbox|a new replica) checks the portable lifecycle proof(?: "([^"]+)")?$"#
+)]
+fn portable_receipt(s: &mut Scenario, replica: String, label: String) {
     let c = s.channel.as_mut().unwrap();
     let example = &mut s.lifecycle;
-    let proof = example.portable.as_ref().unwrap();
+    let proof = if label.is_empty() {
+        example.portable.as_ref().unwrap()
+    } else {
+        &example.proofs[&label]
+    };
     if replica == "a new replica" {
         let mut node = common::node(c.world.registry.clone(), b"fresh", b"fresh proof check");
         example.outcome = Some(
@@ -330,7 +355,7 @@ fn portable_receipt(s: &mut Scenario, replica: String) {
 }
 
 #[then(
-    regex = r"^the receipt check (succeeds|refuses the signer|finds conflicting owner pins|refuses the held rotation|requires a known group)$"
+    regex = r"^the receipt check (succeeds|refuses the signer|finds conflicting owner pins|refuses the held rotation|refuses the held archive history|requires a known group)$"
 )]
 fn receipt_authority(s: &mut Scenario, result: String) {
     let expected = match result.as_str() {
@@ -341,6 +366,10 @@ fn receipt_authority(s: &mut Scenario, result: String) {
         }
         "refuses the held rotation" => Err(airc_proto::Error::Invalid(
             "lifecycle evidence does not match the accepted seat rotation",
+        )
+        .into()),
+        "refuses the held archive history" => Err(airc_proto::Error::Invalid(
+            "archive boundary does not match the held history",
         )
         .into()),
         "requires a known group" => Err(Error::UnknownChannel),
@@ -399,4 +428,85 @@ fn knows_log_fork(s: &mut Scenario, replica: String, author: String) {
     let peer = &c.participants[&replica].0;
     let key = &c.participants[&author].1;
     assert!(c.world.node(peer).forked(&c.id).contains(key));
+}
+
+#[when(regex = r#"^(\w+) prepares receipt of "([^"]+)"$"#)]
+fn prepare_receipt(s: &mut Scenario, actor: String, label: String) {
+    let c = s.channel.as_mut().unwrap();
+    let example = &mut s.lifecycle;
+    let peer = &c.participants[&actor].0;
+    let received = c
+        .world
+        .node(peer)
+        .prepare_lifecycle_receipt(&c.id, &example.proofs[&label])
+        .unwrap();
+    example.outcome = Some(received.authority);
+    example.prepared = Some((actor, received.record));
+}
+
+#[when("the prepared receipt is replayed after commit")]
+fn replay_receipt(s: &mut Scenario) {
+    let (actor, record) = s.lifecycle.prepared.take().unwrap();
+    if let Some(record) = record {
+        let c = s.channel();
+        c.world
+            .node(&c.participants[&actor].0)
+            .restore(record)
+            .unwrap();
+    }
+}
+
+#[then("the retry prepares no new receipt record")]
+fn receipt_repeat(s: &mut Scenario) {
+    assert!(s.lifecycle.prepared.as_ref().unwrap().1.is_none());
+}
+
+#[then(
+    regex = r#"^the replica for (\w+) (holds no selected lifecycle proof|selects "([^"]+)"|awaits history for "([^"]+)"|holds no pending archive)$"#
+)]
+fn received_decision(
+    s: &mut Scenario,
+    actor: String,
+    result: String,
+    selected: String,
+    pending: String,
+) {
+    let c = s.channel.as_mut().unwrap();
+    let node = c.world.node(&c.participants[&actor].0);
+    if result == "holds no pending archive" || !pending.is_empty() {
+        let expected = (!pending.is_empty()).then(|| s.lifecycle.proofs[&pending].as_slice());
+        assert_eq!(node.pending_lifecycle_archive(&c.id), expected);
+    } else {
+        let expected = (!selected.is_empty()).then(|| s.lifecycle.proofs[&selected].as_slice());
+        assert_eq!(node.lifecycle_proof(&c.id), expected);
+    }
+}
+
+#[then(
+    regex = r#"^the replica for (\w+) selects the lower archive commitment of "([^"]+)" and "([^"]+)"$"#
+)]
+fn lowest_archive(s: &mut Scenario, actor: String, a: String, b: String) {
+    let c = s.channel.as_mut().unwrap();
+    let choices = [&s.lifecycle.proofs[&a], &s.lifecycle.proofs[&b]];
+    let expected = choices
+        .into_iter()
+        .min_by_key(|proof| {
+            LifecycleProof::from_bytes(proof, &c.id, &c.world.registry)
+                .unwrap()
+                .statement()
+                .commitment(&c.world.registry)
+                .unwrap()
+        })
+        .unwrap();
+    assert_eq!(
+        c.world
+            .node(&c.participants[&actor].0)
+            .lifecycle_proof(&c.id),
+        Some(expected.as_slice())
+    );
+}
+
+#[given("the earlier detached lifecycle transfers are set aside")]
+fn set_aside_transfers(s: &mut Scenario) {
+    s.lifecycle.transfers.clear();
 }

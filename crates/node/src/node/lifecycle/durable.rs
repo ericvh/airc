@@ -1,0 +1,514 @@
+//! Durable receipt of group decisions and their channel-scoped authority evidence.
+
+use std::collections::BTreeMap;
+
+use airc_crypto::{Digest, PublicKey, Registry};
+use airc_proto::lifecycle::{
+    LifecycleAction, LifecycleApproval, LifecycleProof, LifecycleSeatTransfer,
+};
+use airc_proto::owner::{OwnerRecord, VerifiedOwnerHistory};
+use airc_proto::{ChannelId, Error as ProtocolError};
+use serde::{Deserialize, Serialize};
+
+use super::{Node, TransferPosition};
+use crate::node::contacts::{Contacts, SavedContacts, SavedContactsRef};
+use crate::{Result, Stored};
+
+/// A checked receipt, with any evidence the driver needs to commit.
+/// Append the record and replay it before reporting the authority result.
+pub struct PreparedLifecycleReceipt {
+    /// The decision or conflict evidence to append to the journal.
+    pub record: Option<Stored>,
+    /// Whether authority was verified now or retained from a durable receipt.
+    pub authority: Result<()>,
+    /// Whether an authorized archive still needs its history checked.
+    pub waiting_for_history: bool,
+}
+
+#[derive(Default)]
+pub(in crate::node) struct LifecycleReceipts(BTreeMap<ChannelId, Received>);
+
+#[derive(Default)]
+pub(super) struct Received {
+    decision: Option<Decision>,
+    pending_archive: Option<Decision>,
+    pub(super) owners: Contacts,
+    pub(super) seats: LearnedSeats,
+}
+
+struct Decision {
+    bytes: Vec<u8>,
+    action: LifecycleAction,
+    approvals: Vec<LifecycleApproval>,
+    digest: Digest,
+}
+
+impl Decision {
+    fn replaced_by(
+        &self,
+        action: &LifecycleAction,
+        approvals: &[LifecycleApproval],
+        digest: &Digest,
+    ) -> bool {
+        match (
+            self.action == LifecycleAction::Delete,
+            action == &LifecycleAction::Delete,
+        ) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => digest < &self.digest || (digest == &self.digest && self.approvals != approvals),
+        }
+    }
+}
+
+impl Received {
+    fn wants_pending(&self, digest: &Digest, approvals: &[LifecycleApproval]) -> bool {
+        self.decision.as_ref().is_none_or(|current| {
+            current.action != LifecycleAction::Delete && digest < &current.digest
+        }) && self.pending_archive.as_ref().is_none_or(|pending| {
+            digest < &pending.digest
+                || (digest == &pending.digest && pending.approvals != approvals)
+        })
+    }
+
+    fn install(&mut self, decision: Option<Decision>, pending_archive: Option<Decision>) {
+        if let Some(decision) = decision
+            && self.decision.as_ref().is_none_or(|old| {
+                old.replaced_by(&decision.action, &decision.approvals, &decision.digest)
+            })
+        {
+            if self.pending_archive.as_ref().is_some_and(|pending| {
+                decision.action == LifecycleAction::Delete || decision.digest <= pending.digest
+            }) {
+                self.pending_archive = None;
+            }
+            self.decision = Some(decision);
+        }
+        if let Some(pending) = pending_archive
+            && self.wants_pending(&pending.digest, &pending.approvals)
+        {
+            self.pending_archive = Some(pending);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LearnedSeats(BTreeMap<TransferPosition, Witnesses>);
+
+struct Move {
+    digest: Digest,
+    transfer: LifecycleSeatTransfer,
+    bytes: Vec<u8>,
+}
+
+struct Witnesses {
+    first: Move,
+    second: Option<Move>,
+}
+
+pub(super) enum Learned<'a> {
+    Unknown,
+    Known(&'a LifecycleSeatTransfer),
+    Disputed,
+}
+
+impl LearnedSeats {
+    fn position(transfer: &LifecycleSeatTransfer) -> TransferPosition {
+        let claim = transfer.statement();
+        (
+            claim.seat.clone(),
+            claim.previous.clone(),
+            claim.former.clone(),
+        )
+    }
+
+    pub(super) fn at(
+        &self,
+        seat: &PublicKey,
+        previous: &Option<Digest>,
+        former: &PublicKey,
+    ) -> Learned<'_> {
+        match self
+            .0
+            .get(&(seat.clone(), previous.clone(), former.clone()))
+        {
+            None => Learned::Unknown,
+            Some(Witnesses {
+                second: Some(_), ..
+            }) => Learned::Disputed,
+            Some(witnesses) => Learned::Known(&witnesses.first.transfer),
+        }
+    }
+
+    pub(super) fn compatible(&self, transfer: &LifecycleSeatTransfer) -> bool {
+        let position = Self::position(transfer);
+        let proposal = transfer.statement();
+        self.0.iter().all(|(known, witnesses)| {
+            known == &position
+                || std::iter::once(&witnesses.first)
+                    .chain(&witnesses.second)
+                    .all(|movement| {
+                        let held = movement.transfer.statement();
+                        proposal.successor != held.successor && proposal.rotation != held.rotation
+                    })
+        })
+    }
+
+    fn wants(&self, transfer: &LifecycleSeatTransfer, digest: &Digest, admitted: bool) -> bool {
+        if !self.compatible(transfer) {
+            return false;
+        }
+        match self.0.get(&Self::position(transfer)) {
+            None => admitted,
+            Some(witnesses) => witnesses.second.is_none() && &witnesses.first.digest != digest,
+        }
+    }
+
+    fn insert(&mut self, movement: Move) {
+        let position = Self::position(&movement.transfer);
+        match self.0.entry(position) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(Witnesses {
+                    first: movement,
+                    second: None,
+                });
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let witnesses = entry.get_mut();
+                if witnesses.second.is_none() && witnesses.first.digest != movement.digest {
+                    witnesses.second = Some(movement);
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Vec<&[u8]> {
+        self.0
+            .values()
+            .flat_map(|witnesses| {
+                std::iter::once(&witnesses.first)
+                    .chain(&witnesses.second)
+                    .map(|movement| movement.bytes.as_slice())
+            })
+            .collect()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::node) struct SavedGroup<Proof, Owners, Transfers> {
+    decision: Proof,
+    pending_archive: Proof,
+    owners: Owners,
+    transfers: Transfers,
+}
+
+pub(in crate::node) type SavedLifecycle =
+    BTreeMap<ChannelId, SavedGroup<Option<Vec<u8>>, SavedContacts, Vec<Vec<u8>>>>;
+pub(in crate::node) type SavedLifecycleRef<'a> =
+    BTreeMap<&'a ChannelId, SavedGroup<Option<&'a [u8]>, SavedContactsRef<'a>, Vec<&'a [u8]>>>;
+
+impl LifecycleReceipts {
+    pub(super) fn group(&self, channel: &ChannelId) -> Option<&Received> {
+        self.0.get(channel)
+    }
+
+    pub(in crate::node) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(in crate::node) fn snapshot(&self) -> SavedLifecycleRef<'_> {
+        self.0
+            .iter()
+            .map(|(id, group)| {
+                (
+                    id,
+                    SavedGroup {
+                        decision: group
+                            .decision
+                            .as_ref()
+                            .map(|decision| decision.bytes.as_slice()),
+                        pending_archive: group
+                            .pending_archive
+                            .as_ref()
+                            .map(|archive| archive.bytes.as_slice()),
+                        owners: group.owners.snapshot(),
+                        transfers: group.seats.snapshot(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub(in crate::node) fn restore(saved: SavedLifecycle, registry: &Registry) -> Result<Self> {
+        let mut groups = BTreeMap::new();
+        for (id, saved) in saved {
+            let decision = decode_decision(&id, saved.decision, registry)?;
+            let pending_archive = decode_pending(&id, saved.pending_archive, registry)?;
+            let mut owners = Contacts::restore(saved.owners, registry)?;
+            owners.refresh_unavailable();
+            let mut seats = LearnedSeats::default();
+            for movement in decode_transfers(&id, saved.transfers, registry)? {
+                seats.insert(movement);
+            }
+            groups.insert(
+                id,
+                Received {
+                    decision,
+                    pending_archive,
+                    owners,
+                    seats,
+                },
+            );
+        }
+        Ok(Self(groups))
+    }
+}
+
+fn decode_decision(
+    channel: &ChannelId,
+    bytes: Option<Vec<u8>>,
+    registry: &Registry,
+) -> Result<Option<Decision>> {
+    bytes
+        .map(|bytes| {
+            let proof = LifecycleProof::from_bytes(&bytes, channel, registry)?;
+            let digest = proof.statement().commitment(registry)?;
+            Ok(Decision {
+                bytes,
+                action: proof.statement().action().clone(),
+                approvals: proof.approvals().to_vec(),
+                digest,
+            })
+        })
+        .transpose()
+}
+
+fn decode_pending(
+    channel: &ChannelId,
+    bytes: Option<Vec<u8>>,
+    registry: &Registry,
+) -> Result<Option<Decision>> {
+    let pending = decode_decision(channel, bytes, registry)?;
+    if pending
+        .as_ref()
+        .is_some_and(|proof| proof.action == LifecycleAction::Delete)
+    {
+        return Err(ProtocolError::Invalid("only an archive can wait for history").into());
+    }
+    Ok(pending)
+}
+
+fn decode_transfers(
+    channel: &ChannelId,
+    transfers: Vec<Vec<u8>>,
+    registry: &Registry,
+) -> Result<Vec<Move>> {
+    transfers
+        .into_iter()
+        .map(|bytes| {
+            let transfer = LifecycleSeatTransfer::from_bytes(&bytes, registry)?;
+            if &transfer.statement().channel != channel {
+                return Err(
+                    ProtocolError::Invalid("lifecycle seat transfer names another group").into(),
+                );
+            }
+            let digest = transfer.commitment(registry)?;
+            Ok(Move {
+                digest,
+                transfer,
+                bytes,
+            })
+        })
+        .collect()
+}
+
+fn decode_owner(records: &[Vec<u8>], registry: &Registry) -> Result<Option<VerifiedOwnerHistory>> {
+    let records = records
+        .iter()
+        .map(|bytes| OwnerRecord::from_bytes(bytes))
+        .collect::<airc_proto::Result<Vec<_>>>()?;
+    let Some(first) = records.first() else {
+        return Ok(None);
+    };
+    let pin = first.change()?.enrollment_id(registry)?;
+    Ok(Some(VerifiedOwnerHistory::verify(
+        &pin, &records, registry,
+    )?))
+}
+
+impl Node {
+    /// Prepares a receipt for a tracked group. A valid but disputed proof
+    /// may supply conflict evidence. The driver appends the record and
+    /// calls [Node::restore] to install it after commit.
+    pub fn prepare_lifecycle_receipt(
+        &mut self,
+        expected: &ChannelId,
+        bytes: &[u8],
+    ) -> Result<PreparedLifecycleReceipt> {
+        self.require_lifecycle_group(expected)?;
+        if self
+            .lifecycle_proof(expected)
+            .is_some_and(|known| known == bytes)
+        {
+            return Ok(PreparedLifecycleReceipt {
+                record: None,
+                authority: Ok(()),
+                waiting_for_history: false,
+            });
+        }
+        let proof = LifecycleProof::from_bytes(bytes, expected, &self.registry)?;
+        let previously_pending = self
+            .pending_lifecycle_archive(expected)
+            .is_some_and(|pending| pending == bytes);
+        let mut authority = self.check_lifecycle_receipt(expected, &proof);
+        let admitted = authority.is_ok();
+        let learnable = if admitted {
+            Default::default()
+        } else {
+            self.learnable_lifecycle_seats(expected, &proof)
+        };
+        let archive_check = if admitted {
+            proof
+                .evidence()
+                .boundary
+                .as_ref()
+                .map_or(Ok(()), |boundary| {
+                    self.verify_archive_boundary(proof.statement(), boundary)
+                })
+        } else {
+            Ok(())
+        };
+        let missing_history = archive_check == Err(crate::Error::NotSynced);
+        let contradicted = archive_check.is_err() && !missing_history;
+        if !missing_history {
+            authority = authority.and(archive_check);
+        }
+        let group = self.lifecycle.group(expected);
+        let digest = proof.statement().commitment(&self.registry)?;
+        let choose = authority.is_ok()
+            && !missing_history
+            && group
+                .and_then(|group| group.decision.as_ref())
+                .is_none_or(|decision| {
+                    decision.replaced_by(proof.statement().action(), proof.approvals(), &digest)
+                });
+        let pending = admitted
+            && missing_history
+            && group.is_none_or(|group| group.wants_pending(&digest, proof.approvals()));
+        let scoped = group.map(|group| &group.owners);
+        let owner_history = match proof.creating_owner_history() {
+            Some(history)
+                if scoped.is_none_or(|contacts| !contacts.knows_lifecycle_path(history))
+                    && (self
+                        .contacts
+                        .lifecycle_owner_history(scoped, proof.creating_owner(), Some(history))
+                        .is_ok()
+                        || self.contacts.new_lifecycle_conflict(
+                            scoped,
+                            proof.creating_owner(),
+                            history,
+                        )) =>
+            {
+                proof
+                    .evidence()
+                    .owner_history
+                    .iter()
+                    .map(OwnerRecord::to_bytes)
+                    .collect::<airc_proto::Result<_>>()?
+            }
+            _ => Vec::new(),
+        };
+        let mut transfers = Vec::new();
+        for transfer in &proof.evidence().seat_transfers {
+            let digest = transfer.commitment(&self.registry)?;
+            let learn = admitted || learnable.contains(&transfer.statement().seat);
+            if group.map_or(learn, |group| group.seats.wants(transfer, &digest, learn)) {
+                transfers.push(transfer.to_bytes()?);
+            }
+        }
+        let contradicted_pending = contradicted
+            && group
+                .and_then(|group| group.pending_archive.as_ref())
+                .is_some_and(|pending| pending.digest == digest);
+        let discard_pending_archive =
+            (contradicted_pending || (previously_pending && authority.is_err())).then_some(digest);
+        let record = (choose
+            || pending
+            || discard_pending_archive.is_some()
+            || !owner_history.is_empty()
+            || !transfers.is_empty())
+        .then(|| Stored::LifecycleReceipt {
+            channel: expected.clone(),
+            proof: choose.then(|| bytes.to_vec()),
+            pending_archive: pending.then(|| bytes.to_vec()),
+            discard_pending_archive,
+            owner_history,
+            transfers,
+        });
+        Ok(PreparedLifecycleReceipt {
+            record,
+            authority,
+            waiting_for_history: missing_history,
+        })
+    }
+
+    /// Canonical proof selected by the durable receipts for this group.
+    /// Deletion takes precedence. Among archives the lowest statement
+    /// commitment wins. Renewed authority can replace a proof of the
+    /// same statement.
+    pub fn lifecycle_proof(&self, channel: &ChannelId) -> Option<&[u8]> {
+        self.lifecycle
+            .group(channel)?
+            .decision
+            .as_ref()
+            .map(|decision| decision.bytes.as_slice())
+    }
+
+    /// The lowest authority-verified archive awaiting history. A staged
+    /// proof must still pass current authority checks at selection.
+    pub fn pending_lifecycle_archive(&self, channel: &ChannelId) -> Option<&[u8]> {
+        self.lifecycle
+            .group(channel)?
+            .pending_archive
+            .as_ref()
+            .map(|archive| archive.bytes.as_slice())
+    }
+
+    pub(in crate::node) fn restore_lifecycle_receipt(
+        &mut self,
+        channel: ChannelId,
+        proof: Option<Vec<u8>>,
+        pending_archive: Option<Vec<u8>>,
+        discard_pending_archive: Option<Digest>,
+        owner_history: Vec<Vec<u8>>,
+        transfers: Vec<Vec<u8>>,
+    ) -> Result<()> {
+        if channel.is_direct() {
+            return Err(
+                ProtocolError::Invalid("channel lifecycle decisions require a group").into(),
+            );
+        }
+        let decision = decode_decision(&channel, proof, &self.registry)?;
+        let pending = decode_pending(&channel, pending_archive, &self.registry)?;
+        let owner = decode_owner(&owner_history, &self.registry)?;
+        let movements = decode_transfers(&channel, transfers, &self.registry)?;
+        self.join(&channel);
+        let group = self.lifecycle.0.entry(channel).or_default();
+        if discard_pending_archive.as_ref().is_some_and(|discard| {
+            group
+                .pending_archive
+                .as_ref()
+                .is_some_and(|archive| &archive.digest == discard)
+        }) {
+            group.pending_archive = None;
+        }
+        group.install(decision, pending);
+        if let Some(owner) = owner {
+            group.owners.remember_lifecycle_path(owner, owner_history);
+        }
+        for movement in movements {
+            group.seats.insert(movement);
+        }
+        Ok(())
+    }
+}

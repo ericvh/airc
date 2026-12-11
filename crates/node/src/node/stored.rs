@@ -139,6 +139,22 @@ pub enum Stored {
     },
     /// A writer's signed mailbox registration or withdrawal. Journal 31.
     MailboxRegistration(Signed<MailboxRegistration>),
+    /// A lifecycle receipt or authority evidence, committed before it is installed.
+    /// Journal version 33.
+    LifecycleReceipt {
+        /// The expected group.
+        channel: ChannelId,
+        /// A portable proof selected for this group at receipt.
+        proof: Option<Vec<u8>>,
+        /// An authority-verified archive waiting for history backfill.
+        pending_archive: Option<Vec<u8>>,
+        /// A pending archive contradicted by history now held locally.
+        discard_pending_archive: Option<airc_crypto::Digest>,
+        /// A verified path of scoped owner records, oldest first.
+        owner_history: Vec<Vec<u8>>,
+        /// Verified seat-transfer endorsements in their detached format.
+        transfers: Vec<Vec<u8>>,
+    },
 }
 
 impl Stored {
@@ -230,6 +246,23 @@ impl Node {
             }
             Stored::MailboxRegistration(signed) => {
                 self.restore_mailbox_registration(signed)?;
+            }
+            Stored::LifecycleReceipt {
+                channel,
+                proof,
+                pending_archive,
+                discard_pending_archive,
+                owner_history,
+                transfers,
+            } => {
+                self.restore_lifecycle_receipt(
+                    channel,
+                    proof,
+                    pending_archive,
+                    discard_pending_archive,
+                    owner_history,
+                    transfers,
+                )?;
             }
             Stored::MigrationBootstrapPin { bootstrap } => {
                 self.require_migration_authority()?;

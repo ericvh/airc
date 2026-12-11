@@ -5,8 +5,8 @@
 Proposed. Protocol verifies detached statements and the authority evidence
 in portable lifecycle proofs. A node checks received proofs for tracked
 groups against known owner histories and permanent-seat evidence. It can
-also preview and check archive boundaries. Durable transitions, proof
-delivery, and purge remain open.
+also preview and check archive boundaries and durably record receipts.
+Proof delivery, archive and deletion enforcement, and purge remain open.
 
 ## Context
 
@@ -390,15 +390,42 @@ A fork that voids a held fresh rotation or carries a competing fresh
 rotation disputes the terminal seat. A fork confined to ordinary content
 leaves seat authority in place.
 
-Verification leaves carried paths unpersisted. The durable receipt must
-keep the accepted authority and relevant conflict evidence, including
-detached transfers learned without the original log. Authenticated proof
-delivery, archive application, and deletion purge remain open.
-
 All 18 receipt scenarios, the Node and Protocol suites, and strict Clippy
 passed. Six new mutation patches and two updated patches triggered the
 corresponding scenario checks.
 [Receipt authority scenarios](../../crates/node/tests/features/sim/lifecycle/receipt.feature)
+
+### Durable receipts and scoped authority
+
+The journal commits a checked receipt before the node installs it. A
+receipt can carry new owner history or seat evidence even when another
+approval refuses the decision. Retained authority applies to that group.
+Conflicting endorsements from the same seat position remain available
+after a restart. They dispute new approvals while the selected proof
+keeps the authority verified at its original receipt.
+
+An archive whose history is missing can wait for backfill. The node
+keeps the lowest pending archive commitment, accepts renewed approvals
+for it, and checks current authority at promotion. Contradictory held
+history clears that pending boundary. Once the archive checks its held
+history, it competes with other verified archives by lowest statement
+commitment. A deletion receipt takes precedence over both verified and
+pending archives.
+
+Journal version 33 and checkpoint version 15 carry receipts and conflict
+evidence. Earlier journals and checkpoints are readable. The shared
+runtime writer records queued node events and the receipt in one append
+transaction. It preserves the forced checkpoint for queued retention.
+
+Applying these receipts to authoring, reading, sync, purge and the
+operator-facing APIs remains open.
+
+Twelve durable receipt scenarios passed. SQLite replay and checkpoint
+tests passed, including a version-32 journal with a version-14 checkpoint.
+The Node, Protocol, Runtime and Store suites, the CLI runtime cases, and
+strict Clippy passed. Five mutation patches triggered scenario failures.
+[Durable receipt scenarios](../../crates/node/tests/features/sim/lifecycle/durable-receipt.feature) ·
+[Runtime journal](../../crates/runtime/src/journal.rs)
 
 ## Consequences
 

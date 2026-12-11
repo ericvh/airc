@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -57,5 +57,5 @@
+             (true, false) => false,
+             (false, true) => true,
+-            _ => digest < &self.digest || (digest == &self.digest && self.approvals != approvals),
++            _ => digest > &self.digest || (digest == &self.digest && self.approvals != approvals),
+         }
+     }

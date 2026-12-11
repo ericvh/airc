@@ -140,36 +140,123 @@ impl Contacts {
         Ok(history)
     }
 
-    /// Resolve the carried history with the local pin and all its known
-    /// branches. A proof must name the selected tip to authorize a decision.
+    fn lifecycle_pins<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+    ) -> impl Iterator<Item = (&'a OwnerId, &'a ContactPaths)> + Clone {
+        self.paths
+            .iter()
+            .chain(scoped.into_iter().flat_map(|scope| &scope.paths))
+    }
+
+    fn carries_lifecycle_pin<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+        anchor: &PublicKey,
+        supplied: Option<&'a OwnerId>,
+    ) -> crate::Result<Option<&'a OwnerId>> {
+        let mut pin = supplied;
+        for (known, paths) in self.lifecycle_pins(scoped) {
+            if !has_signing_key(paths, anchor) {
+                continue;
+            }
+            if pin.is_some_and(|expected| expected != known) {
+                return Err(airc_proto::Error::Invalid(
+                    "lifecycle anchor has conflicting owner pins",
+                )
+                .into());
+            }
+            pin = Some(known);
+        }
+        Ok(pin)
+    }
+
+    fn lifecycle_paths<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+        pin: &'a OwnerId,
+    ) -> impl Iterator<Item = &'a VerifiedOwnerHistory> + Clone {
+        self.lifecycle_pins(scoped)
+            .filter(move |(known, _)| *known == pin)
+            .flat_map(|(_, paths)| paths.values().map(|path| &path.history))
+    }
+
+    /// Resolve the carried history with the local pin, scoped evidence,
+    /// and all their known branches.
     pub(super) fn lifecycle_owner_history<'a>(
         &'a self,
+        scoped: Option<&'a Self>,
         anchor: &PublicKey,
         supplied: Option<&'a VerifiedOwnerHistory>,
     ) -> crate::Result<Option<&'a VerifiedOwnerHistory>> {
-        const CONFLICT: &str = "lifecycle anchor has conflicting owner pins";
-        let Some(supplied) = supplied else {
-            return self.history_for_anchor(anchor, CONFLICT);
+        let Some(pin) =
+            self.carries_lifecycle_pin(scoped, anchor, supplied.map(VerifiedOwnerHistory::owner))?
+        else {
+            if !self.accepts_signing_key(anchor) {
+                return Err(crate::Error::UnavailableSigner);
+            }
+            return Ok(None);
         };
-        let pin = supplied.owner();
-        if self
-            .paths
-            .iter()
-            .any(|(known, paths)| known != pin && has_signing_key(paths, anchor))
-        {
-            return Err(airc_proto::Error::Invalid(CONFLICT).into());
-        }
-        let candidates = self
-            .paths
-            .get(pin)
-            .into_iter()
-            .flat_map(|paths| paths.values().map(|path| &path.history))
-            .chain(std::iter::once(supplied));
+        let candidates = self.lifecycle_paths(scoped, pin).chain(supplied);
         match resolve_histories(candidates) {
-            OwnerResolution::Active(latest) if latest.records() == supplied.records() => {
-                Ok(Some(supplied))
+            OwnerResolution::Active(latest)
+                if latest.signing_keys().any(|key| key == anchor)
+                    && supplied.is_none_or(|sent| latest.records() == sent.records()) =>
+            {
+                Ok(Some(latest))
             }
             _ => Err(crate::Error::UnavailableSigner),
+        }
+    }
+
+    /// An additional path worth recording even when its proof was refused.
+    /// Two incompatible tips in one authority epoch establish the dispute.
+    pub(super) fn new_lifecycle_conflict(
+        &self,
+        scoped: Option<&Self>,
+        anchor: &PublicKey,
+        candidate: &VerifiedOwnerHistory,
+    ) -> bool {
+        let pin = candidate.owner();
+        if self
+            .carries_lifecycle_pin(scoped, anchor, Some(pin))
+            .is_err()
+        {
+            return false;
+        }
+        let known = self.lifecycle_paths(scoped, pin);
+        let resolution = resolve_histories(known.clone());
+        if known
+            .clone()
+            .any(|path| path.records().starts_with(candidate.records()))
+        {
+            return false;
+        }
+        match resolve_histories(known.chain(std::iter::once(candidate))) {
+            OwnerResolution::Disputed(OwnerConflict::Recovery) => {
+                resolution != OwnerResolution::Disputed(OwnerConflict::Recovery)
+            }
+            OwnerResolution::Disputed(OwnerConflict::Rotation) => {
+                !matches!(resolution, OwnerResolution::Disputed(_))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn knows_lifecycle_path(&self, candidate: &VerifiedOwnerHistory) -> bool {
+        self.holds_tip(
+            candidate.owner(),
+            candidate.records().last().expect("verified enrollment"),
+        )
+    }
+
+    pub(super) fn remember_lifecycle_path(
+        &mut self,
+        path: VerifiedOwnerHistory,
+        records: Vec<Vec<u8>>,
+    ) {
+        if self.accept(path, records) {
+            self.refresh_unavailable();
         }
     }
 
@@ -210,7 +297,7 @@ impl Contacts {
         )
     }
 
-    fn refresh_unavailable(&mut self) {
+    pub(super) fn refresh_unavailable(&mut self) {
         self.unavailable.clear();
         for paths in self.paths.values() {
             let active = match contact_resolution(paths) {

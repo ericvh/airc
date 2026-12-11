@@ -1,8 +1,8 @@
 --- a/crates/node/src/node/lifecycle/receipt.rs
 +++ b/crates/node/src/node/lifecycle/receipt.rs
-@@ -142,5 +142,5 @@
+@@ -283,5 +283,5 @@
+                     current = successor;
                  }
-                 (Some((successor, _)), None) if by_owner_history => current = successor,
 -                (Some(_), None) => return Err(Error::UnavailableSigner),
 +                (Some(_), None) => return Ok(current),
                  (None, Some(transfer)) => {

@@ -1,12 +1,9 @@
 --- a/crates/node/src/node/lifecycle/receipt.rs
 +++ b/crates/node/src/node/lifecycle/receipt.rs
-@@ -63,7 +63,6 @@
-         }
-         if proof.approvals().iter().any(|approval| {
--            !self
--                .contacts
--                .accepts_lifecycle_signer(approval.signer(), history)
-+            matches!(approval.approver(), LifecycleApprover::CreatingOwner)
-+                && !self.contacts.accepts_lifecycle_signer(approval.signer(), history)
-         }) {
+@@ -124,5 +124,5 @@
+             .approvals()
+             .iter()
+-            .any(|approval| !signers.accepts(approval.signer()))
++            .any(|approval| matches!(approval.approver(), LifecycleApprover::CreatingOwner) && !signers.accepts(approval.signer()))
+         {
              return Err(Error::UnavailableSigner);

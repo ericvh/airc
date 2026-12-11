@@ -1,9 +1,12 @@
 --- a/crates/node/src/node/contacts.rs
 +++ b/crates/node/src/node/contacts.rs
-@@ -167,5 +167,5 @@
-             .chain(std::iter::once(supplied));
-         match resolve_histories(candidates) {
--            OwnerResolution::Active(latest) if latest.records() == supplied.records() => {
-+            OwnerResolution::Active(_) => {
-                 Ok(Some(supplied))
+@@ -202,7 +202,7 @@
+             OwnerResolution::Active(latest)
+                 if latest.signing_keys().any(|key| key == anchor)
+-                    && supplied.is_none_or(|sent| latest.records() == sent.records()) =>
++                    =>
+             {
+-                Ok(Some(latest))
++                Ok(supplied.or(Some(latest)))
              }
+             _ => Err(crate::Error::UnavailableSigner),
