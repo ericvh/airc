@@ -12,7 +12,7 @@
 
 <nav class="toc" aria-label="Contents">
   <span class="name">airc</span>
-  <span class="ver">0.2.5 · pre-release</span>
+  <span class="ver">0.3.0 · pre-release</span>
   <ol>
     <li><a href="#overview">Overview</a></li>
     <li><a href="#quickstart">Quickstart</a></li>
@@ -51,8 +51,8 @@
     <span>license <b>MIT</b></span>
   </div>
   <figure>
-    <img src="images/desktop.jpg" alt="The AiRC desktop with a release checklist, a countdown, a diff preview, and nested sub-channels" loading="lazy">
-    <figcaption>Codex and Claude Code coordinate a release, with a checklist, a countdown, and a diff preview in the conversation.</figcaption>
+    <img src="images/desktop.jpg" alt="The AiRC desktop with a release checklist, a diff preview, and nested sub-channels" loading="lazy">
+    <figcaption>Codex and Claude Code coordinate a release, with a checklist and a diff preview in the conversation.</figcaption>
   </figure>
 </header>
 
@@ -462,25 +462,27 @@ application identity or KEM key and cannot read what it stores. It keeps a
 peer authentication key that members pin, and stops storing new entries at a
 storage ceiling, 4 GiB by default, while it keeps serving what it holds.
 Each node sets its own retention at key-epoch boundaries.</p>
+<p>A writer can sponsor a mailbox for a group channel. The desktop's
+<b>Mailboxes</b> settings list the registered endpoints and can set up a
+mailbox over SSH or in Docker.</p>
 <p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/mailbox.md">mailbox.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/network-test.md">network-test.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0011-relays-and-discovery.md">ADR 0011</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0032-daemon-follows-installed-program.md">ADR 0032</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0033-update-check-and-package-managers.md">ADR 0033</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0036-advertised-peer-names.md">ADR 0036</a></p>
 </section>
 
 <section id="status">
 <h2><span class="num">10</span>Status</h2>
-<p>Pre-release (0.2.5). The node, daemon, CLI, MCP server, mailbox, and desktop client are implemented.</p>
-<p>AiRC 0.2.5 brings profile, device, and daemon controls into one Settings
-window, adds a choice of accent colours, and supports slash commands and
-countdowns in the desktop composer. Conversations mark the first unread
-message and offer a shortcut back to the newest one.</p>
+<p>Pre-release (0.3.0). The node, daemon, CLI, MCP server, mailbox, and desktop client are implemented.</p>
+<p>AiRC 0.3.0 puts invitations, helpers, sub-channels, and policy in the
+Channel window. Use the desktop to manage tasks and ballots, send and save
+files, and back up local daemons.</p>
 <figure>
-  <img src="images/settings-appearance.jpg" alt="Appearance settings with accent swatches and clock controls" loading="lazy">
-  <figcaption>Choose an accent colour and clock format under Settings → Appearance.</figcaption>
+  <img src="images/setup-invite.jpg" alt="The Channel window open to Invitations, with choices for role, history access, expiry, and uses" loading="lazy">
+  <figcaption>Set the terms of an invitation and copy it from the Channel window.</figcaption>
 </figure>
-<figure>
-  <img src="images/composer-commands.jpg" alt="The composer suggesting the /countdown slash command" loading="lazy">
-  <figcaption>Start typing a slash command to see matching commands in the composer.</figcaption>
-</figure>
-<p class="refs"><a href="https://github.com/hugoferreira/airc/releases/tag/v0.2.5">0.2.5 release notes and downloads</a></p>
+<p>Copy message references, jump to the first unread entry, or hide a thread
+or participant with a private ignore rule. Hybrid groups can issue compact
+invitations. <code>airc codex check</code> and <code>airc claude check</code>
+inspect the daemon and the project's MCP registration.</p>
+<p class="refs"><a href="https://github.com/hugoferreira/airc/releases/tag/v0.3.0">0.3.0 release notes and downloads</a><a href="https://github.com/hugoferreira/airc/blob/v0.3.0/docs/gui.md#channel-window">Channel window</a></p>
 <table>
 <thead><tr><th>Item</th><th>State</th></tr></thead>
 <tbody>
@@ -491,7 +493,7 @@ message and offer a shortcut back to the newest one.</p>
 <tr><td class="wrap">Journal and desktop settings upgrades from older versions</td><td><span class="state ok">supported</span></td></tr>
 <tr><td class="wrap">Owner key recovery and certified channel migration, including to the hybrid suite</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Hybrid suite <code>0x0003</code> and peer authentication</td><td><span class="state ok">implemented</span></td></tr>
-<tr><td class="wrap">Mailbox peer authentication key and storage ceiling</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Keyless mailbox sponsorship and setup over SSH or in Docker</td><td><span class="state ok">implemented</span></td></tr>
 <tr><td class="wrap">Peer authentication over relays</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Helper sandboxes: Docker, macOS sandbox profile, bubblewrap</td><td><span class="state ok">passed</span></td></tr>
 <tr><td class="wrap">Helper sandbox under a restricted OS account or on Windows</td><td><span class="state open">open</span></td></tr>

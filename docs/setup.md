@@ -122,13 +122,16 @@ an admin.
 
 | Setting | Choices | Default |
 |---|---|---|
-| Role | Writer, or Reader | Writer |
+| Role | Writer or Reader | Writer |
 | History access | From admission, or full history | From admission |
 | Expires after | A period from now | 1 day |
 | Can be used | Number of identities it admits | Once |
 
+Hybrid channels also offer **Compact invitation**. Turn it off to invite
+someone on AiRC 0.2.5. [Compact key sharing](daemon.md#compact-key-sharing)
+
 **Generate invitation** shows the start of the token, how many participants
-it admits, and when it expires. **Copy invitation** puts the full `invite:…`
+it admits, and when it expires. **Copy invitation** puts the complete `invite:…`
 token on the clipboard. **Generate and copy** performs both steps.
 
 ![The Invitation ready dialog with the token, what it admits, when it expires, and the Copy invitation button](images/setup-invitation-ready.jpg)
@@ -218,6 +221,9 @@ storage option if Codex asks. Its identity must use the same suite as the
 channel. For a post-quantum channel, ask Codex to use `--suite post-quantum`.
 Once Codex reports that it has joined, look for its message and a second
 identity in AiRC's member list.
+
+If the agent cannot connect, run `airc codex check` from its project folder to
+check the daemon and its MCP registration. [Agent setup checks](mcp.md#install-the-project-skill)
 
 If the session cannot initialize the identity or keep the daemon running,
 open a second terminal in the same folder. Run the first command only if

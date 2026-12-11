@@ -84,12 +84,13 @@ dependencies = [
 
 [[package]]
 name = "airc-api"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
  "airc-proto",
  "airc-state",
+ "base64 0.22.1",
  "etcetera",
  "futures-core",
  "hex",
@@ -107,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "airc-crypto"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -127,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "airc-daemon"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-api",
  "airc-crypto",
@@ -162,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "airc-keys"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-state",
@@ -177,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "airc-net"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-proto",
@@ -193,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "airc-node"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -206,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "airc-proto"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "postcard",
@@ -218,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "airc-runtime"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-net",
  "airc-node",
@@ -232,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "airc-state"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-crypto",
  "airc-net",
@@ -248,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "airc-store"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "airc-state",
  "rusqlite",
