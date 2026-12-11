@@ -1,6 +1,10 @@
 //! Local requests and datagram handling on loopback daemons (ADR 0038).
 
+#[path = "local_requests/authority.rs"]
+mod authority;
 mod common;
+#[path = "local_requests/profile.rs"]
+mod profile;
 
 use std::time::{Duration, Instant};
 

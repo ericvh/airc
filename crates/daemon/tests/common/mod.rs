@@ -4,7 +4,10 @@
 
 use std::time::Duration;
 
-use airc_api::{api::Request, client};
+use airc_api::{
+    api::{Channel, Request},
+    client,
+};
 use airc_daemon::{Options, run};
 use airc_net::Relays;
 use airc_state::Paths;
@@ -43,6 +46,26 @@ impl Daemon {
             panic!("daemon startup timed out");
         }
         Self { task, paths }
+    }
+
+    /// Creates a group with the daemon's default channel settings.
+    pub async fn create_group(&self, name: &str) -> Channel {
+        let response = client::call(
+            &self.paths,
+            &Request::ChannelCreate {
+                name: name.into(),
+                observers: Vec::new(),
+                max_hops: None,
+                sub_ttl_ms: None,
+                max_subs: None,
+                idem: None,
+            },
+        )
+        .await
+        .unwrap();
+        let channel: Channel = serde_json::from_value(response).unwrap();
+        assert!(channel.member);
+        channel
     }
 
     /// Stops the daemon through its socket and waits for shutdown.

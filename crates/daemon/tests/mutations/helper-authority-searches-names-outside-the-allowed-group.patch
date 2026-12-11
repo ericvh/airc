@@ -1,0 +1,23 @@
+--- a/crates/daemon/src/server/requests.rs
++++ b/crates/daemon/src/server/requests.rs
+@@ -270,7 +270,19 @@
+         let matches = if given.starts_with("ch:") {
+             super::channel(given)? == *allowed
+         } else {
+-            self.channel_name(core, allowed).as_deref() == Some(given.as_str())
++            let channels: Vec<_> = core.node.channels().cloned().collect();
++            let globally_unique = channels.iter()
++                .filter(|channel| {
++                    core.node.read(&self.main, channel, 0, 1).is_ok_and(|first| {
++                        matches!(
++                            first.first().map(|item| &item.body),
++                            Some(airc_proto::Body::Acl(airc_proto::AclOp::Create(genesis, _)))
++                                if genesis.name == *given
++                        )
++                    })
++                })
++                .count() == 1;
++            globally_unique && self.channel_name(core, allowed).as_deref() == Some(given.as_str())
+         };
+         if !matches {
+             return Err(api::Error::new(

@@ -254,6 +254,56 @@ with a link to the Rust binding for each runner.
 | When | `the operator restores the original executable` | [Program replacement](../../src/program/behaviour/process.rs#L305) |
 | Then | `the restart notice clears` | [Program replacement](../../src/program/behaviour/process.rs#L311) |
 
+## Persist and remove helper keys
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the key store holds the keys for (.+)$` | [Helper keys](../../src/state/subs/behaviour.rs#L62) |
+| When | `a directory blocks replacement of the helper key file` | [Helper keys](../../src/state/subs/behaviour.rs#L99) |
+| When | `^the daemon removes ([[:alnum:]]+)'s keys$` | [Helper keys](../../src/state/subs/behaviour.rs#L107) |
+| Then | `the removal reports a file replacement failure` | [Helper keys](../../src/state/subs/behaviour.rs#L113) |
+| Then | `^(the live key store\|a reopened key store) holds only the keys for (.+)$` | [Helper keys](../../src/state/subs/behaviour.rs#L122) |
+| When | `the original helper key file is restored` | [Helper keys](../../src/state/subs/behaviour.rs#L153) |
+| When | `the live key store retries its pending removals` | [Helper keys](../../src/state/subs/behaviour.rs#L164) |
+| Then | `the retry succeeds` | [Helper keys](../../src/state/subs/behaviour.rs#L169) |
+
+## Publish and read profile status
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^a status with text "([^"]*)", emoji "([^"]*)", and expiry (none\|\d+)$` | [Profile status clock](../../src/server/profile/behaviour.rs#L14) |
+| When | `^the reader checks it at Unix millisecond (\d+)$` | [Profile status clock](../../src/server/profile/behaviour.rs#L23) |
+| Then | `^the status is (current\|not current)$` | [Profile status clock](../../src/server/profile/behaviour.rs#L28) |
+| Given | `the daemon belongs to two channels` | [Profile status socket](../local_requests/profile.rs#L95) |
+| When | `^the participant sets the profile status to "([^"]+)" (without an expiry\|with an expiry)$` | [Profile status socket](../local_requests/profile.rs#L107) |
+| When | `the participant clears the profile status` | [Profile status socket](../local_requests/profile.rs#L125) |
+| When | `the daemon's clock reaches or passes the status expiry` | [Profile status socket](../local_requests/profile.rs#L135) |
+| When | `the daemon restarts` | [Profile status socket](../local_requests/profile.rs#L151) |
+| Then | `the profile and both channels show that status` | [Profile status socket](../local_requests/profile.rs#L157) |
+| Then | `the profile and both channels show no status` | [Profile status socket](../local_requests/profile.rs#L162) |
+
+## Bind a helper and check its scope on the local socket
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^the primary identity belongs to the groups (\w+) and (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L98) |
+| Given | `^the daemon admits a helper to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L112) |
+| Given | `the launcher binds the local connection to that helper` | [Helper authority socket](../local_requests/authority.rs#L127) |
+| When | `the bound client lists its channels` | [Helper authority socket](../local_requests/authority.rs#L137) |
+| Then | `^the list contains only (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L142) |
+| Given | `^the primary identity creates another group named (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L152) |
+| When | `^the (bound client\|primary identity) asks for (\w+)'s members by (name\|token)$` | [Helper authority socket](../local_requests/authority.rs#L159) |
+| Then | `the members include the helper` | [Helper authority socket](../local_requests/authority.rs#L180) |
+| Given | `^the primary identity writes a message in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L187) |
+| When | `^the bound client forwards that message from (\w+) to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L199) |
+| Then | `^the daemon writes a forward in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L212) |
+| Then | `neither group contains a forward` | [Helper authority socket](../local_requests/authority.rs#L230) |
+| When | `^the bound client asks for (the daemon's peers\|the daemon's profile\|the daemon-wide changes)$` | [Helper authority socket](../local_requests/authority.rs#L247) |
+| Then | `^the daemon refuses with "([^"]+)"$` | [Helper authority socket](../local_requests/authority.rs#L260) |
+| When | `the bound client selects the primary identity in a status request` | [Helper authority socket](../local_requests/authority.rs#L265) |
+| When | `the bound client asks for its status` | [Helper authority socket](../local_requests/authority.rs#L270) |
+| Then | `the status names the helper` | [Helper authority socket](../local_requests/authority.rs#L275) |
+
 ## Open and compact a migration authority journal
 
 | Keyword | Step or matcher | Binding |

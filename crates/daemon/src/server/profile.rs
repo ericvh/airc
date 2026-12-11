@@ -450,17 +450,7 @@ mod tests {
         assert_ne!(a, revision_key([1; 7], b'c', 2));
         assert_eq!(a, revision_key([1; 7], b'c', 1));
     }
-
-    #[test]
-    fn expired_and_cleared_statuses_are_not_current() {
-        let status = |text: &str, until_ms| api::StatusText {
-            emoji: None,
-            text: text.into(),
-            until_ms,
-        };
-        assert!(current(&status("away", None), 10));
-        assert!(current(&status("away", Some(11)), 10));
-        assert!(!current(&status("away", Some(10)), 10));
-        assert!(!current(&status("", None), 10));
-    }
 }
+
+#[cfg(test)]
+mod behaviour;

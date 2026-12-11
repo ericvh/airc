@@ -19,6 +19,11 @@ Reference: [docs/daemon.md](../../docs/daemon.md).
   and in `state::signing::behaviour::scenarios` for signing markers.
   Program replacement uses the library's `program::behaviour::scenarios`
   runner.
+- Helper-key removal and the fixed-clock profile examples run in the
+  library's `state::subs::behaviour::scenarios` and
+  `server::profile::behaviour::scenarios` runners. The `local_requests`
+  integration target runs the bound helper and profile socket
+  examples as `authority::scenarios` and `profile::scenarios`.
 - Owner contact file examples run in the library's
   `owner_contacts::behaviour::scenarios` runner. Owner contact startup and
   exchange examples run as `behaviour::scenarios` in the `owner_contacts`

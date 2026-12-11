@@ -564,6 +564,42 @@ eligibility, exit status, timeout cleanup, stale acceptance, and
 clearing a restart notice after a revert.
 [Mutation patches](../crates/daemon/tests/mutations)
 
+The helper-key case preserves the original atomic-replacement failure
+test. After a directory blocks the write, the live store drops the
+requested helper while a separate reopened store still decrypts both
+original key pairs. Retrying on the live store persists the removal
+and another reopen decrypts the remaining helper's keys.
+[Helper-key feature](../crates/daemon/tests/features/helpers/removal.feature) ·
+[Bindings](../crates/daemon/src/state/subs/behaviour.rs)
+
+The status outline fixes the reader clock to test the exact expiry
+boundary and the difference between a clear and text-only or emoji-only
+status. The real socket cases read the local profile and the status list
+of two genuinely joined channels. They observe published status before
+and after restart, then confirm removal after clear or expiry. The
+expiry case starts with a persistent status, replaces it, and verifies
+that expiry leaves both views empty. Restart observations cover
+persistence across a graceful shutdown.
+[Clock feature](../crates/daemon/tests/features/profile/status.feature) ·
+[Socket feature](../crates/daemon/tests/features/local-requests/profile-status.feature)
+
+The helper authority scenarios keep one bound local connection per
+case. Successful read and forward requests use the admitted group.
+A primary lookup establishes that two groups share a name, and the
+helper resolves that name within its own scope. The cases check both
+operand directions of an out-of-scope forward, an unchanged destination
+after each refusal, and refusal of daemon-wide operations. After a
+refused identity override, both the status and a protected request
+confirm that the same connection retains helper authority.
+[Authority feature](../crates/daemon/tests/features/local-requests/helper-authority.feature) ·
+[Socket bindings](../crates/daemon/tests/local_requests/authority.rs)
+
+The nine mutation patches exercise a lost pending removal, the expiry
+boundary and both status projections, each operand of a forward,
+global profile access, actor overrides, and name ambiguity outside the
+helper's group.
+[Mutation patches](../crates/daemon/tests/mutations)
+
 ### Protocol
 
 [ADR 0053](adr/0053-proto-and-crypto-behaviour-tests.md), started on
