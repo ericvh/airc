@@ -54,6 +54,40 @@ impl std::fmt::Debug for ContactReference {
     }
 }
 
+/// A short-lived approval to redeem one exact invitation on this daemon.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InvitationApproval {
+    /// Single-use reference for the approved admission.
+    pub approval: String,
+    /// The primary identity allowed to redeem it.
+    pub identity: String,
+    /// Channel named by the invitation.
+    pub channel: String,
+    /// When the daemon stops accepting this approval, in Unix milliseconds.
+    pub expires_ms: u64,
+}
+
+impl std::fmt::Debug for InvitationApproval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvitationApproval")
+            .field("channel", &self.channel)
+            .field("expires_ms", &self.expires_ms)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Admission started with an invitation approved by the daemon operator.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovedJoin {
+    /// The channel to look up to observe admission.
+    pub channel: String,
+    /// Whether this identity is already a member.
+    pub member: bool,
+    /// Current observation while the daemon is trying to join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join_stage: Option<JoinStage>,
+}
+
 /// Public keys verified against a compact contact token.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CompactContactResolved {

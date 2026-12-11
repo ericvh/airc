@@ -299,7 +299,7 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
         // An invitation names an endpoint to connect to. Text in a
         // channel must not be able to make the daemon dial one.
         return Err(refuse(
-            "an invitation is joined from the command line: airc channel join",
+            "ask the operator to run airc channel join-stage, then call join_approved with the reference",
         ));
     }
     fields.insert("op".into(), tool.op.as_str().into());

@@ -544,48 +544,57 @@ impl Shared {
     }
 
     pub(super) async fn join_compact(&self, token: &str) -> Result<Value, api::Error> {
-        let invite = compact::parse_invitation(token)
-            .ok_or_else(|| token_error(token, "compact invitation"))?;
+        let invite = parse_invitation_token(token)?;
         let id = invite.channel.clone();
         {
             let mut core = self.core();
-            let at = now();
-            if invite.capability.expires_ms <= at {
-                return Err(api::Error::new(
-                    "invitation_expired",
-                    "the invitation has expired",
-                ));
-            }
-            core.node
-                .check_join_authority(&self.me, &id, at)
-                .map_err(node_error)?;
-            let mut state = core.compact.clone();
-            state
-                .pending
-                .retain(|_, pending| pending.invitation.capability.expires_ms > at);
-            if state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&id) {
-                return Err(api::Error::invalid("too many pending compact invitations"));
-            }
-            check_compact_idle(&core, &id)?;
-            let expires_ms = invite.capability.expires_ms;
-            let pins = pin_policy(&core, &invite.capability.endpoint);
-            state.pending.insert(
-                id.clone(),
-                Pending {
-                    invitation: invite,
-                    resume: true,
-                    pins,
-                },
-            );
-            let observation = core.join_observations.observe_compact(
-                &id,
-                expires_ms,
-                CompactStage::CONTACTING_ISSUER,
-            );
-            self.commit_compact_observation(&mut core, state, observation)?;
+            self.import_compact_invitation(&mut core, invite, now())?;
             core.compact_running.insert(id.clone(), None);
         }
         self.redeem_compact(id).await
+    }
+
+    /// Records a pending invitation for the compact join driver.
+    pub(super) fn import_compact_invitation(
+        &self,
+        core: &mut Core,
+        invite: Invitation,
+        at: u64,
+    ) -> Result<(), api::Error> {
+        if invite.capability.expires_ms <= at {
+            return Err(api::Error::new(
+                "invitation_expired",
+                "the invitation has expired",
+            ));
+        }
+        let id = invite.channel.clone();
+        core.node
+            .check_join_authority(&self.me, &id, at)
+            .map_err(node_error)?;
+        let mut state = core.compact.clone();
+        state
+            .pending
+            .retain(|_, pending| pending.invitation.capability.expires_ms > at);
+        if state.pending.len() >= MAX_PENDING && !state.pending.contains_key(&id) {
+            return Err(api::Error::invalid("too many pending compact invitations"));
+        }
+        check_compact_idle(core, &id)?;
+        let expires_ms = invite.capability.expires_ms;
+        let pins = pin_policy(core, &invite.capability.endpoint);
+        state.pending.insert(
+            id.clone(),
+            Pending {
+                invitation: invite,
+                resume: true,
+                pins,
+            },
+        );
+        let observation = core.join_observations.observe_compact(
+            &id,
+            expires_ms,
+            CompactStage::CONTACTING_ISSUER,
+        );
+        self.commit_compact_observation(core, state, observation)
     }
 
     /// Drives a join reserved under the same lock that selected its invitation.
@@ -691,11 +700,13 @@ impl Shared {
 
     pub(super) fn retry_compact(self: &Arc<Self>) {
         let mut core = self.core();
+        let at = now();
+        let clock = Instant::now();
+        core.contact_references.expire(at, clock);
+        core.invitation_approvals.expire(at, clock);
         if core.journal_failed {
             return;
         }
-        let at = now();
-        core.contact_references.expire(at, Instant::now());
         let expired = core
             .compact
             .pending_channels()
@@ -871,6 +882,10 @@ fn too_long() -> api::Error {
 
 fn parse_contact_token(token: &str) -> Result<Contact, api::Error> {
     compact::parse_contact(token).ok_or_else(|| token_error(token, "compact contact"))
+}
+
+pub(super) fn parse_invitation_token(token: &str) -> Result<Invitation, api::Error> {
+    compact::parse_invitation(token).ok_or_else(|| token_error(token, "compact invitation"))
 }
 
 fn expired_contact() -> api::Error {

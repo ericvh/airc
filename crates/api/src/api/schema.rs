@@ -84,6 +84,8 @@ operation_results! {
     PeerAuthRotate = "peer_auth_rotate" => PeerAuthKey,
     ChannelCreate = "channel_create" => Channel,
     ChannelJoin = "channel_join" => Channel,
+    ChannelJoinStage = "channel_join_stage" => InvitationApproval,
+    ChannelJoinApproved = "channel_join_approved" => ApprovedJoin,
     ChannelMigrate = "channel_migrate" => Channel,
     ChannelInvite = "channel_invite" => Invite,
     ChannelInviteCompact = "channel_invite_compact" => Invite,

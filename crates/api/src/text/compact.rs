@@ -143,32 +143,42 @@ pub fn unsupported_version(text: &str) -> bool {
     })
 }
 
-/// Removes compact bearer tokens and staged contact references from unstructured diagnostics.
+/// Removes bearer tokens and staged references from unstructured diagnostics.
 pub fn redact_bearers(text: &str) -> Cow<'_, str> {
     let mut redacted = String::new();
     let mut copied = 0;
     for (colon, _) in text.match_indices(':') {
-        let Some(prefix) = ["invite", "contact", "contact-ref"]
+        let Some(prefix) = ["invite", "contact", "contact-ref", "invite-ref"]
             .into_iter()
             .find(|prefix| text[..colon].ends_with(prefix))
         else {
             continue;
         };
         let tail = &text[colon + 1..];
-        let (payload, replacement) = if prefix == "contact-ref" {
-            (tail, "[redacted contact reference]")
-        } else {
-            let Some(versioned) = tail.strip_prefix('v') else {
-                continue;
-            };
-            let version_end = versioned.trim_start_matches(|c: char| c.is_ascii_digit());
-            let Some(payload) = version_end
-                .strip_prefix('.')
-                .filter(|_| version_end.len() < versioned.len())
-            else {
-                continue;
-            };
-            (payload, "[redacted compact token]")
+        let (payload, replacement) = match prefix {
+            "contact-ref" => (tail, "[redacted contact reference]"),
+            "invite-ref" => (tail, "[redacted invitation approval]"),
+            "invite"
+                if tail
+                    .as_bytes()
+                    .get(..32)
+                    .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit)) =>
+            {
+                (tail, "[redacted invitation]")
+            }
+            _ => {
+                let Some(versioned) = tail.strip_prefix('v') else {
+                    continue;
+                };
+                let version_end = versioned.trim_start_matches(|c: char| c.is_ascii_digit());
+                let Some(payload) = version_end
+                    .strip_prefix('.')
+                    .filter(|_| version_end.len() < versioned.len())
+                else {
+                    continue;
+                };
+                (payload, "[redacted compact token]")
+            }
         };
         let suffix = payload.trim_start_matches(|c: char| {
             c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=')
@@ -245,6 +255,10 @@ mod tests {
         assert_eq!(
             redact_bearers("invite:v4. and invite:v"),
             "invite:v4. and invite:v"
+        );
+        assert_eq!(
+            redact_bearers("invite:ab12ab12ab12ab12ab12ab12ab12ab12cdef and invite-ref:123abc"),
+            "[redacted invitation] and [redacted invitation approval]"
         );
     }
 

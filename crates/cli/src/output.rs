@@ -136,19 +136,18 @@ pub(crate) fn text_argument(text: String) -> Result<String, Failure> {
     Ok(input.trim_end_matches('\n').to_owned())
 }
 
-/// Reads one compact capability through explicit standard input.
-pub(crate) fn token_from_stdin() -> Result<String, Failure> {
-    use airc_api::text::compact::MAX_TOKEN_BYTES;
+/// Reads one bounded token through explicit standard input.
+pub(crate) fn token_from_stdin(limit: usize) -> Result<String, Failure> {
     if std::io::stdin().is_terminal() {
         return Err(usage("pipe the token through stdin"));
     }
     let mut token = String::new();
     std::io::stdin()
-        .take((MAX_TOKEN_BYTES + 3) as u64)
+        .take((limit + 3) as u64)
         .read_to_string(&mut token)
-        .map_err(|_| usage("stdin must contain one compact token"))?;
-    if token.len() > MAX_TOKEN_BYTES + 2 || token.trim().is_empty() {
-        return Err(usage("stdin must contain one compact token"));
+        .map_err(|_| usage("stdin must contain one token within the size limit"))?;
+    if token.len() > limit + 2 || token.trim().is_empty() || token.trim().len() > limit {
+        return Err(usage("stdin must contain one token within the size limit"));
     }
     Ok(token.trim().to_owned())
 }

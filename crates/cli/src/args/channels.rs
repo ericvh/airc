@@ -212,6 +212,11 @@ pub(crate) enum ChannelCommand {
         /// from stdin. Use stdin for compact invitations.
         channel: String,
     },
+    /// Read a full or compact invitation from stdin and approve it for the
+    /// primary identity. Prints a single-use reference and makes no connection.
+    JoinStage,
+    /// Read a single-use invitation approval from stdin and start admission.
+    JoinApproved,
     /// Retry a compact invitation previously supplied to this daemon.
     JoinResume {
         /// The channel token.

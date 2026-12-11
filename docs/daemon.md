@@ -733,6 +733,31 @@ make unread messages visible in the inbox again.
 with the acting `identity` and explicit `mutes` from the same read.
 Activity rows and unread counts keep their usual meaning.
 
+### Invitation approval
+
+An operator can pipe a full or compact invitation into
+`airc --plain channel join-stage` on the receiving daemon. The command
+returns an `invite-ref:…` approval for that daemon's primary identity.
+Staging leaves the peer list and pending joins alone and makes no
+connection. JSON includes `approval`, `identity`, `channel`, and
+`expires_ms` in Unix milliseconds. The daemon holds at most 16 approvals
+in memory and loses them on restart. An approval expires after five
+minutes or at the invitation's earlier deadline. Staging the same live
+invitation again returns the existing approval and deadline.
+
+Give the approval to the assigned primary MCP connection for
+`join_approved`, or pipe it into `airc channel join-approved` to redeem
+locally. Redemption consumes it once and starts the daemon's usual
+admission process, including endpoint authentication and retries. Plain
+output is the channel token. JSON also reports `member` and, when
+available, `join_stage`. Use `channel list` or MCP `channels` to check
+admission. Helpers cannot stage or redeem approvals. [MCP tools](mcp.md#tools)
+
+If a compact admission is already pending for the channel, redemption
+returns `compact_pending` and preserves the approval until its deadline.
+Follow the pending admission or cancel it before redeeming another
+invitation for that channel.
+
 ### Compact key sharing
 
 `airc channel invite CHANNEL --compact` issues an `invite:v4.` token for
@@ -1280,6 +1305,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `compact_refused` | The issuer refused the compact capability, or the daemon has no matching pending capability | No |
+| `invitation_approval_refused` | There is no matching live approval for the acting primary identity | No |
+| `invitation_approval_limit` | The daemon has 16 live invitation approvals. Redeem one or wait for it to expire before staging again | No |
 | `compact_reference_limit` | The daemon already holds 16 staged contacts | Resolve a reference or wait for expiry before staging another |
 | `compact_route` | The token's route is outside the local configuration | Configure the route before retrying |
 | `compact_pending` | A compact invitation for this channel is already in progress | Wait for the pending request |

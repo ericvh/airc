@@ -152,6 +152,7 @@ pub(super) fn prepare_core(
             join_observations,
             compact,
             contact_references: Default::default(),
+            invitation_approvals: Default::default(),
             compact_running: Default::default(),
             compact_retry_cursor: None,
             journal_failed: false,

@@ -290,6 +290,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` | tracks a group channel by token |
+| `join_approved` | `channel_join_approved` | consumes a locally staged invitation approval and returns a channel token and admission status |
 | `join_resume` | `channel_join_resume` | retries an imported compact invitation using only its channel token |
 | `join_cancel` | `channel_join_cancel` | discards a pending compact invitation using only its channel token |
 | `resolve_contact` | `contact_resolve_reference` | consumes an operator-staged reference and returns the verified full contact for `grant` or `dm` |
@@ -320,6 +321,11 @@ the exact argument contract, and `airc schema` describes the underlying API.
   supply the member's current role in `previous`. Helpers remain admitted, with roles
   capped at the new role. [Demotion rules](protocol.md#demotion)
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
+- For a bearer invitation, a local operator pipes it into
+  `airc --plain channel join-stage` and gives the resulting `invite-ref:…`
+  to the intended primary MCP connection. Pass it once as `approval` to
+  `join_approved`. Use the returned `channel` with `channels` to follow
+  pending admission. [Invitation approval](daemon.md#invitation-approval)
 - `read` refuses `ack: true` with positive `wait_ms`. A host can wait for
   entries, then acknowledge those it received with a separate call.
 - Tools whose schema includes `idem` accept a retry key of 32 hexadecimal

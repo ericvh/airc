@@ -128,7 +128,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
         }
         ChannelCommand::Join { channel } => {
             let channel = if channel == "-" {
-                crate::output::token_from_stdin()?
+                crate::output::token_from_stdin(text::MAX_STAGED_INVITATION_BYTES)?
             } else if channel.starts_with("invite:v") {
                 return Err(crate::output::usage(
                     "use 'airc channel join -' and pipe the compact invitation through stdin",
@@ -174,6 +174,28 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                         .map_or_else(String::new, |stage| format!("\n{}", stage.message()))
                 ),
             ))
+        }
+        ChannelCommand::JoinStage => {
+            let value = session.call(Request::ChannelJoinStage {
+                token: crate::output::token_from_stdin(text::MAX_STAGED_INVITATION_BYTES)?,
+            })?;
+            let approval: api::InvitationApproval = typed(&value)?;
+            let notice = format!(
+                "Approved admission to {}\n{}",
+                approval.channel, approval.approval
+            );
+            Ok(Output::single(value, approval.approval, notice))
+        }
+        ChannelCommand::JoinApproved => {
+            let value = session.call(Request::ChannelJoinApproved {
+                approval: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
+            })?;
+            let join: api::ApprovedJoin = typed(&value)?;
+            let notice = join.join_stage.map_or_else(
+                || format!("Tracking channel {}", join.channel),
+                |stage| format!("Tracking channel {}\n{}", join.channel, stage.message()),
+            );
+            Ok(Output::single(value, join.channel, notice))
         }
         ChannelCommand::JoinCancel { channel } => {
             let value = session.call(Request::ChannelJoinCancel { channel })?;
@@ -399,7 +421,7 @@ pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Outp
         })?,
         ContactCommand::Stage => {
             let value = session.call(Request::ContactStage {
-                token: crate::output::token_from_stdin()?,
+                token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
             })?;
             let reference: String = typed(&value["reference"])?;
             let text = format!("Staged contact {reference}");
@@ -408,7 +430,7 @@ pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Outp
         ContactCommand::Resolve { reference } => session.call(match reference {
             Some(reference) => Request::ContactResolveReference { reference },
             None => Request::ContactResolve {
-                token: crate::output::token_from_stdin()?,
+                token: crate::output::token_from_stdin(text::compact::MAX_TOKEN_BYTES)?,
             },
         })?,
         ContactCommand::Withdraw { reference } => {

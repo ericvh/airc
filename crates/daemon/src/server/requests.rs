@@ -101,6 +101,8 @@ requests! {
     ChannelCreate => [Daemon] handle_channel;
     ChannelInvite { channel } => [DaemonChannel(channel)] handle_channel;
     ChannelJoin => [Daemon, local] handle_join.await;
+    ChannelJoinStage => [Daemon] handle_join_approval;
+    ChannelJoinApproved => [Daemon, local] handle_join_approval;
     ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
     ContactIssue => [Daemon, local] handle_compact.await;
     ContactResolve => [Daemon, local] handle_compact.await;

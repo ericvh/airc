@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 mod common;
 #[path = "mcp/inbox_resources.rs"]
 mod inbox_resources;
+#[path = "mcp/invitation_approvals.rs"]
+mod invitation_approvals;
 use common::process::LineProcess;
 use common::*;
 
@@ -745,6 +747,7 @@ fn the_server_follows_the_protocol() {
             "attach",
             "dm",
             "join",
+            "join_approved",
             "join_resume",
             "join_cancel",
             "resolve_contact",

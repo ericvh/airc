@@ -23,6 +23,7 @@ use crate::text;
 use startup::{Loaded, prepare_core};
 
 mod activity;
+mod approval;
 mod attachments;
 mod background;
 mod channels;
@@ -204,6 +205,7 @@ struct Core {
     join_observations: join::State,
     compact: compact::State,
     contact_references: compact::ContactReferences,
+    invitation_approvals: approval::Invitations,
     compact_running: BTreeMap<ChannelId, Option<airc_net::iroh::CompactCancellation>>,
     compact_retry_cursor: Option<ChannelId>,
     /// Set when a journal write failed. Nothing is sent afterwards.

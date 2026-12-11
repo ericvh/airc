@@ -148,6 +148,18 @@ pub enum Request {
         /// Channel token or invitation token.
         channel: String,
     },
+    /// Approves an exact invitation for the daemon's primary identity.
+    /// Does not contact the inviter. Result: [`InvitationApproval`].
+    ChannelJoinStage {
+        /// Full or compact invitation provided by the local operator.
+        token: String,
+    },
+    /// Consumes a local invitation approval and starts admission.
+    /// Result: [`ApprovedJoin`].
+    ChannelJoinApproved {
+        /// Single-use reference returned by `channel_join_stage`.
+        approval: String,
+    },
     /// Applies a certified cutover of a channel this daemon holds: closes
     /// the source at the certified boundary and names its successor. The
     /// evidence is verified against the source's pinned migration policy,

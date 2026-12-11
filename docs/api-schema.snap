@@ -21,8 +21,10 @@ source: crates/cli/tests/cli/output.rs
     "channel_invite": "Invite",
     "channel_invite_compact": "Invite",
     "channel_join": "Channel",
+    "channel_join_approved": "ApprovedJoin",
     "channel_join_cancel": "{cancelled: boolean}",
     "channel_join_resume": "Channel",
+    "channel_join_stage": "InvitationApproval",
     "channel_leave": "Written",
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
@@ -822,6 +824,42 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Approves an exact invitation for the daemon's primary identity.\nDoes not contact the inviter. Result: [`InvitationApproval`].",
+        "properties": {
+          "op": {
+            "const": "channel_join_stage",
+            "type": "string"
+          },
+          "token": {
+            "description": "Full or compact invitation provided by the local operator.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Consumes a local invitation approval and starts admission.\nResult: [`ApprovedJoin`].",
+        "properties": {
+          "approval": {
+            "description": "Single-use reference returned by `channel_join_stage`.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_join_approved",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "approval"
         ],
         "type": "object"
       },
@@ -5780,6 +5818,89 @@ source: crates/cli/tests/cli/output.rs
       "title": "Addressed",
       "type": "object"
     },
+    "ApprovedJoin": {
+      "$defs": {
+        "JoinStage": {
+          "description": "What a daemon can establish about an invitation's local join attempt.",
+          "oneOf": [
+            {
+              "const": "contacting_issuer",
+              "description": "The daemon has started dialing the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_grant",
+              "description": "The connection to the inviter was established or the invite was redeemed.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_unreachable",
+              "description": "Transport reports that it could not reach the inviter.",
+              "type": "string"
+            },
+            {
+              "const": "issuer_authentication_failed",
+              "description": "Transport reached the inviter but could not verify the required proof.",
+              "type": "string"
+            },
+            {
+              "const": "route_approval_required",
+              "description": "The compact invitation needs a route approved in local settings.",
+              "type": "string"
+            },
+            {
+              "const": "exchange_incomplete",
+              "description": "The compact exchange did not complete.",
+              "type": "string"
+            },
+            {
+              "const": "invitation_required",
+              "description": "The inviter refused redemption, or the local attempt was cancelled.",
+              "type": "string"
+            },
+            {
+              "const": "resume_required",
+              "description": "The compact attempt was paused after a state restore.",
+              "type": "string"
+            },
+            {
+              "const": "expired",
+              "description": "The tracked invitation's recorded lifetime ended.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Admission started with an invitation approved by the daemon operator.",
+      "properties": {
+        "channel": {
+          "description": "The channel to look up to observe admission.",
+          "type": "string"
+        },
+        "join_stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JoinStage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Current observation while the daemon is trying to join."
+        },
+        "member": {
+          "description": "Whether this identity is already a member.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "member"
+      ],
+      "title": "ApprovedJoin",
+      "type": "object"
+    },
     "AttachmentData": {
       "$defs": {
         "AttachmentRef": {
@@ -7396,6 +7517,38 @@ source: crates/cli/tests/cli/output.rs
         "changed"
       ],
       "title": "InboxChange",
+      "type": "object"
+    },
+    "InvitationApproval": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A short-lived approval to redeem one exact invitation on this daemon.",
+      "properties": {
+        "approval": {
+          "description": "Single-use reference for the approved admission.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Channel named by the invitation.",
+          "type": "string"
+        },
+        "expires_ms": {
+          "description": "When the daemon stops accepting this approval, in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity": {
+          "description": "The primary identity allowed to redeem it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "identity",
+        "channel",
+        "expires_ms"
+      ],
+      "title": "InvitationApproval",
       "type": "object"
     },
     "Invite": {

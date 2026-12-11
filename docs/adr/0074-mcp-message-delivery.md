@@ -5,10 +5,12 @@
 Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
-notification mutes. Authorized workflows and host delivery remain open.
-Completion requires an agent to carry out its authorized
-AiRC work through MCP alone. Standard MCP
-delivery and host wake-up are separate compatibility checks. This
+notification mutes. Primary MCP connections can redeem full and compact
+invitations after operator staging. The rest of the authorized workflow
+and host delivery verification remain open.
+Completion requires an agent to carry out its authorized AiRC work
+through MCP alone. Standard MCP delivery and host wake-up are separate
+compatibility checks. This
 proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
 
 ## Context
@@ -27,11 +29,10 @@ applied its own mutes from `gui.yaml` to unread Activity.
 [Desktop notifications](../gui.md#notifications)
 
 An agent may have an assigned MCP server with no shell, AiRC executable,
-state directory access, or daemon socket access. Today bearer invitation admission
-requires the CLI, even though MCP can track a channel or resume an imported
-compact invitation. The tool catalogue records calls that intentionally
-remain outside MCP. An agent needs a complete path from the provisioned
-connection to its assigned work.
+state directory access, or daemon socket access. Previously the holder
+had to submit a bearer invitation through the CLI. The tool catalogue
+records which operations remain outside MCP. An agent needs a complete
+path from the provisioned connection to its assigned work.
 [Current tool coverage](../mcp.md#tools) ·
 [Operations without a tool](../../crates/mcp/src/catalog.rs)
 
@@ -87,6 +88,20 @@ notifications, or diagnostics. The host or operator can pre-authorize
 admission without giving the agent a CLI.
 [Current join guard](../../crates/mcp/src/lib.rs) ·
 [Compact invitation validation](0069-compact-post-quantum-key-sharing.md#invitations-and-contacts)
+
+The receiving daemon keeps the exact token behind an `invite-ref:`
+approval in memory. Only the local primary operator can stage it.
+Staging makes no connection. The daemon consumes the approval under its
+core lock before importing the invitation through the existing admission
+path. Restart, expiry, and redemption invalidate the reference. Stdio
+process tests exercise full and compact admission and reject raw bearer
+input, changed references, replay, and helper redemption. A loopback
+listener verifies that staging and rejected compact approvals produce
+no traffic, and that valid redemption does. A second approval cannot
+replace a pending compact join. Daemon tests cover identity binding and
+both expiry clocks.
+[Operator workflow](../daemon.md#invitation-approval) ·
+[Stdio tests](../../crates/cli/tests/mcp/invitation_approvals.rs)
 
 ### Own receive state in the daemon
 

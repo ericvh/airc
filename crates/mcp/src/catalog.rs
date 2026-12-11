@@ -184,8 +184,9 @@ tools! {
     "dm" => MessageDm [Writes]
         "Sends a direct message to an identity, given its contact token.";
     "join" => ChannelJoin [Writes, peer_text]
-        "Starts tracking a channel, given its channel token. An invitation token is not \
-        accepted here: the person who runs this identity joins by invitation.";
+        "Starts tracking a channel, given its channel token. Use join_approved for an invitation staged by the daemon operator.";
+    "join_approved" => ChannelJoinApproved [Writes]
+        "Starts admission for the primary identity. Supply only the single-use approval reference from airc channel join-stage. Poll channels for the returned channel token and follow its join status.";
     "join_resume" => ChannelJoinResume [Writes, peer_text]
         "Retries a pending compact invitation already imported by the daemon operator. Supply only its channel token.";
     "join_cancel" => ChannelJoinCancel [Local]
@@ -300,6 +301,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
         ChannelMigrate,
         ChannelInvite,
         ChannelInviteCompact,
+        ChannelJoinStage,
         ContactIssue,
         ContactResolve,
         ContactStage,
