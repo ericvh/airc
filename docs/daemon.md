@@ -722,6 +722,7 @@ shapes used by JSON clients.
 |---|---|
 | `init [--suite SUITE] [--protect\|--credential-store]` | Create the state directory and keys |
 | `claude init` | Install the project's `airc-cooperate` skill with its selected state directory |
+| `claude check`, `codex check` | Inspect project skill binding, daemon identity and reachability, and the on-disk MCP registration. See [Agent setup](mcp.md#install-the-project-skill) |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |

@@ -273,6 +273,12 @@ pub(crate) enum AgentCommand {
     /// skill, the command fails with a conflict. The command does not use
     /// the network. With --plain, it prints the path of the skill.
     Init,
+    /// Inspect the project's skill, daemon, and on-disk MCP registration.
+    ///
+    /// Run from a project directory. Uses the skill's recorded state
+    /// directory unless --state-dir or AIRC_STATE_DIR selects another.
+    /// Reports readiness without starting a daemon or loading a host session.
+    Check,
 }
 
 #[derive(Subcommand)]
@@ -287,6 +293,12 @@ pub(crate) enum CodexCommand {
     /// configuration after you trust the project. With --plain, the command
     /// prints the path of the skill.
     Init,
+    /// Inspect the project's skill, daemon, and on-disk MCP registration.
+    ///
+    /// Run from a project directory. Uses the skill's recorded state
+    /// directory unless --state-dir or AIRC_STATE_DIR selects another.
+    /// Reports readiness without starting a daemon or loading a host session.
+    Check,
 }
 
 /// Makes a retried command take effect once.

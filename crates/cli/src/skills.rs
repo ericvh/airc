@@ -29,9 +29,12 @@ const STATE_BINDING: &str = concat!(
     "holds a JSON string. Decode it as a path.\n\n    ",
 );
 
+mod check;
 mod codex;
+pub(crate) use check::check;
 
 /// Host that discovers the installed skill.
+#[derive(Clone, Copy)]
 pub(crate) enum Host {
     /// Claude Code discovers project skills under `.claude/skills`.
     Claude,
@@ -39,12 +42,16 @@ pub(crate) enum Host {
     Codex,
 }
 
-/// Install for the selected host in the nearest Git checkout or current directory.
-pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, Failure> {
-    let (host_name, skill_base) = match host {
-        Host::Claude => ("claude", ".claude"),
-        Host::Codex => ("codex", ".agents"),
-    };
+impl Host {
+    fn project_skill(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Claude => ("claude", ".claude"),
+            Self::Codex => ("codex", ".agents"),
+        }
+    }
+}
+
+fn project_root() -> Result<(PathBuf, PathBuf), Failure> {
     let cwd = std::env::current_dir().map_err(|error| io_failure(Path::new("."), error))?;
     let project = cwd
         .ancestors()
@@ -57,15 +64,14 @@ pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, 
     let root = project
         .canonicalize()
         .map_err(|error| io_failure(project, error))?;
-    let (directory, destination) =
-        project_directory(&root, project, &[skill_base, "skills", "airc-cooperate"])?;
-    // Keep the skill and Codex registration together across installer runs.
-    let _lock = airc_state::upgrade::lock(&directory.join(".airc-install.lock"))?;
-    let destination = destination.join("SKILL.md");
-    let skill_file = directory.join("SKILL.md");
-    let original = read_skill(&skill_file, &destination)?;
-    let installed_state = installed_state(original.as_deref(), &destination)?;
-    let requested_state = state_dir
+    Ok((root, project.to_owned()))
+}
+
+fn requested_state(
+    state_dir: Option<PathBuf>,
+    destination: &Path,
+) -> Result<Option<PathBuf>, Failure> {
+    state_dir
         .or_else(|| {
             std::env::var_os("AIRC_STATE_DIR")
                 .filter(|value| !value.is_empty())
@@ -73,7 +79,22 @@ pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, 
         })
         .map(std::path::absolute)
         .transpose()
-        .map_err(|error| io_failure(&destination, error))?;
+        .map_err(|error| io_failure(destination, error))
+}
+
+/// Install for the selected host in the nearest Git checkout or current directory.
+pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, Failure> {
+    let (host_name, skill_base) = host.project_skill();
+    let (root, project) = project_root()?;
+    let (directory, destination) =
+        project_directory(&root, &project, &[skill_base, "skills", "airc-cooperate"])?;
+    // Keep the skill and Codex registration together across installer runs.
+    let _lock = airc_state::upgrade::lock(&directory.join(".airc-install.lock"))?;
+    let destination = destination.join("SKILL.md");
+    let skill_file = directory.join("SKILL.md");
+    let original = read_skill(&skill_file, &destination)?;
+    let installed_state = installed_state(original.as_deref(), &destination)?;
+    let requested_state = requested_state(state_dir, &destination)?;
     let default_state = root.join(".airc");
     let selected_state = requested_state
         .as_deref()
@@ -83,7 +104,7 @@ pub(crate) fn install(host: Host, state_dir: Option<PathBuf>) -> Result<Output, 
     let config = match host {
         Host::Claude => None,
         Host::Codex => {
-            let (directory, destination) = project_directory(&root, project, &[".codex"])?;
+            let (directory, destination) = project_directory(&root, &project, &[".codex"])?;
             Some(codex::Config::prepare(
                 directory,
                 destination,

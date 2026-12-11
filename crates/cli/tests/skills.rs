@@ -429,3 +429,76 @@ fn help_describes_skill_installation_without_installing() {
         .stderr("");
     assert_eq!(fs::read_dir(project.path()).unwrap().count(), 0);
 }
+
+fn check_setup(project: &Path, host: &str, args: &[&str]) -> Output {
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
+    command
+        .current_dir(project)
+        .env_remove("AIRC_STATE_DIR")
+        .env("CLAUDE_CONFIG_DIR", project)
+        .args([host, "check"])
+        .args(args);
+    command_output(command, None).unwrap()
+}
+
+#[test]
+fn project_check_reports_readiness_without_modifying_the_setup() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    let mut daemon = common::Party::new("agent-setup-check");
+    let state = daemon.dir.to_str().unwrap().to_owned();
+    init(&project, "codex", &["--state-dir", &state])
+        .assert()
+        .success();
+    let config = project.join(".codex/config.toml");
+    let before = fs::read_to_string(&config).unwrap();
+    let report = |host| {
+        let out = check_setup(&project, host, &["--json"]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
+    };
+
+    let stopped = report("codex");
+    assert_eq!(stopped["state_dir"], state);
+    assert_eq!(stopped["daemon"], "stopped");
+    assert!(stopped["identity"].is_string());
+    assert_eq!(stopped["ready"], false);
+    assert_eq!(stopped["session_verified"], false);
+    daemon.start();
+    let running = report("codex");
+    assert_eq!(running["daemon"], "running");
+    assert_eq!(running["identity"], stopped["identity"]);
+    assert_eq!(running["ready"], true);
+    assert_eq!(fs::read_to_string(&config).unwrap(), before);
+
+    let other = project.join("other");
+    let mismatched = before.replace(&state, &other.to_string_lossy());
+    fs::write(&config, &mismatched).unwrap();
+    let mismatch = report("codex");
+    assert_eq!(mismatch["mcp_registration"], "different_state");
+    assert_eq!(mismatch["ready"], false);
+    assert_eq!(fs::read_to_string(&config).unwrap(), mismatched);
+
+    init(&project, "claude", &["--state-dir", &state])
+        .assert()
+        .success();
+    let local = project.join(".claude.json");
+    let registration = json!({
+        "projects": {
+            project.to_string_lossy().as_ref(): {
+                "mcpServers": { "airc": {"type":"stdio","command":"airc","args":["--state-dir",state,"mcp"],
+                    "env":{"EXAMPLE_SECRET":"must never appear in the report"}
+                }}
+            }
+        }
+    }).to_string();
+    fs::write(&local, &registration).unwrap();
+    let claude = report("claude");
+    assert_eq!(claude["ready"], true);
+    assert_eq!(claude["session_verified"], false);
+    assert!(!claude.to_string().contains("must never appear"));
+    assert_eq!(fs::read_to_string(local).unwrap(), registration);
+    let plain = check_setup(&project, "claude", &["--plain"]);
+    let line = std::str::from_utf8(&plain.stdout).unwrap();
+    assert_eq!(line.trim_end().split('\t').next_back(), Some("ready"));
+}

@@ -117,6 +117,22 @@ Register `airc mcp` separately in Claude Code with the path printed by
 claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.airc" mcp
 ```
 
+Run `airc codex check` or `airc claude check` from the project to inspect
+the recorded state directory, daemon reachability and identity, and the
+MCP registration on disk. `--state-dir` or `AIRC_STATE_DIR` can select a
+state directory for comparison. The check reads the project Codex
+configuration or Claude Code's local, project, and user registrations
+without running the host. Confirm tool discovery inside the running
+host session. [Claude MCP scopes](https://code.claude.com/docs/en/mcp#mcp-installation-scopes)
+
+The command succeeds when it can report the inspection. In `--json`,
+`ready` means the on-disk binding and registration match and the daemon
+answers. `session_verified` is false. The `skill` and `mcp_registration`
+fields distinguish missing, different, unreadable, and matching
+configurations. The `daemon` field reports reachability. `--plain`
+prints one tab-separated record with project path, state directory,
+identity or `-`, and `ready` or `needs_attention`.
+
 In an already open session the skill can use the local CLI to start the
 daemon, exchange invitations, and
 continue working while the host loads its MCP tools.
