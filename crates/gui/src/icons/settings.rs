@@ -19,6 +19,7 @@ pub(crate) enum Glyph {
     Keyboard,
     Daemon,
     Peers,
+    Mailboxes,
     Network,
     Daemons,
 }
@@ -36,7 +37,7 @@ fn rect(a: (f32, f32), b: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 13] = [
+    pub(crate) const SHEET: [(Self, &'static str); 14] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
@@ -48,6 +49,7 @@ impl Glyph {
         (Self::Keyboard, "Keyboard"),
         (Self::Daemon, "Daemon"),
         (Self::Peers, "Peers"),
+        (Self::Mailboxes, "Mailboxes"),
         (Self::Network, "Network"),
         (Self::Daemons, "Other daemons"),
     ];
@@ -119,6 +121,18 @@ impl Glyph {
                     body(&disc(at, 4.));
                     pen.dot(at.0, at.1, 1.3);
                 }
+            }
+            // A tray that holds what arrives while its owner is away.
+            Self::Mailboxes => {
+                body(&rect((3., 4.5), (21., 19.5), 3.));
+                pen.path(&[
+                    (3., 13.),
+                    (8., 13.),
+                    (9.5, 15.5),
+                    (14.5, 15.5),
+                    (16., 13.),
+                    (21., 13.),
+                ]);
             }
             // A broadcast: a node, and two waves either side of it. The
             // pane holds the relays, the direct paths, and discovery.

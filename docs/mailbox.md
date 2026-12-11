@@ -43,7 +43,7 @@ Mailbox peer connections prefer hybrid key exchange. Add
    An explicitly added address can supply a direct route. The registered
    key authenticates the mailbox without a manual pin. A conflicting
    explicit pin takes precedence.
-3. Use `airc mailbox list` or **Settings → Peers** to see registrations,
+3. Use `airc mailbox list` or **Settings → Mailboxes** to see registrations,
    sponsors, and connection state. To update the address or key for the
    same endpoint, run `airc mailbox register` again or select **Edit
    registration**. Use `airc mailbox retry CHANNEL MAILBOX_ADDR` or
@@ -51,7 +51,7 @@ Mailbox peer connections prefer hybrid key exchange. Add
    Use `airc mailbox withdraw CHANNEL MAILBOX_ADDR` or **Withdraw sponsorship**
    to withdraw your sponsorship. A membership revocation ends the removed
    admission's registrations. An admin can use `airc mailbox remove CHANNEL MAILBOX_ADDR`
-   or **Revoke mailbox authorization** in the desktop to disable the
+   or **Revoke authorization** in the desktop to disable the
    endpoint for the channel even if it has other sponsors.
 
 The mailbox can store retained envelopes from before the sponsor's
@@ -76,7 +76,7 @@ storage ceiling changes use the operator's ordinary service controls.
 
 ### Set up a mailbox over SSH
 
-In the desktop client on macOS or Linux, open **Settings → Peers → Set up
+In the desktop client on macOS or Linux, open **Settings → Mailboxes → Set up
 mailbox…** and choose **Linux service over SSH**. Enter an SSH host alias or
 `user@host`, name the service, and select channels where the attached daemon
 can sponsor a mailbox.
@@ -110,7 +110,7 @@ the source checkout on that host, run:
 docker build -f scripts/mailbox/Dockerfile -t airc-mailbox:local .
 ```
 
-In **Settings → Peers → Set up mailbox…**, choose **Docker on this
+In **Settings → Mailboxes → Set up mailbox…**, choose **Docker on this
 computer** or **Docker over SSH**. For SSH, enter the host alias or
 `user@host`. Enter the image and mailbox name, and choose the writer
 channels to sponsor. Setup uses the image already on that host and

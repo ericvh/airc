@@ -12,7 +12,8 @@ use airc_api::ssh::{DockerMailbox, MailboxReady, RemoteMailbox};
 use egui::{Context, RichText, Ui};
 
 use super::{DaemonPane, SHEET, Sheet};
-use crate::theme::{self, ERROR, caption, literal};
+use crate::settings_window::rows::group;
+use crate::theme::{self, ERROR, MUTED, caption, literal};
 use crate::widgets;
 
 const API_WAIT: Duration = Duration::from_secs(5);
@@ -235,72 +236,91 @@ impl MailboxSheet {
         }));
     }
 
-    fn fields(&mut self, ui: &mut Ui) {
-        ui.label("Run mailbox using");
-        egui::ComboBox::from_id_salt("mailbox-runtime")
-            .selected_text(self.runtime.label())
-            .show_ui(ui, |ui| {
-                for runtime in [
-                    Runtime::SshService,
-                    Runtime::DockerLocal,
-                    Runtime::DockerSsh,
-                ] {
-                    ui.selectable_value(&mut self.runtime, runtime, runtime.label());
-                }
-            });
+    fn fields(&mut self, ui: &mut Ui, loading: bool) {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let label = ui.label(RichText::new("Run the mailbox with").small().color(MUTED));
+            let combo = egui::ComboBox::from_id_salt("mailbox-runtime")
+                .width(ui.available_width())
+                .selected_text(self.runtime.label())
+                .show_ui(ui, |ui| {
+                    for runtime in [
+                        Runtime::SshService,
+                        Runtime::DockerLocal,
+                        Runtime::DockerSsh,
+                    ] {
+                        ui.selectable_value(&mut self.runtime, runtime, runtime.label());
+                    }
+                });
+            combo.response.labelled_by(label.id);
+            ui.label(caption(if self.runtime == Runtime::SshService {
+                "Starts a systemd user service on a Linux host with AiRC installed."
+            } else {
+                "Uses an image already built or loaded on the chosen Docker engine."
+            }));
+        });
         if self.runtime.uses_ssh() {
             super::connections::field(
                 ui,
                 "SSH host alias or user@host",
                 &mut self.host,
-                None,
+                Some("Uses your SSH config, its trusted host keys, and your agent."),
                 true,
             );
         }
         super::connections::field(ui, "Mailbox name", &mut self.name, None, false);
-        if self.runtime == Runtime::SshService {
-            ui.label(caption(
-                "Starts a systemd user service on a Linux host with AiRC installed.",
-            ));
-        } else {
-            super::connections::field(
-                ui,
-                "Docker image",
-                &mut self.image,
-                Some("Use an image already built or loaded on the chosen Docker engine."),
-                true,
-            );
+        if self.runtime != Runtime::SshService {
+            super::connections::field(ui, "Docker image", &mut self.image, None, true);
         }
-        if let Some(choices) = &self.choices {
-            ui.label(caption(format!(
-                "Sponsor {}",
-                theme::short(&choices.sponsor)
-            )));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Channels to sponsor").small().color(MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::icons::Icon::Refresh
+                    .button(
+                        ui,
+                        egui::Id::unique("mailbox-reload-channels"),
+                        "Reload channels",
+                        !loading,
+                        false,
+                    )
+                    .clicked()
+                    && !loading
+                {
+                    self.load(ui.ctx());
+                }
+            });
+        });
+        let Some(choices) = &self.choices else {
+            return;
+        };
+        group(ui, |ui| {
             if choices.channels.is_empty() {
                 ui.label(caption(
                     "You need the writer role in a group channel to set up its mailbox.",
                 ));
-            } else {
-                ui.label("Channels to sponsor");
-                egui::ScrollArea::vertical()
-                    .id_salt("mailbox-channels")
-                    .max_height(170.0)
-                    .show(ui, |ui| {
-                        for channel in &choices.channels {
-                            let mut selected = self.selected.contains(&channel.channel);
-                            let label =
-                                theme::channel_label(channel.name.as_deref(), &channel.channel);
-                            if ui.checkbox(&mut selected, label).changed() {
-                                if selected {
-                                    self.selected.insert(channel.channel.clone());
-                                } else {
-                                    self.selected.remove(&channel.channel);
-                                }
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("mailbox-channels")
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    for channel in &choices.channels {
+                        let mut selected = self.selected.contains(&channel.channel);
+                        let label = theme::channel_label(channel.name.as_deref(), &channel.channel);
+                        if ui.checkbox(&mut selected, label).changed() {
+                            if selected {
+                                self.selected.insert(channel.channel.clone());
+                            } else {
+                                self.selected.remove(&channel.channel);
                             }
                         }
-                    });
-            }
-        }
+                    }
+                });
+        });
+        ui.label(caption(format!(
+            "Registered with your identity {} as sponsor.",
+            theme::short(&choices.sponsor)
+        )));
     }
 }
 
@@ -349,7 +369,7 @@ impl DaemonPane {
         let mut close = false;
         let modal = widgets::sheet(ctx, "setup-mailbox", SHEET, |ui| {
             widgets::heading(ui, "Set up mailbox");
-            ui.add_enabled_ui(!starting, |ui| form.fields(ui));
+            ui.add_enabled_ui(!starting, |ui| form.fields(ui, loading));
             if let Some(report) = &form.report {
                 ui.label(caption(format!(
                     "The mailbox is running. Registered in {} channels.",
@@ -377,12 +397,6 @@ impl DaemonPane {
             }
             ui.add_enabled_ui(!starting, |ui| {
                 close = widgets::sheet_buttons(ui, "Cancel", |ui| {
-                    if ui
-                        .add_enabled(!loading, egui::Button::new("Reload channels"))
-                        .clicked()
-                    {
-                        form.load(ui.ctx());
-                    }
                     let ready = !loading
                         && (!form.runtime.uses_ssh() || !form.host.trim().is_empty())
                         && !form.selected.is_empty();

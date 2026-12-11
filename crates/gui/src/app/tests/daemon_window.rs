@@ -423,7 +423,7 @@ exit 1
 
 #[test]
 #[cfg(unix)]
-fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
+fn mailboxes_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     let fixture = Fixture::new(3);
     let sponsor = fixture.state("ssh-mailbox-sponsor");
     let admin = fixture.state("ssh-mailbox-owner");
@@ -463,7 +463,7 @@ fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
     let mut screen = Screen::new(&sponsor);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click_top("Peers");
+    screen.click_top("Mailboxes");
     screen.click("Set up mailbox…");
     screen.until("SSH host alias or user@host");
     screen.until("Channels to sponsor");
@@ -483,7 +483,7 @@ fn peers_opens_ssh_mailbox_setup_with_the_sponsors_channels() {
 }
 
 #[test]
-fn peers_settings_shows_a_mailbox_sponsor_and_revokes_the_endpoint() {
+fn mailboxes_settings_shows_a_sponsor_and_revokes_the_endpoint() {
     let fixture = Fixture::new(3);
     let admin = fixture.state("mailbox-admin");
     let endpoint = fixture.state("mailbox-endpoint");
@@ -507,10 +507,17 @@ fn peers_settings_shows_a_mailbox_sponsor_and_revokes_the_endpoint() {
     let mut screen = Screen::new(&admin);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click_top("Peers");
+    screen.click_top("Mailboxes");
     screen.until("Sponsored by");
     screen.until(short(&mine.identity));
-    screen.click("Revoke mailbox authorization…");
+    let list: api::MailboxRegistrations = admin_api.call_as(&Request::MailboxList).unwrap();
+    let mailbox = &list.registrations[0];
+    screen.click_control(Id::unique((
+        "mailbox-options",
+        &mailbox.channel,
+        &mailbox.endpoint,
+    )));
+    screen.click("Revoke authorization…");
     screen.click("Revoke mailbox authorization");
     admin_api.until(
         &Request::MailboxList,

@@ -489,19 +489,21 @@ impl Dialog {
                 address,
                 key,
             } => {
+                ui.label(theme::channel_label(
+                    mailbox.channel_name.as_deref(),
+                    &mailbox.channel,
+                ));
                 ui.monospace(&mailbox.endpoint);
-                ui.label("Mailbox address");
-                ui.text_edit_singleline(address);
-                ui.label("Peer authentication key");
-                ui.text_edit_singleline(key);
+                field(ui, "Mailbox address", address, "peer:…", focus);
                 let endpoint_matches = airc_api::text::parse_peer_addr(address.trim())
                     .is_some_and(|addr| airc_api::text::peer(&addr.peer) == mailbox.endpoint);
-                if !endpoint_matches {
-                    ui.label(caption("Enter an address for this mailbox endpoint."));
+                if !address.trim().is_empty() && !endpoint_matches {
+                    ui.label(caption("This address belongs to another endpoint."));
                 }
+                field(ui, "Peer authentication key", key, "", false);
                 let key_valid = airc_api::text::parse_peer_auth_key(key.trim()).is_some();
-                if !key_valid {
-                    ui.label(caption("Enter a mailbox peer authentication key."));
+                if !key.trim().is_empty() && !key_valid {
+                    ui.label(caption("This is not a peer authentication key."));
                 }
                 (
                     "Save registration",

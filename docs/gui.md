@@ -849,6 +849,7 @@ launch, at **Daemon**, when the state directory holds no `keys.json`.
 | | **Keyboard shortcuts** | The shortcuts of the application menu's commands, read from the same table as the menu, and the keys of the composer. They are shown, not edited. |
 | Connections | **Daemon** | The attached daemon's state and service, its facts, and the first setup. |
 | | **Peers** | The daemon's saved peers and the pairing form. |
+| | **Mailboxes** | The keyless mailboxes registered in the daemon's channels, their statistics, and their setup. |
 | | **Network** | [`daemon.yaml`](daemon.md#settings). |
 | | **Other daemons** | The local daemons, recent state directories, and SSH connections the application can attach to. |
 
@@ -946,17 +947,24 @@ network settings, and set up a state directory that has no identity.
   pasted text that is not a pairing address, has no direct route, or is
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
-- **Peers** also shows mailbox registrations by channel, with the sponsor's
-  identity and display name, authorization, and connection state. Sponsors
-  can edit a registration, retry sync, withdraw the registration, and view
-  authenticated group statistics with their freshness. An admin can revoke
-  mailbox authorization for the selected channel. The participant
-  pane previews membership revocation across channels where the acting
-  identity holds the creator seat and reports each result after applying it.
-- On macOS and Linux desktops, **Set up mailbox…** under **Peers** starts
-  a keyless mailbox and registers it for the selected writer channels.
-  Choose a Linux service over SSH, Docker on this computer, or Docker
-  over SSH. [SSH mailbox setup](mailbox.md#set-up-a-mailbox-over-ssh) ·
+- **Mailboxes** lists the mailbox registrations of the daemon's channels,
+  one row per channel, in the form of a peer row: a state dot and tag
+  (**Connected**, **Offline**, **Storage full**, or **Revoked**), the
+  channel, and the mailbox ID with a copy button. Under it are the sponsor
+  and, for a sponsor, the latest authenticated statistics: retained
+  envelopes and ciphertext size, envelopes received and offered in the last
+  two minutes, and when the report arrived and the mailbox last synced. A
+  report that is old or whose connection was lost is marked **Stale
+  report**. The row's menu holds **Retry sync**, **Edit registration…**,
+  and **Withdraw sponsorship…** for a sponsor, and **Revoke
+  authorization…** for an admin of the channel.
+- The participant pane previews membership revocation across channels
+  where the acting identity holds the creator seat and reports each result
+  after applying it.
+- On macOS and Linux desktops, **Set up mailbox…** under **Mailboxes**
+  starts a keyless mailbox and registers it for the selected writer
+  channels. Choose a Linux service over SSH, Docker on this computer, or
+  Docker over SSH. [SSH mailbox setup](mailbox.md#set-up-a-mailbox-over-ssh) ·
   [Docker mailbox setup](mailbox.md#run-a-mailbox-in-docker)
 - On macOS and Linux, **Add SSH connection…** under **Other daemons** takes two
   steps. The first takes a name and an OpenSSH host alias or `user@host`.

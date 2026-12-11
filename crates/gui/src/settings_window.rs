@@ -79,6 +79,8 @@ pub(crate) enum Pane {
     Daemon,
     /// The peers the daemon keeps.
     Peers,
+    /// The keyless mailboxes registered in the daemon's channels.
+    Mailboxes,
     /// The daemon's routing and discovery.
     Network,
     /// The other daemons the application can attach to.
@@ -110,7 +112,13 @@ impl Pane {
         ),
         (
             "Connections",
-            &[Self::Daemon, Self::Peers, Self::Network, Self::Daemons],
+            &[
+                Self::Daemon,
+                Self::Peers,
+                Self::Mailboxes,
+                Self::Network,
+                Self::Daemons,
+            ],
         ),
     ];
 
@@ -127,6 +135,7 @@ impl Pane {
             Self::Keyboard => "Keyboard shortcuts",
             Self::Daemon => "Daemon",
             Self::Peers => "Peers",
+            Self::Mailboxes => "Mailboxes",
             Self::Network => "Network",
             Self::Daemons => "Other daemons",
         }
@@ -145,6 +154,7 @@ impl Pane {
             Self::Keyboard => Glyph::Keyboard,
             Self::Daemon => Glyph::Daemon,
             Self::Peers => Glyph::Peers,
+            Self::Mailboxes => Glyph::Mailboxes,
             Self::Network => Glyph::Network,
             Self::Daemons => Glyph::Daemons,
         }
@@ -164,6 +174,7 @@ impl Pane {
         match self {
             Self::Daemon => Some(Section::Daemon),
             Self::Peers => Some(Section::Peers),
+            Self::Mailboxes => Some(Section::Mailboxes),
             Self::Network => Some(Section::Network),
             Self::Daemons => Some(Section::Daemons),
             _ => None,
@@ -174,6 +185,7 @@ impl Pane {
         match section {
             Section::Daemon => Self::Daemon,
             Section::Peers => Self::Peers,
+            Section::Mailboxes => Self::Mailboxes,
             Section::Network => Self::Network,
             Section::Daemons => Self::Daemons,
         }
@@ -395,7 +407,7 @@ impl SettingsWindow {
         // A window too short for the navigation at its full size draws it
         // closer, so that every pane stays in view at the smallest window.
         let (head, tall, gap) = if ui.available_height() < ROOMY {
-            (34.0, 21.0, 3.0)
+            (32.0, 19.0, 2.0)
         } else {
             (40.0, 28.0, 8.0)
         };
@@ -636,7 +648,7 @@ impl SettingsWindow {
                 self.ignored_chat(ui, workspace, shown, actions)
             }
             (Pane::Profile | Pane::Status | Pane::Identity | Pane::IgnoredChat, ..) => {}
-            (Pane::Daemon | Pane::Peers | Pane::Network | Pane::Daemons, ..) => {
+            (Pane::Daemon | Pane::Peers | Pane::Mailboxes | Pane::Network | Pane::Daemons, ..) => {
                 let action = self.daemon.body(ui, status, &shown.choices);
                 actions.extend(action.map(daemon_action));
             }

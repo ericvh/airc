@@ -85,6 +85,8 @@ pub(crate) enum Section {
     Daemon,
     /// The peers it keeps.
     Peers,
+    /// The mailboxes registered in its channels.
+    Mailboxes,
     /// Its routing and discovery.
     Network,
     /// The other daemons the application can attach to.
@@ -287,7 +289,12 @@ impl DaemonPane {
         }
         if status.is_none() {
             self.peers = peers::Inventory::default();
-        } else if shown && matches!(self.section, Section::Daemon | Section::Peers) {
+        } else if shown
+            && matches!(
+                self.section,
+                Section::Daemon | Section::Peers | Section::Mailboxes
+            )
+        {
             self.peers.refresh(ctx, &choices.target);
         }
         action
@@ -308,6 +315,7 @@ impl DaemonPane {
         match self.section {
             Section::Daemon => self.status(ui, status, choices),
             Section::Peers => self.peer_connections(ui, status, choices),
+            Section::Mailboxes => self.mailboxes(ui, status, choices),
             Section::Network => {
                 self.network(ui, status);
                 None
@@ -323,7 +331,7 @@ impl DaemonPane {
         match self.section {
             Section::Network => self.remote.is_none(),
             Section::Peers => self.adding_peer,
-            Section::Daemon | Section::Daemons => false,
+            Section::Daemon | Section::Mailboxes | Section::Daemons => false,
         }
     }
 
