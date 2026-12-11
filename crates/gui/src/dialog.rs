@@ -27,6 +27,7 @@ pub(crate) struct Dialog {
     retry: Retry,
     focus: bool,
     details: Details,
+    invitation_copied_at: Option<f64>,
 }
 
 pub(crate) enum Content {
@@ -169,12 +170,6 @@ pub(crate) enum DialogAction {
     Countdown(crate::countdown::ListAction),
 }
 
-pub(crate) fn copy_invitation(ctx: &Context, invite: &Invite) {
-    ctx.copy_text(invite.invite.clone());
-    let now = ctx.input(|input| input.time);
-    ctx.data_mut(|data| data.insert_temp(Id::unique("invitation-copied"), now));
-}
-
 impl Dialog {
     pub fn new(content: Content) -> Self {
         Self {
@@ -183,6 +178,14 @@ impl Dialog {
             retry: Retry::default(),
             focus: true,
             details: Details::default(),
+            invitation_copied_at: None,
+        }
+    }
+
+    pub(crate) fn copy_invitation(&mut self, ctx: &Context) {
+        if let Content::Invitation(invite) = &self.content {
+            ctx.copy_text(invite.invite.clone());
+            self.invitation_copied_at = Some(ctx.input(|input| input.time));
         }
     }
 
@@ -265,16 +268,13 @@ impl Dialog {
                         .clicked()
                         .then_some(DialogAction::Close)
                 })
-            } else if let Content::Invitation(invite) = &self.content {
-                let id = egui::Id::unique("invitation-copied");
+            } else if matches!(&self.content, Content::Invitation(_)) {
                 let now = ui.input(|input| input.time);
-                let copied = ui
-                    .data(|data| data.get_temp::<f64>(id))
-                    .is_some_and(|at| now - at < 2.0);
+                let copied = self.invitation_copied_at.is_some_and(|at| now - at < 2.0);
                 widgets::trailing(ui, |ui| {
                     let label = if copied { "Copied" } else { "Copy invitation" };
                     if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
-                        copy_invitation(ui.ctx(), invite);
+                        self.copy_invitation(ui.ctx());
                     }
                     if copied {
                         ui.ctx()

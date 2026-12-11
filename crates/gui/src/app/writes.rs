@@ -247,10 +247,12 @@ impl Chat {
                 self.select(stream);
             }
             WriteResult::Invite(invite) => {
-                if matches!(target, PendingWrite::InviteCopy) {
-                    crate::dialog::copy_invitation(&self.ctx, &invite);
-                }
                 self.app.open(Content::Invitation(invite));
+                if matches!(target, PendingWrite::InviteCopy)
+                    && let Some(dialog) = &mut self.app.modal
+                {
+                    dialog.copy_invitation(&self.ctx);
+                }
             }
             WriteResult::CompactContact(contact) => self.app.open(Content::CompactContact(contact)),
             WriteResult::Written(written) => match target {
