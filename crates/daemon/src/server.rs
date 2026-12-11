@@ -40,6 +40,7 @@ mod mailboxes;
 mod mentions;
 mod messages;
 mod migration;
+mod mutes;
 mod names;
 mod owners;
 mod peers;

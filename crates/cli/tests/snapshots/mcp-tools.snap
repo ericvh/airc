@@ -1256,6 +1256,53 @@ source: crates/cli/tests/mcp.rs
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Sets or clears a private notification mute for the acting identity. Set active to true to mute or false to clear the explicit rule. Omit sub to mute an entire channel, including its sub-channels. Muted messages stay readable.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "Whether the rule is active.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token or name.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "active"
+        ],
+        "type": "object"
+      },
+      "name": "set_mute"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the acting identity's explicit notification mutes. A channel rule also covers all its sub-channels.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "mutes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
         "readOnlyHint": true
@@ -1353,7 +1400,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Returns a bounded page of unread addressed message references and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.",
+      "description": "Returns a bounded page of unread addressed message references eligible for notifications and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

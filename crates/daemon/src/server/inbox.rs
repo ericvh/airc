@@ -1,6 +1,6 @@
 //! Read-only inbox snapshots and identity-scoped change waits.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::pending;
 use std::hash::{BuildHasher, Hash, Hasher};
 
@@ -11,6 +11,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use super::connection::admission_ended;
+use super::mutes::ChannelMutes;
 use super::waiting::{self, Wait};
 use super::{Core, Request, Shared, api, page_limit, result, text};
 
@@ -93,19 +94,31 @@ impl Shared {
         }
     }
 
-    fn inbox_channels(&self, core: &mut Core) -> Result<Vec<ChannelId>, api::Error> {
+    fn inbox_channels(
+        &self,
+        core: &mut Core,
+        mutes: &BTreeMap<ChannelId, ChannelMutes>,
+    ) -> Result<Vec<ChannelId>, api::Error> {
         if self.me != self.main {
             self.active_helper(core)?;
         }
-        self.scoped_channels(core)
+        let mut channels = self.scoped_channels(core)?;
+        channels.retain(|channel| !mutes.get(channel).is_some_and(ChannelMutes::mutes_channel));
+        Ok(channels)
     }
 
-    fn inbox_revision(&self, core: &mut Core, channels: &[ChannelId]) -> u64 {
+    fn inbox_revision(
+        &self,
+        core: &mut Core,
+        channels: &[ChannelId],
+        mutes: &BTreeMap<ChannelId, ChannelMutes>,
+    ) -> u64 {
         let mut hash = self.inbox_revisions.build_hasher();
         self.me.hash(&mut hash);
         for channel in channels {
             let ignores = self.channel_ignores(core, channel);
-            let marker = if ignores.is_empty() {
+            let mute = mutes.get(channel);
+            let marker = if ignores.is_empty() && mute.is_none() {
                 core.node
                     .unread_addressed_revision(&self.me, channel)
                     .ok()
@@ -118,6 +131,9 @@ impl Shared {
                 let mut filtered = std::hash::DefaultHasher::new();
                 let mut found = false;
                 self.visit_addressed(core, channel, &ignores, usize::MAX, |_, item| {
+                    if mute.is_some_and(|mute| mute.mutes_item(item)) {
+                        return false;
+                    }
                     found = true;
                     (item.position, &item.id).hash(&mut filtered);
                     true
@@ -134,10 +150,14 @@ impl Shared {
 
     fn inbox_read(&self, limit: usize) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let channels = self.inbox_channels(&mut core)?;
-        let revision = self.inbox_revision(&mut core, &channels);
+        let mutes = self.inbox_mutes(&core);
+        let channels = self.inbox_channels(&mut core, &mutes)?;
+        let revision = self.inbox_revision(&mut core, &channels, &mutes);
         let mut items =
-            self.addressed_page(&mut core, &channels, limit + 1, |_, _, channel, item| {
+            self.addressed_page(&mut core, &channels, limit + 1, |_, id, channel, item| {
+                if mutes.get(id).is_some_and(|mute| mute.mutes_item(item)) {
+                    return None;
+                }
                 let origin = match &item.body {
                     Body::SubMention { sub, source, .. } => Some(api::InboxOrigin {
                         sub: text::message(sub),
@@ -176,8 +196,9 @@ impl Shared {
         tokio::select! {
             outcome = waiting::until(changes, || {
                 let mut core = self.core();
-                let channels = self.inbox_channels(&mut core)?;
-                let revision = self.inbox_revision(&mut core, &channels);
+                let mutes = self.inbox_mutes(&core);
+                let channels = self.inbox_channels(&mut core, &mutes)?;
+                let revision = self.inbox_revision(&mut core, &channels, &mutes);
                 let changed = revision != after;
                 if changed || Instant::now() >= deadline {
                     return result(api::InboxChange {

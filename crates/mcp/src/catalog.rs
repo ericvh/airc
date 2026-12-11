@@ -127,6 +127,10 @@ tools! {
         "Adds or removes a private ignore for the acting identity. Set active to true to hide chat or false to restore it. Scope is a message with its channel, an identity with an optional channel, or a stable owner. No entry is written.";
     "ignores" => IgnoreList [Reads]
         "Lists the acting identity's private chat ignores.";
+    "set_mute" => MuteSet [Local]
+        "Sets or clears a private notification mute for the acting identity. Set active to true to mute or false to clear the explicit rule. Omit sub to mute an entire channel, including its sub-channels. Muted messages stay readable.";
+    "mutes" => MuteList [Reads]
+        "Lists the acting identity's explicit notification mutes. A channel rule also covers all its sub-channels.";
     "message_at" => MessageAt [Reads, peer_text]
         "Finds the readable timeline entry at a date or at the beginning without moving the read cursor.";
     "ack" => MessageAck [Cursor]
@@ -138,7 +142,7 @@ tools! {
         due, or `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries \
         handled, and change or remove a reminder with `save`.";
     "inbox" => InboxRead [Reads]
-        "Returns a bounded page of unread addressed message references and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
+        "Returns a bounded page of unread addressed message references eligible for notifications and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
     "inbox_wait" => InboxWait [Reads]
         "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.";
     "mentions" => MessageMentions [Reads, peer_text]

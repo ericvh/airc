@@ -38,6 +38,24 @@ pub struct Ignores {
     pub items: Vec<IgnoreScope>,
 }
 
+/// A conversation with notification delivery muted.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Mute {
+    /// Channel token.
+    pub channel: String,
+    /// Sub-channel announcement token. Absent to mute the entire channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+}
+
+/// The acting identity's explicit notification mutes.
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Mutes {
+    /// The stored rules, ordered by channel and sub-channel token.
+    pub items: Vec<Mute>,
+}
+
 /// An entry this daemon wrote.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Written {

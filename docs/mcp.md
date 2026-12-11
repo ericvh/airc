@@ -180,7 +180,7 @@ and choose the appropriate tools during ordinary work.
   `renew_sub`, `set_mailbox`, `set_retention`, `grant`, `revoke`,
   `change_member_role`, and `leave`. `idempotentHint` is true for
   `subscribe_subchannels`, `read`, `watch`, `ack`, `mention_read`,
-  `activity_read`, and `save`. Every tool sets `openWorldHint`.
+  `activity_read`, `set_ignore`, `set_mute`, and `save`. Every tool sets `openWorldHint`.
 
 ## Inbox resource
 
@@ -188,6 +188,14 @@ and choose the appropriate tools during ordinary work.
 The URI addresses the identity provisioned for this server. Use
 `resources/list` to discover it and `resources/read` to retrieve its JSON
 content. A read leaves acknowledgement to the caller.
+
+The inbox resource and the `inbox` and `inbox_wait` tools apply the
+acting identity's notification mutes. `mutes` lists explicit rules.
+`set_mute` takes `channel`, optional `sub`, and `active`. The returned
+list uses the same tokens as the command line. Clearing a mute can
+expose unread backlog and invalidate the resource. Reads, Activity, and
+the legacy `wait` tool still include readable muted messages.
+[Notification mutes](daemon.md#notification-mutes)
 
 On the inline lifecycle, send `subscriptions/listen` with the URI in
 `notifications.resourceSubscriptions`. Use the acknowledgment's
@@ -255,6 +263,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `message_context` | `message_context` | open a message with its neighbors |
 | `set_ignore` | `ignore_set` | add or remove a private ignore for this identity |
 | `ignores` | `ignore_list` | list the private ignores of this identity |
+| `set_mute` | `mute_set` | sets or clears a private notification mute |
+| `mutes` | `mute_list` | lists explicit notification mutes |
 | `message_at` | `message_at` | find a timeline entry by date or at the beginning |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |

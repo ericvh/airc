@@ -723,6 +723,8 @@ fn the_server_follows_the_protocol() {
             "message_context",
             "set_ignore",
             "ignores",
+            "set_mute",
+            "mutes",
             "message_at",
             "ack",
             "wait",
@@ -1553,6 +1555,26 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     let activity = sub.call("activity", json!({}));
     assert_eq!(items(&activity, "items").len(), 1);
     assert_eq!(activity["items"][0]["target"]["channel"], channel);
+    assert_eq!(
+        sub.fails("set_mute", json!({"channel": outside, "active": true})),
+        "unknown_channel"
+    );
+    assert_eq!(
+        sub.call("set_mute", json!({"channel": channel, "active": true})),
+        json!({"items":[{"channel": channel}]})
+    );
+    assert_eq!(parent.call("mutes", json!({})), json!({"items":[]}));
+    assert_eq!(
+        party.json(&["--as", &helper, "mute", "list"]),
+        sub.call("mutes", json!({})),
+    );
+    assert_eq!(sub.call("inbox", json!({}))["items"], json!([]));
+    assert_eq!(sub.call("activity", json!({})), activity);
+    assert_eq!(
+        sub.call("set_mute", json!({"channel": channel, "active": false})),
+        json!({"items":[]})
+    );
+    assert_eq!(sub.call("inbox", json!({})), inbox);
     assert_eq!(
         sub.fails("activity_read", json!({ "event": outside_message })),
         "not_found"

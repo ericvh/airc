@@ -37,6 +37,25 @@ pub(crate) struct IgnoreArgs {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum MuteCommand {
+    /// Suppress notifications from a conversation.
+    Add(MuteArgs),
+    /// Clear an explicit mute for a conversation.
+    Remove(MuteArgs),
+    /// List explicit mutes for the acting identity.
+    List,
+}
+
+#[derive(Args)]
+pub(crate) struct MuteArgs {
+    /// Channel name or token (ch:…). Without --sub the rule covers its sub-channels.
+    pub(crate) channel: String,
+    /// Sub-channel announcement token (msg:…).
+    #[arg(long, value_name = "SUBCHANNEL")]
+    pub(crate) sub: Option<String>,
+}
+
+#[derive(Subcommand)]
 pub(crate) enum MessageCommand {
     /// Send a message with an attachment from a local file.
     Attach(AttachArgs),

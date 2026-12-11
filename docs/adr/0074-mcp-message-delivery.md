@@ -4,8 +4,9 @@
 
 Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
-subscription lifecycles. Shared mutes and the authorized workflow work
-remain open. Completion requires an agent to carry out its authorized
+subscription lifecycles. The daemon, CLI, and MCP share notification
+mutes. Desktop integration and the authorized workflows remain open.
+Completion requires an agent to carry out its authorized
 AiRC work through MCP alone. Standard MCP
 delivery and host wake-up are separate compatibility checks. This
 proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
@@ -271,6 +272,18 @@ helper closes its inline subscription and blocks later reads and
 subscriptions. A blocked-writer fixture checks that an ended
 observation discards its queued update, including an update queued
 behind an SDK protocol-error response.
+[Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
+
+The daemon stores per-identity notification mutes in `state.json`
+version 7. The CLI and MCP list and set the same rules. The inbox
+filters whole channels and signed sub-channel mention origins.
+Real stdio tests verify that an unread notice from a muted, unfollowed
+sub-channel leaves both the page and revision unchanged after a rename.
+Removing the rule exposes the notice at its existing acknowledgment
+position. Ordinary reads, legacy waits, and unread Activity keep the
+notice. Desktop integration and legacy import are pending.
+[State upgrade test](../../crates/daemon/src/state/saved.rs) ·
+[Mute CLI test](../../crates/cli/tests/cli/mutes.rs) ·
 [Resource process tests](../../crates/cli/tests/mcp/inbox_resources.rs)
 
 1. Compare the old wait and the new inbox against two loopback daemons.

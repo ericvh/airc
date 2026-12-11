@@ -160,6 +160,8 @@ requests! {
     MessageSend { channel } => [Channel(channel)] handle_message.await;
     IgnoreSet => [Identity, local] handle_ignore;
     IgnoreList => [Identity] handle_ignore;
+    MuteSet { channel } => [Channel(channel)] handle_mute;
+    MuteList => [Identity] handle_mute;
     MessageForward { channel, from } => [Forward { channel, from }] handle_message.await;
     MessageDm => [Daemon] handle_message.await;
     MessagePending { channel } => [Channel(channel)] handle_message.await;

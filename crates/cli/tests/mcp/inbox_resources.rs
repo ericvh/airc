@@ -100,6 +100,112 @@ fn open_connections(party: &Party, number: usize) {
 }
 
 #[test]
+fn notification_mutes_scope_inbox_updates_using_the_original_conversation() {
+    let (mut sender, mut receiver, channel) = pair(("mute-sender", "mute-receiver"));
+    let identity = text(&receiver.json(&["identity", "show"]), "identity");
+    let sub = text(
+        &sender.json(&["subchannel", "create", &channel, "unfollowed"]),
+        "id",
+    );
+    receiver.until(&["subchannel", "list", &channel], |result| {
+        result["subchannels"][0]["id"] == sub
+    });
+    assert_eq!(
+        receiver.json(&["subchannel", "subscriptions", &channel])["patterns"],
+        json!([]),
+    );
+    assert_eq!(
+        receiver.json(&["mute", "add", &channel, "--sub", &sub]),
+        json!({"items":[{"channel":channel, "sub":sub}]}),
+    );
+    sender.json(&["subchannel", "rename", &channel, &sub, "renamed"]);
+    receiver.until(&["subchannel", "list", &channel], |result| {
+        result["subchannels"][0]["name"] == "renamed"
+    });
+
+    let mut mcp = start_inline(&receiver, &["mcp"]);
+    let listener = listen(&mut mcp);
+    let main = publish(&sender, &receiver, &channel, "ordinary mention");
+    observe(&mut mcp, Some(listener));
+    let before = mcp.call("inbox", json!({"limit":1}));
+    assert_eq!(before["items"][0]["message"], main);
+    assert_eq!(before["more"], false);
+    let original = text(
+        &sender.json(&[
+            "message",
+            "send",
+            &channel,
+            "--sub",
+            &sub,
+            "muted mention",
+            "--mention",
+            &identity,
+        ]),
+        "id",
+    );
+    let activity = receiver.until(&["activity", "--kind", "mention"], |result| {
+        items(result, "items")
+            .iter()
+            .any(|row| row["target"]["message"] == original)
+    });
+    assert_eq!(activity["unread"], 2);
+    let history = receiver.json(&["message", "history", &channel, "--sub", &sub]);
+    assert!(
+        items(&history, "items")
+            .iter()
+            .all(|entry| entry["id"] != original)
+    );
+    let legacy = mcp.call("wait", json!({}));
+    let notice = &legacy["items"][1]["message"];
+    assert_eq!(legacy["items"].as_array().unwrap().len(), 2);
+    assert_ne!(notice["id"], original);
+    let notice_id = notice["id"].as_str().unwrap();
+    assert_eq!(
+        mcp.call(
+            "fetch_message",
+            json!({"channel":channel,"message":notice_id,"wait_ms":0})
+        )["id"],
+        notice_id,
+    );
+    assert_eq!(mcp.call("inbox", json!({"limit":1})), before);
+    assert_eq!(
+        mcp.call(
+            "inbox_wait",
+            json!({"revision":before["revision"],"wait_ms":30})
+        ),
+        json!({"revision":before["revision"],"changed":false}),
+    );
+    quiet(&mut mcp);
+
+    mcp.call("set_mute", json!({"channel":channel,"active":true}));
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp)["items"], json!([]));
+    mcp.call("set_mute", json!({"channel":channel,"active":false}));
+    observe(&mut mcp, Some(listener));
+    assert_eq!(snapshot(&mut mcp), before);
+    assert_eq!(
+        mcp.call("mutes", json!({})),
+        json!({"items":[{"channel":channel,"sub":sub}]}),
+    );
+    assert_eq!(
+        mcp.call(
+            "set_mute",
+            json!({"channel":channel,"sub":sub,"active":false})
+        ),
+        json!({"items":[]}),
+    );
+    observe(&mut mcp, Some(listener));
+    let backlog = snapshot(&mut mcp);
+    assert_eq!(backlog["items"][1]["message"], notice_id);
+    assert_eq!(backlog["items"][1]["position"], notice["position"]);
+    assert_eq!(backlog["items"][1]["origin"]["message"], original);
+    assert_eq!(receiver.json(&["activity", "--kind", "mention"]), activity);
+    assert_eq!(mcp.close(), 0);
+    sender.stop();
+    receiver.stop();
+}
+
+#[test]
 fn legacy_inbox_resource_subscribes_unsubscribes_and_catches_up_after_reconnect() {
     let (mut sender, mut receiver, channel) =
         pair(("legacy-inbox-sender", "legacy-inbox-receiver"));
@@ -243,6 +349,17 @@ fn helper_revocation_closes_its_inbox_and_refuses_inline_preflight() {
     let inbox = snapshot(&mut scoped);
     assert_eq!(items(&inbox, "items").len(), 1);
     assert_eq!(inbox["items"][0]["message"], in_scope["id"]);
+    scoped.call("set_mute", json!({"channel":channel,"active":true}));
+    observe(&mut scoped, Some(id));
+    let rules_on_disk = || {
+        let saved = std::fs::read(party.dir.join("state.json")).unwrap();
+        let saved: Value = serde_json::from_slice(&saved).unwrap();
+        saved
+            .get("mutes")
+            .and_then(|mutes| mutes.get(&helper))
+            .cloned()
+    };
+    assert_eq!(rules_on_disk(), Some(json!([{"channel":channel}])));
 
     primary.call("revoke", json!({"channel": channel, "identity": helper}));
     let ended = scoped.answer_before(id, Instant::now() + Duration::from_secs(5));
@@ -258,6 +375,7 @@ fn helper_revocation_closes_its_inbox_and_refuses_inline_preflight() {
     );
     assert_eq!(refused["error"]["code"], -32002);
     assert!(scoped.aside.iter().all(|frame| frame["method"] != ACK));
+    assert_eq!(rules_on_disk(), None);
     assert_eq!(scoped.close(), 0);
     assert_eq!(primary.close(), 0);
     party.stop();

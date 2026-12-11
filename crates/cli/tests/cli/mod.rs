@@ -14,6 +14,7 @@ mod identities;
 mod ignores;
 mod later;
 mod mailbox;
+mod mutes;
 mod names;
 mod output;
 mod peer_auth;

@@ -97,6 +97,8 @@ source: crates/cli/tests/cli/output.rs
     "migration_propose": "MigrationProposal",
     "migration_status": "MigrationStatus",
     "migration_unlock": "MigrationStatus",
+    "mute_list": "Mutes",
+    "mute_set": "Mutes",
     "owner_show": "{owners: [OwnerHistory]}",
     "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
@@ -2592,6 +2594,49 @@ source: crates/cli/tests/cli/output.rs
         "properties": {
           "op": {
             "const": "ignore_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets or clears a private notification mute. Result: [`Mutes`].",
+        "properties": {
+          "active": {
+            "description": "Whether the rule is active.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token or name.",
+            "type": "string"
+          },
+          "op": {
+            "const": "mute_set",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "active"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the acting identity's private notification mutes. Result: [`Mutes`].",
+        "properties": {
+          "op": {
+            "const": "mute_list",
             "type": "string"
           }
         },
@@ -10975,6 +11020,47 @@ source: crates/cli/tests/cli/output.rs
         "channel"
       ],
       "title": "MigrationStatus",
+      "type": "object"
+    },
+    "Mutes": {
+      "$defs": {
+        "Mute": {
+          "additionalProperties": false,
+          "description": "A conversation with notification delivery muted.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token. Absent to mute the entire channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The acting identity's explicit notification mutes.",
+      "properties": {
+        "items": {
+          "description": "The stored rules, ordered by channel and sub-channel token.",
+          "items": {
+            "$ref": "#/$defs/Mute"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "Mutes",
       "type": "object"
     },
     "OwnerHistory": {

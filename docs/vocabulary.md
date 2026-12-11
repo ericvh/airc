@@ -61,6 +61,7 @@ The documents that state the rules are linked from each section.
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
 | Cross-channel membership revocation | A preview and batch of ordinary membership revocations in tracked groups where the acting identity holds the creator seat | `channel_revoke_plan`, `channel_revoke_batch`, `airc channel revoke-all` |
 | Stream | A channel's main stream or one sub-channel, each with its own read cursor | `ReadableStream` |
+| Notification mute | An acting identity's private rule that suppresses notifications for a channel or one sub-channel | `Mute`, `mute_list`, `mute_set`, `airc mute` |
 | Role | `reader`, `writer`, `operator`, or `admin`, in increasing authority | `Role` |
 | Operator (role) | A member that can manage keys and some membership, below admin | `Role::Operator` |
 | History access | Whether a new member reads from its admission (`new`) or from the start (`full`) | `History` |

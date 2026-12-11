@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-/// Version 6 adds the local ignores of each acting identity.
-const VERSION: u32 = 6;
+/// Version 7 adds notification mutes for each acting identity.
+const VERSION: u32 = 7;
 
 fn legacy_version() -> u32 {
     1
@@ -96,6 +96,9 @@ pub struct Saved {
     /// Private chat filters, by acting identity token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ignores: BTreeMap<String, BTreeSet<airc_api::api::IgnoreScope>>,
+    /// Private notification mutes, by acting identity token.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mutes: BTreeMap<String, BTreeSet<airc_api::api::Mute>>,
     /// What the daemon saw of each peer added by address, by endpoint ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peer_history: BTreeMap<String, PeerHistory>,
@@ -508,6 +511,37 @@ mod tests {
         assert!(saved.ignores.is_empty());
         assert_eq!(fs::read(paths.dir.join("state.json.v5")).unwrap(), original);
         assert_eq!(Saved::load(&paths).unwrap(), saved);
+    }
+
+    #[test]
+    fn v6_preserves_ignores_and_unread_positions_when_adding_mutes() {
+        let (_temp, paths) = scratch("saved-v6-mutes");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let original = br#"{
+            "version": 6,
+            "ignores": {"id:me":[{"kind":"owner","owner":"owner:one"}]},
+            "cursors": {"ch:team":2},
+            "activity_reads": {"id:me":["src:1"]}
+        }"#;
+        fs::write(paths.saved(), original).unwrap();
+        let saved = upgrade(&paths).unwrap();
+        assert!(saved.mutes.is_empty());
+        assert_eq!(saved.cursors["ch:team"], 2);
+        assert!(saved.activity_reads["id:me"].contains("src:1"));
+        assert!(
+            saved.ignores["id:me"].contains(&airc_api::api::IgnoreScope::Owner {
+                owner: "owner:one".to_owned(),
+            })
+        );
+        let backup = paths.dir.join("state.json.v6");
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(upgrade(&paths).unwrap(), saved);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fs::read(paths.saved()).unwrap()).unwrap()
+                ["version"],
+            7
+        );
     }
 
     #[test]

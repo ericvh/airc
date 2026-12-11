@@ -146,6 +146,8 @@ operation_results! {
     MessageRead = "message_read" => Messages,
     IgnoreSet = "ignore_set" => Ignores,
     IgnoreList = "ignore_list" => Ignores,
+    MuteSet = "mute_set" => Mutes,
+    MuteList = "mute_list" => Mutes,
     MessageHistory = "message_history" => HistoryPage,
     MessageTimeline = "message_timeline" => TimelinePage,
     MessageThread = "message_thread" => ThreadPage,

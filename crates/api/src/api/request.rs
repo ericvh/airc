@@ -789,6 +789,18 @@ pub enum Request {
     },
     /// Lists the private ignores of the acting identity. Result: [`Ignores`].
     IgnoreList,
+    /// Sets or clears a private notification mute. Result: [`Mutes`].
+    MuteSet {
+        /// Channel token or name.
+        channel: String,
+        /// Sub-channel announcement token. Absent to mute the entire channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Whether the rule is active.
+        active: bool,
+    },
+    /// Lists the acting identity's private notification mutes. Result: [`Mutes`].
+    MuteList,
     /// Reads entries of a channel in read-position order. Result:
     /// [`Messages`].
     MessageRead {
