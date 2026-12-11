@@ -7,7 +7,7 @@ use crate::{
     attachment::Destination,
     commands::{self, Command},
     composer,
-    dialog::{Content, InviteForm},
+    dialog::Content,
     finder::FinderAction,
     message,
     panels::{NavAction, RailAction, Scope},
@@ -127,13 +127,10 @@ impl Chat {
             Command::NewDirect => Action::Navigation(NavAction::Direct),
             Command::Join => Action::Navigation(NavAction::Join),
             Command::Invite => {
-                let (Some(stream), Some(role)) = (&self.app.stream, self.invite_role()) else {
+                if self.app.stream.is_none() || self.invite_role().is_none() {
                     return;
-                };
-                Action::Dialog(Content::Invite(InviteForm::new(
-                    stream.channel.clone(),
-                    role == Role::Admin,
-                )))
+                }
+                Action::OpenChannel(crate::channel_window::Pane::Invitations)
             }
             Command::Attach => {
                 let Some(destination) = self.composer_destination() else {
@@ -201,10 +198,10 @@ impl Chat {
                 Action::Navigation(NavAction::Select(stream))
             }
             Command::Follow => {
-                let Some(form) = self.app.subscriptions() else {
+                if self.app.group.is_none() {
                     return;
-                };
-                Action::Dialog(Content::Subscriptions(form))
+                }
+                Action::OpenChannel(crate::channel_window::Pane::Following)
             }
             Command::Leave => {
                 let Some(stream) = &self.app.stream else {

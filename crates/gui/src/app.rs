@@ -156,6 +156,8 @@ struct App {
     participant: Option<ParticipantView>,
     /// The settings window, while it is open.
     settings: Option<SettingsWindow>,
+    /// The channel window of the open conversation, while it is open.
+    channel_window: Option<crate::channel_window::ChannelWindow>,
     /// Avatar textures by token, and the tokens asked for.
     faces: HashMap<String, egui::TextureHandle>,
     face_requests: HashMap<crate::daemon::AvatarRequest, Option<Instant>>,

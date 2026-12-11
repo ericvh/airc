@@ -48,12 +48,14 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     let mut screen = Screen::new(&owner);
     screen.until("Message #Channel administration");
 
-    screen.click_control(Id::unique("conversation-options"));
-    screen.click("Grant access…");
-    screen.until("Contact token");
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
     screen.input(&contact);
-    screen.click("Grant access");
+    screen.click_bottom("Grant access");
     wait_for_role(&mut screen, &identity, Some(Role::Writer));
+    screen.until("Access granted.");
+    screen.close_channel_window();
 
     screen.click_control(Id::unique("conversation-details"));
     let menu = Id::unique(("member-options", Some(identity.as_str())));
@@ -132,11 +134,12 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
         .unwrap();
     wait_for_role(&mut screen, &operator_status.identity, Some(Role::Operator));
 
-    screen.click_control(Id::unique("conversation-options"));
-    screen.click("Request channel keys…");
-    screen.click("Send request");
+    screen.open_channel_window();
+    screen.click_top("Keys");
+    screen.click("Request keys");
     screen.until("Channel key request sent.");
     screen.until("asked for the channel keys again");
+    screen.close_channel_window();
 
     let contract: Written = owner_api
         .call_as(&Request::ContractDeclare {
@@ -194,20 +197,17 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
     let channel = api.create("Manage channel");
     let mut screen = Screen::new(&owner);
     screen.until("Message #Manage channel");
-    let open = |screen: &mut Screen, entry| {
-        screen.click_control(Id::unique("conversation-options"));
-        screen.click(entry);
-    };
+    screen.open_channel_window();
 
-    open(&mut screen, "Channel settings…");
+    screen.click_top("Policy");
     screen.click("Authors can edit their messages");
     screen.click("Save policy");
     screen.wait_for("the policy changed", |screen| {
         (!screen.chat.app.group.as_ref()?.policy.as_ref()?.edits).then_some(())
     });
+    screen.until("Policy saved.");
 
-    open(&mut screen, "Channel settings…");
-    screen.click("Forge");
+    screen.click_top("Forge");
     screen.click("GitLab");
     screen.click("owner/project");
     screen.input("team/tools/project");
@@ -217,7 +217,7 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
         (list["channels"][0]["forge"]["repository"] == "team/tools/project").then_some(())
     });
 
-    open(&mut screen, "Helpers…");
+    screen.click_top("Helpers");
     screen.click("Channel limit");
     screen.input("1");
     screen.click("Create helper");
@@ -232,8 +232,9 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
             .find(|member| member.issuer.is_some())
             .cloned()
     });
-    open(&mut screen, "Helpers…");
-    screen.click(crate::theme::short(&helper.identity));
+    let menu = Id::unique(("helper-options", &helper.identity));
+    screen.click_control(menu);
+    screen.click("Renew…");
     screen.click("Renew helper");
     screen.wait_for("the helper's expiry advanced", |screen| {
         screen
@@ -248,10 +249,9 @@ fn desktop_sets_channel_policy_and_forge_and_manages_its_helpers() {
             })
             .map(|_| ())
     });
-    open(&mut screen, "Helpers…");
-    screen.click(crate::theme::short(&helper.identity));
-    screen.click("Remove");
-    screen.click("Remove helper");
+    screen.click_control(menu);
+    screen.click("Remove…");
+    screen.click("Remove member");
     screen.wait_for("the helper was removed", |_| {
         let members = api
             .call(&Request::ChannelMembers {

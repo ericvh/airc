@@ -343,6 +343,31 @@ impl Screen {
         self.click_at(position);
     }
 
+    /// Clicks the lowest of the labels that read `text`, such as a button in
+    /// the bar under a pane whose navigation names it too.
+    pub(super) fn click_bottom(&mut self, text: &str) {
+        let position = self.wait_for(text, |screen| {
+            screen
+                .labels
+                .iter()
+                .filter(|(label, _)| label == text)
+                .map(|(_, position)| *position)
+                .max_by(|a, b| a.y.total_cmp(&b.y))
+        });
+        self.click_at(position);
+    }
+
+    /// Opens the channel window of the open conversation from its menu.
+    pub(super) fn open_channel_window(&mut self) {
+        self.click_control(Id::unique("conversation-options"));
+        self.click("Channel settings…");
+    }
+
+    /// Closes the channel window.
+    pub(super) fn close_channel_window(&mut self) {
+        self.click_control(Id::unique(crate::channel_window::CLOSE));
+    }
+
     /// Clicks the topmost of the labels that read `text`.
     pub(super) fn click_top(&mut self, text: &str) {
         let position = self.wait_for(text, |screen| {
@@ -422,9 +447,9 @@ impl Screen {
     }
 
     pub(super) fn create_subchannel(&mut self, name: &str, heading: &str) -> String {
-        self.click_control(Id::unique("conversation-options"));
-        self.click("Create sub-channel here…");
-        self.until("Create a sub-channel");
+        self.open_channel_window();
+        self.click_top("Sub-channels");
+        self.click("e.g. build");
         self.input(name);
         self.click("Create sub-channel");
         self.until(heading);
@@ -449,7 +474,7 @@ impl Screen {
         self.click_control(Id::unique("conversation-options"));
         self.click("Invite participants…");
         if observer {
-            self.click("Read only");
+            self.click("Reader");
             self.copied_text = None;
             self.click("Generate and copy");
         } else {
@@ -468,6 +493,7 @@ impl Screen {
             assert_eq!(self.copied_text.as_deref(), Some(result.invite.as_str()));
         }
         self.click("Done");
+        self.close_channel_window();
         result
     }
 }

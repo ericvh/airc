@@ -7,7 +7,7 @@ use crate::attachment::Destination;
 use crate::composer;
 use crate::countdown::ListAction;
 use crate::daemon::{Anchor, Query, Stream, Target};
-use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
+use crate::dialog::{Content, DialogAction, ForwardForm, RoleForm};
 use crate::finder::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
@@ -29,6 +29,10 @@ pub(super) enum Action {
     Navigation(NavAction),
     Dialog(Content),
     DialogAction(DialogAction),
+    /// Open the channel window of the open conversation at a pane.
+    OpenChannel(crate::channel_window::Pane),
+    /// What the channel window asks for.
+    Channel(crate::channel_window::ChannelAction),
     Details,
     Info(InfoAction),
     Message(message::Action),
@@ -176,6 +180,8 @@ impl Chat {
                 self.invoke_command(crate::commands::Command::Filter)
             }
             Action::Dialog(content) => self.app.open(content),
+            Action::OpenChannel(pane) => self.open_channel(pane),
+            Action::Channel(action) => self.channel_action(action),
             Action::DialogAction(DialogAction::Close) => {
                 self.app.modal = None;
             }
@@ -216,21 +222,14 @@ impl Chat {
                     activity: None,
                 });
             }
-            Action::DialogAction(DialogAction::GenerateAndCopy(request)) => {
-                self.begin_write(request, PendingWrite::InviteCopy);
-            }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {
-                    Request::SubchannelCreate { channel, .. } => {
-                        PendingWrite::Subchannel(channel.clone())
-                    }
                     Request::MessageDm { contact, .. } => PendingWrite::Direct(
                         airc_api::text::parse_contact(contact)
                             .map_or("Direct message".to_owned(), |c| {
                                 short(&c.identity.to_string()).to_owned()
                             }),
                     ),
-                    Request::ChannelRequestKeys { .. } => PendingWrite::RequestKeys,
                     Request::MailboxRegister { .. } | Request::MailboxSet { .. } => {
                         PendingWrite::MailboxRegistration
                     }
@@ -275,7 +274,7 @@ impl Chat {
                 name,
             }) => {
                 if let Some(stream) = &self.app.stream {
-                    self.app.open(Content::Grant(GrantForm::for_member(
+                    self.app.open(Content::ChangeRole(RoleForm::for_member(
                         stream.channel.clone(),
                         actor,
                         member,
@@ -736,6 +735,57 @@ impl Chat {
             daemon,
         ));
         self.workspace_poll.invalidate();
+    }
+
+    /// Opens the channel window of the open conversation at `pane`, or
+    /// turns the open one to it.
+    pub(super) fn open_channel(&mut self, pane: crate::channel_window::Pane) {
+        if let Some(window) = &mut self.app.channel_window {
+            window.show_pane(pane);
+            return;
+        }
+        let (Some(stream), Some(group)) = (self.app.stream.clone(), self.app.group.as_ref()) else {
+            return;
+        };
+        let forge = self.forge_in_effect();
+        self.app.channel_window = Some(crate::channel_window::ChannelWindow::new(
+            stream,
+            self.app.channel_title(),
+            group,
+            forge.as_ref(),
+            pane,
+        ));
+        self.group_poll.invalidate();
+    }
+
+    /// The forge links of the open conversation: the sub-channel's own, or
+    /// the channel's.
+    pub(super) fn forge_in_effect(&self) -> Option<airc_api::api::Forge> {
+        match self.app.subchannel() {
+            Some(sub) => sub.forge.clone(),
+            None => self.app.channel().and_then(|channel| channel.forge.clone()),
+        }
+    }
+
+    fn channel_action(&mut self, action: crate::channel_window::ChannelAction) {
+        use crate::channel_window::ChannelAction;
+        match action {
+            ChannelAction::Close => self.app.channel_window = None,
+            ChannelAction::Mute(muted) => {
+                if let Some(stream) = self
+                    .app
+                    .channel_window
+                    .as_ref()
+                    .map(|window| window.stream().clone())
+                {
+                    self.set_muted(&stream, muted);
+                }
+            }
+            ChannelAction::Dialog(content) => self.app.open(content),
+            ChannelAction::Write(request, write) => {
+                self.begin_write(request, PendingWrite::Channel(write));
+            }
+        }
     }
 
     pub(super) fn mark_read(&mut self, position: u64) {

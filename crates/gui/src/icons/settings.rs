@@ -1,4 +1,4 @@
-//! Two-tone glyphs for the navigation of the settings window. A glyph
+//! Two-tone glyphs for the navigation of the settings and channel windows. A glyph
 //! that already has a two-tone form in [`Icon`] is painted with it.
 
 use egui::{Painter, Pos2};
@@ -22,6 +22,13 @@ pub(crate) enum Glyph {
     Mailboxes,
     Network,
     Daemons,
+    Following,
+    Invitations,
+    Grant,
+    Helpers,
+    Policy,
+    SubChannels,
+    Forge,
 }
 
 fn disc(center: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
@@ -37,7 +44,7 @@ fn rect(a: (f32, f32), b: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 14] = [
+    pub(crate) const SHEET: [(Self, &'static str); 21] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
@@ -52,6 +59,13 @@ impl Glyph {
         (Self::Mailboxes, "Mailboxes"),
         (Self::Network, "Network"),
         (Self::Daemons, "Other daemons"),
+        (Self::Following, "Following"),
+        (Self::Invitations, "Invitations"),
+        (Self::Grant, "Grant access"),
+        (Self::Helpers, "Helpers"),
+        (Self::Policy, "Policy"),
+        (Self::SubChannels, "Sub-channels"),
+        (Self::Forge, "Forge"),
     ];
 
     /// Paints the glyph centred on `center` in a square of `size` points:
@@ -133,6 +147,98 @@ impl Glyph {
                     (16., 13.),
                     (21., 13.),
                 ]);
+            }
+            // A feed: a quarter disc, a source dot and an outer wave.
+            Self::Following => {
+                let mut pie = vec![(5., 19.)];
+                pie.extend(arc((5., 19.), 10., -90., 0.));
+                body(&pie);
+                pen.curve(&arc((5., 19.), 15., -90., 0.), false);
+                pen.dot(5., 19., 1.8);
+            }
+            // A person beside a plus: the torso is the body.
+            Self::Invitations => {
+                body(&fillet(
+                    &[
+                        (2., 21.),
+                        (2., 18.25),
+                        (5.5, 15.),
+                        (11.5, 15.),
+                        (15., 18.25),
+                        (15., 21.),
+                    ],
+                    true,
+                    |_| 3.,
+                ));
+                fill(&disc((8.5, 7.5), 4.));
+                pen.line((16.5, 9.), (22., 9.));
+                pen.line((19.25, 6.25), (19.25, 11.75));
+            }
+            // A shield with a check.
+            Self::Grant => {
+                body(&fillet(
+                    &[
+                        (12., 2.5),
+                        (20.5, 6.),
+                        (19.5, 13.),
+                        (17., 17.5),
+                        (12., 21.5),
+                        (7., 17.5),
+                        (4.5, 13.),
+                        (3.5, 6.),
+                    ],
+                    true,
+                    |_| 1.5,
+                ));
+                pen.path(&[(8.5, 12.), (11., 14.5), (15.5, 9.5)]);
+            }
+            // An hourglass: the bulbs are the body, the caps and the sand
+            // that has run the details.
+            Self::Helpers => {
+                body(&[(7.5, 4.5), (16.5, 4.5), (16.5, 7.), (12., 11.5), (7.5, 7.)]);
+                body(&[
+                    (12., 12.5),
+                    (16.5, 17.),
+                    (16.5, 19.5),
+                    (7.5, 19.5),
+                    (7.5, 17.),
+                ]);
+                fill(&[(12., 15.5), (15., 19.5), (9., 19.5)]);
+                pen.line((5.5, 3.5), (18.5, 3.5));
+                pen.line((5.5, 20.5), (18.5, 20.5));
+            }
+            // A gear: a disc and eight teeth, with its hub.
+            Self::Policy => {
+                body(&disc((12., 12.), 7.5));
+                for tooth in 0..8 {
+                    let at = tooth as f32 * 45.;
+                    let point = |angle: f32, radius: f32| {
+                        let angle = angle.to_radians();
+                        (12. + radius * angle.cos(), 12. + radius * angle.sin())
+                    };
+                    body(&[
+                        point(at - 16., 7.),
+                        point(at - 10., 10.),
+                        point(at + 10., 10.),
+                        point(at + 16., 7.),
+                    ]);
+                }
+                fill(&disc((12., 12.), 2.75));
+            }
+            // A parent and a child joined by a line.
+            Self::SubChannels => {
+                body(&rect((3., 3.), (10.5, 10.5), 2.));
+                body(&rect((13.5, 13.5), (21., 21.), 2.));
+                pen.path_r(&[(6.75, 10.5), (6.75, 17.25), (13.5, 17.25)], 3.);
+            }
+            // Three commits joined: a change request on a forge.
+            Self::Forge => {
+                pen.line((6., 8.), (6., 16.));
+                pen.path_r(&[(18., 16.), (18., 5.5), (9., 5.5)], 5.);
+                for at in [(6., 5.5), (6., 18.5), (18., 18.5)] {
+                    body(&disc(at, 3.25));
+                    pen.dot(at.0, at.1, 1.2);
+                }
             }
             // A broadcast: a node, and two waves either side of it. The
             // pane holds the relays, the direct paths, and discovery.

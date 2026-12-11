@@ -4,6 +4,7 @@ mod accent;
 mod activity;
 mod app;
 mod attachment;
+mod channel_window;
 pub mod commands;
 mod composer;
 mod countdown;

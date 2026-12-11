@@ -1,22 +1,17 @@
 use airc_api::api::{Invite, Message, Request, Subchannel};
 use egui::{Context, Frame, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
 
-use crate::daemon::Stream;
 use crate::message::Details;
 use crate::theme::{self, ERROR, caption, primary};
 use crate::widgets;
 
 mod administration;
-mod channel_settings;
-mod helpers;
-pub(crate) use channel_settings::ChannelSettings;
-pub(crate) use helpers::Helpers;
 mod forms;
 mod revisions;
 mod tasks;
 mod vote;
-pub(crate) use administration::{GrantForm, LeaseRelease};
-pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
+pub(crate) use administration::{LeaseRelease, RoleForm};
+pub(crate) use forms::ForwardForm;
 pub(crate) use revisions::{EditForm, RetractForm};
 pub(crate) use tasks::{TaskChange, TaskForm, TaskOperation};
 pub(crate) use vote::{Vote, VoteForm};
@@ -38,14 +33,11 @@ pub(crate) enum Content {
     Join {
         token: String,
     },
-    Invite(InviteForm),
     Invitation(Invite),
     IssueContact,
     CompactContact(airc_api::api::CompactContactIssued),
-    Grant(GrantForm),
-    RequestKeys {
-        channel: String,
-    },
+    /// A new role for a member.
+    ChangeRole(RoleForm),
     ReleaseLease {
         channel: String,
         lease: LeaseRelease,
@@ -54,17 +46,11 @@ pub(crate) enum Content {
         contact: String,
         text: String,
     },
-    CreateSub {
-        stream: Stream,
-        name: String,
-        description: String,
-    },
     EditSub {
         channel: String,
         id: String,
         kind: SubEdit,
     },
-    Subscriptions(SubscriptionForm),
     Leave {
         channel: String,
         title: String,
@@ -86,8 +72,6 @@ pub(crate) enum Content {
         plan: airc_api::api::MembershipRevocationPlan,
     },
     Task(TaskForm),
-    ChannelSettings(ChannelSettings),
-    Helpers(Helpers),
     Vote(VoteForm),
     Info {
         title: String,
@@ -124,22 +108,18 @@ impl Content {
         match self {
             Self::Create { .. } => "Create a channel",
             Self::Join { .. } => "Join a channel",
-            Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
             Self::IssueContact => "Create compact contact",
             Self::CompactContact(_) => "Compact contact ready",
-            Self::Grant(form) => form.title(),
-            Self::RequestKeys { .. } => "Request channel keys",
+            Self::ChangeRole(_) => "Change role",
             Self::ReleaseLease { .. } => "Release lease",
             Self::NewDirect { .. } => "New direct message",
-            Self::CreateSub { .. } => "Create a sub-channel",
             Self::EditSub { kind, .. } => match kind {
                 SubEdit::Name(_) => "Rename sub-channel",
                 SubEdit::Description(_) => "Edit sub-channel description",
                 SubEdit::Archive(true) => "Archive sub-channel",
                 SubEdit::Archive(false) => "Reopen sub-channel",
             },
-            Self::Subscriptions(_) => "Follow sub-channels",
             Self::Leave { .. } => "Leave channel",
             Self::Revoke { .. } => "Remove a member",
             Self::RevokeMailbox(_) => "Revoke mailbox authorization",
@@ -149,8 +129,6 @@ impl Content {
             Self::Info { title, .. } => title,
             Self::Task(form) => form.title(),
             Self::Vote(_) => "Review vote",
-            Self::ChannelSettings(_) => "Channel settings",
-            Self::Helpers(_) => "Channel helpers",
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
             Self::Edit(_) => "Edit message",
@@ -164,8 +142,6 @@ impl Content {
 pub(crate) enum DialogAction {
     Close,
     Submit(Request),
-    /// Copy the returned invitation after the daemon completes issuance.
-    GenerateAndCopy(Request),
     /// A choice in the list of running countdowns.
     Countdown(crate::countdown::ListAction),
 }
@@ -191,8 +167,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
-        let invitation_form = matches!(&self.content, Content::Invite(_));
-        let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
+        let role_change = matches!(&self.content, Content::ChangeRole(_));
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
                 .inner_margin(18)
@@ -231,18 +206,10 @@ impl Dialog {
                     } else {
                         primary(label)
                     };
-                    let generate = ui.add_enabled(enabled, submit).clicked();
-                    let copy = invitation_form
-                        && ui
-                            .add_enabled(enabled, egui::Button::new("Generate and copy"))
-                            .clicked();
-                    if (generate || copy)
+                    if ui.add_enabled(enabled, submit).clicked()
                         && let Some(request) = request
                     {
                         match self.retry.prepare(request) {
-                            Ok(request) if copy => {
-                                return Some(DialogAction::GenerateAndCopy(request));
-                            }
                             Ok(request) => return Some(DialogAction::Submit(request)),
                             Err(error) => self.error = Some(error),
                         }
@@ -356,7 +323,6 @@ impl Dialog {
                     }),
                 )
             }
-            Content::Invite(form) => form.show(ui),
             Content::Invitation(invite) => {
                 forms::invitation(ui, invite);
                 return None;
@@ -375,18 +341,7 @@ impl Dialog {
                 )));
                 return None;
             }
-            Content::Grant(form) => form.show(ui, focus),
-            Content::RequestKeys { channel } => {
-                ui.label(
-                    "Ask the channel’s operators and admins to resend the keys you can access.",
-                );
-                (
-                    "Send request",
-                    Some(Request::ChannelRequestKeys {
-                        channel: channel.clone(),
-                    }),
-                )
-            }
+            Content::ChangeRole(form) => form.show(ui),
             Content::ReleaseLease { channel, lease } => {
                 ("Confirm release", Some(lease.show(ui, channel)))
             }
@@ -402,28 +357,6 @@ impl Dialog {
                             text: text.clone(),
                             idem: None,
                         }
-                    }),
-                )
-            }
-            Content::CreateSub {
-                stream,
-                name,
-                description,
-            } => {
-                field(ui, "Name", name, "e.g. build", focus);
-                ui.label(caption(
-                    "Use lowercase letters, digits, hyphens and underscores.",
-                ));
-                ui.label("Description (optional)");
-                multiline(ui, description, "Describe this conversation");
-                (
-                    "Create sub-channel",
-                    (!name.trim().is_empty()).then(|| Request::SubchannelCreate {
-                        channel: stream.channel.clone(),
-                        parent: stream.sub.clone(),
-                        name: name.trim().to_owned(),
-                        description: description.trim().to_owned(),
-                        idem: None,
                     }),
                 )
             }
@@ -470,10 +403,7 @@ impl Dialog {
                     )
                 }
             },
-            Content::Subscriptions(form) => form.show(ui, &mut self.error),
             Content::Task(form) => form.show(ui),
-            Content::ChannelSettings(form) => form.show(ui),
-            Content::Helpers(form) => form.show(ui),
             Content::Vote(form) => form.show(ui),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
@@ -623,22 +553,6 @@ impl Dialog {
         };
         Some(result)
     }
-}
-
-/// A settings row whose title, as well as its control, shows `hover` when
-/// the pointer rests on it. The row draws its title itself, in a column of
-/// the width given here.
-fn titled(ui: &mut Ui, hover: &str, row: impl FnOnce(&mut Ui, &str)) {
-    const TITLE: f32 = 91.0;
-    let top = ui.cursor().min;
-    row(ui, hover);
-    let title = egui::Rect::from_min_max(top, egui::pos2(top.x + TITLE, ui.cursor().top()));
-    ui.interact(
-        title,
-        ui.scope_id().with(("title", hover)),
-        egui::Sense::hover(),
-    )
-    .on_hover_text(hover);
 }
 
 fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, focus: bool) {

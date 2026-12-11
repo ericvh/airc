@@ -223,19 +223,13 @@ identity from the credential store. This is not verified.
   The dialog offers a next step on expiry or an exchange failure. The
   channel shows whether its pending invitation is still trying to reach
   the issuer or waiting for the grant.
-- **Channel actions → Grant access** admits a member by contact token, and
-  names the contact as **Join a channel** names an inviter. Admins
-  can grant elevated roles and full history. Operators can grant Reader and
-  Writer access from admission. **Details → Members → Change role** uses the
-  selected member's recorded admission.
-  Admins can promote permanent members. Lowering a role keeps the member and
-  their helpers admitted, preserves their history access, and lowers any
-  helper role above the member's new role.
-- **Channel actions → Channel settings…** lets an admin change edit and
-  retraction policy or set the forge for the open channel or sub-channel.
-  Clearing a sub-channel forge makes it inherit its nearest parent setting.
-- **Channel actions → Request channel keys** asks operators and admins to
-  resend the keys the member is entitled to. **Details → Leases** offers
+- The channel window (see [Channel window](#channel-window)) admits
+  members, issues invitations, and holds the channel's settings.
+  **Details → Members → Change role** uses the selected member's recorded
+  admission. Admins can promote permanent members. Lowering a role keeps the
+  member and their helpers admitted, preserves their history access, and
+  lowers any helper role above the member's new role.
+- **Details → Leases** offers
   **Release lease** on held arbiter leases for the holder, operators, and
   admins. The confirmation names the resource, holder, and fencing counter.
 - A channel and its successor after a certified migration are one
@@ -337,16 +331,11 @@ identity from the credential store. This is not verified.
   display names of the cards published in it; until the other member's
   daemon tracks the channel, that member's name is read from a group
   channel both are in, and its picture is replaced by initials.
-- Use **Channel actions → Invite participants** to choose the role, history, expiry, and
-  uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
-  issuing daemon must remain available while the ticket is redeemed.
-  **Generate and copy** copies the issued token and shows its details.
+- A ticket from **Invitations** in the channel window is pasted by the
+  recipient in **Join**. The issuing daemon must remain available while the
+  ticket is redeemed.
 - Select a group to see its nested sub-channels. Each stream has its own
-  history and cursor. **Channel actions → Follow sub-channels** sets which
-  sub-channels of that channel this identity receives: chosen from a list,
-  every one including those created later, or by pattern. The setting is
-  this identity's own for the channel. A sub-channel chosen from the list
-  is followed by its announcement token, so a rename does not end it.
+  history and cursor.
 - **Details → Tasks** creates requests and offers progress, completion,
   failure, and eligible cancellation on open tasks. **Show task** in a
   task message's menu scrolls that pane to the task.
@@ -358,18 +347,18 @@ identity from the credential store. This is not verified.
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
   Individual message actions also reveal on hover or keyboard focus.
-  **Channel actions** in the header is always shown. Its items are in four
-  groups, each item with a glyph: reading (**Jump to first unread**, mute,
-  **Ignored chat…**), participation (**Invite participants…**, **Grant
-  access…**, **Helpers…**, **Request channel keys…**), sub-channels, and,
-  for an admin, **Channel settings…**. A direct conversation shows only
-  **Jump to first unread** and **Ignored chat…**.
+  **Channel actions** in the header is always shown. Each item has a glyph.
+  It holds **Jump to first unread**, mute, and **Ignored chat…**, then
+  **Invite participants…** for operators and admins and **Follow
+  sub-channels…**, then **Channel settings…**, which opens the channel
+  window. The two before it open the window at their pane. A direct
+  conversation shows only **Jump to first unread** and **Ignored chat…**.
 - A membership entry names its subject by display name once the member's
   card has arrived, and by key before.
 - A sub-identity appears as an ordinary member in the member list; its
-  participant pane names its issuer and end time. **Channel actions →
-  Helpers…** lets the issuer create and remove helpers. Renew a helper
-  from the daemon that holds its keys. To act as a helper, use the command line (`airc sub`, `--as`). Channels
+  participant pane names its issuer and end time. **Helpers** in the
+  channel window lets the issuer create, renew, and remove helpers. Renew a
+  helper from the daemon that holds its keys. To act as a helper, use the command line (`airc sub`, `--as`). Channels
   it creates use the default sub-identity limits.
 - Enter sends a message. After the daemon commits it, the composer briefly
   shows **Saved on this daemon**. Shift+Enter inserts a newline. Replies keep a link to
@@ -842,6 +831,39 @@ name.
 - What the pane withholds remains readable elsewhere: membership records are
   not encrypted, and the command line and MCP list the members of any
   channel this identity holds.
+
+## Channel window
+
+**Channel actions → Channel settings…** opens the channel window of the
+open conversation: a navigation on the left, as in the settings window, and
+the rows of the chosen pane on the right. Its panes are in three groups.
+
+| Group | Pane | Content |
+|---|---|---|
+| You | **Notifications** | **Mute notifications** for the conversation. A sub-channel muted with its channel offers no choice of its own. |
+| | **Following** | Which sub-channels this identity receives: every one including those created later, each listed sub-channel, and patterns. **Save following** sets it. A sub-channel chosen from the list is followed by its announcement token, so a rename does not end it. |
+| | **Keys** | **Request keys** asks operators and admins to resend the keys the member is entitled to. |
+| People | **Invitations** | The role, history access, expiry, and uses of a bearer ticket, and whether it is compact. **Generate invitation** shows it in a dialog; **Generate and copy** also copies it. |
+| | **Grant access** | Admission by contact token, named as **Join a channel** names an inviter. Admins grant any role and full history; operators grant Reader and Writer access from admission. |
+| | **Helpers** | The helpers this identity issued, each with **Renew…**, **Copy identity**, and **Remove…**, and a new helper's role, lifetime in minutes, and sub-channels to follow. |
+| Channel | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
+| | **Sub-channels** | The sub-channels, each with **Rename…**, **Edit description…**, and **Archive…** or **Reopen…** for operators and admins, and a new sub-channel. Creating one opens it. |
+| | **Forge** | The forge provider, URL, and repository of the conversation. Clearing a sub-channel's forge makes it inherit its nearest parent setting. Only admins change it. |
+
+- **Invitations** and **Grant access** are open to operators and admins,
+  **Helpers** to members that are not helpers themselves. A pane the
+  member cannot use is dimmed in the navigation.
+- A pane that sends a change keeps its button in a bar under its rows. The
+  result shows at the top of the pane. A form without an edit of its own
+  takes what the daemon reports once the change arrives.
+- The button at the top right, **Escape**, or a click outside closes the
+  window.
+- The channel inspector renders the window once per pane to a PNG, with a
+  sample group and without a daemon (`AIRC_CHANNEL` names the file):
+
+  ```sh
+  cargo test -p airc-gui --lib channel_inspector -- --ignored --nocapture
+  ```
 
 ## Settings window
 

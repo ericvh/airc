@@ -445,20 +445,6 @@ impl App {
             .unwrap_or_else(|| "Conversation".to_owned())
     }
 
-    pub(super) fn subscriptions(&self) -> Option<crate::dialog::SubscriptionForm> {
-        let stream = self.stream.as_ref()?;
-        let group = self.group.as_ref()?;
-        Some(crate::dialog::SubscriptionForm::new(
-            stream.channel.clone(),
-            self.channel_title(),
-            &group.subscriptions.patterns,
-            group
-                .subchannels
-                .iter()
-                .map(|sub| (sub.id.clone(), sub.path.clone(), panels::sub_title(sub))),
-        ))
-    }
-
     pub(super) fn subchannel(&self) -> Option<&api::Subchannel> {
         let id = self.stream.as_ref()?.sub.as_ref()?;
         self.group

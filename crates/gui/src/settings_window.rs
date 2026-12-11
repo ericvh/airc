@@ -31,15 +31,15 @@ mod inspector;
 pub(crate) mod rows;
 
 /// The most the window takes.
-const SIZE: egui::Vec2 = vec2(800.0, 620.0);
+pub(crate) const SIZE: egui::Vec2 = vec2(800.0, 620.0);
 /// What the window leaves free around it.
-const WINDOW_MARGIN: f32 = 18.0;
+pub(crate) const WINDOW_MARGIN: f32 = 18.0;
 /// Width of the navigation.
-const NAVIGATION: f32 = 200.0;
+pub(crate) const NAVIGATION: f32 = 200.0;
 /// Height from which the navigation is drawn at its full size.
-const ROOMY: f32 = 500.0;
+pub(crate) const ROOMY: f32 = 500.0;
 /// Height of the bar of buttons fixed to the bottom of a pane.
-const FOOTER: f32 = 52.0;
+pub(crate) const FOOTER: f32 = 52.0;
 /// The id of the button that closes the window.
 pub(crate) const CLOSE: &str = "settings-close";
 
@@ -406,11 +406,7 @@ impl SettingsWindow {
         ui.spacing_mut().item_spacing.y = 2.0;
         // A window too short for the navigation at its full size draws it
         // closer, so that every pane stays in view at the smallest window.
-        let (head, tall, gap) = if ui.available_height() < ROOMY {
-            (32.0, 19.0, 2.0)
-        } else {
-            (40.0, 28.0, 8.0)
-        };
+        let (head, tall, gap) = navigation_metrics(ui.available_height());
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), head), Sense::click());
         let avatar =
@@ -469,56 +465,15 @@ impl SettingsWindow {
             });
             for &pane in panes {
                 let enabled = workspace.is_some() || !pane.account();
-                let sense = if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                };
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), tall), sense);
-                let chosen = pane == self.pane;
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, pane.label())
-                });
-                let painter = ui.painter();
-                // The body of a glyph is the colour of its label; the details
-                // are the accent surface, idle or chosen.
-                let (colour, background) = if chosen {
-                    painter.rect_filled(rect, 7.0, selected_fill());
-                    (TEXT, selected_fill())
-                } else if response.hovered() {
-                    painter.rect_filled(rect, 7.0, HOVER);
-                    (TEXT, HOVER)
-                } else if enabled {
-                    (MUTED, SIDEBAR)
-                } else {
-                    (MUTED.gamma_multiply(0.45), SIDEBAR)
-                };
-                let details = if enabled {
-                    theme::accent_surface()
-                } else {
-                    theme::accent_surface().gamma_multiply(0.45)
-                };
-                pane.glyph().paint(
-                    painter,
-                    pos2(rect.left() + 18.0, rect.center().y),
-                    17.0,
-                    Duotone {
-                        primary: details,
-                        secondary: colour,
-                        background,
-                    },
-                );
-                painter.text(
-                    pos2(rect.left() + 36.0, rect.center().y),
-                    Align2::LEFT_CENTER,
+                if destination(
+                    ui,
+                    pane.glyph(),
                     pane.label(),
-                    FontId::proportional(14.0),
-                    colour,
-                );
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
+                    pane == self.pane,
+                    enabled,
+                    tall,
+                )
+                .clicked()
                 {
                     self.show_pane(pane);
                     self.error = None;
@@ -680,5 +635,72 @@ fn daemon_action(action: PaneAction) -> WindowAction {
     match action {
         PaneAction::Close => WindowAction::Close,
         action => WindowAction::Daemon(action),
+    }
+}
+
+/// One destination of a window's navigation, `tall` points high: its glyph
+/// and label, filled when `chosen`, dimmed and inert unless `enabled`.
+pub(crate) fn destination(
+    ui: &mut Ui,
+    glyph: Glyph,
+    label: &str,
+    chosen: bool,
+    enabled: bool,
+    tall: f32,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), tall), sense);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, label));
+    let painter = ui.painter();
+    // The body of a glyph is the colour of its label; the details are the
+    // accent surface, idle or chosen.
+    let (colour, background) = if chosen {
+        painter.rect_filled(rect, 7.0, selected_fill());
+        (TEXT, selected_fill())
+    } else if response.hovered() {
+        painter.rect_filled(rect, 7.0, HOVER);
+        (TEXT, HOVER)
+    } else if enabled {
+        (MUTED, SIDEBAR)
+    } else {
+        (MUTED.gamma_multiply(0.45), SIDEBAR)
+    };
+    let details = if enabled {
+        theme::accent_surface()
+    } else {
+        theme::accent_surface().gamma_multiply(0.45)
+    };
+    glyph.paint(
+        painter,
+        pos2(rect.left() + 18.0, rect.center().y),
+        17.0,
+        Duotone {
+            primary: details,
+            secondary: colour,
+            background,
+        },
+    );
+    painter.text(
+        pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        colour,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The sizes of a navigation in a window `height` points tall: the height
+/// of its head, of each destination, and the gap above each group. A short
+/// window draws it closer, so that every destination stays in view.
+pub(crate) fn navigation_metrics(height: f32) -> (f32, f32, f32) {
+    if height < ROOMY {
+        (32.0, 19.0, 2.0)
+    } else {
+        (40.0, 28.0, 8.0)
     }
 }

@@ -4,9 +4,10 @@ use airc_api::api::Role;
 use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::Destination;
+use crate::channel_window::Pane as ChannelPane;
 use crate::composer;
 use crate::daemon::{Anchor, Detail, Stream};
-use crate::dialog::{Content, GrantForm, InviteForm, SubEdit};
+use crate::dialog::Content;
 use crate::icons::Icon;
 use crate::identifiers;
 use crate::message;
@@ -110,6 +111,24 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
+        let forge = self.forge_in_effect();
+        if let Some(window) = &mut self.app.channel_window {
+            let stream = window.stream().clone();
+            let shown = crate::channel_window::Shown {
+                group: self
+                    .app
+                    .group
+                    .as_ref()
+                    .filter(|_| self.app.stream.as_ref() == Some(&stream)),
+                forge: forge.as_ref(),
+                muted: self.app.muted.mutes(&stream),
+                mute_listed: self.app.muted.lists(&stream),
+                pending,
+            };
+            for action in window.show(ctx, &shown) {
+                actions.push(Action::Channel(action));
+            }
+        }
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
@@ -967,150 +986,32 @@ impl Chat {
                                         if !channel {
                                             return;
                                         }
-                                        let manager = role.filter(|role| role.manages_channel());
-                                        let actor = self.app.group.as_ref().and_then(|group| {
-                                            group
-                                                .members
-                                                .iter()
-                                                .find(|member| member.me)
-                                                .map(|actor| (group, actor))
-                                        });
                                         ui.separator();
-                                        if let Some(role) = manager {
-                                            if Icon::PersonAdd
+                                        if role.is_some_and(|role| role.manages_channel())
+                                            && Icon::PersonAdd
                                                 .menu_item(ui, "Invite participants…")
                                                 .clicked()
-                                            {
-                                                actions.push(Action::Dialog(Content::Invite(
-                                                    InviteForm::new(
-                                                        stream.channel.clone(),
-                                                        role == Role::Admin,
-                                                    ),
-                                                )));
-                                                ui.close();
-                                            }
-                                            if Icon::ShieldCheck
-                                                .menu_item(ui, "Grant access…")
-                                                .clicked()
-                                            {
-                                                actions.push(Action::Dialog(Content::Grant(
-                                                    GrantForm::new(stream.channel.clone(), role),
-                                                )));
-                                                ui.close();
-                                            }
-                                        }
-                                        if let Some((group, actor)) = actor
-                                            && actor.issuer.is_none()
-                                            && Icon::Person.menu_item(ui, "Helpers…").clicked()
                                         {
-                                            actions.push(Action::Dialog(Content::Helpers(
-                                                crate::dialog::Helpers::new(
-                                                    stream.channel.clone(),
-                                                    actor,
-                                                    &group.members,
-                                                    group.renewable_helpers.clone(),
-                                                ),
-                                            )));
-                                            ui.close();
-                                        }
-                                        if Icon::Key
-                                            .menu_item(ui, "Request channel keys…")
-                                            .clicked()
-                                        {
-                                            actions.push(Action::Dialog(Content::RequestKeys {
-                                                channel: stream.channel.clone(),
-                                            }));
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if manager.is_some()
-                                            && Icon::Branch
-                                                .menu_item(ui, "Create sub-channel here…")
-                                                .clicked()
-                                        {
-                                            actions.push(Action::Dialog(Content::CreateSub {
-                                                stream: stream.clone(),
-                                                name: String::new(),
-                                                description: String::new(),
-                                            }));
+                                            actions.push(Action::OpenChannel(
+                                                ChannelPane::Invitations,
+                                            ));
                                             ui.close();
                                         }
                                         if Icon::Feed
                                             .menu_item(ui, "Follow sub-channels…")
                                             .clicked()
-                                            && let Some(form) = self.app.subscriptions()
                                         {
                                             actions
-                                                .push(Action::Dialog(Content::Subscriptions(form)));
+                                                .push(Action::OpenChannel(ChannelPane::Following));
                                             ui.close();
                                         }
-                                        if manager.is_some()
-                                            && let Some(sub) = sub
+                                        ui.separator();
+                                        if Icon::Gear.menu_item(ui, "Channel settings…").clicked()
                                         {
-                                            for (icon, label, edit) in [
-                                                (
-                                                    Icon::Pencil,
-                                                    "Rename sub-channel…",
-                                                    SubEdit::Name(sub.name.clone()),
-                                                ),
-                                                (
-                                                    Icon::Pencil,
-                                                    "Edit description…",
-                                                    SubEdit::Description(sub.description.clone()),
-                                                ),
-                                                (
-                                                    if sub.archived {
-                                                        Icon::RestoreArchive
-                                                    } else {
-                                                        Icon::Archive
-                                                    },
-                                                    if sub.archived {
-                                                        "Reopen…"
-                                                    } else {
-                                                        "Archive…"
-                                                    },
-                                                    SubEdit::Archive(!sub.archived),
-                                                ),
-                                            ] {
-                                                if icon.menu_item(ui, label).clicked() {
-                                                    actions.push(Action::Dialog(
-                                                        Content::edit_sub(
-                                                            stream.channel.clone(),
-                                                            sub,
-                                                            edit,
-                                                        ),
-                                                    ));
-                                                    ui.close();
-                                                }
-                                            }
-                                        }
-                                        if let Some((group, actor)) = actor
-                                            && actor.role == Role::Admin
-                                        {
-                                            ui.separator();
-                                            if Icon::Gear
-                                                .menu_item(ui, "Channel settings…")
-                                                .clicked()
-                                            {
-                                                let forge = match sub {
-                                                    Some(sub) => sub.forge.clone(),
-                                                    None => self
-                                                        .app
-                                                        .channel()
-                                                        .and_then(|channel| channel.forge.clone()),
-                                                };
-                                                actions.push(Action::Dialog(
-                                                    Content::ChannelSettings(
-                                                        crate::dialog::ChannelSettings::new(
-                                                            stream.clone(),
-                                                            heading.to_owned(),
-                                                            group.policy.clone(),
-                                                            forge,
-                                                        ),
-                                                    ),
-                                                ));
-                                                ui.close();
-                                            }
+                                            actions.push(Action::OpenChannel(
+                                                ChannelPane::Notifications,
+                                            ));
+                                            ui.close();
                                         }
                                     },
                                 );

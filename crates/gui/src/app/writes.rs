@@ -26,9 +26,6 @@ pub(super) enum PendingWrite {
     /// A local ignore changed, optionally from the received countdown list.
     Ignore(Option<crate::countdown::Countdown>),
     Dialog,
-    InviteCopy,
-    RequestKeys,
-    Subchannel(String),
     Direct(String),
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
@@ -39,6 +36,8 @@ pub(super) enum PendingWrite {
     Resend,
     /// An edit or a retraction of a chat message.
     Revise,
+    /// A change from the channel window.
+    Channel(crate::channel_window::Write),
 }
 
 impl Chat {
@@ -109,6 +108,10 @@ impl Chat {
             } else if let Err(error) = result {
                 self.app.note = Some((error, true));
             }
+            return;
+        }
+        if let PendingWrite::Channel(write) = target {
+            self.finish_channel_write(write, result);
             return;
         }
         if matches!(target, PendingWrite::Profile) {
@@ -225,9 +228,6 @@ impl Chat {
                 self.lookup(Query::Countdown(channel, message));
             }
         }
-        if matches!(target, PendingWrite::RequestKeys) {
-            self.app.note = Some(("Channel key request sent.".to_owned(), false));
-        }
         match result {
             WriteResult::Channel(channel) => {
                 if let PendingWrite::Direct(label) = target {
@@ -249,27 +249,15 @@ impl Chat {
             }
             WriteResult::Invite(invite) => {
                 self.app.open(Content::Invitation(invite));
-                if matches!(target, PendingWrite::InviteCopy)
-                    && let Some(dialog) = &mut self.app.modal
-                {
-                    dialog.copy_invitation(&self.ctx);
-                }
             }
             WriteResult::CompactContact(contact) => self.app.open(Content::CompactContact(contact)),
-            WriteResult::Written(written) => match target {
-                PendingWrite::Subchannel(channel) => {
-                    self.select(Stream {
-                        channel,
-                        sub: Some(written.id),
-                    });
-                }
-                PendingWrite::Direct(label) => {
+            WriteResult::Written(written) => {
+                if let PendingWrite::Direct(label) = target {
                     let channel = written.channel;
                     self.app.dm_labels.insert(channel.clone(), label);
                     self.select(Stream::main(channel));
                 }
-                _ => {}
-            },
+            }
             WriteResult::MembershipRevocations(result) => {
                 let body = result
                     .results
@@ -294,6 +282,59 @@ impl Chat {
         self.page_poll.invalidate();
         self.group_poll.invalidate();
         self.detail_poll.invalidate();
+    }
+
+    /// Reports a write of the channel window to it, and reads again what
+    /// the write changed.
+    fn finish_channel_write(
+        &mut self,
+        write: crate::channel_window::Write,
+        result: Result<WriteResult, airc_api::client::Error>,
+    ) {
+        use crate::channel_window::Write;
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let error = error_text(&error);
+                match &mut self.app.channel_window {
+                    Some(window) => window.failed(error),
+                    None => self.app.note = Some((error, true)),
+                }
+                return;
+            }
+        };
+        self.workspace_poll.invalidate();
+        self.page_poll.invalidate();
+        self.group_poll.invalidate();
+        self.detail_poll.invalidate();
+        match (write, result) {
+            (Write::Invite(copy), WriteResult::Invite(invite)) => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(None);
+                }
+                self.app.open(Content::Invitation(invite));
+                if copy && let Some(dialog) = &mut self.app.modal {
+                    dialog.copy_invitation(&self.ctx);
+                }
+            }
+            (Write::Subchannel(channel), WriteResult::Written(written)) => {
+                self.app.channel_window = None;
+                self.select(Stream {
+                    channel,
+                    sub: Some(written.id),
+                });
+            }
+            (Write::Saved(notice), _) => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(Some(notice));
+                }
+            }
+            _ => {
+                if let Some(window) = &mut self.app.channel_window {
+                    window.saved(None);
+                }
+            }
+        }
     }
 
     fn ignore_failed(&mut self, error: String) {

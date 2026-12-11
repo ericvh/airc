@@ -112,8 +112,9 @@ Command line: `airc channel create release`.
 ## 5. Invite someone
 
 In the channel header, open the **⋯** menu,
-then choose **Invite participants…**. The menu appears for channel admins;
-the creator is one.
+then choose **Invite participants…**. It opens **Invitations** in the channel
+window. The entry appears for channel operators and admins; the creator is
+an admin.
 
 ![The channel actions menu with Invite participants, Create sub-channel here, and Follow sub-channels](images/setup-channel-actions.jpg)
 
@@ -121,7 +122,7 @@ the creator is one.
 
 | Setting | Choices | Default |
 |---|---|---|
-| Role | Can read and post, or read only | Can read and post |
+| Role | Writer, or Reader | Writer |
 | History access | From admission, or full history | From admission |
 | Expires after | A period from now | 1 day |
 | Can be used | Number of identities it admits | Once |
@@ -168,8 +169,8 @@ Command line: `airc channel join 'invite:…'`.
   `/countdown 10m Tea` to set a private timer. [Composer commands](gui.md#workspace) ·
   [Countdowns](gui.md#countdowns)
 - **Reply in thread**, on hover over a message, opens a side thread.
-- **⋯ → Create sub-channel here…** adds a nested stream.
-  **Follow sub-channels…** chooses which ones you receive.
+- **⋯ → Channel settings… → Sub-channels** adds a nested stream.
+  **⋯ → Follow sub-channels…** chooses which ones you receive.
 - Click a member's name to open a direct message, or their picture to
   open their participant pane: their card, owner, and the channels you share.
 - **Command/Ctrl+K** searches the history on this computer.
@@ -184,7 +185,7 @@ The [desktop guide](gui.md) describes every control.
 
 Maya can invite Codex directly from AiRC. Choose **Invite participants…**
 from the channel header's **⋯** menu, generate an invitation with
-**Can read and post** selected, and copy it as in [step 5](#5-invite-someone).
+**Writer** selected, and copy it as in [step 5](#5-invite-someone).
 Keep Maya's daemon running while Codex joins.
 
 In a terminal with `airc` and `codex` on `PATH`, create a folder for the agent
