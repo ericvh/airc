@@ -18,6 +18,7 @@ use airc_proto::limits::MAX_COMPACT_EXCHANGE_BYTES;
 use airc_proto::{decode_strict, encode};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use super::rate::RateBudget;
 use super::{Error, PeerAddr, PeerId, Shared, Transport, endpoint_id, peer_auth, relay_url, tls};
 
 pub(super) const ALPN: &[u8] = b"airc/compact/1";
@@ -25,10 +26,10 @@ const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_ACTIVE: usize = 24;
 const MAX_UNKNOWN: usize = 16;
 const MAX_PER_ENDPOINT: usize = 2;
-const PROOFS_PER_SECOND: [u8; 2] = [32, 16];
-const PROOFS_PER_ENDPOINT_PER_SECOND: u8 = 4;
-const REQUESTS_PER_SECOND: [u8; 2] = [24, 12];
-const REQUESTS_PER_ENDPOINT_PER_SECOND: u8 = 3;
+const PROOFS_PER_SECOND: [usize; 2] = [32, 16];
+const PROOFS_PER_ENDPOINT_PER_SECOND: usize = 4;
+const REQUESTS_PER_SECOND: [usize; 2] = [24, 12];
+const REQUESTS_PER_ENDPOINT_PER_SECOND: usize = 3;
 const READY: u8 = 1;
 
 type PinSet = HashMap<EndpointId, BTreeSet<KeyFingerprint>>;
@@ -41,11 +42,15 @@ pub(super) struct State {
     operator: PinSet,
     owners: PinSet,
     fingerprint_peers: BTreeSet<EndpointId>,
-    proofs: RateBudget,
-    requests: RateBudget,
+    proofs: RateBudget<EndpointId>,
+    requests: RateBudget<EndpointId>,
 }
 
 impl State {
+    pub(super) fn has_pin(&self, peer: &EndpointId) -> bool {
+        self.operator.contains_key(peer) || self.owners.contains_key(peer)
+    }
+
     pub(super) fn has_fingerprint(&self, peer: &EndpointId) -> bool {
         self.fingerprint_peers.contains(peer)
     }
@@ -68,44 +73,6 @@ impl State {
                 .into_iter()
                 .flatten()
                 .all(|keys| keys.contains(&actual))
-    }
-}
-
-#[derive(Default)]
-struct RateBudget {
-    window: Option<Instant>,
-    attempts: [u8; 2],
-    by_endpoint: HashMap<EndpointId, u8>,
-}
-
-impl RateBudget {
-    fn take(
-        &mut self,
-        peer: EndpointId,
-        known: bool,
-        now: Instant,
-        limit: [u8; 2],
-        per_endpoint: u8,
-    ) -> bool {
-        if self
-            .window
-            .is_none_or(|start| now.saturating_duration_since(start) >= Duration::from_secs(1))
-        {
-            self.window = Some(now);
-            self.attempts = [0; 2];
-            self.by_endpoint.clear();
-        }
-        let class = usize::from(known);
-        if self.attempts[class] >= limit[class] {
-            return false;
-        }
-        let count = self.by_endpoint.entry(peer).or_default();
-        if *count >= per_endpoint {
-            return false;
-        }
-        *count += 1;
-        self.attempts[class] += 1;
-        true
     }
 }
 
@@ -173,10 +140,7 @@ impl Session {
     ) -> Result<Self, Error> {
         let configured = shared.addresses.lock().expect("lock").contains(&peer);
         let mut state = shared.compact.lock().expect("lock");
-        let known = connection.is_none()
-            || configured
-            || state.operator.contains_key(&peer)
-            || state.owners.contains_key(&peer);
+        let known = connection.is_none() || configured || state.has_pin(&peer);
         let active = state.active.values();
         if active.len() >= MAX_ACTIVE
             || active.clone().filter(|gate| gate.peer == peer).count() >= MAX_PER_ENDPOINT

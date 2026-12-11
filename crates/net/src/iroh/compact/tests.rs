@@ -146,11 +146,11 @@ async fn cancellation_closes_only_the_selected_exchange() {
         .unwrap();
 }
 
-fn fill_unknown(budget: &mut RateBudget, limit: [u8; 2], per_endpoint: u8) {
+fn fill_unknown(budget: &mut RateBudget<EndpointId>, limit: [usize; 2], per_endpoint: usize) {
     // Keep the filled window stable while the loopback exchange is scheduled.
     let at = Instant::now() + 3 * TIMEOUT;
     for marker in 0..limit[0] {
-        let peer = ::iroh::SecretKey::from_bytes(&[marker; 32]).public();
+        let peer = ::iroh::SecretKey::from_bytes(&[u8::try_from(marker).unwrap(); 32]).public();
         assert!(budget.take(peer, false, at, limit, per_endpoint));
     }
 }

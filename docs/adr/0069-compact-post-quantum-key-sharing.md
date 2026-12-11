@@ -234,8 +234,29 @@ accept up to 32 proof attempts from unconfigured endpoints and 16 from
 configured endpoints or local dials, with four per endpoint. A configured
 endpoint has an approved address-book route or an explicit pin. After
 proof verification, independently accept up to 24 requests from other
-endpoints and 12 from configured endpoints, with three per endpoint. Charge an authenticated
-attempt before reading its request, including refused input.
+endpoints and 12 from configured endpoints, with three per endpoint.
+Charge an authenticated attempt before reading its request, including
+refused input.
+
+Before QUIC completes, both ordinary and compact handshakes share a
+ceiling of `max(max_connections, 32)`. A quarter of the slots, capped at
+16, are reserved. Each pool admits up to four starts per slot in each
+one-second window. Handshakes share the configured per-peer concurrency
+limit, with a minimum of one, by relay endpoint ID or by direct socket.
+Each source can start up to four times that limit per second, with a
+minimum of eight. The slot is released when the handshake ends or times
+out. A configured peer can use a general slot during normal load.
+
+For relay traffic, the reserve uses the endpoint ID supplied by the
+relay, matched against the address book or pins. For direct traffic,
+it requires an approved socket address that QUIC has validated. The
+accept loop sends a Retry when it needs to validate the address before
+assigning a reserved slot.
+Retries have a separate budget with the reserve's aggregate rate and
+the per-source concurrency limit as the per-source rate. A direct peer
+known only by its pin, or whose NAT changes the source socket, uses
+general capacity until its observed socket is approved. Peer keys and
+permissions are still checked on the established connection.
 [Upgrade rules](0017-versioned-upgrades.md) ·
 [Ingress limits](0038-bound-node-wide-ingress-and-verification-work.md)
 
@@ -303,6 +324,16 @@ allowances separately. An unconfigured peer cannot dispatch a request
 and a configured peer still completes an exchange in each case.
 These tests exercise compact admission after the QUIC handshake.
 
+The handshake tests hold all general concurrency slots and attempt
+real compact exchanges. A configured direct loopback peer completes
+an exchange through QUIC Retry, and a pinned peer completes one through
+the local relay. In both cases an unconfigured peer is refused before
+compact dispatch. Separate tests exercise reservation under the work
+budget, the per-source ceiling, and the total slot ceiling. The reserve
+applies at AiRC's accept loop. These tests leave iroh's upstream queues
+and the operating system receive queues out of the load fixture.
+[Handshake tests](../../crates/net/src/iroh/handshake/tests.rs)
+
 The CLI compares from-admission and full-history grants against the
 same messages and requests the exact pre-admission entry after new
 content has synced. Contact lookups refuse an expected fingerprint
@@ -360,8 +391,7 @@ boundaries.
 - Measure token length and connection traffic for default, direct-only,
   and custom relay routes. Refuse an unapproved route before dialing
   and confirm that a failed exchange leaves the address book and
-  discovery state intact. Verify progress of configured peers while
-  the earlier QUIC handshake admission limit is saturated.
+  discovery state intact.
 - Resolve a contact, verify its grant and direct-message paths, and
   reuse it after its issuer goes offline. Verify refusal of unsolicited
   disclosure and error parity in the CLI, MCP, and desktop.
