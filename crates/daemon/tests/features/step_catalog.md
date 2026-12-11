@@ -15,13 +15,12 @@ with a link to the Rust binding for each runner.
 | Given | `a provider and watcher with separate daemon identities` | [Owner contact sockets](../owner_contacts/behaviour.rs#L154) |
 | Given, When | `^the (provider\|watcher) starts$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L169) |
 | Given | `the watcher announces its endpoint before the pairing is installed` | [Owner contact sockets](../owner_contacts/behaviour.rs#L175) |
-| When | `the operator attempts to start the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L246) |
-| When | `^the (provider\|watcher) stops$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L317) |
-| When | `both daemons stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L369) |
-| Given | `a watcher with an owner-only route to a contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L386) |
-| Given | `the watcher starts with ordinary peer discovery enabled` | [Owner contact sockets](../owner_contacts/behaviour.rs#L415) |
-| When | `the provider starts as an ordinary peer` | [Owner contact sockets](../owner_contacts/behaviour.rs#L519) |
-| When | `the watcher and all test peers stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L554) |
+| When | `the operator attempts to start the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L248) |
+| When | `^the (provider\|watcher) stops$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L319) |
+| Given | `a watcher with an owner-only route to a contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L384) |
+| Given | `the watcher starts with ordinary peer discovery enabled` | [Owner contact sockets](../owner_contacts/behaviour.rs#L413) |
+| When | `the provider starts as an ordinary peer` | [Owner contact sockets](../owner_contacts/behaviour.rs#L510) |
+| When | `the watcher and all test peers stop` | [Owner contact sockets](../owner_contacts/behaviour.rs#L550) |
 
 ## Read and validate owner contact settings
 
@@ -44,43 +43,39 @@ with a link to the Rust binding for each runner.
 | Given, When | `^the (provider\|watcher) configures owner contacts with (the full history\|the enrollment\|the journal pin):$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L181) |
 | When | `the operator checks the watcher's owner contact file` | [Owner contact sockets](../owner_contacts/behaviour.rs#L213) |
 | Given | `the watcher is configured with that history and a malformed watch address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L218) |
-| Then | `the offline check reports an invalid address in the first owner entry` | [Owner contact sockets](../owner_contacts/behaviour.rs#L230) |
-| Then | `the owner contact file passes the offline check` | [Owner contact sockets](../owner_contacts/behaviour.rs#L241) |
-| When | `the watcher keeps the signed history and removes the share route` | [Owner contact sockets](../owner_contacts/behaviour.rs#L288) |
+| Then | `^the offline check (accepts the owner contact file\|reports an invalid address in the first owner entry)$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L230) |
+| When | `the watcher keeps the signed history and removes the share route` | [Owner contact sockets](../owner_contacts/behaviour.rs#L290) |
 
 ## Pin and exchange verified owner history
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `the voter's enrolled owner is in the authority's configuration` | [Migration authority](../migration.rs#L319) |
-| When | `the operator records the owner's recovery in the configuration` | [Migration authority](../migration.rs#L332) |
-| When | `the operator removes the owner contact configuration` | [Migration authority](../migration.rs#L339) |
+| Given | `the voter's enrolled owner is in the authority's configuration` | [Migration authority](../migration.rs#L313) |
+| When | `the operator records the owner's recovery in the configuration` | [Migration authority](../migration.rs#L326) |
+| When | `the operator removes the owner contact configuration` | [Migration authority](../migration.rs#L333) |
 | Given | `the provider has the owner's signed enrollment and recovery` | [Owner contact sockets](../owner_contacts/behaviour.rs#L164) |
-| Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L261) |
-| Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L272) |
-| Then | `the watcher's journal holds the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L294) |
-| Then | `both daemons have no joined channels` | [Owner contact sockets](../owner_contacts/behaviour.rs#L299) |
-| Then | `the watcher's journal receives the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L305) |
-| Then | `the watcher's journal still holds the full owner history in one record` | [Owner contact sockets](../owner_contacts/behaviour.rs#L375) |
-| Then | `the watcher's journal holds the enrollment followed by the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L380) |
+| Then | `the watcher refuses to serve because it holds no local owner signing key` | [Owner contact sockets](../owner_contacts/behaviour.rs#L263) |
+| Then | `its journal has no pin for that owner` | [Owner contact sockets](../owner_contacts/behaviour.rs#L274) |
+| Then | `the watcher's journal holds the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L296) |
+| Then | `both daemons have no joined channels` | [Owner contact sockets](../owner_contacts/behaviour.rs#L301) |
+| Then | `the watcher's journal receives the full owner history` | [Owner contact sockets](../owner_contacts/behaviour.rs#L307) |
+| Then | `^the watcher's journal holds (the full owner history in one record\|the enrollment followed by the full owner history)$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L371) |
 
 ## Check peer routes, discovery, and sync
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `the watcher saves the provider as an ordinary peer without route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L322) |
-| Then | `the saved peer entry has the provider's endpoint and no route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L329) |
-| Then | `the watcher's only listed peer has the provider's configured address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L342) |
-| Then | `the watcher reconnects to the provider with hybrid key exchange` | [Owner contact sockets](../owner_contacts/behaviour.rs#L351) |
-| When | `an unrelated peer requests the watcher's discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L426) |
-| Then | `the watcher returns no discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L438) |
-| When | `the contact sends a channel sync request to the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L444) |
-| Then | `the next two datagrams to the contact are owner history requests` | [Owner contact sockets](../owner_contacts/behaviour.rs#L460) |
-| Then | `the watcher has observed no channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L488) |
-| Then | `the contact receives a channel sync reply from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L493) |
-| Then | `the watcher has observed channel sync from the contact` | [Owner contact sockets](../owner_contacts/behaviour.rs#L514) |
-| When | `^the watcher adds the (provider\|contact) as an ordinary peer$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L525) |
-| Then | `the watcher returns only the ordinary peer's endpoint` | [Owner contact sockets](../owner_contacts/behaviour.rs#L537) |
+| When | `the watcher saves the provider as an ordinary peer without route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L324) |
+| Then | `the saved peer entry has the provider's endpoint and no route hints` | [Owner contact sockets](../owner_contacts/behaviour.rs#L331) |
+| Then | `the watcher's only listed peer has the provider's configured address` | [Owner contact sockets](../owner_contacts/behaviour.rs#L344) |
+| Then | `the watcher reconnects to the provider with hybrid key exchange` | [Owner contact sockets](../owner_contacts/behaviour.rs#L353) |
+| When | `an unrelated peer requests the watcher's discovery addresses` | [Owner contact sockets](../owner_contacts/behaviour.rs#L424) |
+| When | `the contact sends a channel sync request to the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L436) |
+| Then | `the next two datagrams to the contact are owner history requests` | [Owner contact sockets](../owner_contacts/behaviour.rs#L452) |
+| Then | `the contact receives a channel sync reply from the watcher` | [Owner contact sockets](../owner_contacts/behaviour.rs#L480) |
+| Then | `^the watcher has observed (no )?channel sync from the contact$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L501) |
+| When | `^the watcher adds the (provider\|contact) as an ordinary peer$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L516) |
+| Then | `^the watcher returns (no discovery addresses\|only the ordinary peer's endpoint)$` | [Owner contact sockets](../owner_contacts/behaviour.rs#L528) |
 
 ## Issue and adopt delegations
 
@@ -189,11 +184,9 @@ with a link to the Rust binding for each runner.
 | Then | `the message is refused because signing is held` | [Signing marker](../../src/state/signing/behaviour.rs#L302) |
 | Then | `^the message advances the journal to position (\d+) in the first channel$` | [Signing marker](../../src/state/signing/behaviour.rs#L307) |
 | When | `^the owner releases signing for the (first channel\|whole journal)$` | [Signing marker](../../src/state/signing/behaviour.rs#L313) |
-| When | `a signing hold is recorded in the journal` | [Migration authority](../migration.rs#L489) |
-| Then | `the authority refuses the vote because signing is held` | [Migration authority](../migration.rs#L498) |
-| Then | `the authority refuses to replace its recorded vote` | [Migration authority](../migration.rs#L508) |
-| When | `the owner releases the whole signing hold through the daemon` | [Migration authority](../migration.rs#L517) |
-| Then | `the daemon reports that the whole hold ended` | [Migration authority](../migration.rs#L536) |
+| When | `a signing hold is recorded in the journal` | [Migration authority](../migration.rs#L484) |
+| When | `the owner releases the whole signing hold through the daemon` | [Migration authority](../migration.rs#L493) |
+| Then | `the daemon reports that the whole hold ended` | [Migration authority](../migration.rs#L512) |
 
 ## Record and validate signing markers
 
@@ -344,47 +337,43 @@ with a link to the Rust binding for each runner.
 |---|---|---|
 | Given, When | `the operator opens the offline authority` | [Migration authority](../migration.rs#L134) |
 | When | `the operator closes the offline authority` | [Migration authority](../migration.rs#L144) |
-| When | `the operator reopens the offline authority` | [Migration authority](../migration.rs#L149) |
-| When | `another operator tries to open the same authority` | [Migration authority](../migration.rs#L155) |
-| Then | `opening is refused because the state directory is in use` | [Migration authority](../migration.rs#L160) |
-| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L419) |
-| Then | `the journal tail holds just the original vote lock` | [Migration authority](../migration.rs#L433) |
-| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L444) |
-| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L461) |
-| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L471) |
-| When | `the operator replaces the journal with a copy at the same path` | [Migration authority](../migration.rs#L478) |
+| When | `another operator tries to open the same authority` | [Migration authority](../migration.rs#L149) |
+| Then | `opening is refused because the state directory is in use` | [Migration authority](../migration.rs#L154) |
+| Then | `the journal tail holds only the policy pin and first vote lock` | [Migration authority](../migration.rs#L414) |
+| Then | `the journal tail holds just the original vote lock` | [Migration authority](../migration.rs#L428) |
+| When | `the operator checkpoints and compacts the journal` | [Migration authority](../migration.rs#L439) |
+| Then | `compaction truncates the write-ahead log` | [Migration authority](../migration.rs#L456) |
+| Then | `the journal has a checkpoint and an empty tail` | [Migration authority](../migration.rs#L466) |
+| When | `the operator replaces the journal with a copy at the same path` | [Migration authority](../migration.rs#L473) |
 
 ## Pin authenticated policies and keep bootstrap approvals
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given, When | `the operator pins the authenticated original policy` | [Migration authority](../migration.rs#L169) |
-| When | `the operator tries to pin the authenticated original policy` | [Migration authority](../migration.rs#L176) |
-| Given | `the operator pins an authenticated policy for a second source` | [Migration authority](../migration.rs#L188) |
-| When | `the operator offers the policy with a different expected digest` | [Migration authority](../migration.rs#L200) |
-| Then | `the authority refuses to pin the policy because the digest differs` | [Migration authority](../migration.rs#L213) |
-| When | `the operator tries to pin a different authenticated policy for the same source` | [Migration authority](../migration.rs#L221) |
-| Then | `the authority refuses to replace the pinned policy` | [Migration authority](../migration.rs#L236) |
-| Then | `the authority holds the original policy` | [Migration authority](../migration.rs#L244) |
-| Given | `the source replica has committed a bootstrap approval lock for the original policy` | [Migration authority](../migration.rs#L260) |
-| When | `the replica reopens its journal` | [Migration authority](../migration.rs#L267) |
-| Then | `the original bootstrap policy can still be approved` | [Migration authority](../migration.rs#L273) |
-| Then | `the replica refuses the replacement because it locks the original bootstrap policy` | [Migration authority](../migration.rs#L295) |
-| Then | `the authority refuses a policy that conflicts with the bootstrap lock` | [Migration authority](../migration.rs#L311) |
+| Given, When | `the operator pins the authenticated original policy` | [Migration authority](../migration.rs#L163) |
+| When | `the operator tries to pin the authenticated original policy` | [Migration authority](../migration.rs#L170) |
+| Given | `the operator pins an authenticated policy for a second source` | [Migration authority](../migration.rs#L182) |
+| When | `the operator offers the policy with a different expected digest` | [Migration authority](../migration.rs#L194) |
+| Then | `the authority refuses to pin the policy because the digest differs` | [Migration authority](../migration.rs#L207) |
+| When | `the operator tries to pin a different authenticated policy for the same source` | [Migration authority](../migration.rs#L215) |
+| Then | `the authority refuses to replace the pinned policy` | [Migration authority](../migration.rs#L230) |
+| Then | `the authority holds the original policy` | [Migration authority](../migration.rs#L238) |
+| Given | `the source replica has committed a bootstrap approval lock for the original policy` | [Migration authority](../migration.rs#L254) |
+| When | `the replica reopens its journal` | [Migration authority](../migration.rs#L261) |
+| Then | `the original bootstrap policy can still be approved` | [Migration authority](../migration.rs#L267) |
+| Then | `the replica refuses the replacement because it locks the original bootstrap policy` | [Migration authority](../migration.rs#L289) |
+| Then | `the authority refuses a policy that conflicts with the bootstrap lock` | [Migration authority](../migration.rs#L305) |
 
 ## Vote and abandon proposals
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| When | `^the authority tries to endorse the (original\|competing\|second source's) proposal$` | [Migration authority](../migration.rs#L345) |
-| Then | `the authority refuses the vote because the policy is not pinned` | [Migration authority](../migration.rs#L363) |
-| Then | `the authority refuses the retired voting key` | [Migration authority](../migration.rs#L372) |
-| Then | `the authority refuses the vote because it already chose a proposal` | [Migration authority](../migration.rs#L382) |
-| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L398) |
-| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L413) |
-| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L541) |
-| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L552) |
-| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L560) |
-| Then | `the authority refuses the vote because the proposal was abandoned` | [Migration authority](../migration.rs#L599) |
-| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L605) |
-| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L623) |
+| When | `^the authority tries to endorse the (original\|competing\|second source's) proposal$` | [Migration authority](../migration.rs#L339) |
+| Then | `^the authority refuses the vote because (the policy is not pinned\|the voting key is retired\|it already chose a proposal\|signing is held\|the proposal was abandoned\|it would replace a vote during a signing hold)$` | [Migration authority](../migration.rs#L357) |
+| Then | `the authority signs its first vote` | [Migration authority](../migration.rs#L393) |
+| Then | `the authority returns the same vote` | [Migration authority](../migration.rs#L408) |
+| When | `the authority tries to abandon both proposals` | [Migration authority](../migration.rs#L517) |
+| Then | `the authority refuses the abandonment because the policy is not pinned` | [Migration authority](../migration.rs#L528) |
+| Then | `the authority signs the abandonment of both proposals` | [Migration authority](../migration.rs#L536) |
+| Then | `the journal tail holds the abandonment of both proposals` | [Migration authority](../migration.rs#L575) |
+| Then | `the authority returns the same abandonment and signature` | [Migration authority](../migration.rs#L593) |

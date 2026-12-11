@@ -29,7 +29,8 @@ Feature: Offline migration voting
       When the operator tries to pin a different authenticated policy for the same source
       Then the authority refuses to replace the pinned policy
       And the authority holds the original policy
-      When the operator reopens the offline authority
+      When the operator closes the offline authority
+      And the operator opens the offline authority
       Then the authority holds the original policy
       When the authority tries to endorse the original proposal
       Then the authority signs its first vote
@@ -61,7 +62,8 @@ Feature: Offline migration voting
       And the operator pins the authenticated original policy
       When the authority tries to endorse the original proposal
       Then the authority signs its first vote
-      When the operator reopens the offline authority
+      When the operator closes the offline authority
+      And the operator opens the offline authority
       And the authority tries to endorse the competing proposal
       Then the authority refuses the vote because it already chose a proposal
       When the authority tries to endorse the original proposal
@@ -82,7 +84,8 @@ Feature: Offline migration voting
       And the operator pins the authenticated original policy
       When the authority tries to endorse the competing proposal
       Then the authority signs its first vote
-      When the operator reopens the offline authority
+      When the operator closes the offline authority
+      And the operator opens the offline authority
       And the authority tries to endorse the original proposal
       Then the authority refuses the vote because it already chose a proposal
       When the authority tries to endorse the competing proposal
@@ -93,7 +96,8 @@ Feature: Offline migration voting
     Scenario: Reopening the original journal leaves a first vote available
       Given the operator opens the offline authority
       And the operator pins the authenticated original policy
-      When the operator reopens the offline authority
+      When the operator closes the offline authority
+      And the operator opens the offline authority
       And the authority tries to endorse the original proposal
       Then the authority signs its first vote
 
@@ -106,7 +110,8 @@ Feature: Offline migration voting
       And the operator opens the offline authority
       And the authority tries to endorse the original proposal
       Then the authority refuses the vote because signing is held
-      When the operator reopens the offline authority
+      When the operator closes the offline authority
+      And the operator opens the offline authority
       And the authority tries to endorse the original proposal
       Then the authority refuses the vote because signing is held
       When the operator closes the offline authority
@@ -128,7 +133,7 @@ Feature: Offline migration voting
       And the authority tries to endorse the second source's proposal
       Then the authority refuses the vote because signing is held
       When the authority tries to endorse the competing proposal
-      Then the authority refuses to replace its recorded vote
+      Then the authority refuses the vote because it would replace a vote during a signing hold
       When the authority tries to endorse the original proposal
       Then the authority returns the same vote
       When the operator closes the offline authority
@@ -164,12 +169,12 @@ Feature: Offline migration voting
       And the operator records the owner's recovery in the configuration
       And the operator opens the offline authority
       And the authority tries to endorse the original proposal
-      Then the authority refuses the retired voting key
+      Then the authority refuses the vote because the voting key is retired
       When the operator closes the offline authority
       And the operator removes the owner contact configuration
       And the operator opens the offline authority
       And the authority tries to endorse the original proposal
-      Then the authority refuses the retired voting key
+      Then the authority refuses the vote because the voting key is retired
 
   Rule: The authority can retry an abandonment and casts no further votes for its proposals
 

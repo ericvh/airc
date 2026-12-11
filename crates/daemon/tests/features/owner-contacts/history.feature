@@ -15,15 +15,16 @@ Feature: Startup and exchange of owner contact history
         | route | peer     | address    |
         | share | provider | advertised |
       When the operator checks the watcher's owner contact file
-      Then the owner contact file passes the offline check
+      Then the offline check accepts the owner contact file
       When the operator attempts to start the watcher
       Then the watcher refuses to serve because it holds no local owner signing key
       And its journal has no pin for that owner
       When the watcher keeps the signed history and removes the share route
       And the watcher starts
       Then the watcher's journal holds the full owner history
-      When both daemons stop
-      Then the watcher's journal still holds the full owner history in one record
+      When the watcher stops
+      And the provider stops
+      Then the watcher's journal holds the full owner history in one record
 
     Scenario: Invalid route syntax is refused even with signed owner records
       Given a provider and watcher with separate daemon identities
@@ -57,7 +58,8 @@ Feature: Startup and exchange of owner contact history
       And the watcher starts
       Then the watcher's only listed peer has the provider's configured address
       And the watcher reconnects to the provider with hybrid key exchange
-      When both daemons stop
+      When the watcher stops
+      And the provider stops
       Then the watcher's journal holds the enrollment followed by the full owner history
 
   Rule: An owner-only route carries owner traffic and stays out of peer discovery

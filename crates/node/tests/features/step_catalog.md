@@ -20,7 +20,7 @@ with a link to the Rust binding for each runner.
 | When | `^(\w+) restarts from the journal$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L83) |
 | When | `the direct replicas synchronize` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L97) |
 | When | `the recovery replicas synchronize` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L94) |
-| When | `the recovered device restarts from its journal` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L210) |
+| When | `the recovered device restarts from its journal` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L212) |
 
 ## Create channels, follow them, and check replica scope
 
@@ -33,9 +33,9 @@ with a link to the Rust binding for each runner.
 | Given | `^(\w+) authorizes the mailbox$` | [Simulator](../sim/behaviour/gherkin.rs#L235) |
 | Given, When | `^(\w+) creates a private channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L102) |
 | Given | `^(\w+) creates a channel with (\w+) as a permanent observer$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L109) |
-| Given | `^(\w+)'s agent (\w+) creates a channel$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L239) |
-| When | `^(\w+) follows the channel without a grant$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L262) |
-| Then | `^the replica for (\w+) holds no channel entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L269) |
+| Given | `^(\w+)'s agent (\w+) creates a channel$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L250) |
+| When | `^(\w+) follows the channel without a grant$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L273) |
+| Then | `^the replica for (\w+) holds no channel entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L280) |
 | When | `the recovered device follows the source channel` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L88) |
 
 ## Admit participants, manage roles, and deliver keys
@@ -53,15 +53,14 @@ with a link to the Rust binding for each runner.
 | When | `^(\w+) requests these grants for helper (\w+) with these results:$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L54) |
 | When | `^(\w+) (revokes\|asks the node to revoke\|tries to revoke) the access of (\w+)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L129) |
 | When | `^(\w+) leaves the channel$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L147) |
-| Then | `^the replica for (\w+) shows (.+) as (a member\|members\|removed)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L159) |
-| Then | `^the replicas for (\w+) and (\w+) show (\w+) as a permanent reader$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L182) |
-| Then | `the node rejects the send request because there is no usable key` | [Simulator](../sim/behaviour/gherkin/membership.rs#L195) |
-| When | `^(\w+) checks for expiry of (\w+) (?:(\d+) minutes after admission\|(\d+) seconds? after the default lifetime)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L203) |
-| When | `^(\w+) renews (\w+) (\d+) minutes after admission$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L218) |
-| Then | `^the replica for (\w+) shows (\w+) as an agent of (\w+)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L251) |
-| When | `^(\w+) demotes (\w+) to a reader$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L275) |
-| Given | `^(\w+) is the backup admin for (\w+)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L298) |
-| When | `^(\w+) processes the key change at (\d+) milliseconds after setup$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L309) |
+| Then | `^the (?:replica for (\w+) shows\|replicas for (\w+(?:, \w+)* and \w+) show) (\w+(?:(?:, \| and )\w+)*) as (a member\|members\|removed\|a permanent reader)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L159) |
+| Then | `the node rejects the send request because there is no usable key` | [Simulator](../sim/behaviour/gherkin/membership.rs#L206) |
+| When | `^(\w+) checks for expiry of (\w+) (?:(\d+) minutes after admission\|(\d+) seconds? after the default lifetime)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L214) |
+| When | `^(\w+) renews (\w+) (\d+) minutes after admission$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L229) |
+| Then | `^the replica for (\w+) shows (\w+) as an agent of (\w+)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L262) |
+| When | `^(\w+) demotes (\w+) to a reader$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L286) |
+| Given | `^(\w+) is the backup admin for (\w+)$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L309) |
+| When | `^(\w+) processes the key change at (\d+) milliseconds after setup$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L320) |
 
 ## Delegate, recover, and share owner authority
 
@@ -79,11 +78,11 @@ with a link to the Rust binding for each runner.
 | Then | `^the node refuses the transfer because (the arbiter has a live contract\|the active vote needs its signer)$` | [Simulator](../sim/behaviour/gherkin.rs#L160) |
 | When | `Alice recovers to a new owner key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L30) |
 | Given | `^a device holds the recovered key for a certified cutover (with\|without) pinned owner history$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L64) |
-| Given | `a delegate belongs to a channel under the original owner key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L248) |
-| When | `the owner recovers to a new key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L306) |
-| When | `the admin tries to admit another delegate of the retired key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L314) |
-| Then | `the node rejects the grant because the signing key is retired` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L335) |
-| Then | `^the admin still reads "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L343) |
+| Given | `a delegate belongs to a channel under the original owner key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L250) |
+| When | `the owner recovers to a new key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L308) |
+| When | `the admin tries to admit another delegate of the retired key` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L316) |
+| Then | `the node rejects the grant because the signing key is retired` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L337) |
+| Then | `^the admin still reads "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L345) |
 
 ## Send and read chat in channels or direct conversations
 
@@ -114,7 +113,7 @@ with a link to the Rust binding for each runner.
 | Then | `^(\w+) cannot open "([^"]+)" in channel "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/delivery.rs#L168) |
 | Given | `^Alice and Ben exchange "([^"]+)" and "([^"]+)" in a direct channel$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L17) |
 | When | `^Alice sends "([^"]+)" with the recovered key$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L67) |
-| Given | `^the delegate sends "([^"]+)" before recovery$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L289) |
+| Given | `^the delegate sends "([^"]+)" before recovery$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L291) |
 
 ## Read addressed entries, threads, and cursor state
 
@@ -229,15 +228,14 @@ with a link to the Rust binding for each runner.
 | Then | `the replicas hold these parts of the messages:` | [Simulator](../sim/behaviour/gherkin.rs#L265) |
 | Then | `^(Alice and Ben\|Alice\|Ben) reads? (no messages\|these messages in order) in the direct (source\|successor)(?: with her (original\|recovered) key)?:?$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L103) |
 | When | `Ben delivers the source history keys to Alice's recovered key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs#L145) |
-| Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L173) |
+| Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs#L197) |
 | Then | `^the recovered device holds the encrypted body of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L101) |
 | When | `the observer delivers the source history keys` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L133) |
 | When | `^the observer creates a (multipart )?history archive for the recovered key$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L146) |
 | When | `^the recovered device imports the (history archive\|archive manifest)$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L164) |
 | When | `^the recovered device imports the (first archive part\|remaining archive parts)$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L173) |
-| Then | `^the import of the first archive part (adds entries\|adds no entries)$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L192) |
-| Then | `the recovered device reports no missing archive parts` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L203) |
-| Then | `^the recovered device reads (?:no messages\|"([^"]+)") in the source history$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L223) |
+| Then | `^the archive import (is incomplete and adds entries\|is incomplete and adds no entries\|is complete)$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L192) |
+| Then | `^the recovered device reads (?:no messages\|"([^"]+)") in the source history$` | [Simulator](../sim/behaviour/gherkin/recovery.rs#L225) |
 | Given | `^(\w+) keeps history from (\d+) seconds after setup$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L3) |
 | When | `^(\w+) requests "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L17) |
 | Then | `^(\w+) reads "([^"]+)" from the history request$` | [Simulator](../sim/behaviour/gherkin/retention.rs#L29) |

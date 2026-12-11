@@ -156,17 +156,41 @@ fn leave(s: &mut Scenario, member: String) {
         .unwrap();
 }
 
-#[then(regex = r"^the replica for (\w+) shows (.+) as (a member|members|removed)$")]
-fn membership(s: &mut Scenario, reader: String, participants: String, status: String) {
+#[then(
+    regex = r"^the (?:replica for (\w+) shows|replicas for (\w+(?:, \w+)* and \w+) show) (\w+(?:(?:, | and )\w+)*) as (a member|members|removed|a permanent reader)$"
+)]
+fn membership(
+    s: &mut Scenario,
+    reader: String,
+    readers: String,
+    participants: String,
+    status: String,
+) {
+    let readers = if reader.is_empty() { &readers } else { &reader };
     let c = s.channel();
-    let (peer, _) = &c.participants[&reader];
-    let members = c.world.node(peer).members(&c.id).unwrap();
-    for participant in names(&participants) {
-        assert_eq!(
-            members.contains_key(&c.participants[participant].1),
-            status != "removed",
-            "{reader}: membership for {participant}"
-        );
+    let participants = names(&participants);
+    for reader in names(readers) {
+        let (peer, _) = &c.participants[reader];
+        let members = c.world.node(peer).members(&c.id).unwrap();
+        for participant in &participants {
+            let member = members.get(&c.participants[*participant].1);
+            match status.as_str() {
+                "a member" | "members" => {
+                    assert!(member.is_some(), "{reader}: {participant} is absent")
+                }
+                "removed" => assert!(
+                    member.is_none(),
+                    "{reader}: {participant} is still a member"
+                ),
+                "a permanent reader" => {
+                    let member =
+                        member.unwrap_or_else(|| panic!("{reader}: {participant} is absent"));
+                    assert!(member.permanent, "{reader}: {participant} is not permanent");
+                    assert_eq!(member.role, Role::Reader, "{reader}: role of {participant}");
+                }
+                _ => unreachable!("the status matches the step"),
+            }
+        }
     }
 }
 
@@ -177,19 +201,6 @@ fn same_entries(s: &mut Scenario, first: String, second: String) {
         c.world.valid(&c.participants[&first].0, &c.id),
         c.world.valid(&c.participants[&second].0, &c.id)
     );
-}
-
-#[then(regex = r"^the replicas for (\w+) and (\w+) show (\w+) as a permanent reader$")]
-fn permanent_reader(s: &mut Scenario, first: String, second: String, observer: String) {
-    let c = s.channel();
-    let (_, observer) = &c.participants[&observer];
-    for replica in [first, second] {
-        let (peer, _) = &c.participants[&replica];
-        let members = c.world.node(peer).members(&c.id).unwrap();
-        let member = &members[observer];
-        assert!(member.permanent, "{replica}");
-        assert_eq!(member.role, Role::Reader, "{replica}");
-    }
 }
 
 #[then("the node rejects the send request because there is no usable key")]

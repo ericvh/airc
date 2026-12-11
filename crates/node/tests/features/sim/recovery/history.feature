@@ -44,13 +44,13 @@ Feature: Channel history after owner recovery
       When the observer creates a multipart history archive for the recovered key
       And the recovered device imports the archive manifest
       And the recovered device imports the first archive part
-      Then the import of the first archive part adds entries
+      Then the archive import is incomplete and adds entries
 
       When the recovered device restarts from its journal
       And the recovered device imports the archive manifest
       And the recovered device imports the first archive part
-      Then the import of the first archive part adds no entries
+      Then the archive import is incomplete and adds no entries
 
       When the recovered device imports the remaining archive parts
-      Then the recovered device reports no missing archive parts
+      Then the archive import is complete
       And the recovered device reads "Before the recovery" in the source history

@@ -146,12 +146,6 @@ fn close(scenario: &mut Scenario) {
     drop(scenario.authority.take().expect("the authority is open"));
 }
 
-#[when("the operator reopens the offline authority")]
-fn reopen(scenario: &mut Scenario) {
-    drop(scenario.authority.take().expect("the authority is open"));
-    scenario.authority = Some(scenario.open_authority().unwrap());
-}
-
 #[when("another operator tries to open the same authority")]
 fn try_open_again(scenario: &mut Scenario) {
     scenario.open_error = scenario.open_authority().err();
@@ -360,32 +354,33 @@ fn endorse(scenario: &mut Scenario, name: String) {
     scenario.endorsement = Some((proposal, vote));
 }
 
-#[then("the authority refuses the vote because the policy is not pinned")]
-fn unpinned_vote(scenario: &mut Scenario) {
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    refused(
-        &vote.unwrap_err(),
-        "channel migration policy is not durably pinned",
-    );
-}
+#[then(
+    regex = r"^the authority refuses the vote because (the policy is not pinned|the voting key is retired|it already chose a proposal|signing is held|the proposal was abandoned|it would replace a vote during a signing hold)$"
+)]
+fn vote_refused(scenario: &mut Scenario, reason: String) {
+    use airc_node::Error::{SigningHeld, UnavailableSigner};
 
-#[then("the authority refuses the retired voting key")]
-fn retired_voter(scenario: &mut Scenario) {
     let (_, vote) = scenario.endorsement.take().unwrap();
     let error = vote.unwrap_err();
-    assert!(
-        matches!(error, Error::Node(airc_node::Error::UnavailableSigner)),
-        "{error}"
-    );
-}
-
-#[then("the authority refuses the vote because it already chose a proposal")]
-fn conflicting_vote(scenario: &mut Scenario) {
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    refused(
-        &vote.unwrap_err(),
-        "owner already locked a different channel migration",
-    );
+    match reason.as_str() {
+        "the policy is not pinned" => {
+            refused(&error, "channel migration policy is not durably pinned")
+        }
+        "it already chose a proposal" => {
+            refused(&error, "owner already locked a different channel migration")
+        }
+        "the proposal was abandoned" => refused(&error, "the migration proposal was abandoned"),
+        "the voting key is retired" => {
+            assert!(matches!(error, Error::Node(UnavailableSigner)), "{error}")
+        }
+        "signing is held" => assert!(matches!(error, Error::Node(SigningHeld)), "{error}"),
+        "it would replace a vote during a signing hold" => {
+            if !matches!(error, Error::Node(SigningHeld)) {
+                refused(&error, "owner already locked a different channel migration");
+            }
+        }
+        _ => unreachable!("the reason matches the step"),
+    }
 }
 
 fn refused(error: &Error, reason: &str) {
@@ -495,25 +490,6 @@ fn journal_hold(scenario: &mut Scenario) {
     journal.append(&node.take_stored()).unwrap();
 }
 
-#[then("the authority refuses the vote because signing is held")]
-fn held_vote(scenario: &mut Scenario) {
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    let error = vote.unwrap_err();
-    assert!(
-        matches!(error, Error::Node(airc_node::Error::SigningHeld)),
-        "{error}"
-    );
-}
-
-#[then("the authority refuses to replace its recorded vote")]
-fn refuses_held_replacement(scenario: &mut Scenario) {
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    let error = vote.unwrap_err();
-    if !matches!(error, Error::Node(airc_node::Error::SigningHeld)) {
-        refused(&error, "owner already locked a different channel migration");
-    }
-}
-
 #[when("the owner releases the whole signing hold through the daemon")]
 async fn release_signing(scenario: &mut Scenario) {
     assert!(scenario.authority.is_none());
@@ -594,12 +570,6 @@ fn abandoned(scenario: &mut Scenario) {
             .replace((abandonment, signature))
             .is_none()
     );
-}
-
-#[then("the authority refuses the vote because the proposal was abandoned")]
-fn abandoned_vote(scenario: &mut Scenario) {
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    refused(&vote.unwrap_err(), "the migration proposal was abandoned");
 }
 
 #[then("the journal tail holds the abandonment of both proposals")]

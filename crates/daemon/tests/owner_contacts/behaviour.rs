@@ -227,20 +227,22 @@ fn invalid_watch(s: &mut History) {
     );
 }
 
-#[then("the offline check reports an invalid address in the first owner entry")]
-fn invalid_watch_check(s: &mut History) {
-    let error = s.file_check.take().unwrap().unwrap_err();
-    assert!(
-        matches!(&error, airc_state::Error::Settings { path, reason }
-            if path == &s.watcher.paths.dir.join("owner-contacts.yaml")
-                && reason == "owner entry 1: invalid peer address token"),
-        "{error}"
-    );
-}
-
-#[then("the owner contact file passes the offline check")]
-fn checked(s: &mut History) {
-    s.file_check.take().unwrap().unwrap();
+#[then(
+    regex = r"^the offline check (accepts the owner contact file|reports an invalid address in the first owner entry)$"
+)]
+fn file_checked(s: &mut History, expected: String) {
+    let result = s.file_check.take().unwrap();
+    if expected == "accepts the owner contact file" {
+        result.unwrap();
+    } else {
+        let error = result.unwrap_err();
+        assert!(
+            matches!(&error, airc_state::Error::Settings { path, reason }
+                if path == &s.watcher.paths.dir.join("owner-contacts.yaml")
+                    && reason == "owner entry 1: invalid peer address token"),
+            "{error}"
+        );
+    }
 }
 
 #[when("the operator attempts to start the watcher")]
@@ -366,21 +368,17 @@ async fn hybrid_reconnect(s: &mut History) {
     .expect("configured watcher did not reconnect with hybrid key exchange");
 }
 
-#[when("both daemons stop")]
-async fn stop_both(s: &mut History) {
-    s.watcher.stop().await;
-    s.provider.stop().await;
-}
-
-#[then("the watcher's journal still holds the full owner history in one record")]
-fn history_committed_once(s: &mut History) {
-    assert_eq!(s.committed_histories(), [s.full_history()]);
-}
-
-#[then("the watcher's journal holds the enrollment followed by the full owner history")]
-fn pin_and_recovery(s: &mut History) {
+#[then(
+    regex = r"^the watcher's journal holds (the full owner history in one record|the enrollment followed by the full owner history)$"
+)]
+fn committed_history(s: &mut History, expected: String) {
     let full = s.full_history();
-    assert_eq!(s.committed_histories(), [full[..1].to_vec(), full]);
+    let records = if expected == "the full owner history in one record" {
+        vec![full]
+    } else {
+        vec![full[..1].to_vec(), full]
+    };
+    assert_eq!(s.committed_histories(), records);
 }
 
 #[given("a watcher with an owner-only route to a contact")]
@@ -435,12 +433,6 @@ async fn discover(s: &mut History) {
     );
 }
 
-#[then("the watcher returns no discovery addresses")]
-fn no_addresses(s: &mut History) {
-    let discovered = s.private_route.as_mut().unwrap().discovered.take().unwrap();
-    assert!(discovered.is_empty(), "{discovered:?}");
-}
-
 #[when("the contact sends a channel sync request to the watcher")]
 async fn request_channel_sync(s: &mut History) {
     let watcher = text::parse_peer_addr(s.watcher.address()).unwrap();
@@ -485,11 +477,6 @@ async fn observed_contact_sync(s: &History) -> Option<u8> {
         .observed_sync
 }
 
-#[then("the watcher has observed no channel sync from the contact")]
-async fn no_private_sync(s: &mut History) {
-    assert_eq!(observed_contact_sync(s).await, None);
-}
-
 #[then("the contact receives a channel sync reply from the watcher")]
 async fn regular_sync_reply(s: &mut History) {
     let watcher = text::parse_peer_addr(s.watcher.address()).unwrap();
@@ -511,9 +498,13 @@ async fn regular_sync_reply(s: &mut History) {
     .expect("ordinary peer did not receive a channel sync reply");
 }
 
-#[then("the watcher has observed channel sync from the contact")]
-async fn regular_sync_observed(s: &mut History) {
-    assert!(observed_contact_sync(s).await.is_some());
+#[then(regex = r"^the watcher has observed (no )?channel sync from the contact$")]
+async fn contact_sync_observed(s: &mut History, absence: String) {
+    assert_eq!(
+        observed_contact_sync(s).await.is_some(),
+        absence.is_empty(),
+        "channel sync from the contact"
+    );
 }
 
 #[when("the provider starts as an ordinary peer")]
@@ -534,10 +525,15 @@ async fn add_regular_peer(s: &mut History, peer: String) {
         .unwrap();
 }
 
-#[then("the watcher returns only the ordinary peer's endpoint")]
-fn discoverable_peer(s: &mut History) {
-    let ordinary = text::parse_peer_addr(s.provider.address()).unwrap();
+#[then(regex = r"^the watcher returns (no discovery addresses|only the ordinary peer's endpoint)$")]
+fn discovery_addresses(s: &mut History, expected: String) {
     let peers = s.private_route.as_mut().unwrap().discovered.take().unwrap();
+    if expected == "no discovery addresses" {
+        assert!(peers.is_empty(), "{peers:?}");
+        return;
+    }
+
+    let ordinary = text::parse_peer_addr(s.provider.address()).unwrap();
     let [found] = peers.as_slice() else {
         panic!("expected one advertised endpoint, got {peers:?}");
     };
