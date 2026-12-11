@@ -82,6 +82,7 @@ class AdmissionProofTest(unittest.TestCase):
     def test_form_has_one_role_and_one_contact(self):
         form = f"Requested role (reader or writer): reader\n\n{pilot.CONTACT_FIELD}\ncontact:aa"
         self.assertEqual(pilot.signed_fields(form), {"contact":"contact:aa","role":"reader","history":"new"})
+        self.assertEqual(pilot.signed_fields(form.replace("\n", "\r\n")), pilot.signed_fields(form))
         with self.assertRaises(ValueError):
             pilot.signed_fields(form+"\ncontact:bb")
 

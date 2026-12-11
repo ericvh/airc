@@ -34,6 +34,7 @@ def airc(*args):
 
 def signed_fields(description):
     # These are the fields of the existing request form. Refuse ambiguous edits.
+    description = description.replace("\r\n", "\n")
     contacts = re.findall(r"(?m)^" + re.escape(CONTACT_FIELD) + r"[ \t]*\n(?:[ \t]*\n)*[ \t]*(contact:[0-9a-fA-F]+)[ \t]*$", description)
     roles = re.findall(r"(?m)^Requested role \(reader or writer\):[ \t]*(reader|writer)[ \t]*$", description)
     all_contacts = re.findall(r"(?m)^[ \t]*(contact:[0-9a-fA-F]+)[ \t]*$", description)
