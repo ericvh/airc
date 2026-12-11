@@ -58,7 +58,7 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0040](0040-integration-behaviour-tests.md) | Extend executable behaviour tests to selected integration suites | Proposed |
 | [0041](0041-store-behaviour-tests.md) | Migrate store behaviour tests to executable Gherkin | Accepted |
 | [0042](0042-keys-behaviour-tests.md) | Migrate key storage behaviour tests to executable Gherkin | Proposed |
-| [0043](0043-daemon-behaviour-tests.md) | Migrate daemon behaviour tests to executable Gherkin | Proposed |
+| [0043](0043-daemon-behaviour-tests.md) | Migrate daemon behaviour tests to executable Gherkin | Accepted |
 | [0044](0044-state-behaviour-tests.md) | Migrate state-directory behaviour tests to executable Gherkin | Proposed |
 | [0045](0045-runtime-behaviour-tests.md) | Migrate runtime behaviour tests to executable Gherkin | Proposed |
 | [0046](0046-gui-behaviour-tests.md) | Migrate desktop behaviour tests to executable Gherkin | Proposed |

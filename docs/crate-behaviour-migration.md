@@ -110,6 +110,11 @@ is sufficient. Place them in the crate's own test module when the rule
 needs crate-internal access, and point the runner at the same feature
 directory. Each ADR names which applies.
 
+Keep one `step_catalog.md` in each crate's `tests/features/` directory.
+Group steps by the action or observation they express and link to their
+bindings. The catalog lets authors find an existing matcher before
+adding a step.
+
 Each crate that runs features takes `airc-testing` as a development
 dependency, under the name `cucumber`, and no direct `cucumber` or
 executor dependency. [ADR 0047](adr/0047-shared-behaviour-test-crate.md)
@@ -409,11 +414,14 @@ Run all daemon patches with
 `cargo xtask mutate airc-daemon crates/daemon/tests/mutations/*.patch`.
 [Mutation patches](../crates/daemon/tests/mutations)
 
-On macOS the native baseline passed 61 tests with four ignored.
-The offline migration runner passed 12 scenarios and 149 steps. The integration bindings and
-the remaining native tests share the electorate and bootstrap fixtures.
-The owner-contact and offline migration targets share the signed owner
-enrollment and recovery fixture.
+On macOS the native daemon baseline passed 61 tests with four ignored.
+The offline migration feature now uses 200 lines of Gherkin and 637
+lines of integration bindings, including its runner. Its target passed
+12 scenarios and 149 steps in 0.71 seconds, excluding compilation. The
+native timing for the same family was not recorded. The integration
+bindings and the remaining native tests share the electorate and
+bootstrap fixtures. The owner-contact and offline migration targets
+share the signed owner enrollment and recovery fixture.
 
 The signing marker feature replaces seven native tests. It uses journal
 snapshots with real stored entries and reopens the database for each
@@ -493,8 +501,7 @@ steps through loopback sockets and the journal. Its route table shares
 one step for watch and share routes, using the same terms as the
 configuration file.
 [File feature](../crates/daemon/tests/features/owner-contacts/configuration.feature) ·
-[History feature](../crates/daemon/tests/features/owner-contacts/history.feature) ·
-[Daemon step catalog](../crates/daemon/tests/features/step_catalog.md)
+[History feature](../crates/daemon/tests/features/owner-contacts/history.feature)
 
 | Native observation | Current observation |
 |---|---|
@@ -599,6 +606,29 @@ boundary and both status projections, each operand of a forward,
 global profile access, actor overrides, and name ambiguity outside the
 helper's group.
 [Mutation patches](../crates/daemon/tests/mutations)
+
+The seven local socket wait scenarios read back each unrelated stream
+message before checking that the waiting read remains pending. A
+matching message returns the expected ID and next position. The inbox
+cases use separate helper inboxes, compare the changed revision with a
+fresh read, check the requested timeout, and observe the bound socket
+closing on revocation.
+At the 64-connection limit, a reserved socket can read status and gets a
+retryable refusal for an ordinary request. Disconnecting a waiting client
+lets the same request succeed while the other waits remain pending.
+The socket tests cannot detect an unrelated notification that rechecks
+a query without sending a reply. The native watch test checks which
+subscription keys receive notifications.
+[Wait feature](../crates/daemon/tests/features/local-requests/wait.feature) ·
+[Native watch test](../crates/daemon/src/server/waiting.rs)
+
+The daemon wait runner passed seven scenarios and 63 steps in 2.38
+seconds on macOS, excluding compilation. All seven mutations failed
+their wait assertions. They change the stream query or notification key,
+the reader notification key, the reported revision change, the timeout,
+the reserved request list, and disconnect handling.
+[Mutation patches](../crates/daemon/tests/mutations) ·
+[Daemon step catalog](../crates/daemon/tests/features/step_catalog.md)
 
 ### Protocol
 

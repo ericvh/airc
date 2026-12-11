@@ -5,6 +5,10 @@ mod authority;
 mod common;
 #[path = "local_requests/profile.rs"]
 mod profile;
+#[path = "local_requests/wait.rs"]
+mod wait;
+#[path = "local_requests/wire.rs"]
+mod wire;
 
 use std::time::{Duration, Instant};
 

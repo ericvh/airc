@@ -2,12 +2,11 @@
 
 ## Status
 
-Proposed. Offline migration policy pins, bootstrap locks, vote retries,
-signing holds and release, abandonment, and retired voting keys have
-executable scenarios. Signing markers, saved-state upgrades, backups,
-owner contact configuration and exchange, delegation adoption, program
-replacement, helper-key removal, profile status, and helper authority
-also have scenarios. Local socket wait coverage is pending.
+Accepted on 2026-12-11. The executable features and their bindings
+cover offline migration, signing markers, saved state, backups, owner
+contacts, delegation adoption, program replacement, helper keys,
+profile status, local socket authority, and waits.
+[Daemon features](../../crates/daemon/tests/features)
 
 ## Context
 
@@ -58,8 +57,8 @@ The offline authority, journal, keys, backup, and identity adoption are
 public under `airc_daemon`, so the migration, backup, adoption, and
 owner-contact exchange bindings run in an integration target beside
 [local_requests.rs](../../crates/daemon/tests/local_requests.rs).
-That integration target runs the profile and helper authority scenarios
-over a real socket. Saved state, signing markers, program replacement,
+That integration target runs the profile, helper authority, and wait
+scenarios over real sockets. Saved state, signing markers, program replacement,
 the profile status clock check, helper-key removal, and owner-contact
 configuration use `pub(crate)` items. Their bindings and runners
 live in the crate's test modules.
@@ -86,7 +85,9 @@ records which scenarios rely on that order.
 | `a_trusted_migration_policy_cannot_be_replaced` | Split. The offline scenario checks the refused second policy and reads back the original before and after reopening. The native test covers pending reservations and direct record replay. |
 | `migration_bootstrap_lock_survives_journal_replay_and_compaction` | Split. The scenario checks replica approval after replay and offline pinning after compaction. The native test checks that checkpoint version 6 refuses the lock and version 7 accepts it. |
 | `migration_vote_is_unavailable_until_durable_replay` | Rust. It drives the Node's `prepare_migration_vote` and `restore` states, which no daemon caller performs; the observable result is in the offline vote scenario. |
-| `server/waiting.rs`: `publications_wake_only_the_matching_reader_and_stream` | Split. A wait over a local socket that wakes only for its own reader, channel, and sub-channel becomes an outline. The keying of `Watches` stays in Rust: an internal index with no caller action. |
+| `server/approval.rs`, 2 tests | Rust. The private approval table is exercised with exact token bytes, independent clocks, and controlled occupancy through the capacity boundary. The MCP approval workflow is verified in [ADR 0074](0074-mcp-message-delivery.md#verification). |
+| `server/compact.rs`, 2 tests | Rust. The private reference table uses independent clocks and controlled occupancy. The issued capability check fixes the exact deadline and the keys compared at that boundary. Request workflows are verified in [ADR 0069](0069-compact-post-quantum-key-sharing.md#verification). |
+| `server/waiting.rs`: `publications_wake_only_the_matching_reader_and_stream` | Split. The stream outline and the addressed inbox case in `local-requests/wait.feature` check that the socket replies only for matching entries. The native `Watches` test checks which subscriptions receive notifications. |
 | `publication_during_a_query_is_observed_before_the_deadline` | Rust: non-linear control. The check closure branches on its first call to publish during the query. |
 | `server/precedence.rs`: `a_dispatch_goes_first_until_it_returns` and `a_caller_blocked_on_the_lock_goes_first` | Rust: non-linear control. Spawned tasks and threads coordinate through channels and a `yield_now` loop. |
 | `nothing_pending_yields_nothing`, `a_long_dispatch_holds_datagrams_back_for_the_limit_only` | Rust: internal scheduling primitives with no caller action. |
@@ -97,8 +98,8 @@ records which scenarios rely on that order.
 | Benchmarks: `benchmark_addressed_waits`, `benchmark_reads`, `benchmark_peer_list`, `benchmark_busy_ingress` | Rust: measurement. |
 
 Local socket scenarios cover a bound helper's channel scope and
-authority, and the expiry and clearing of a published profile status.
-Wait admission and wake-up remain part of this migration.
+authority, profile status expiry and clearing, and wait scope, timeout,
+revocation, reserved status access, and ordinary capacity recovery.
 
 Start with `offline_migration_votes_survive_restart_and_compaction`: an
 offline vote and the same vote on retry after journal reopen and
@@ -130,18 +131,19 @@ pre-migration run at `609ea18` passed 61 tests and ignored four.
 Select the migrated features with these commands.
 
 ```sh
-AIRC_DAEMON_SCENARIO=offline_migration_vote cargo test --locked -p airc-daemon --test migration
-AIRC_DAEMON_SCENARIO=signing_marker cargo test --locked -p airc-daemon --lib state::signing::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=program_replacement cargo test --locked -p airc-daemon --lib program::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=saved_state_upgrade cargo test --locked -p airc-daemon --lib state::saved::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=daemon_backup cargo test --locked -p airc-daemon --test backup
-AIRC_DAEMON_SCENARIO=helper_key_removal cargo test --locked -p airc-daemon --lib state::subs::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=profile_status_current cargo test --locked -p airc-daemon --lib server::profile::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=socket_profile_status cargo test --locked -p airc-daemon --test local_requests profile::scenarios
-AIRC_DAEMON_SCENARIO=socket_helper_authority cargo test --locked -p airc-daemon --test local_requests authority::scenarios
-AIRC_DAEMON_SCENARIO=owner_contact_configuration cargo test --locked -p airc-daemon --lib owner_contacts::behaviour::scenarios
-AIRC_DAEMON_SCENARIO=owner_contact_history cargo test --locked -p airc-daemon --test owner_contacts behaviour::scenarios
-AIRC_DAEMON_SCENARIO=delegation_adoption cargo test --locked -p airc-daemon --test owner_contacts adoption::scenarios
+cargo xtask scenario daemon-migration offline_migration_vote
+cargo xtask scenario daemon-signing signing_marker
+cargo xtask scenario daemon-program program_replacement
+cargo xtask scenario daemon-saved-state saved_state_upgrade
+cargo xtask scenario daemon-backup daemon_backup
+cargo xtask scenario daemon-helper-keys helper_key_removal
+cargo xtask scenario daemon-profile-clock profile_status_current
+cargo xtask scenario daemon-profile socket_profile_status
+cargo xtask scenario daemon-helper-authority socket_helper_authority
+cargo xtask scenario daemon-wait socket_wait
+cargo xtask scenario daemon-contact-settings owner_contact_configuration
+cargo xtask scenario daemon-contact-history owner_contact_history
+cargo xtask scenario daemon-adoption delegation_adoption
 ```
 
 The migration record maps the replaced assertions and records the

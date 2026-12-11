@@ -24,47 +24,96 @@ usage: cargo xtask <task>
 struct Features {
     name: &'static str,
     selector: &'static str,
+    package: &'static str,
     test: &'static [&'static str],
+}
+
+const fn daemon(name: &'static str, test: &'static [&'static str]) -> Features {
+    Features {
+        name,
+        selector: "AIRC_DAEMON_SCENARIO",
+        package: "airc-daemon",
+        test,
+    }
 }
 
 const FEATURES: &[Features] = &[
     Features {
         name: "store",
         selector: "AIRC_STORE_SCENARIO",
-        test: &["-p", "airc-store", "--lib", "tests::gherkin::scenarios"],
+        package: "airc-store",
+        test: &["--lib", "tests::gherkin::scenarios"],
     },
     Features {
         name: "proto",
         selector: "AIRC_PROTO_SCENARIO",
-        test: &["-p", "airc-proto", "--test", "behaviour", "scenarios"],
+        package: "airc-proto",
+        test: &["--test", "behaviour", "scenarios"],
     },
     Features {
         name: "node",
         selector: "AIRC_NODE_SCENARIO",
-        test: &[
-            "-p",
-            "airc-node",
-            "--test",
-            "sim",
-            "behaviour::gherkin::scenarios",
-        ],
+        package: "airc-node",
+        test: &["--test", "sim", "behaviour::gherkin::scenarios"],
     },
     Features {
         name: "relay",
         selector: "AIRC_NODE_RELAY_SCENARIO",
-        test: &["-p", "airc-node", "--test", "iroh", "scenarios"],
+        package: "airc-node",
+        test: &["--test", "iroh", "scenarios"],
     },
     Features {
         name: "cli",
         selector: "AIRC_CLI_SCENARIO",
-        test: &[
-            "-p",
-            "airc-cli",
-            "--test",
-            "cli",
-            "cases::behaviour::gherkin::scenarios",
-        ],
+        package: "airc-cli",
+        test: &["--test", "cli", "cases::behaviour::gherkin::scenarios"],
     },
+    daemon("daemon-migration", &["--test", "migration", "scenarios"]),
+    daemon(
+        "daemon-signing",
+        &["--lib", "state::signing::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-program",
+        &["--lib", "program::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-saved-state",
+        &["--lib", "state::saved::behaviour::scenarios"],
+    ),
+    daemon("daemon-backup", &["--test", "backup", "scenarios"]),
+    daemon(
+        "daemon-helper-keys",
+        &["--lib", "state::subs::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-profile-clock",
+        &["--lib", "server::profile::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-profile",
+        &["--test", "local_requests", "profile::scenarios"],
+    ),
+    daemon(
+        "daemon-helper-authority",
+        &["--test", "local_requests", "authority::scenarios"],
+    ),
+    daemon(
+        "daemon-wait",
+        &["--test", "local_requests", "wait::scenarios"],
+    ),
+    daemon(
+        "daemon-contact-settings",
+        &["--lib", "owner_contacts::behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-contact-history",
+        &["--test", "owner_contacts", "behaviour::scenarios"],
+    ),
+    daemon(
+        "daemon-adoption",
+        &["--test", "owner_contacts", "adoption::scenarios"],
+    ),
 ];
 
 fn usage() -> String {
@@ -165,6 +214,7 @@ fn scenario(root: &Path, target: &str, tag: Option<&str>) -> Result<(), String> 
         .ok_or_else(|| format!("unknown scenario target {target:?}\n\n{}", usage()))?;
     let mut command = cargo(root, &["test", "--locked"]);
     command
+        .args(["-p", features.package])
         .args(features.test)
         .args(["--", "--exact", "--color", "never"])
         .stderr(Stdio::inherit());

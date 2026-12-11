@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/server/inbox.rs
++++ b/crates/daemon/src/server/inbox.rs
+@@ -265,7 +265,7 @@
+                 if changed || Instant::now() >= deadline {
+                     return result(api::InboxChange {
+                         revision: format!("{REVISION_PREFIX}{revision:016x}"),
+-                        changed,
++                        changed: true,
+                     }).map(Wait::Ready);
+                 }
+                 Ok(Wait::Until(deadline))

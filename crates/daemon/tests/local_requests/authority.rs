@@ -2,21 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::time::Duration;
 
 use airc_api::{
-    api::{self, Channel, Member, MessageKind, Messages, Response, Status, Sub, Written},
-    client, local,
+    api::{self, Channel, Member, MessageKind, Messages, Status, Sub, Written},
+    client,
 };
 use airc_state::Paths;
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::time;
 
 use super::{Daemon, call, create, directory};
 
-const SOCKET_DEADLINE: Duration = Duration::from_secs(10);
+use super::wire::Socket;
 
 #[derive(World)]
 #[world(init = Self::new)]
@@ -27,7 +24,7 @@ struct Authority {
     helper: String,
     allowed: String,
     groups: BTreeMap<String, String>,
-    socket: Option<BufReader<local::Stream>>,
+    socket: Option<Socket>,
     written: Option<Written>,
     answer: Option<Result<Value, api::Error>>,
     _directory: tempfile::TempDir,
@@ -66,33 +63,12 @@ impl Authority {
     }
 
     async fn bound(&mut self, request: Value) {
-        self.answer = Some(exchange(self.socket.as_mut().unwrap(), request).await);
+        self.answer = Some(self.socket.as_mut().unwrap().call(request).await);
     }
 
     fn take_answer(&mut self) -> Result<Value, api::Error> {
         self.answer.take().unwrap()
     }
-}
-
-async fn exchange(
-    socket: &mut BufReader<local::Stream>,
-    request: Value,
-) -> Result<Value, api::Error> {
-    let line = format!("{request}\n");
-    let mut reply = String::new();
-    time::timeout(SOCKET_DEADLINE, async {
-        socket.get_mut().write_all(line.as_bytes()).await.unwrap();
-        assert!(
-            socket.read_line(&mut reply).await.unwrap() > 0,
-            "socket open"
-        );
-    })
-    .await
-    .expect("the daemon replied over the socket");
-    serde_json::from_str::<Response>(&reply)
-        .unwrap()
-        .into_result()
-        .unwrap()
 }
 
 #[given(regex = r"^the primary identity belongs to the groups (\w+) and (\w+)$")]
@@ -126,8 +102,10 @@ async fn admit(s: &mut Authority, group: String) {
 
 #[given("the launcher binds the local connection to that helper")]
 async fn bind(s: &mut Authority) {
-    let mut socket = BufReader::new(local::connect(&s.paths).await.unwrap());
-    let reply = exchange(&mut socket, json!({"op": "sub_bind", "identity": s.helper})).await;
+    let mut socket = Socket::connect(&s.paths).await;
+    let reply = socket
+        .call(json!({"op": "sub_bind", "identity": s.helper}))
+        .await;
     let sub: Sub = serde_json::from_value(reply.unwrap()).unwrap();
     assert_eq!(sub.identity, s.helper);
     assert!(sub.member);

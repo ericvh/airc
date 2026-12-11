@@ -286,23 +286,59 @@ with a link to the Rust binding for each runner.
 
 | Keyword | Step or matcher | Binding |
 |---|---|---|
-| Given | `^the primary identity belongs to the groups (\w+) and (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L98) |
-| Given | `^the daemon admits a helper to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L112) |
-| Given | `the launcher binds the local connection to that helper` | [Helper authority socket](../local_requests/authority.rs#L127) |
-| When | `the bound client lists its channels` | [Helper authority socket](../local_requests/authority.rs#L137) |
-| Then | `^the list contains only (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L142) |
-| Given | `^the primary identity creates another group named (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L152) |
-| When | `^the (bound client\|primary identity) asks for (\w+)'s members by (name\|token)$` | [Helper authority socket](../local_requests/authority.rs#L159) |
-| Then | `the members include the helper` | [Helper authority socket](../local_requests/authority.rs#L180) |
-| Given | `^the primary identity writes a message in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L187) |
-| When | `^the bound client forwards that message from (\w+) to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L199) |
-| Then | `^the daemon writes a forward in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L212) |
-| Then | `neither group contains a forward` | [Helper authority socket](../local_requests/authority.rs#L230) |
-| When | `^the bound client asks for (the daemon's peers\|the daemon's profile\|the daemon-wide changes)$` | [Helper authority socket](../local_requests/authority.rs#L247) |
-| Then | `^the daemon refuses with "([^"]+)"$` | [Helper authority socket](../local_requests/authority.rs#L260) |
-| When | `the bound client selects the primary identity in a status request` | [Helper authority socket](../local_requests/authority.rs#L265) |
-| When | `the bound client asks for its status` | [Helper authority socket](../local_requests/authority.rs#L270) |
-| Then | `the status names the helper` | [Helper authority socket](../local_requests/authority.rs#L275) |
+| Given | `^the primary identity belongs to the groups (\w+) and (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L74) |
+| Given | `^the daemon admits a helper to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L88) |
+| Given | `the launcher binds the local connection to that helper` | [Helper authority socket](../local_requests/authority.rs#L103) |
+| When | `the bound client lists its channels` | [Helper authority socket](../local_requests/authority.rs#L115) |
+| Then | `^the list contains only (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L120) |
+| Given | `^the primary identity creates another group named (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L130) |
+| When | `^the (bound client\|primary identity) asks for (\w+)'s members by (name\|token)$` | [Helper authority socket](../local_requests/authority.rs#L137) |
+| Then | `the members include the helper` | [Helper authority socket](../local_requests/authority.rs#L158) |
+| Given | `^the primary identity writes a message in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L165) |
+| When | `^the bound client forwards that message from (\w+) to (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L177) |
+| Then | `^the daemon writes a forward in (\w+)$` | [Helper authority socket](../local_requests/authority.rs#L190) |
+| Then | `neither group contains a forward` | [Helper authority socket](../local_requests/authority.rs#L208) |
+| When | `^the bound client asks for (the daemon's peers\|the daemon's profile\|the daemon-wide changes)$` | [Helper authority socket](../local_requests/authority.rs#L225) |
+| Then | `^the daemon refuses with "([^"]+)"$` | [Helper authority socket](../local_requests/authority.rs#L238) |
+| When | `the bound client selects the primary identity in a status request` | [Helper authority socket](../local_requests/authority.rs#L243) |
+| When | `the bound client asks for its status` | [Helper authority socket](../local_requests/authority.rs#L248) |
+| Then | `the status names the helper` | [Helper authority socket](../local_requests/authority.rs#L253) |
+
+## Read from and wait for channel streams
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `the daemon is running` | [Local socket waits](../local_requests/wait.rs#L170) |
+| Given | `^the group (\w+) exists$` | [Local socket waits](../local_requests/wait.rs#L175) |
+| Given | `^(\w+) has a sub-channel named (\w+)$` | [Local socket waits](../local_requests/wait.rs#L191) |
+| Given | `^the reader has read an existing message in (\w+)$` | [Local socket waits](../local_requests/wait.rs#L215) |
+| When | `^the reader waits for the next message in (\w+)$` | [Local socket waits](../local_requests/wait.rs#L228) |
+| Then | `the request is still waiting` | [Local socket waits](../local_requests/wait.rs#L246) |
+| When | `^the primary identity writes "([^"]+)" in (\w+)$` | [Local socket waits](../local_requests/wait.rs#L251) |
+| Then | `^the read returns the new message from (\w+)$` | [Local socket waits](../local_requests/wait.rs#L264) |
+
+## Wait for addressed inbox changes
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| Given | `^(\w+) is a helper in (\w+)$` | [Local socket waits](../local_requests/wait.rs#L279) |
+| When | `^(\w+) waits for changes to their inbox$` | [Local socket waits](../local_requests/wait.rs#L299) |
+| When | `^the primary identity addresses a message to (\w+) in (\w+)$` | [Local socket waits](../local_requests/wait.rs#L304) |
+| Then | `^(\w+)'s inbox shows the new message$` | [Local socket waits](../local_requests/wait.rs#L310) |
+| Then | `^(\w+)'s inbox wait reports a new revision$` | [Local socket waits](../local_requests/wait.rs#L333) |
+| When | `a local client briefly waits on its current inbox revision` | [Local socket waits](../local_requests/wait.rs#L342) |
+| Then | `the timeout reports the original inbox revision unchanged` | [Local socket waits](../local_requests/wait.rs#L348) |
+| When | `^the primary identity revokes (\w+)'s admission to (\w+)$` | [Local socket waits](../local_requests/wait.rs#L360) |
+| Then | `the bound connection closes without a reply` | [Local socket waits](../local_requests/wait.rs#L373) |
+
+## Admit and release waiting connections
+
+| Keyword | Step or matcher | Binding |
+|---|---|---|
+| When | `waiting clients fill the ordinary connection budget` | [Local socket waits](../local_requests/wait.rs#L378) |
+| Then | `a reserved connection reports status and refuses an ordinary request` | [Local socket waits](../local_requests/wait.rs#L400) |
+| When | `one waiting client disconnects` | [Local socket waits](../local_requests/wait.rs#L411) |
+| Then | `a new ordinary request is admitted while the other clients are still waiting` | [Local socket waits](../local_requests/wait.rs#L416) |
 
 ## Open and compact a migration authority journal
 
