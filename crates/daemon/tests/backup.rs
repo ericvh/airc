@@ -346,6 +346,72 @@ cucumber::step_usage_test!(Scenario, FEATURES);
 
 mod common;
 
+fn ended_quorum_activity(node: &mut Node, owner: &PublicKey, channel: &ChannelId) -> String {
+    use airc_node::{ActivityPreview, QuorumLeaseRequest};
+    use airc_proto::{
+        Consistency, Electorate, QuorumDeclaration, QuorumKind, QuorumRequest, Role, Threshold,
+    };
+    use airc_runtime::fixtures::retry_key;
+
+    let contract = node
+        .declare_quorum(
+            owner,
+            channel,
+            QuorumDeclaration {
+                name: "slot".into(),
+                electorate: Electorate::Role(Role::Writer),
+                threshold: Threshold::Majority,
+                consistency: Consistency::Strict,
+                kind: QuorumKind::Leases {
+                    slots: 1,
+                    lease_ms: 5000,
+                    margin_ms: 50,
+                },
+            },
+            retry_key(7),
+            3,
+        )
+        .unwrap();
+    let request = |node: &mut Node, request, retry, now| {
+        node.request_quorum_lease(
+            owner,
+            channel,
+            QuorumLeaseRequest {
+                contract: &contract,
+                request,
+                auto_renew: false,
+            },
+            retry_key(retry),
+            now,
+        )
+        .unwrap();
+    };
+    request(node, QuorumRequest::Acquire("build".into()), 8, 3);
+    for now in 3..10 {
+        node.tick(now);
+    }
+    let grant = node
+        .quorums(owner, channel)
+        .unwrap()
+        .remove(0)
+        .leases
+        .into_keys()
+        .next()
+        .unwrap();
+    request(node, QuorumRequest::Release(grant), 9, 10);
+    for now in 10..17 {
+        node.tick(now);
+    }
+    let end = node
+        .activity_entries_in(owner, Some(channel), 17)
+        .unwrap()
+        .into_iter()
+        .find(|event| matches!(event.preview, ActivityPreview::QuorumLeaseEnded))
+        .expect("the certified release produces activity");
+    assert!(node.channel_holding(&end.order.event).is_none());
+    airc_api::text::message(&end.order.event)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn running_and_stopped_snapshots_gate_deleted_history() {
     use airc_api::{
@@ -375,6 +441,23 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         .create_channel(&owner, "Live", &[], fixtures::retry_key(2), 1)
         .unwrap();
     let proof = fixtures::deletion_proof(&node, &deleted, &keys.identity);
+    let mut write_event = |channel: &ChannelId, n| {
+        node.send(
+            &owner,
+            channel,
+            Content::text("Activity"),
+            None,
+            fixtures::retry_key(n),
+            2,
+        )
+        .map(|id| text::message(&id))
+        .unwrap()
+    };
+    let legacy_deleted_event = write_event(&deleted, 3);
+    let legacy_live_event = write_event(&live, 4);
+    let scoped_deleted_event = write_event(&deleted, 5);
+    let scoped_live_event = write_event(&live, 6);
+    let live_lease_end = ended_quorum_activity(&mut node, &owner, &live);
     let registry = node.registry();
     let recipient = node.kem_key(&owner).unwrap();
     let archive = |channel: &ChannelId| {
@@ -426,6 +509,29 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     saved
         .cursors
         .extend([(deleted_token.clone(), 2), (live_token.clone(), 1)]);
+    let actor = text::identity(&owner);
+    saved.activity_reads.insert(
+        actor.clone(),
+        BTreeSet::from([
+            legacy_deleted_event.clone(),
+            legacy_live_event.clone(),
+            live_lease_end.clone(),
+        ]),
+    );
+    saved.activity_reads_in.insert(
+        actor.clone(),
+        [
+            (
+                deleted_token.clone(),
+                BTreeSet::from([scoped_deleted_event.clone()]),
+            ),
+            (
+                live_token.clone(),
+                BTreeSet::from([scoped_live_event.clone()]),
+            ),
+        ]
+        .into(),
+    );
     saved.store(&source).unwrap();
 
     let (mut journal, _) = Journal::open(&source).unwrap();
@@ -498,6 +604,15 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     assert_eq!(restored_saved.channels.as_slice(), [live_token.as_str()]);
     assert_eq!(restored_saved.cursors.get(&live_token), Some(&1));
     assert!(!restored_saved.cursors.contains_key(&deleted_token));
+    assert!(restored_saved.activity_reads.is_empty());
+    let live_activity = BTreeSet::from([legacy_live_event, scoped_live_event, live_lease_end]);
+    assert_eq!(
+        restored_saved.activity_reads_in[&actor],
+        [(live_token, live_activity)].into(),
+    );
+    let serialized = fs::read_to_string(restored.saved()).unwrap();
+    assert!(!serialized.contains(&legacy_deleted_event));
+    assert!(!serialized.contains(&scoped_deleted_event));
     assert_eq!(
         Journal::inspect_history_purge(&restored).unwrap(),
         (BTreeSet::from([deleted]), false),
@@ -516,6 +631,17 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     daemon.stop().await;
     let stopped = directory.path().join("stopped");
     assert_eq!(backup(&source, &stopped).unwrap().files, reply.files);
+
+    // An unscoped legacy marker cannot be attributed offline.
+    let mut needs_upgrade = Saved::load(&source).unwrap();
+    needs_upgrade.activity_reads = [(actor, BTreeSet::from([legacy_deleted_event]))].into();
+    needs_upgrade.store(&source).unwrap();
+    assert!(matches!(
+        backup(&source, &blocked),
+        Err(BackupError::PurgePending)
+    ));
+    assert!(!blocked.exists());
+    restored_saved.store(&source).unwrap();
 
     // A managed part may survive by itself after an interrupted sweep.
     fs::write(history.join("deleted.part"), part).unwrap();

@@ -246,7 +246,10 @@ impl Core {
             return;
         }
         let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
-        let saved = self.update_saved(paths, |saved| saved.forget_channels(&deleted));
+        let mut saved = self.saved.clone();
+        saved.scope_legacy_activity_reads(&mut self.node);
+        saved.forget_channels(&deleted);
+        let saved = self.replace_saved(paths, saved);
         let helpers = self.store.retry_removals(paths);
         let signing = state::signing::record(paths, &self.node, &mut self.signing_recorded);
         if let Err(error) = files.and(saved).and(helpers).and(signing) {
@@ -268,8 +271,7 @@ impl Core {
     ) -> Result<R, state::Error> {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
-        saved.store(paths)?;
-        self.saved = saved;
+        self.replace_saved(paths, saved)?;
         Ok(result)
     }
 
@@ -283,14 +285,20 @@ impl Core {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
         if saved != self.saved {
-            saved.store(paths)?;
-            self.saved = saved;
+            self.replace_saved(paths, saved)?;
         }
         Ok(result)
     }
 
-    /// Writes the saved state from a background task, where a failure can
-    /// only be logged: the state in memory is already in effect.
+    /// Stores the saved state before making it visible to local requests.
+    fn replace_saved(&mut self, paths: &Paths, saved: Saved) -> Result<(), state::Error> {
+        saved.store(paths)?;
+        self.saved = saved;
+        Ok(())
+    }
+
+    /// Writes the saved state from a background task. The state in memory
+    /// is already in effect, so a write failure is logged.
     fn store_saved_or_warn(&self, paths: &Paths, what: &str) {
         if let Err(error) = self.saved.store(paths) {
             tracing::warn!(%error, "{what} not saved");

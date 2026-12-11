@@ -27,7 +27,7 @@ Authenticated peer delivery records proofs before archive backfill.
 Journal purge removes retired replica rows and preserves proof-only
 routing. The daemon removes managed history files and channel-indexed
 preferences. Backups check that reclamation before copying. Invitation
-replies, unscoped activity markers, and client integration remain open.
+replies, desktop state cleanup, and client integration remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

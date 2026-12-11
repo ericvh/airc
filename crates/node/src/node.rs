@@ -867,6 +867,13 @@ impl Node {
         Ok(self.replica(channel)?.valid_ids())
     }
 
+    /// The live channel holding this message ID, without opening its body.
+    pub fn channel_holding(&self, id: &MsgId) -> Option<&ChannelId> {
+        self.channels
+            .iter()
+            .find_map(|(channel, replica)| replica.entry(id).map(|_| channel))
+    }
+
     /// A held entry as signed, sealed body included.
     pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
         self.channels.get(channel)?.archive_transfer(id)

@@ -20,9 +20,9 @@ access after journal purge. The journal removes retired replica history
 and restarts reclamation when interrupted. The daemon sweeps imported
 archives, manifests and parts, helper records, and channel-indexed
 preferences. Running and stopped backups check this reclamation before
-copying. Invitation replies, unscoped activity markers, desktop state
-and its inclusion in backups, abandoned staging files outside the history
-directory, and client integration remain open.
+copying. Activity reads are scoped by channel. Invitation replies,
+desktop state and its inclusion in backups, abandoned staging files
+outside the history directory, and client integration remain open.
 
 ## Context
 
@@ -509,7 +509,11 @@ The daemon identifies each kept history file by the source in its encoded
 contents. An interrupted sweep can remove a surviving part without a
 manifest. The same pass removes unpublished import stages and
 channel-indexed preferences, clears deleted group positions from the
-signing marker, and retries helper key removal. Stopped backup admission reads deletion and purge
+signing marker, and retries helper key removal. Saved state format 8 scopes
+Activity reads by identity and channel. The sweep keeps legacy read marks
+whose entries or certified decisions survive in a live channel. Marks with
+no surviving source are discarded. A stopped backup cannot attribute unscoped marks and
+requires a daemon sweep first. Stopped backup admission reads deletion and purge
 metadata under the process lock without restoring replica rows. Running
 backup admission holds the daemon core through the snapshot. A damaged
 archive delays reclamation until its source can be identified or the file
@@ -531,7 +535,7 @@ loss on replicas that apply it before learning of a key retirement.
 
 A partitioned replica continues with its last known state until it
 receives the proof. Modified clients can ignore it indefinitely. History
-already copied into external backups, pre-upgrade journal copies retained
+already copied into external backups, pre-upgrade journal and saved-state copies retained
 under [ADR 0017](0017-versioned-upgrades.md), filesystem snapshots, exports,
 downloads, forwarded copies, and agent state remains outside this purge.
 Legacy wrapped keys retained in successor envelopes are also outside the

@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-/// Version 7 adds notification mutes for each acting identity.
-const VERSION: u32 = 7;
+/// Version 8 adds activity reads scoped by channel.
+const VERSION: u32 = 8;
 
 fn legacy_version() -> u32 {
     1
@@ -90,9 +90,12 @@ pub struct Saved {
     /// token, and message token.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub later: std::collections::BTreeMap<String, Later>,
-    /// Seen activity source tokens by acting identity token.
+    /// Seen activity tokens written by builds before format version 8.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub activity_reads: BTreeMap<String, BTreeSet<String>>,
+    /// Seen activity tokens by acting identity and channel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity_reads_in: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     /// Private chat filters, by acting identity token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ignores: BTreeMap<String, BTreeSet<airc_api::api::IgnoreScope>>,
@@ -261,7 +264,83 @@ impl Saved {
         }
     }
 
-    /// Removes local channel indexes for the given channel tokens.
+    /// Checks channel-scoped activity reads and the legacy unscoped set.
+    pub(crate) fn activity_seen(&self, identity: &str, channel: &str, event: &str) -> bool {
+        self.activity_reads_in
+            .get(identity)
+            .and_then(|channels| channels.get(channel))
+            .is_some_and(|events| events.contains(event))
+            || self
+                .activity_reads
+                .get(identity)
+                .is_some_and(|events| events.contains(event))
+    }
+
+    /// Records newly seen Activity sources by channel for one acting identity.
+    pub(crate) fn mark_activity_reads(
+        &mut self,
+        identity: String,
+        markers: BTreeMap<String, BTreeSet<String>>,
+    ) {
+        if markers.is_empty() {
+            return;
+        }
+        let saved = self.activity_reads_in.entry(identity).or_default();
+        for (channel, events) in markers {
+            saved.entry(channel).or_default().extend(events);
+        }
+    }
+
+    /// Preserves old activity reads whose source is still held in a live channel.
+    /// After deletion an unresolved token may refer to the purged group.
+    pub(crate) fn scope_legacy_activity_reads(&mut self, node: &mut airc_node::Node) {
+        for (identity, events) in std::mem::take(&mut self.activity_reads) {
+            let mut scoped = BTreeMap::<String, BTreeSet<String>>::new();
+            let mut unresolved = BTreeMap::new();
+            for event in events {
+                let Some(id) = crate::text::parse_message(&event) else {
+                    continue;
+                };
+                if let Some(channel) = node.channel_holding(&id) {
+                    scoped
+                        .entry(crate::text::channel(channel))
+                        .or_default()
+                        .insert(event);
+                } else {
+                    unresolved.insert(id, event);
+                }
+            }
+            // Activity for a certified quorum lease end or fence uses the
+            // decision ID instead of the enclosing entry's ID.
+            if !unresolved.is_empty()
+                && let Some(reader) = crate::text::parse_identity(&identity)
+            {
+                let channels: Vec<_> = node.channels().cloned().collect();
+                for channel in channels {
+                    let Ok(quorums) = node.quorums(&reader, &channel) else {
+                        continue;
+                    };
+                    for decision in quorums
+                        .into_iter()
+                        .flat_map(|quorum| quorum.final_decisions)
+                    {
+                        if let Some(event) = unresolved.remove(&decision.id) {
+                            scoped
+                                .entry(crate::text::channel(&channel))
+                                .or_default()
+                                .insert(event);
+                        }
+                    }
+                    if unresolved.is_empty() {
+                        break;
+                    }
+                }
+            }
+            self.mark_activity_reads(identity, scoped);
+        }
+    }
+
+    /// Removes deleted channel indexes and any remaining unattributed Activity marks.
     pub(crate) fn forget_channels(&mut self, deleted: &BTreeSet<airc_proto::ChannelId>) {
         let removed = |token: &str| {
             crate::text::parse_channel(token).is_some_and(|channel| deleted.contains(&channel))
@@ -276,6 +355,11 @@ impl Saved {
             reads.mention_reads.retain(|channel, _| !removed(channel));
         }
         self.thread_watches.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.activity_reads.clear();
+        self.activity_reads_in.retain(|_, channels| {
             channels.retain(|channel, _| !removed(channel));
             !channels.is_empty()
         });
