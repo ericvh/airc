@@ -215,9 +215,16 @@ impl<'a> Toolbar<'a> {
                         bounds,
                         style(&label, self.reminder_open || reminder.is_some()),
                     );
-                    egui::Popup::menu(&clock)
-                        .show(|ui| reminder_menu(ui, &message.id, reminder))
-                        .and_then(|popup| popup.inner)
+                    let menu = egui::Popup::menu(&clock)
+                        .show(|ui| reminder_menu(ui, &message.id, reminder));
+                    if reminder.is_some()
+                        && clock.has_focus()
+                        && !clock.hovered()
+                        && !egui::Popup::is_any_open(ui.ctx())
+                    {
+                        egui::Tooltip::for_widget(&clock).show(|ui| ui.label(&label));
+                    }
+                    menu.and_then(|popup| popup.inner)
                 }
                 Button::More => {
                     let more =
@@ -583,6 +590,67 @@ mod tests {
             reminder_choices(monday, &TimeZone::UTC).last(),
             Some(&("Next Monday morning", ms("2026-12-14T09:00:00Z")))
         );
+    }
+
+    #[test]
+    fn focused_reminder_shows_its_time_and_opens_the_menu_from_the_keyboard() {
+        use airc_api::api::{LaterItem, LaterList};
+
+        let ctx = egui::Context::default();
+        let message = crate::message::chat_message("msg:a", "0001:me");
+        let at = 1_785_000_000_000;
+        crate::later::Later::default().receive(
+            &ctx,
+            Ok(LaterList {
+                items: vec![LaterItem {
+                    channel: "ch:a".into(),
+                    message: message.id.clone(),
+                    saved_ms: at - 1,
+                    remind_ms: Some(at),
+                    due: false,
+                    entry: None,
+                }],
+                more: false,
+            }),
+        );
+        let id = Id::unique("message-toolbar");
+        let rect = Rect::from_min_size(pos2(100.0, 130.0), vec2(300.0, 70.0));
+        let frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    Toolbar::new(ui, id, rect, Permissions::writer(), true, &[])
+                        .show(ui, &message, None);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let has_text = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label),
+            )
+        };
+        let label = format!("Change reminder · {}", crate::later::local_time(at));
+        assert!(!has_text(&frame(Vec::new()), &label));
+        ctx.memory_mut(|memory| memory.request_focus(Button::Remind.id(id)));
+        frame(Vec::new());
+        assert!(ctx.memory(|memory| memory.has_focus(Button::Remind.id(id))));
+        assert!(has_text(&frame(Vec::new()), &label));
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let opened = frame(Vec::new());
+        assert!(has_text(&opened, "Remove reminder"));
+        assert!(!has_text(&opened, &label));
     }
 
     #[test]
