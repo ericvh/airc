@@ -633,6 +633,9 @@ impl Chat {
             Event::ActivityRead(event, result) => {
                 match result {
                     Ok(read) => self.app.activity.mark_seen(&event, read.marked),
+                    Err(error) if self.app.activity.open => {
+                        self.app.activity.read_error = Some(error_text(&error));
+                    }
                     Err(error) => self.app.note = Some((error_text(&error), true)),
                 }
                 self.activity_poll.invalidate();

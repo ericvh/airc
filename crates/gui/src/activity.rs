@@ -79,6 +79,7 @@ pub(crate) enum Selection {
 pub(crate) struct Feed {
     pub open: bool,
     pub jump_error: Option<String>,
+    pub read_error: Option<String>,
     kind: Option<ActivityKind>,
     unread_only: bool,
     query: String,
@@ -248,6 +249,9 @@ impl Feed {
                 ui.label(caption("Opening activity…"));
             });
         } else if let Some(error) = &self.jump_error {
+            ui.colored_label(ERROR, error);
+        }
+        if let Some(error) = &self.read_error {
             ui.colored_label(ERROR, error);
         }
         let filter = self.filter();

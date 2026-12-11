@@ -13,7 +13,7 @@ use crate::app::actions::Action;
 use crate::attachment::Destination;
 use crate::daemon::{Event, Stream, WriteResult};
 use crate::notify::{Notice, Recording};
-use crate::panels::NavAction;
+use crate::panels::{NavAction, RailAction};
 use crate::settings::Settings;
 use airc_state::settings::SettingsFile;
 
@@ -43,6 +43,27 @@ fn shown_after(screen: &mut Screen, event: &str, focused: bool) -> Vec<Notice> {
         std::thread::sleep(Duration::from_millis(20));
     }
     std::mem::take(&mut Recording::of(&screen.ctx).lock().unwrap().shown)
+}
+
+#[test]
+fn an_activity_read_failure_is_visible_in_the_compact_pane() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let api = fixture.start(&owner);
+    let channel = api.create("Current conversation");
+    let missing_event = api.send(&channel, "A message with no Activity event", &[]);
+    let stream = Stream::main(channel);
+
+    let mut screen = Screen::new(&owner);
+    screen.size.x = 560.0;
+    screen.until("Connected");
+    screen.chat.select(stream.clone());
+    screen.chat.act(Action::Rail(RailAction::Activity));
+    screen.until("No matching activity.");
+    screen.chat.act(Action::MarkActivityRead(missing_event));
+    screen.until("no visible activity with that token");
+    assert!(screen.chat.app.activity.open);
+    assert_eq!(screen.chat.app.stream, Some(stream));
 }
 
 #[test]

@@ -88,6 +88,7 @@ impl Chat {
                     self.app.later.open = false;
                     self.app.activity.open = true;
                     self.app.activity.jump_error = None;
+                    self.app.activity.read_error = None;
                     self.activity_poll.invalidate();
                 }
             }
@@ -97,7 +98,8 @@ impl Chat {
             }
             Action::OpenActivity(target) => self.jump(target),
             Action::MarkActivityRead(event) => {
-                self.lookup(Query::ActivityRead(event));
+                self.app.activity.read_error = (!self.lookup(Query::ActivityRead(event)))
+                    .then(|| "Cannot reach the attached daemon.".into());
             }
             Action::Rail(RailAction::Later) => {
                 self.act(Action::CloseActivity);
