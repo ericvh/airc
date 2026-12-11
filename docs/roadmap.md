@@ -145,6 +145,14 @@ procedure records the decision rule, native baselines, test location,
 dependencies, and the scope of common test helpers.
 [Crate-local migration](crate-behaviour-migration.md)
 
+### Behaviour test vocabulary
+
+Proposed ADR 0076 records 659 step registrations and 624 distinct matcher
+strings at the completed Daemon migration revision. It starts with CLI
+restart and Store append examples, then uses measured reuse and repeated
+Rust operations to choose the next families for consolidation.
+[Composable behaviour test steps](adr/0076-composable-behaviour-test-steps.md)
+
 ### Integration behaviour tests
 
 Proposed ADR 0040 applies the same decision rule to MCP task exchange
