@@ -683,7 +683,7 @@ impl Chat {
                         .page
                         .items
                         .iter()
-                        .any(|item| item.id == target.message)
+                        .any(|item| item.id == target.message && crate::timeline::has_row(item))
                     {
                         Ok(context)
                     } else {

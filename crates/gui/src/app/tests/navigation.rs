@@ -5,7 +5,7 @@ use crate::commands::Command;
 use crate::daemon::{Anchor, Stream};
 
 #[test]
-fn first_unread_skips_a_profile_update_without_a_timeline_row() {
+fn navigation_skips_a_profile_update_without_a_timeline_row() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("reader");
     let daemon = fixture.start(&paths);
@@ -48,7 +48,7 @@ fn first_unread_skips_a_profile_update_without_a_timeline_row() {
     screen.chat.history(Anchor::Around(baseline));
     daemon
         .call(&Request::MessageUnread {
-            channel,
+            channel: channel.clone(),
             message: update.id.clone(),
         })
         .unwrap();
@@ -57,6 +57,7 @@ fn first_unread_skips_a_profile_update_without_a_timeline_row() {
         (screen.chat.app.anchor == Anchor::Around(first.clone())).then_some(())
     });
     screen.until("First visible unread message");
+    unavailable_reference(&mut screen, &crate::finder::reference(&channel, &update.id));
 }
 
 #[test]
@@ -77,9 +78,15 @@ fn an_ignored_reference_leaves_the_current_conversation_open() {
 
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
-    screen.chat.select(here.clone());
+    screen.chat.select(here);
+    unavailable_reference(&mut screen, &reference);
+}
+
+fn unavailable_reference(screen: &mut Screen, reference: &str) {
+    let stream = screen.chat.app.stream.clone();
+    let anchor = screen.chat.app.anchor.clone();
     screen.chat.invoke_command(Command::Search);
-    screen.chat.app.finder.set_text(&reference);
+    screen.chat.app.finder.set_text(reference);
     screen.click("Open");
     screen.wait_for("reported the hidden target", |screen| {
         screen
@@ -92,6 +99,6 @@ fn an_ignored_reference_leaves_the_current_conversation_open() {
             .map(|_| ())
     });
     assert!(screen.chat.app.finder.open);
-    assert_eq!(screen.chat.app.stream, Some(here));
-    assert_eq!(screen.chat.app.anchor, Anchor::Latest);
+    assert_eq!(screen.chat.app.stream, stream);
+    assert_eq!(screen.chat.app.anchor, anchor);
 }
