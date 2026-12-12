@@ -191,6 +191,15 @@ impl Timeline {
         }
     }
 
+    /// A first load establishes the baseline for subsequent live updates.
+    pub fn advances(&self, last: Option<&Message>) -> bool {
+        self.page
+            .as_ref()
+            .and_then(|page| page.items.last())
+            .zip(last)
+            .is_some_and(|(old, new)| old.position < new.position)
+    }
+
     pub fn item(&self, id: &str) -> Option<&Message> {
         self.page.as_ref()?.items.iter().find(|m| m.id == id)
     }

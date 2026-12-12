@@ -136,6 +136,7 @@ if test -f changed && test "$1" != graphql && test "$3" = repos/cli/cli/issues/2
 fi
 printf 'HTTP/2.0 200 OK\nEtag: "v1"\r\n\r\n'
 sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+if test -f advanced; then sha=dddddddddddddddddddddddddddddddddddddddd; fi
 tree=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 blob=cccccccccccccccccccccccccccccccccccccccc
 if test "$1" = graphql; then
@@ -209,8 +210,7 @@ esac
         assert!(!log.contains("file.rs"));
     }
 
-    #[test]
-    fn hover_dismissal_cancels_work_and_activity_waits_for_reentry() {
+    fn hover_fixture() -> (TempDir, Context, Handle) {
         let (dir, program) = fixture();
         let paths = Paths::at(dir.path());
         let ctx = Context::default();
@@ -223,23 +223,94 @@ esac
             "alice",
         );
         let handle = session(&ctx).unwrap();
-        let branch = target("tree/topic");
-        let issue = target("issues/21");
         {
             let mut s = handle.lock().unwrap();
             s.save(|o| o.executable = Some(program));
             s.grant("cli/cli", true);
         }
         crate::theme::install(&ctx);
-        let frame = |t: Option<&Target>| {
-            let mut out = ctx.run_ui(Default::default(), |ui| {
-                if let Some(t) = t {
-                    assert!(show(ui, t, "https://github.com/cli/cli"));
-                }
-                finish_frame(&ctx);
-            });
-            out.textures_delta.clear();
+        (dir, ctx, handle)
+    }
+
+    fn hover_frame(ctx: &Context, t: Option<&Target>) {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            if let Some(t) = t {
+                assert!(show(ui, t, "https://github.com/cli/cli"));
+            }
+            finish_frame(ctx);
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn thread_reply_refreshes_the_branch_on_next_hover() {
+        let (dir, ctx, handle) = hover_fixture();
+        let frame = |t| hover_frame(&ctx, t);
+        let branch = target("tree/topic");
+        let stream = crate::daemon::Stream::main("ch:one".into());
+        let mut links = crate::forge::Links::default();
+        links.channels.insert(
+            stream.channel.clone(),
+            Arc::new(Forge {
+                provider: Provider::Github,
+                base: ORIGIN.parse().unwrap(),
+                repository: Some("cli/cli".into()),
+            }),
+        );
+        links.store(&ctx);
+        let mut thread = crate::thread::Thread::new(stream, "root".into(), false, None);
+        let mut page = api::ThreadPage {
+            sub: None,
+            root: crate::message::chat_message("root", "alice"),
+            replies: vec![],
+            omitted: 0,
+            older: false,
+            newer: false,
+            activity: vec![],
+            watched: true,
         };
+        frame(Some(&branch));
+        let tip = || {
+            let mut s = handle.lock().unwrap();
+            finish(&mut s);
+            s.cache[0].cached.as_ref().unwrap().data.branches["topic"]
+                .tip
+                .clone()
+        };
+        assert_eq!(tip(), "a".repeat(40));
+        thread.accept(&ctx, page.clone());
+        assert!(!handle.lock().unwrap().cache[0].refresh_on_entry);
+        fs::write(dir.path().join("advanced"), "").unwrap();
+        let mut reply = crate::message::chat_message("reply", "bob");
+        reply.position = 2;
+        reply.refers_to = Some(page.root.id.clone());
+        page.replies.push(reply);
+        thread.accept(&ctx, page.clone());
+        frame(Some(&branch));
+        assert!(handle.lock().unwrap().job.is_none());
+        frame(None);
+        frame(Some(&branch));
+        assert_eq!(tip(), "d".repeat(40));
+        thread.accept(&ctx, page);
+        assert!(!handle.lock().unwrap().cache[0].refresh_on_entry);
+        if let Some(path) = std::env::var_os("AIRC_BRANCH_PREVIEW") {
+            super::super::super::study::capture("cli/cli · topic", |response| {
+                response
+                    .ctx
+                    .data_mut(|d| d.insert_temp(key(), handle.clone()));
+                branch.hover(response, "https://github.com/cli/cli/tree/topic");
+            })
+            .save(path)
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn hover_dismissal_cancels_work_and_activity_waits_for_reentry() {
+        let (dir, ctx, handle) = hover_fixture();
+        let frame = |t| hover_frame(&ctx, t);
+        let branch = target("tree/topic");
+        let issue = target("issues/21");
         frame(Some(&branch));
         {
             let mut s = handle.lock().unwrap();

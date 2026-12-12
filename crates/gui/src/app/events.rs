@@ -481,14 +481,7 @@ impl Chat {
                         let activity = page.activity;
                         let page = page.history;
                         if key.anchor == Anchor::Latest
-                            && let Some(last) = page.items.last()
-                            && self
-                                .app
-                                .timeline
-                                .page
-                                .as_ref()
-                                .and_then(|p| p.items.last())
-                                .is_some_and(|old| old.position < last.position)
+                            && self.app.timeline.advances(page.items.last())
                         {
                             crate::forge::preview::github::activity(&self.ctx, &key.stream);
                         }
@@ -556,7 +549,7 @@ impl Chat {
                 };
                 match result {
                     Ok(page) if page.sub == key.stream.sub => {
-                        thread.accept(*page);
+                        thread.accept(&self.ctx, *page);
                         let notice = thread.activity.take();
                         self.watch_references();
                         self.request_originals();

@@ -64,7 +64,11 @@ impl Thread {
         }
     }
 
-    pub fn accept(&mut self, page: ThreadPage) {
+    pub fn accept(&mut self, ctx: &egui::Context, page: ThreadPage) {
+        // The previous timeline includes the root even before the first reply.
+        if !page.newer && self.timeline.advances(page.replies.last()) {
+            crate::forge::preview::github::activity(ctx, &self.key.stream);
+        }
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
         self.newer = page.newer;
