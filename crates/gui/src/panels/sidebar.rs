@@ -40,12 +40,14 @@ pub(crate) struct Sidebar {
     pub(super) rows: Vec<NavRow>,
     channels_end: usize,
     pub(super) channels_collapsed: bool,
+    pub(super) direct_collapsed: bool,
     pub(super) filtering: bool,
     unread: usize,
 }
 
 pub(super) enum NavRow {
     Channels,
+    Direct,
     Label(&'static str),
     Stream {
         target: Stream,
@@ -106,10 +108,7 @@ impl Sidebar {
             })
             .collect();
         channels.sort_unstable_by(|(a, at), (b, bt)| at.cmp(bt).then(a.channel.cmp(&b.channel)));
-        for (direct, heading) in [
-            (false, NavRow::Channels),
-            (true, NavRow::Label("DIRECT MESSAGES")),
-        ] {
+        for (direct, heading) in [(false, NavRow::Channels), (true, NavRow::Direct)] {
             let start = self.rows.len();
             self.rows.push(heading);
             for (channel, name) in &channels {
@@ -191,12 +190,20 @@ impl Sidebar {
         self.unread
     }
 
-    pub(super) fn hidden_channels(&self) -> usize {
-        if self.channels_collapsed && !self.filtering {
-            self.channels_end.saturating_sub(1)
-        } else {
-            0
-        }
+    /// Both scrolling and keyboard navigation use the same visible rows.
+    /// A collapsed section keeps its heading. An empty list keeps its hint.
+    pub(super) fn visible_indices(&self) -> impl ExactSizeIterator<Item = usize> + use<> {
+        let visible = |len: usize, collapsed: bool| {
+            if collapsed && !self.filtering {
+                len.min(1)
+            } else {
+                len
+            }
+        };
+        let channels = visible(self.channels_end, self.channels_collapsed);
+        let direct = visible(self.rows.len() - self.channels_end, self.direct_collapsed);
+        let hidden = self.channels_end - channels;
+        (0..channels + direct).map(move |i| if i < channels { i } else { i + hidden })
     }
 
     pub(crate) fn nearby(
@@ -205,12 +212,9 @@ impl Sidebar {
         earlier: bool,
         unread: bool,
     ) -> Option<Stream> {
-        let hidden = self.hidden_channels();
         let entries: Vec<_> = self
-            .rows
-            .iter()
-            .skip(hidden + usize::from(hidden != 0))
-            .filter_map(|row| match row {
+            .visible_indices()
+            .filter_map(|index| match &self.rows[index] {
                 NavRow::Stream { target, unread, .. } => Some((target, *unread)),
                 _ => None,
             })

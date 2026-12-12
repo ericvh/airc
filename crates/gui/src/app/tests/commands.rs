@@ -149,6 +149,55 @@ fn channel_header_reveals_actions_and_collapses_the_group_list() {
 }
 
 #[test]
+fn direct_messages_collapse_independently_and_reappear_while_filtering() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("direct-header");
+    let peer = fixture.state("peer");
+    let api = fixture.start(&owner);
+    let peer_api = fixture.start(&peer);
+    let group = peer_api.create("Design");
+    peer_api.send(&group, "Welcome to Design", &[]);
+    peer_api.share(&api, &group);
+    let mut screen = Screen::new(&owner);
+    screen.until("Welcome to Design");
+    screen.chat.direct(
+        Keys::public(&peer).unwrap().identity.to_string(),
+        Some("Alex".into()),
+    );
+    screen.until("Direct messages");
+    screen.chat.select(Stream::main(group));
+    screen.until("Message #Design");
+    let listed = |screen: &Screen, name: &str| {
+        screen
+            .labels
+            .iter()
+            .any(|(label, at)| label == name && (65.0..300.0).contains(&at.x))
+    };
+    assert!(listed(&screen, "Alex"));
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+    screen.click("Direct messages");
+    assert!(!listed(&screen, "Alex"));
+    assert!(listed(&screen, "Design"));
+    assert!(!screen.chat.command_enabled(Command::NextConversation));
+
+    let channels = Id::unique(panels::CHANNEL_SECTION);
+    screen.click_control(channels.with("filter"));
+    screen.input("alex");
+    screen.until("Alex");
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+    screen.click_control(Id::unique("clear-filter"));
+    assert!(!listed(&screen, "Alex"));
+
+    screen.click_control(channels);
+    assert!(!listed(&screen, "Design"));
+    assert!(!listed(&screen, "Alex"));
+    screen.click("Direct messages");
+    assert!(listed(&screen, "Alex"));
+    assert!(!listed(&screen, "Design"));
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+}
+
+#[test]
 fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     let fixture = Fixture::new(2);
     let author = fixture.state("watch-author");
