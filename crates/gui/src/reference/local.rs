@@ -1,5 +1,6 @@
 //! Resolve only the targets visible in this window, on the lookup worker.
 
+use super::card;
 use crate::{people::People, theme};
 use airc_api::{
     api::{Message, MessageKind, Request, Task},
@@ -22,7 +23,7 @@ pub(crate) enum Value {
     Pending,
     Missing,
     Unavailable,
-    Message(Arc<Message>),
+    Message(Arc<Message>, Option<usize>),
     Task(Arc<Task>),
 }
 
@@ -38,16 +39,27 @@ impl Key {
         }
     }
 
-    fn read(&self, client: &mut Client, id: &str, wait_ms: u64) -> Result<Message, Error> {
+    fn read(
+        &self,
+        client: &mut Client,
+        id: &str,
+        wait_ms: u64,
+    ) -> Result<(Message, Option<usize>), Error> {
         // A retained message has a current projection, including edits and
         // retractions. Only an absent position can be a transient fetch.
         match crate::daemon::context(client, &self.channel, id, Some(0), false) {
             Ok(context) => {
+                let replies = context
+                    .activity
+                    .iter()
+                    .find(|a| a.message == id && a.root.is_none())
+                    .map(|a| a.replies);
                 return context
                     .page
                     .items
                     .into_iter()
                     .find(|m| m.id == id && !m.ignored)
+                    .map(|message| (message, replies))
                     .ok_or_else(|| {
                         airc_api::api::Error::new("hidden", "message unavailable").into()
                     });
@@ -55,12 +67,14 @@ impl Key {
             Err(Error::Api(e)) if e.code == "not_found" => {}
             Err(error) => return Err(error),
         }
-        client.call_as(&Request::MessageFetch {
-            channel: self.channel.clone(),
-            message: id.into(),
-            include_ignored: false,
-            wait_ms: Some(wait_ms),
-        })
+        client
+            .call_as(&Request::MessageFetch {
+                channel: self.channel.clone(),
+                message: id.into(),
+                include_ignored: false,
+                wait_ms: Some(wait_ms),
+            })
+            .map(|m| (m, None))
     }
 
     pub fn fetch(&self, client: &mut Client) -> Result<(), Error> {
@@ -68,13 +82,15 @@ impl Key {
     }
 
     fn resolve(&self, client: &mut Client) -> Value {
-        let message = match self.read(client, &self.id, 0) {
-            Ok(message) if message.id == self.id && !message.ignored => message,
+        let (message, replies) = match self.read(client, &self.id, 0) {
+            Ok((message, replies)) if message.id == self.id && !message.ignored => {
+                (message, replies)
+            }
             Err(Error::Api(e)) if e.code == "not_found" => return Value::Missing,
             _ => return Value::Unavailable,
         };
         if !self.task {
-            return Value::Message(Arc::new(message));
+            return Value::Message(Arc::new(message), replies);
         }
         if message.kind != MessageKind::Request {
             return Value::Unavailable;
@@ -95,6 +111,7 @@ impl Key {
             *report = report
                 .as_ref()
                 .and_then(|m| self.read(client, &m.id, 0).ok())
+                .map(|(m, _)| m)
                 .filter(|m| {
                     !m.ignored && m.retraction.is_none() && m.refers_to.as_ref() == Some(&self.id)
                 });
@@ -202,7 +219,7 @@ pub(crate) fn original_warning(message: &Message) -> Option<&'static str> {
         .then_some("Original message may be outdated")
 }
 
-fn excerpt(ui: &mut Ui, message: &Message) {
+fn excerpt(ui: &mut Ui, message: &Message, heading: bool) {
     if message.retraction.is_some() || message.kind == MessageKind::Retracted {
         ui.label("Message retracted");
         return;
@@ -216,70 +233,104 @@ fn excerpt(ui: &mut Ui, message: &Message) {
     if end < text.len() {
         shown.push('…');
     }
-    ui.label(shown);
+    card::prose(ui, shown, heading);
+}
+
+fn task_preview(ui: &mut Ui, people: &People, task: &Task) {
+    let name = |who: &str| theme::display_name(people.names.get(who).map(String::as_str), who);
+    card::header(ui, |ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(15., 15.), egui::Sense::hover());
+        card::arrow(ui, rect.center(), egui::Stroke::new(1.2, theme::accent()));
+        ui.label(card::bold("Task request"));
+        card::badge(ui, &format!("{:?}", task.state));
+    });
+    card::body(ui, |ui| {
+        excerpt(ui, &task.request, true);
+        let mut byline = name(&task.request.author);
+        if !task.request.mentions.is_empty() {
+            let recipients = task
+                .request
+                .mentions
+                .iter()
+                .map(|id| name(id))
+                .collect::<Vec<_>>();
+            byline.push_str(&format!(" → {}", recipients.join(", ")));
+        }
+        if let Some(ms) = task.deadline_ms {
+            byline.push_str(&format!(
+                " · Due {}",
+                theme::time(ms, "%-d %b at %H:%M UTC")
+            ));
+        }
+        ui.label(card::meta(ui, byline));
+        if let Some(report) = task.ended_by.as_ref().or(task.latest_progress.as_ref()) {
+            let what = if task.ended_by.is_some() {
+                "Outcome"
+            } else {
+                "Latest progress"
+            };
+            let mut label = format!("{what} · {}", theme::time(report.timestamp_ms, "%H:%M UTC"));
+            if task.request.mentions.as_slice() != [report.author.as_str()] {
+                label.push_str(&format!(" · {}", name(&report.author)));
+            }
+            card::excerpt(ui, &label, |ui| excerpt(ui, report, false));
+        }
+    });
+    card::footer(ui, |ui| {
+        let location = people.location(&task.channel, task.request.sub.as_deref());
+        let summary = match task.progress {
+            0 => location,
+            1 => format!("1 progress report · {location}"),
+            n => format!("{n} progress reports · {location}"),
+        };
+        ui.label(card::meta(ui, summary));
+    });
+}
+
+fn original(ui: &mut Ui, people: &People, channel: &str, m: &Message, replies: Option<usize>) {
+    card::header(ui, |ui| {
+        card::icon(ui, crate::icons::Icon::Reply);
+        ui.label(card::bold("Original message"));
+        ui.label(card::meta(ui, people.location(channel, m.sub.as_deref())));
+    });
+    let name = people.names.get(&m.author).map(String::as_str);
+    card::body(ui, |ui| {
+        card::person(ui, people, &m.author, name, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(card::bold(theme::display_name(name, &m.author)));
+                ui.label(card::meta(ui, theme::time(m.timestamp_ms, "%H:%M UTC")));
+            });
+            excerpt(ui, m, false);
+        });
+    });
+    card::footer(ui, |ui| {
+        let date = theme::time(m.timestamp_ms, "%-d %b %Y");
+        ui.label(card::meta(
+            ui,
+            match replies {
+                None | Some(0) => date,
+                Some(1) => format!("{date} · 1 reply"),
+                Some(n) => format!("{date} · {n} replies"),
+            },
+        ));
+    });
 }
 
 pub(crate) fn preview(response: &egui::Response, channel: &str, id: &str, task: bool) {
-    super::hover(response, 380., |ui| {
+    super::hover(response, |ui| {
         let key = Key::new(channel, id, task);
         key.want(ui.ctx());
         let people = People::get(ui.ctx());
-        let name = |who: &str| theme::display_name(people.names.get(who).map(String::as_str), who);
         match key.value(ui.ctx()) {
-            Value::Task(t) => {
-                ui.strong(format!("Task · {:?}", t.state));
-                ui.label(theme::caption(format!(
-                    "Requested by {}",
-                    name(&t.request.author)
-                )));
-                if !t.request.mentions.is_empty() {
-                    ui.label(theme::caption(format!(
-                        "To {}",
-                        t.request
-                            .mentions
-                            .iter()
-                            .map(|id| name(id))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )));
-                }
-                if let Some(ms) = t.deadline_ms {
-                    ui.label(theme::caption(format!(
-                        "Due {}",
-                        theme::time(ms, "%Y-%m-%d %H:%M UTC")
-                    )));
-                }
-                excerpt(ui, &t.request);
-                if let Some(m) = t.ended_by.as_ref().or(t.latest_progress.as_ref()) {
-                    ui.separator();
-                    let label = if t.ended_by.is_some() {
-                        "Outcome"
-                    } else {
-                        "Latest progress"
-                    };
-                    ui.label(theme::caption(format!(
-                        "{label} · {} · {}",
-                        name(&m.author),
-                        theme::time(m.timestamp_ms, "%H:%M UTC")
-                    )));
-                    excerpt(ui, m);
-                }
-            }
-            Value::Message(m) => {
-                let location = people.location(channel, m.sub.as_deref());
-                ui.strong(format!("{} · {location}", name(&m.author)));
-                ui.label(theme::caption(theme::time(
-                    m.timestamp_ms,
-                    "%Y-%m-%d %H:%M UTC",
-                )));
-                excerpt(ui, &m);
-            }
-            Value::Pending => {
-                ui.label("Looking up reference…");
-            }
-            _ => {
-                ui.label("Reference unavailable");
-            }
+            Value::Task(t) => task_preview(ui, &people, &t),
+            Value::Message(m, replies) => original(ui, &people, channel, &m, replies),
+            other => card::body(ui, |ui| {
+                ui.label(if matches!(other, Value::Pending) {
+                    "Looking up reference…"
+                } else {
+                    "Reference unavailable"
+                });
+            }),
         }
     });
 }

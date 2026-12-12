@@ -71,7 +71,7 @@ fn view_task_lands_on_the_request_for_the_clicked_update() {
     screen.paint(Vec::new());
     assert_eq!(button(&screen), Some(expected));
     screen.paint(vec![egui::Event::PointerMoved(expected.center())]);
-    screen.until("Task · Cancelled");
+    screen.wait_for_label("cancelled task badge", |label, _| label == "Cancelled");
     screen.until("Request to reveal");
     assert_eq!(button(&screen), Some(expected));
     screen.click_widget("View task", |ctx| ctx.data(|data| data.get_temp(probe)));

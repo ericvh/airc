@@ -332,14 +332,7 @@ fn jump(
         },
         accent(),
     );
-    let tip = c + vec2(3.6, -3.6);
-    for start in [
-        c + vec2(-3.6, 3.6),
-        c + vec2(-3.6, -3.6),
-        c + vec2(3.6, 3.6),
-    ] {
-        ui.painter().line_segment([start, tip], stroke);
-    }
+    crate::reference::card::arrow(ui, c, stroke);
     if let (Some(channel), Some(target)) = (channel, &message.refers_to) {
         crate::reference::local::preview(&button, channel, target, task);
     } else {
@@ -509,9 +502,8 @@ impl Row {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Show participant")
             });
             participant = picture.clicked();
-            crate::reference::hover(&picture, 280., |ui| {
+            crate::reference::hover(&picture, |ui| {
                 crate::participant::glance(ui, &message.author, self.name.as_deref());
-                ui.label(caption("Click for the profile"));
             });
 
             let status = crate::people::status(ui.ctx(), &message.author);
@@ -535,12 +527,14 @@ impl Row {
                 crate::panels::underline(ui, identity.rect);
             }
             direct = identity.clicked();
-            crate::reference::hover(&identity, 280., |ui| {
+            crate::reference::hover(&identity, |ui| {
                 crate::participant::glance(ui, &message.author, self.name.as_deref());
-                ui.label(caption(theme::time(
-                    message.timestamp_ms,
-                    "%Y-%m-%d %H:%M:%S UTC",
-                )));
+                crate::reference::card::footer(ui, |ui| {
+                    ui.label(caption(theme::time(
+                        message.timestamp_ms,
+                        "%Y-%m-%d %H:%M:%S UTC",
+                    )));
+                });
             });
             if event {
                 let x = left + author.size().x + badge + self.at.size().x + 18.0;

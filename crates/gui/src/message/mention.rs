@@ -25,7 +25,7 @@ impl Mention {
         let sub = notice.sub.as_ref()?;
         let key = Key::new(channel?, notice.refers_to.as_ref()?, false);
         let value = match key.value(ctx) {
-            Value::Message(m)
+            Value::Message(m, _)
                 if m.author != notice.author
                     || m.sub.as_ref() != Some(sub)
                     || m.ignored
@@ -51,7 +51,7 @@ impl Mention {
     }
     pub fn source(&self) -> Option<&Message> {
         match &self.value {
-            Value::Message(m) => Some(m),
+            Value::Message(m, _) => Some(m),
             _ => None,
         }
     }

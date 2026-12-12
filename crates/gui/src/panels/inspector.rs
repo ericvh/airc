@@ -273,9 +273,8 @@ impl Inspector {
                             if picture.clicked() {
                                 action = Some(InfoAction::Participant(identity.clone()));
                             }
-                            picture.on_hover_ui(|ui| {
+                            crate::reference::hover(&picture, |ui| {
                                 crate::participant::glance(ui, identity, name.as_deref());
-                                ui.label(caption("Click for the profile"));
                             });
                         }
                         let title = ui
