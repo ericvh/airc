@@ -129,27 +129,75 @@ class Wake:
     def __init__(self, binding):
         self.binding = binding
         self._running = False
+        self._closed = None
         self._next_signal = 0.0
         self._last_message = None
 
     def _check(self, host, binding):
+        if self._closed is not None and self._closed.is_set():
+            raise ConnectionError("AiRC registration closed")
         if self.binding != binding or not host.authorized(binding):
             raise PermissionError("AiRC wake disabled")
 
-    async def run(self, host):
-        """Run for one connection. On failure let the owner reconnect explicitly."""
+    async def run(self, host, subscription=None, *, closed=None):
+        """Use one optional subscription until this session or registration ends.
+
+        The launcher sets the one-shot closed event on process exit, replacement
+        or disconnect. A new connection needs a new event and a fresh baseline.
+        """
         if self._running:
             raise RuntimeError("receiver already running")
         self._running = True
+        self._closed = closed
         try:
-            await self._receive(host)
+            binding = self.binding
+            self._check(host, binding)
+            if closed is None:
+                return await self._receive(host, binding, subscription)
+            worker = asyncio.create_task(self._receive(host, binding, subscription))
+            stopped = asyncio.create_task(closed.wait())
+            try:
+                await asyncio.wait((worker, stopped), return_when=asyncio.FIRST_COMPLETED)
+                if not closed.is_set():
+                    await worker
+            finally:
+                worker.cancel()
+                stopped.cancel()
+                await asyncio.gather(worker, stopped, return_exceptions=True)
         finally:
+            self._closed = None
             self._running = False
 
-    async def _receive(self, host):
-        binding = self.binding
-        epoch = None
-        consumed = 0
+    @staticmethod
+    def _verify(binding, sample):
+        for key in ("identity", "owner", "channel", "author"):
+            if sample[key] != getattr(binding, key):
+                raise PermissionError("AiRC binding changed")
+
+        sequence = sample["sequence"]
+        if (type(sequence) is not int or sequence < 0
+                or not isinstance(sample["epoch"], str) or not sample["epoch"]
+                or not isinstance(sample["revision"], str) or not sample["revision"]):
+            raise ValueError("invalid AiRC observation")
+        entry = sample.get("entry")
+        if entry is not None and (entry["channel"] != binding.channel
+                                  or not isinstance(entry["message"], str)
+                                  or not entry["message"]):
+            raise ValueError("invalid AiRC reference")
+
+    async def _receive(self, host, binding, subscription):
+        epoch, consumed = None, 0
+        if subscription is not None:
+            async with asyncio.timeout(20):
+                await subscription.subscribe()
+                self._check(host, binding)
+                baseline = await subscription.tool("inbox_arrival", {
+                    "channel": binding.channel, "author": binding.author,
+                })
+                self._verify(binding, baseline)
+                # A callback can arrive while the host is waiting for its
+                # submissions lock. Only the observer's first sample is old.
+                epoch, consumed = baseline["epoch"], baseline["sequence"]
         while True:
             async with host.submissions, asyncio.timeout(20):
                 self._check(host, binding)
@@ -158,19 +206,8 @@ class Wake:
                 sample = await host.tool(binding, "inbox_arrival",
                                          channel=binding.channel, author=binding.author)
                 self._check(host, binding)
-                for key in ("identity", "owner", "channel", "author"):
-                    if sample[key] != getattr(binding, key):
-                        raise PermissionError("AiRC binding changed")
-                sequence = sample["sequence"]
-                if (type(sequence) is not int or sequence < 0
-                        or not isinstance(sample["epoch"], str) or not sample["epoch"]
-                        or not isinstance(sample["revision"], str) or not sample["revision"]):
-                    raise ValueError("invalid AiRC observation")
-                entry = sample.get("entry")
-                if entry is not None and (entry["channel"] != binding.channel
-                                          or not isinstance(entry["message"], str)
-                                          or not entry["message"]):
-                    raise ValueError("invalid AiRC reference")
+                self._verify(binding, sample)
+                sequence, entry = sample["sequence"], sample.get("entry")
                 if epoch != sample["epoch"] or entry is None:
                     # Backlog belongs to the next active turn, including after
                     # reconnect or observation expiry. Never replay a lost RPC.
@@ -186,6 +223,9 @@ class Wake:
             # Wait outside the submission lock. Busy turns can finish without
             # another inbox change, so retry pending work on a shorter timeout.
             self._check(host, binding)
-            async with asyncio.timeout(20):
-                await host.tool(binding, "inbox_wait", revision=sample["revision"],
-                                wait_ms=1000 if sequence > consumed else 10000)
+            if subscription is not None:
+                await subscription.wait(sequence > consumed)
+            else:
+                async with asyncio.timeout(20):
+                    await host.tool(binding, "inbox_wait", revision=sample["revision"],
+                                    wait_ms=1000 if sequence > consumed else 10000)
