@@ -1179,12 +1179,15 @@ mod tests {
             );
             body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
         });
-        let path = std::env::var_os("AIRC_DIFF").map_or_else(
-            || std::env::temp_dir().join("airc-diff.png"),
-            std::path::PathBuf::from,
+        crate::visual_study::reference(
+            &sheet,
+            "AIRC_DIFF",
+            "airc-diff.png",
+            14,
+            "Diff preview",
+            "Message body    /    File headings, additions and deletions",
+            "MINT",
         );
-        sheet.save(&path).expect("write the sample");
-        println!("diff sample: {}", path.display());
     }
 
     /// Writes a message with a checklist to a PNG: `AIRC_CHECKLIST` names
@@ -1196,7 +1199,7 @@ mod tests {
     #[test]
     #[ignore = "writes a PNG for visual inspection"]
     fn checklist_sample() {
-        let size = vec2(420.0, 210.0);
+        let size = vec2(420.0, 246.0);
         let sheet = crate::icons::inspector::render(size, None, |ui| {
             ui.painter().rect_filled(
                 Rect::from_min_size(Pos2::ZERO, size),
@@ -1206,12 +1209,15 @@ mod tests {
             let body = checklist(ui, size.x - 32.0);
             body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
         });
-        let path = std::env::var_os("AIRC_CHECKLIST").map_or_else(
-            || std::env::temp_dir().join("airc-checklist.png"),
-            std::path::PathBuf::from,
+        crate::visual_study::reference(
+            &sheet,
+            "AIRC_CHECKLIST",
+            "airc-checklist.png",
+            13,
+            "Checklist progress",
+            "Inline progress    /    The checklist mark alongside its label",
+            "MINT",
         );
-        sheet.save(&path).expect("write the sample");
-        println!("checklist sample: {}", path.display());
     }
 
     #[test]

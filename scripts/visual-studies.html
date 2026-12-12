@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AiRC · Visual studies</title>
+<style>
+* {box-sizing:border-box}
+body {
+  margin:0; display:flex; flex-direction:column; height:100dvh;
+  background:#101013; color:#ededf1; font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color-scheme:dark; --tone:#97dbc3; --wash:#273d38;
+}
+body:has(#pink:checked):has(#accents:not([hidden])) {--tone:#ff9cbd; --wash:#50323e}
+header {background:#19191d; border-bottom:1px solid #35353b}
+nav, footer {max-width:1000px; margin:auto; display:flex; gap:14px; padding:12px 24px; flex-wrap:wrap; align-items:center}
+strong {letter-spacing:.02em}
+select {font:inherit; background:#232329; color:inherit; border:1px solid #42424b; border-radius:6px; padding:7px 12px; margin-right:auto}
+fieldset {margin:0; display:flex; padding:3px; border:none; border-radius:9px; background:#0f0f13}
+[hidden] {display:none}
+label {position:relative; cursor:pointer; padding:7px 13px; color:#c3c4ce; display:flex; gap:7px; align-items:center; border-radius:6px; font-size:13px}
+label:has(:checked) {background:var(--wash); color:var(--tone)}
+label:hover {color:white; background:#2c2c34}
+label:has(:focus-visible) {outline:2px solid var(--tone)}
+input {position:absolute; opacity:0; width:1px; height:1px}
+i {width:9px; height:9px; border-radius:50%}
+main {overflow:auto; flex:1}
+img {margin:auto; display:block; width:var(--app); height:auto}
+body:has(#double:checked) img {width:calc(2 * var(--app))}
+body:has(#fit:checked) img {width:min(100%,var(--app))}
+footer {color:#aeadba; line-height:1.5; padding:16px 24px 32px; font-size:13px}
+@media(max-width:750px) {
+  nav {gap:8px; padding:8px}
+  strong {display:none}
+  label {padding:7px 8px}
+  fieldset+fieldset {margin-left:auto}
+}
+</style>
+<header>
+<nav aria-label="Study controls">
+<strong>AiRC &nbsp; / &nbsp; Visual studies</strong>
+<select id="study" aria-label="Choose a study"></select>
+<fieldset id="accents" aria-label="Accent">
+  <label><input type="radio" name="tone" checked><i style="background:#97dbc3"></i>Mint</label>
+  <label><input type="radio" name="tone" id="pink"><i style="background:#ed79a2"></i>Pink</label>
+</fieldset>
+<fieldset aria-label="Display size">
+  <label><input type="radio" name="size" id="fit">Fit width</label>
+  <label><input type="radio" name="size" checked>App size</label>
+  <label><input type="radio" name="size" id="double">2×</label>
+</fieldset>
+</nav>
+</header>
+<main tabindex="0" aria-label="Study sheet">
+<img id="sheet" alt="">
+<footer>At 100% browser zoom, App size maps one AiRC point to one CSS pixel. Choose 2× to inspect individual pixels.</footer>
+</main>
+<script>
+const studies = STUDY_DATA;
+const study = document.querySelector("#study");
+const accents = document.querySelector("#accents");
+const pink = document.querySelector("#pink");
+const sheet = document.querySelector("#sheet");
+studies.forEach(({title}, i) => {
+  const number = String(i+1).padStart(2,"0");
+  study.add(new Option(number+"   /   "+title, i));
+});
+function show() {
+  const {title, images} = studies[study.selectedIndex];
+  accents.hidden = images.length === 1;
+  const variant = pink.checked && !accents.hidden ? 1 : 0;
+  const {size, data} = images[variant];
+  sheet.style.setProperty("--app", size[0]/2+"px");
+  [sheet.width, sheet.height] = size;
+  sheet.alt = title + (accents.hidden ? "" : variant ? " · Pink" : " · Mint");
+  sheet.src = "data:image/png;base64,"+data;
+}
+study.onchange = () => {
+  show();
+  document.querySelector("main").scrollTo(0,0);
+};
+accents.onchange = show;
+show();
+</script>
+</html>

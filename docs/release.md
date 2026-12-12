@@ -73,7 +73,7 @@ The default packages have ad hoc signatures. Use `build --sign` to select
 Developer ID signing. With notarization credentials, the packager submits
 the app, disk image, and zip and verifies the app and disk image staples.
 Match the release notes and the tap's first-launch caveat to the actual
-notarization result. [Signing and notarization](gui.md#macos-application-and-disk-image) · [Opening an unsigned build](gui.md#opening-an-unsigned-build)
+notarization result. [Signing and notarization](gui-development.md#signing-and-notarization) · [Opening an unsigned build](gui.md#opening-an-unsigned-build)
 
 ## 3. Rehearse the upgrade
 
@@ -110,7 +110,7 @@ python3 scripts/release-upgrade.py \
 Use distinct disposable state for any additional release-specific checks.
 The rehearsal covers a two-peer classic channel on loopback. Desktop
 settings, credential-store keys, service replacement, and relay behaviour
-have their own checks. [Desktop settings](gui.md#versions-of-guiyaml) · [Update verification](roadmap.md#updates) · [Network tests](network-test.md)
+have their own checks. [Desktop settings](gui-settings.md#version-checks) · [Update verification](roadmap.md#updates) · [Network tests](network-test.md)
 
 ## 4. Publish and verify
 

@@ -92,7 +92,7 @@ connection.
 The GUI's SSH connection uses the remote account's socket permissions. It
 uses OpenSSH's host verification and checks the daemon identity pinned in the
 saved SSH connection. Authorization to open that socket grants the same API
-access as it does on the remote host. [Desktop connections](gui.md#daemon-window)
+access as it does on the remote host. [Desktop connections](gui-connections.md#connect-over-ssh)
 
 ## Abuse controls
 

@@ -142,12 +142,15 @@ fn duotone_inspector() {
             );
         }
     });
-    let path = std::env::var_os("AIRC_DUOTONE").map_or_else(
-        || std::env::temp_dir().join("airc-duotone.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_DUOTONE",
+        "airc-duotone.png",
+        9,
+        "Two-tone navigation",
+        "Mint and pink    /    Rail and settings glyphs at rest, hovered and selected",
+        "MULTI",
     );
-    sheet.save(&path).expect("write the duotone sheet");
-    println!("duotone sheet: {}", path.display());
 }
 
 #[test]
@@ -176,12 +179,15 @@ fn glyph_inspector() {
         }
         in_context(ui, context);
     });
-    let path = std::env::var_os("AIRC_GLYPHS").map_or_else(
-        || std::env::temp_dir().join("airc-glyphs.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_GLYPHS",
+        "airc-glyphs.png",
+        8,
+        "Glyph inventory",
+        "Design grid and application sizes    /    Inline marks, toolbars and navigation",
+        "MINT",
     );
-    sheet.save(&path).expect("write the glyph sheet");
-    println!("glyph sheet: {}", path.display());
 }
 
 /// Every glyph stays inside its square at the size it is painted, so it
@@ -190,26 +196,30 @@ fn glyph_inspector() {
 fn glyphs_stay_inside_their_square() {
     let size = 24.0;
     for (icon, name) in Icon::sheet() {
-        let center = pos2(20.0, 20.0);
-        let (ctx, shapes, _) = run(vec2(40.0, 40.0), None, |ui| {
-            icon.paint(ui.painter(), center, size, Color32::WHITE);
-        });
-        let mut bounds = Rect::NOTHING;
-        for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
-            if let Primitive::Mesh(mesh) = primitive.primitive {
-                for vertex in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
-                    bounds.extend_with(vertex.pos);
-                }
+        assert_fits(name, size, |p, c| icon.paint(p, c, size, Color32::WHITE));
+    }
+}
+
+/// Check a rendered glyph against its size, including its stroke.
+pub(super) fn assert_fits(name: &str, size: f32, paint: impl Fn(&Painter, Pos2)) {
+    let side = size + 16.;
+    let center = pos2(side / 2., side / 2.);
+    let (ctx, shapes, _) = run(vec2(side, side), None, |ui| paint(ui.painter(), center));
+    let mut bounds = Rect::NOTHING;
+    for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+        if let Primitive::Mesh(mesh) = primitive.primitive {
+            for vertex in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
+                bounds.extend_with(vertex.pos);
             }
         }
-        assert!(bounds.is_positive(), "{name} paints nothing");
-        // One point of slack covers the anti-aliasing feather.
-        let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
-        assert!(
-            square.contains_rect(bounds),
-            "{name} paints {bounds:?} outside {square:?}"
-        );
     }
+    assert!(bounds.is_positive(), "{name} paints nothing");
+    // One point of slack covers the anti-aliasing feather.
+    let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
+    assert!(
+        square.contains_rect(bounds),
+        "{name} paints {bounds:?} outside {square:?}"
+    );
 }
 
 fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {

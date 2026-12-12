@@ -46,6 +46,8 @@ mod thread;
 mod timeline;
 pub mod typography;
 mod update_check;
+#[cfg(test)]
+mod visual_study;
 mod widgets;
 
 pub use app::Chat;

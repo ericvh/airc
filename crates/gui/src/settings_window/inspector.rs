@@ -152,12 +152,15 @@ fn settings_inspector() {
             i64::from(index / COLUMNS * height),
         );
     }
-    let path = std::env::var_os("AIRC_SETTINGS").map_or_else(
-        || std::env::temp_dir().join("airc-settings.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_SETTINGS",
+        "airc-settings.png",
+        11,
+        "Settings window",
+        "Current panes    /    Layout, labels and control spacing",
+        "MINT",
     );
-    sheet.save(&path).expect("write the settings sheet");
-    println!("settings sheet: {}", path.display());
 }
 
 /// Mailbox registrations of three channels: connected with a fresh report,
@@ -341,10 +344,13 @@ fn accent_tones_board() {
             );
         }
     });
-    let path = std::env::var_os("AIRC_TONES").map_or_else(
-        || std::env::temp_dir().join("airc-tones.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_TONES",
+        "airc-tones.png",
+        10,
+        "Accent tones",
+        "Named accents    /    Colour roles on dark surfaces",
+        "MULTI",
     );
-    sheet.save(&path).expect("write the tones board");
-    println!("tones board: {}", path.display());
 }

@@ -1,33 +1,15 @@
-//! Duo-tone boards: studies of glyphs drawn in two tones, the second a
-//! shade of the accent. They render with the glyph inspector's renderer and
-//! are not used by the application.
-//!
-//! ```sh
-//! cargo test -p airc-gui --lib duotone -- --ignored
-//! ```
-//!
-//! `AIRC_BOARDS` names the output directory (default `airc-boards` in the
-//! temporary directory). Each test writes one board:
-//!
-//! - `duotone-styles.png`: twelve glyphs as outline, outline over an accent
-//!   fill (tint), solid duo-tone, and line duo-tone, at 48, 21, 17, and 13
-//!   points.
-//! - `duotone-shades.png`: tint and solid in the rail's idle, hover, and
-//!   selected states at three shade strengths.
-//! - `duotone-context.png`: a rail, a menu, and a toolbar in each style.
-//! - `duotone-strategies.png`: one rail per way of showing selection, with
-//!   one destination selected and one hovered.
-//! - `duotone-pairs.png`: each rail glyph idle beside selected, per
-//!   strategy.
-//! - `duotone-contrast.png`: contrast ratios of the tones per strategy.
+//! Historical two-tone experiments. Render them with `scripts/visual-studies.py`
+//! or run `cargo test -p airc-gui --lib duotone -- --ignored`.
+//! `AIRC_BOARDS` overrides the default temporary `airc-boards` directory.
 
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use super::study::grid;
+use crate::visual_study::{Study, label};
+use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use image::RgbaImage;
 
 use super::inspector::render;
 use super::{DUOTONE_FILL, DUOTONE_LIFT, Duotone, Icon, Pen, arc, fillet};
-use crate::theme::{
-    BORDER, MUTED, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR, accent, contrast, selected_fill,
-};
+use crate::theme::{BORDER, MUTED, Palette, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR, contrast};
 
 /// How a glyph is drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -45,10 +27,10 @@ enum Style {
 impl Style {
     fn name(self) -> &'static str {
         match self {
-            Self::Outline => "Outline (today)",
-            Self::Tint => "Tint: outline + accent fill",
-            Self::Solid => "Solid duo-tone",
-            Self::Line => "Line duo-tone",
+            Self::Outline => "Outline",
+            Self::Tint => "Tint",
+            Self::Solid => "Solid",
+            Self::Line => "Line",
         }
     }
 
@@ -448,36 +430,40 @@ impl Strategy {
     }
 
     /// The pill behind the glyph in `state`, if any.
-    fn pill(self, state: State) -> Option<Color32> {
+    fn pill(self, state: State, palette: Palette) -> Option<Color32> {
         match (self, state) {
             (_, State::Idle) | (Self::Bare, State::Selected) => None,
             (_, State::Hover) => Some(SURFACE),
             (Self::GreyPill, State::Selected) => Some(SURFACE),
-            (_, State::Selected) => Some(selected_fill()),
+            (_, State::Selected) => Some(palette.selected),
         }
     }
 
     /// The tones of a glyph in `state`.
-    fn tones(self, state: State) -> Duotone {
-        let background = self.pill(state).unwrap_or(RAIL);
-        let shade = |t| background.lerp_to_gamma(accent(), t);
+    fn tones(self, state: State, palette: Palette) -> Duotone {
+        let background = self.pill(state, palette).unwrap_or(RAIL);
+        let shade = |t| background.lerp_to_gamma(palette.accent, t);
         let (primary, secondary) = match (self, state) {
             (Self::Colourise, State::Idle) => (MUTED, background.lerp_to_gamma(MUTED, 0.35)),
             (Self::Colourise, State::Hover) => (TEXT, background.lerp_to_gamma(TEXT, 0.3)),
             (_, State::Idle) => (MUTED, shade(DUOTONE_FILL)),
             (_, State::Hover) => (TEXT, shade(DUOTONE_FILL)),
-            (Self::Outline | Self::Same, State::Selected) => (accent(), shade(DUOTONE_FILL)),
-            (Self::Deepen, State::Selected) => (accent(), selected_fill().lerp_to_gamma(RAIL, 0.7)),
-            (Self::Invert, State::Selected) => (crate::theme::palette().on_accent, accent()),
-            (Self::Neutral, State::Selected) => (accent(), background.lerp_to_gamma(TEXT, 0.3)),
+            (Self::Outline | Self::Same, State::Selected) => (palette.accent, shade(DUOTONE_FILL)),
+            (Self::Deepen, State::Selected) => {
+                (palette.accent, palette.selected.lerp_to_gamma(RAIL, 0.7))
+            }
+            (Self::Invert, State::Selected) => (palette.on_accent, palette.accent),
+            (Self::Neutral, State::Selected) => {
+                (palette.accent, background.lerp_to_gamma(TEXT, 0.3))
+            }
             (Self::Colourise, State::Selected) => (TEXT, shade(0.7)),
-            (Self::Bare, State::Selected) => (accent(), shade(0.55)),
-            (Self::GreyPill, State::Selected) => (accent(), shade(0.5)),
+            (Self::Bare, State::Selected) => (palette.accent, shade(0.55)),
+            (Self::GreyPill, State::Selected) => (palette.accent, shade(0.5)),
             (Self::Lift, State::Selected) => (TEXT, shade(DUOTONE_LIFT)),
             (Self::OutlineOnSelect, State::Selected) => {
-                (accent(), selected_fill().lerp_to_gamma(RAIL, 0.6))
+                (palette.accent, palette.selected.lerp_to_gamma(RAIL, 0.6))
             }
-            (Self::TintOnSelect, State::Selected) => (accent(), shade(0.18)),
+            (Self::TintOnSelect, State::Selected) => (palette.accent, shade(0.18)),
         };
         Duotone {
             primary,
@@ -487,94 +473,39 @@ impl Strategy {
     }
 
     /// The colour of a destination's label in `state`.
-    fn label(self, state: State) -> Color32 {
+    fn label(self, state: State, palette: Palette) -> Color32 {
         match state {
             State::Idle => MUTED,
             State::Hover => TEXT,
-            State::Selected => accent(),
+            State::Selected => palette.accent,
         }
     }
 }
 
-fn label(painter: &Painter, at: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
-    painter.text(at, align, text, FontId::proportional(size), color);
-}
-
-/// Writes `image` as `name` in the boards directory.
-fn save(image: &image::RgbaImage, name: &str) {
-    let directory = std::env::var_os("AIRC_BOARDS").map_or_else(
-        || std::env::temp_dir().join("airc-boards"),
-        std::path::PathBuf::from,
-    );
-    std::fs::create_dir_all(&directory).expect("create the boards directory");
-    let path = directory.join(name);
-    image.save(&path).expect("write the board");
-    println!("board: {}", path.display());
-}
-
 const STYLES: [Style; 4] = [Style::Outline, Style::Tint, Style::Solid, Style::Line];
 
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_styles() {
-    let (left, column, row, top) = (96.0, 168.0, 64.0, 34.0);
-    let size = vec2(
-        left + column * STYLES.len() as f32 + 8.0,
-        top + row * STYLE_SUBJECTS.len() as f32 + 8.0,
-    );
-    let board = render(size, None, |ui| {
-        let p = ui.painter();
-        p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, TOOLBAR);
-        for (c, style) in STYLES.into_iter().enumerate() {
-            let x = left + column * c as f32;
-            label(
-                p,
-                pos2(x + 4.0, 16.0),
-                Align2::LEFT_CENTER,
-                style.name(),
-                12.0,
-                MUTED,
-            );
-        }
-        for (r, (subject, name)) in STYLE_SUBJECTS.into_iter().enumerate() {
-            let y = top + row * r as f32 + row / 2.0;
-            label(p, pos2(10.0, y), Align2::LEFT_CENTER, name, 12.0, MUTED);
-            for (c, style) in STYLES.into_iter().enumerate() {
-                let x = left + column * c as f32;
-                let tones = Duotone::accent(TOOLBAR, TEXT, style.strength());
-                subject.paint(p, style, pos2(x + 28.0, y), 48.0, tones);
-                for (k, s) in [21.0, 17.0, 13.0].into_iter().enumerate() {
-                    subject.paint(p, style, pos2(x + 76.0 + 30.0 * k as f32, y), s, tones);
-                }
-            }
-        }
-    });
-    save(&board, "duotone-styles.png");
-}
-
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_shades() {
+const SHADE_SUBJECTS: [(Subject, &str); 6] = [
+    (Subject::Home, "Home"),
+    (Subject::Bell, "Bell"),
+    (Subject::ShieldCheck, "ShieldCheck"),
+    (Subject::Folder, "Folder"),
+    (Subject::Calendar, "Calendar"),
+    (Subject::React, "React"),
+];
+fn shades_panel(palette: Palette) -> RgbaImage {
     let states = [
         ("idle", RAIL, MUTED),
         ("hover", SURFACE, TEXT),
-        ("selected", selected_fill(), accent()),
+        ("selected", palette.selected, palette.accent),
     ];
     let strengths = [0.2, 0.35, 0.55];
-    let subjects = [
-        (Subject::Home, "Home"),
-        (Subject::Bell, "Bell"),
-        (Subject::ShieldCheck, "ShieldCheck"),
-        (Subject::Folder, "Folder"),
-        (Subject::Calendar, "Calendar"),
-        (Subject::React, "React"),
-    ];
+    let subjects = SHADE_SUBJECTS;
     let (left, cell, top, gap) = (150.0, 44.0, 52.0, 8.0);
     let size = vec2(
         left + cell * 9.0 + gap * 2.0 + 16.0,
         top + cell * (subjects.len() * 2) as f32 + 10.0,
     );
-    let board = render(size, None, |ui| {
+    render(size, None, |ui| {
         let p = ui.painter();
         p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, SIDEBAR);
         let column =
@@ -631,54 +562,54 @@ fn duotone_shades() {
                         style,
                         center,
                         21.0,
-                        Duotone::accent(background, primary, t),
+                        Duotone::accent(palette, primary, background, t),
                     );
                 }
             }
         }
-    });
-    save(&board, "duotone-shades.png");
+    })
 }
 
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_context() {
-    let styles = [Style::Outline, Style::Tint, Style::Solid];
+fn context_panel(palette: Palette, styles: &[Style], columns: usize) -> RgbaImage {
     let (width, height) = (300.0, 330.0);
-    let size = vec2(width * styles.len() as f32, height);
-    let board = render(size, None, |ui| {
+    let size = vec2(
+        width * columns as f32,
+        height * styles.len().div_ceil(columns) as f32,
+    );
+    render(size, None, |ui| {
         let p = ui.painter();
         p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, SIDEBAR);
-        for (i, style) in styles.into_iter().enumerate() {
-            let x0 = width * i as f32;
-            let strength = if style == Style::Tint { 0.25 } else { 0.45 };
+        for (i, style) in styles.iter().copied().enumerate() {
+            let x0 = width * (i % columns) as f32;
+            let y0 = height * (i / columns) as f32;
+            let strength = style.strength();
             label(
                 p,
-                pos2(x0 + 12.0, 16.0),
+                pos2(x0 + 12.0, y0 + 16.0),
                 Align2::LEFT_CENTER,
                 style.name(),
                 12.0,
                 TEXT,
             );
-            let rail = Rect::from_min_size(pos2(x0 + 8.0, 32.0), vec2(64.0, 290.0));
+            let rail = Rect::from_min_size(pos2(x0 + 8.0, y0 + 32.0), vec2(64.0, 290.0));
             p.rect_filled(rail, 8.0, RAIL);
             for (k, (subject, name)) in RAIL_SUBJECTS.into_iter().take(5).enumerate() {
                 let cy = rail.top() + 26.0 + 56.0 * k as f32;
                 let icon = Rect::from_center_size(pos2(rail.center().x, cy), vec2(33.0, 30.0));
                 let (background, primary) = if k == 0 {
-                    (selected_fill(), accent())
+                    (palette.selected, palette.accent)
                 } else {
                     (RAIL, MUTED)
                 };
                 if k == 0 {
-                    p.rect_filled(icon, 8.0, selected_fill());
+                    p.rect_filled(icon, 8.0, palette.selected);
                 }
                 subject.paint(
                     p,
                     style,
                     icon.center(),
                     21.0,
-                    Duotone::accent(background, primary, strength),
+                    Duotone::accent(palette, primary, background, strength),
                 );
                 label(
                     p,
@@ -689,7 +620,7 @@ fn duotone_context() {
                     primary,
                 );
             }
-            let menu = Rect::from_min_size(pos2(x0 + 84.0, 40.0), vec2(204.0, 192.0));
+            let menu = Rect::from_min_size(pos2(x0 + 84.0, y0 + 40.0), vec2(204.0, 192.0));
             p.rect_filled(menu, 8.0, SURFACE);
             p.rect_stroke(menu, 8.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
             for (k, (subject, text)) in [
@@ -709,8 +640,8 @@ fn duotone_context() {
                     p,
                     style,
                     at,
-                    15.0,
-                    Duotone::accent(SURFACE, MUTED, strength),
+                    16.0,
+                    Duotone::accent(palette, MUTED, SURFACE, strength),
                 );
                 label(
                     p,
@@ -721,7 +652,7 @@ fn duotone_context() {
                     TEXT,
                 );
             }
-            let toolbar = Rect::from_min_size(pos2(x0 + 84.0, 250.0), vec2(204.0, 40.0));
+            let toolbar = Rect::from_min_size(pos2(x0 + 84.0, y0 + 250.0), vec2(204.0, 40.0));
             p.rect_filled(toolbar, 6.0, TOOLBAR);
             for (k, subject) in [
                 Subject::Issue,
@@ -734,11 +665,16 @@ fn duotone_context() {
             .enumerate()
             {
                 let at = pos2(toolbar.left() + 22.0 + 40.0 * k as f32, toolbar.center().y);
-                subject.paint(p, style, at, 17.0, Duotone::accent(TOOLBAR, TEXT, strength));
+                subject.paint(
+                    p,
+                    style,
+                    at,
+                    17.0,
+                    Duotone::accent(palette, TEXT, TOOLBAR, strength),
+                );
             }
         }
-    });
-    save(&board, "duotone-context.png");
+    })
 }
 
 /// Draws one rail destination in `state` under `strategy`.
@@ -749,9 +685,10 @@ fn destination(
     name: &str,
     center: Pos2,
     state: State,
+    palette: Palette,
 ) {
     let icon = Rect::from_center_size(center, vec2(33.0, 30.0));
-    if let Some(pill) = strategy.pill(state) {
+    if let Some(pill) = strategy.pill(state, palette) {
         p.rect_filled(icon, 8.0, pill);
     }
     subject.paint(
@@ -759,7 +696,7 @@ fn destination(
         strategy.style(state),
         center,
         21.0,
-        strategy.tones(state),
+        strategy.tones(state, palette),
     );
     label(
         p,
@@ -767,19 +704,17 @@ fn destination(
         Align2::CENTER_CENTER,
         name,
         10.5,
-        strategy.label(state),
+        strategy.label(state, palette),
     );
 }
 
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_strategies() {
+fn strategies_panel(palette: Palette) -> RgbaImage {
     let (width, top, step) = (84.0, 44.0, 56.0);
     let size = vec2(
         width * STRATEGIES.len() as f32 + 8.0,
         top + step * RAIL_SUBJECTS.len() as f32 + 12.0,
     );
-    let board = render(size, None, |ui| {
+    render(size, None, |ui| {
         let p = ui.painter();
         p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, SIDEBAR);
         for (i, strategy) in STRATEGIES.into_iter().enumerate() {
@@ -804,22 +739,19 @@ fn duotone_strategies() {
                     _ => State::Idle,
                 };
                 let center = pos2(rail.center().x, top + 14.0 + step * k as f32);
-                destination(p, strategy, subject, name, center, state);
+                destination(p, strategy, subject, name, center, state, palette);
             }
         }
-    });
-    save(&board, "duotone-strategies.png");
+    })
 }
 
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_pairs() {
-    let (left, column, row, top) = (70.0, 92.0, 46.0, 40.0);
+fn pairs_panel(palette: Palette) -> RgbaImage {
+    let (left, column, row, top) = (70.0, 82.0, 46.0, 40.0);
     let size = vec2(
         left + column * STRATEGIES.len() as f32 + 8.0,
         top + row * RAIL_SUBJECTS.len() as f32 + 8.0,
     );
-    let board = render(size, None, |ui| {
+    render(size, None, |ui| {
         let p = ui.painter();
         p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, RAIL);
         for (c, strategy) in STRATEGIES.into_iter().enumerate() {
@@ -834,7 +766,7 @@ fn duotone_pairs() {
                 let x = left + column * c as f32 + column / 2.0;
                 for (dx, state) in [(-20.0, State::Idle), (20.0, State::Selected)] {
                     let center = pos2(x + dx, y);
-                    if let Some(pill) = strategy.pill(state) {
+                    if let Some(pill) = strategy.pill(state, palette) {
                         p.rect_filled(Rect::from_center_size(center, vec2(33.0, 30.0)), 8.0, pill);
                     }
                     subject.paint(
@@ -842,18 +774,15 @@ fn duotone_pairs() {
                         strategy.style(state),
                         center,
                         21.0,
-                        strategy.tones(state),
+                        strategy.tones(state, palette),
                     );
                 }
             }
         }
-    });
-    save(&board, "duotone-pairs.png");
+    })
 }
 
-#[test]
-#[ignore = "writes a board for visual study"]
-fn duotone_contrast() {
+fn contrast_panel(palette: Palette) -> RgbaImage {
     let columns = [
         "fill / rail, idle",
         "fill / pill, selected",
@@ -865,7 +794,7 @@ fn duotone_contrast() {
         left + column * columns.len() as f32 + 8.0,
         top + row * STRATEGIES.len() as f32 + 34.0,
     );
-    let board = render(size, None, |ui| {
+    render(size, None, |ui| {
         let p = ui.painter();
         p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, SIDEBAR);
         for (c, text) in columns.iter().enumerate() {
@@ -876,8 +805,8 @@ fn duotone_contrast() {
             let y = top + row * r as f32 + row / 2.0;
             let title = format!("{} · {}", strategy.letter(), strategy.name());
             label(p, pos2(10.0, y), Align2::LEFT_CENTER, &title, 12.0, MUTED);
-            let idle = strategy.tones(State::Idle);
-            let selected = strategy.tones(State::Selected);
+            let idle = strategy.tones(State::Idle, palette);
+            let selected = strategy.tones(State::Selected, palette);
             let values = [
                 contrast(idle.secondary, idle.background),
                 contrast(selected.secondary, selected.background),
@@ -898,7 +827,7 @@ fn duotone_contrast() {
                 label(p, pos2(x, y), Align2::CENTER_CENTER, &text, 12.0, colour);
             }
         }
-        let note = "WCAG 2 contrast ratios, 1 to 21; amber marks a ratio under 1.5.";
+        let note = "WCAG 2 contrast ratios run from 1 to 21. Amber flags values below 1.5 in the first three columns.";
         label(
             p,
             pos2(10.0, size.y - 14.0),
@@ -907,20 +836,7 @@ fn duotone_contrast() {
             11.0,
             MUTED,
         );
-    });
-    save(&board, "duotone-contrast.png");
-    for strategy in STRATEGIES {
-        let (idle, selected) = (strategy.tones(State::Idle), strategy.tones(State::Selected));
-        println!(
-            "{} {:<18} {:5.2} {:5.2} {:5.2} {:5.2}",
-            strategy.letter(),
-            strategy.name(),
-            contrast(idle.secondary, idle.background),
-            contrast(selected.secondary, selected.background),
-            contrast(selected.primary, selected.secondary),
-            contrast(idle.secondary, selected.secondary),
-        );
-    }
+    })
 }
 
 /// The rail's two-tone bodies keep the contrast the study chose: a selected
@@ -928,9 +844,10 @@ fn duotone_contrast() {
 /// two never merge.
 #[test]
 fn rail_bodies_stand_out_from_what_they_sit_on() {
-    let idle = Duotone::accent(MUTED, RAIL, DUOTONE_FILL);
-    let hover = Duotone::accent(TEXT, SURFACE, DUOTONE_FILL);
-    let selected = Duotone::accent(TEXT, selected_fill(), DUOTONE_LIFT);
+    let palette = Palette::MINT;
+    let idle = Duotone::accent(palette, MUTED, RAIL, DUOTONE_FILL);
+    let hover = Duotone::accent(palette, TEXT, SURFACE, DUOTONE_FILL);
+    let selected = Duotone::accent(palette, TEXT, palette.selected, DUOTONE_LIFT);
     for (state, tones, least) in [
         ("idle", idle, 2.5),
         ("hover", hover, 2.0),
@@ -943,4 +860,221 @@ fn rail_bodies_stand_out_from_what_they_sit_on() {
         );
     }
     assert!(contrast(selected.primary, selected.secondary) >= 1.8);
+}
+
+fn style_sheet(study: Study, stem: &str, subjects: &[(Subject, &str)], columns: usize) {
+    let styles = &STYLES[..study.keys.len()];
+    let rows: Vec<_> = subjects
+        .iter()
+        .map(|&(subject, name)| (subject, name, "Toolbar", TOOLBAR))
+        .collect();
+    study.both(stem, |palette, name, file| {
+        let main = grid(
+            &study,
+            palette,
+            ("Glyph", "Surface"),
+            &rows,
+            |p, subject, k, c, size| {
+                let style = styles[k];
+                subject.paint(
+                    p,
+                    style,
+                    c,
+                    size,
+                    Duotone::accent(palette, TEXT, TOOLBAR, style.strength()),
+                );
+            },
+        );
+        study.write(
+            file,
+            palette,
+            name,
+            &main,
+            &[(
+                "In context",
+                "Rail   /   21 pt     ·     Menu   /   16 pt     ·     Toolbar   /   17 pt",
+                &context_panel(palette, styles, columns),
+            )],
+        );
+    });
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_styles() {
+    style_sheet(
+        Study {
+            number: 2,
+            title: "Icon styles",
+            description: "Four treatments of the same twelve glyphs",
+            keys: &["Outline", "Tint", "Solid", "Line"],
+            note: "The accent strength is 22% for tint, 45% for solid and 80% for line.",
+        },
+        "duotone-styles",
+        &STYLE_SUBJECTS,
+        2,
+    );
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_shades() {
+    let study = Study {
+        number: 3,
+        title: "Shade strength",
+        description: "Tint and solid on the idle rail at 35% accent",
+        keys: &["Tint", "Solid"],
+        note: "Compare the fill with its background and check that the interior details remain distinct.",
+    };
+    let rows = SHADE_SUBJECTS.map(|(subject, name)| (subject, name, "Idle rail", RAIL));
+    study.both("duotone-shades", |palette, name, file| {
+        let main = grid(
+            &study,
+            palette,
+            ("Glyph", "Surface"),
+            &rows,
+            |p, subject, k, c, size| {
+                subject.paint(
+                    p,
+                    [Style::Tint, Style::Solid][k],
+                    c,
+                    size,
+                    Duotone::accent(palette, MUTED, RAIL, 0.35),
+                );
+            },
+        );
+        study.write(
+            file,
+            palette,
+            name,
+            &main,
+            &[(
+                "Rail states",
+                "21 pt    /    Each state at 20%, 35% and 55% accent",
+                &shades_panel(palette),
+            )],
+        );
+    });
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_context() {
+    style_sheet(
+        Study {
+            number: 4,
+            title: "Icons in context",
+            description: "Navigation glyphs in isolation and beside labels and controls",
+            keys: &["Outline", "Tint", "Solid"],
+            note: "Home is selected in each rail. Compare the menu and toolbar against their own backgrounds.",
+        },
+        "duotone-context",
+        &RAIL_SUBJECTS,
+        3,
+    );
+}
+
+fn rail_sheet(
+    study: Study,
+    stem: &str,
+    subject: Subject,
+    section: &str,
+    details: &str,
+    panel: fn(Palette) -> RgbaImage,
+) {
+    let states = if study.keys.len() == 2 {
+        &[State::Idle, State::Selected][..]
+    } else {
+        &[State::Idle, State::Hover, State::Selected][..]
+    };
+    let rows = STRATEGIES.map(|s| (s, s.name(), s.letter(), RAIL));
+    study.both(stem, |palette, name, file| {
+        let main = grid(
+            &study,
+            palette,
+            ("Strategy", "Rail ID"),
+            &rows,
+            |p, strategy, k, c, size| {
+                let state = states[k];
+                if let Some(pill) = strategy.pill(state, palette) {
+                    p.rect_filled(
+                        Rect::from_center_size(c, vec2(size + 8., size + 6.)),
+                        7.,
+                        pill,
+                    );
+                }
+                subject.paint(
+                    p,
+                    strategy.style(state),
+                    c,
+                    size,
+                    strategy.tones(state, palette),
+                );
+            },
+        );
+        study.write(
+            file,
+            palette,
+            name,
+            &main,
+            &[(section, details, &panel(palette))],
+        );
+    });
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_strategies() {
+    rail_sheet(
+        Study {
+            number: 5,
+            title: "Rail selection",
+            description: "Home across eleven selection strategies",
+            keys: &["Idle", "Hovered", "Selected"],
+            note: "Each rail repeats the same destinations with a different selection treatment.",
+        },
+        "duotone-strategies",
+        Subject::Home,
+        "Navigation rails",
+        "21 pt    /    Home selected, DMs hovered, others idle",
+        strategies_panel,
+    );
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_pairs() {
+    rail_sheet(
+        Study {
+            number: 6,
+            title: "State pairs",
+            description: "Bookmark before and after selection",
+            keys: &["Idle", "Selected"],
+            note: "Read each pair from left to right. Look for changes in both the body and the surrounding pill.",
+        },
+        "duotone-pairs",
+        Subject::Bookmark,
+        "All destinations",
+        "21 pt    /    Idle on the left, selected on the right",
+        pairs_panel,
+    );
+}
+
+#[test]
+#[ignore = "writes a board for visual study"]
+fn duotone_contrast() {
+    rail_sheet(
+        Study {
+            number: 7,
+            title: "Rail contrast",
+            description: "Bell across selection strategies and their measured colour ratios",
+            keys: &["Idle", "Selected"],
+            note: "The outline has no fill. The last column measures the change in fill colour between states.",
+        },
+        "duotone-contrast",
+        Subject::Bell,
+        "Tone contrast",
+        "WCAG 2    /    Values use the colours shown above",
+        contrast_panel,
+    );
 }
