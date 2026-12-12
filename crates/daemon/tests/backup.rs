@@ -733,13 +733,39 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     ));
     assert!(!blocked.exists());
 
+    // The damaged part sorts before both intact parts. A failed sweep
+    // must still remove the identifiable deleted part before repair.
+    let damaged = history.join("0.part");
+    let truncated = &part[..part.len() / 2];
+    fs::write(&damaged, truncated).unwrap();
     let restarted = common::Daemon::start(&source).await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while history.join("b.part").try_exists().unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the sweep skipped the deleted part after a damaged part");
+    assert_eq!(fs::read(&damaged).unwrap(), truncated);
+    assert_eq!(
+        fs::read(history.join("a.part")).unwrap(),
+        live_import.parts[1]
+    );
+    assert!(matches!(
+        client::call(&source, &request(&blocked)).await,
+        Err(client::Error::Api(error)) if error.code == "history_purge_pending" && error.retryable
+    ));
+    assert!(!blocked.try_exists().unwrap());
+
+    // Repair reveals the deleted source to the next sweep.
+    airc_state::replace(&damaged, part).unwrap();
     let resumed = directory.path().join("resumed");
     admitted(resumed.clone()).await;
     restarted.stop().await;
     backup(&source, &blocked).unwrap();
     for dir in [source, Paths::at(resumed), Paths::at(blocked)] {
         let history = dir.history_archives();
+        assert!(!history.join("0.part").try_exists().unwrap());
         assert!(!history.join("b.part").try_exists().unwrap());
         assert_eq!(
             fs::read(history.join("a.part")).unwrap(),
