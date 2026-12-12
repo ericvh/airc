@@ -12,6 +12,16 @@ use crate::output::{
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
     match command {
+        ChannelCommand::Archive {
+            channel,
+            accept_partial,
+            wait_ms,
+            input,
+        } => super::lifecycle::archive(session, channel, accept_partial, wait_ms, input),
+        ChannelCommand::Delete { channel, input } => {
+            super::lifecycle::delete(session, channel, input)
+        }
+        ChannelCommand::Lifecycle { channel } => super::lifecycle::status(session, channel),
         ChannelCommand::Guide { command } => guide(command, session),
         ChannelCommand::Rotate {
             channel,

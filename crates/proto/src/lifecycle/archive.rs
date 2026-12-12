@@ -89,7 +89,8 @@ impl ArchiveBoundary {
         }
     }
 
-    pub(super) fn to_bytes(&self) -> Result<Vec<u8>> {
+    /// Encodes the exact archive boundary committed to by a statement.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let history = self.history.to_bytes()?;
         match self.structural() {
             Some(structural) => BOUNDARY.encode(&(history.as_slice(), structural)),
@@ -97,11 +98,8 @@ impl ArchiveBoundary {
         }
     }
 
-    pub(super) fn from_bytes(
-        bytes: &[u8],
-        action: &LifecycleAction,
-        registry: &Registry,
-    ) -> Result<Self> {
+    /// Decodes the boundary format named by the statement action.
+    pub fn from_bytes(bytes: &[u8], action: &LifecycleAction, registry: &Registry) -> Result<Self> {
         match action {
             LifecycleAction::Archive { .. } => {
                 Ok(MigrationHistory::from_bytes(bytes, registry)?.into())

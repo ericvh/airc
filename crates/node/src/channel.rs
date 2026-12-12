@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    Body, ChannelId, Envelope, EpochKeys, IdemKey, MsgId, ParticipantKind, Principal, Role, Signed,
-    SubOp, limits,
+    AclOp, Body, ChannelId, Envelope, EpochKeys, IdemKey, MsgId, ParticipantKind, Principal, Role,
+    Signed, SubOp, limits,
 };
 
 mod activity_feed;
@@ -689,6 +689,16 @@ impl Channel {
     /// Genesis that anchors lifecycle authority even when its key update was voided.
     pub(crate) fn lifecycle_genesis(&self) -> Option<&crate::acl::AclEntry> {
         self.acl.genesis()
+    }
+
+    /// Detached public genesis, independent of its epoch wraps.
+    pub(crate) fn lifecycle_genesis_evidence(&self) -> Option<&airc_proto::Genesis> {
+        let genesis = self.lifecycle_genesis()?;
+        let id = self.slots.get(&(genesis.author.clone(), genesis.seq))?;
+        let Body::Acl(AclOp::Create(genesis, _)) = &self.entry(id)?.envelope.body else {
+            return None;
+        };
+        Some(genesis)
     }
 
     /// Exact permanent-seat rotations accepted by the local ACL resolver.

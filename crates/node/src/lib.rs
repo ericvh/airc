@@ -33,7 +33,7 @@ pub use node::activity_feed::{
 pub use node::{
     Activity, Attachment, AttachmentUpload, Ballot, ChannelTerms, Checkpoint, ContractPrecondition,
     CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, JournalClosures,
-    LeaseRequest, MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange,
+    LeaseRequest, LifecycleStatus, MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange,
     MemberRoleUpdate, MigrationDraft, Node, OutboundDatagram, PreparedLifecycleReceipt,
     QuorumLeaseRequest, Quota, Reaction, ReactionUpdate, ReadableStream, SearchMatch, SearchPage,
     SocialActor, Stored, SubGrant, SubIdentityAdmission, SubchannelDraft, Succession,

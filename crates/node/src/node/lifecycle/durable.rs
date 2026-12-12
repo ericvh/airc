@@ -30,6 +30,14 @@ pub struct PreparedLifecycleReceipt {
     pub changes_history: bool,
 }
 
+/// Local receipts for a known group, including a purged or pending group.
+pub struct LifecycleStatus<'a> {
+    /// The selected action and its proof, if a closure is in force.
+    pub selected: Option<(&'a LifecycleAction, &'a LifecycleProofRef)>,
+    /// A separate archive proof that still needs its history verified.
+    pub pending_archive: Option<&'a LifecycleProofRef>,
+}
+
 #[derive(Default)]
 pub(in crate::node) struct LifecycleReceipts(BTreeMap<ChannelId, Received>);
 
@@ -245,6 +253,11 @@ impl LifecycleReceipts {
         self.0.get(channel)
     }
 
+    pub(super) fn has_receipt(&self, channel: &ChannelId) -> bool {
+        self.group(channel)
+            .is_some_and(|group| group.decision.is_some() || group.pending_archive.is_some())
+    }
+
     pub(in crate::node) fn has_tombstone(&self, channel: &ChannelId) -> bool {
         self.group(channel).is_some_and(Received::is_deleted)
     }
@@ -437,6 +450,46 @@ fn decode_owner(records: &[Vec<u8>], registry: &Registry) -> Result<Option<Verif
 }
 
 impl Node {
+    /// Checks the selected and provisional lifecycle receipts of a group.
+    pub fn lifecycle_status(&self, channel: &ChannelId) -> Result<LifecycleStatus<'_>> {
+        if channel.is_direct() {
+            return Err(
+                ProtocolError::Invalid("channel lifecycle decisions require a group").into(),
+            );
+        }
+        self.require_lifecycle_group(channel)?;
+        let held = self.lifecycle.group(channel);
+        Ok(LifecycleStatus {
+            selected: held
+                .and_then(|group| group.decision.as_ref())
+                .map(|decision| (&decision.action, &decision.reference)),
+            pending_archive: held
+                .and_then(|group| group.pending_archive.as_ref())
+                .map(|decision| &decision.reference),
+        })
+    }
+
+    /// Reads the detached genesis for an owner preparing lifecycle evidence.
+    /// A selected or pending proof can supply it without a live replica.
+    pub fn lifecycle_genesis(&self, channel: &ChannelId) -> Result<airc_proto::Genesis> {
+        self.lifecycle_status(channel)?;
+        if let Some(genesis) = self
+            .channels
+            .get(channel)
+            .and_then(Channel::lifecycle_genesis_evidence)
+        {
+            return Ok(genesis.clone());
+        }
+        let proof = self
+            .lifecycle_proof(channel)
+            .or_else(|| self.pending_lifecycle_archive(channel))
+            .ok_or(crate::Error::NotSynced)?;
+        Ok(LifecycleProof::from_bytes(proof, channel, &self.registry)?
+            .evidence()
+            .genesis
+            .clone())
+    }
+
     fn lifecycle_action(&self, channel: &ChannelId) -> Option<&LifecycleAction> {
         Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
     }

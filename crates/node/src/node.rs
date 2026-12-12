@@ -64,7 +64,7 @@ pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
-pub use lifecycle::PreparedLifecycleReceipt;
+pub use lifecycle::{LifecycleStatus, PreparedLifecycleReceipt};
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};

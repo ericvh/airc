@@ -3,6 +3,8 @@
 #[path = "local_requests/authority.rs"]
 mod authority;
 mod common;
+#[path = "local_requests/lifecycle.rs"]
+mod lifecycle;
 #[path = "local_requests/profile.rs"]
 mod profile;
 #[path = "local_requests/wait.rs"]

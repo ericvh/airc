@@ -77,8 +77,46 @@ pub(crate) enum HistoryCommand {
     },
 }
 
+#[derive(Args)]
+pub(crate) struct LifecycleFiles {
+    /// Write the preview or unsigned statement and its evidence as JSON to a new file.
+    #[arg(long, value_name = "FILE", conflicts_with = "proof")]
+    pub out: Option<PathBuf>,
+    /// Apply a signed binary proof from FILE, or from stdin with '-'.
+    #[arg(long, value_name = "FILE", requires = "confirm")]
+    pub proof: Option<PathBuf>,
+    /// Confirm the exact ch:… group token named in the proof.
+    #[arg(long, value_name = "CHANNEL_TOKEN", requires = "proof")]
+    pub confirm: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum ChannelCommand {
+    /// Preview an archive or apply a signed archive proof.
+    Archive {
+        /// Group name or channel token.
+        channel: String,
+        /// Allow a statement for a partial boundary after the catch-up window.
+        #[arg(long, conflicts_with = "proof")]
+        accept_partial: bool,
+        /// Milliseconds to give peers to fill a partial boundary.
+        #[arg(long, value_name = "MS", conflicts_with = "proof")]
+        wait_ms: Option<u64>,
+        #[command(flatten)]
+        input: LifecycleFiles,
+    },
+    /// Prepare a deletion statement or apply a signed deletion proof.
+    Delete {
+        /// Group name or channel token.
+        channel: String,
+        #[command(flatten)]
+        input: LifecycleFiles,
+    },
+    /// Show the local archive or deletion decision and purge progress.
+    Lifecycle {
+        /// Group name or channel token. Use the token after deletion.
+        channel: String,
+    },
     /// Give the membership of this identity to a replacement identity.
     ///
     /// This applies to a group channel. The replacement must agree first

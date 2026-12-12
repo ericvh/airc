@@ -144,6 +144,7 @@ pub(super) fn prepare_core(
             profile,
             token_name: None,
             journal,
+            lifecycle_uploads: Default::default(),
             join_observations,
             compact,
             contact_references: Default::default(),

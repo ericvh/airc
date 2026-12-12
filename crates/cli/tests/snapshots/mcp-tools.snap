@@ -1840,6 +1840,86 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Previews exact archive heads, gaps, and excluded positions. A partial archive requires accept_partial to return an unsigned statement. Primary identity only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_partial": {
+            "description": "Permit returning a statement for a partial history boundary.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "How long to try history catch-up when the preview is partial, in milliseconds.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "channel_archive_preview"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Returns the exact group's unsigned deletion statement and public genesis for owner and permanent observer approval. Primary identity only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "channel_delete_prepare"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Returns a group's durable local decision, pending archive, and local purge status. Use the group token after deletion. Primary identity only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "channel_lifecycle_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "A channel's pinned migration policy, applied cutover, successor or dispute, predecessor, missing history epochs, pending resends, and `abandoned`: the migration IDs that unlocks abandon, whose certificates the daemon refuses. Read the predecessor's entries with `history` on its token.",
       "inputSchema": {
         "additionalProperties": false,

@@ -133,6 +133,10 @@ const FEATURES: &[Features] = &[
         &["--test", "local_requests", "authority::scenarios"],
     ),
     daemon(
+        "daemon-lifecycle",
+        &["--test", "local_requests", "lifecycle::scenarios"],
+    ),
+    daemon(
         "daemon-wait",
         &["--test", "local_requests", "wait::scenarios"],
     ),

@@ -148,6 +148,11 @@ requests! {
     MigrationCertify => [Daemon] handle_migration;
     MigrationStatus { channel } => [Channel(channel)] handle_migration;
 
+    ChannelArchivePreview { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
+    ChannelDeletePrepare { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
+    ChannelLifecycleStatus { channel } => [DaemonChannel(channel)] handle_lifecycle.await;
+    ChannelLifecycleSubmit { channel } => [DaemonChannel(channel), local] handle_lifecycle.await;
+
     SubchannelCreate { channel } => [Channel(channel)] handle_subchannel;
     SubchannelList { channel } => [Channel(channel)] handle_subchannel;
     SubchannelRename { channel } => [Channel(channel)] handle_subchannel;

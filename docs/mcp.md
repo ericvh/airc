@@ -295,6 +295,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
 | `resend` | `message_resend` | entry in the successor, with its attachments published again there |
 | `owner_show` | `owner_show` | pinned owner key histories |
+| `channel_archive_preview` | `channel_archive_preview` | exact archive cut, gaps, and the unsigned statement when accepted |
+| `channel_delete_prepare` | `channel_delete_prepare` | deletion statement and genesis for the required authorities |
+| `channel_lifecycle_status` | `channel_lifecycle_status` | selected decision and local purge for the group |
+| `channel_lifecycle_submit` | `channel_lifecycle_submit` | a page of an already signed proof and the next offset or disposition. [Group administration](#group-administration) |
 | `migration_status` | `migration_status` | pinned policy, cutover, successor or dispute, predecessor, missing history, pending resends |
 | `forward` | `message_forward` | entry that names the original |
 | `attach` | `message_attach` | entry |
@@ -378,19 +382,19 @@ thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 
 ### Group administration
 
-For an agent assigned to create groups, issue invitations, or change
-channel policy, the operator adds `--allow-group-administration` to
+For an agent assigned to create groups, issue invitations, change
+channel policy, or submit signed lifecycle proofs, the operator adds `--allow-group-administration` to
 the primary MCP server's launch arguments and starts a new connection.
 
 ```sh
 airc --state-dir "$DIR" mcp --allow-group-administration
 ```
 
-The launch enables `create_channel`, `invite`, `invite_compact`, and
-`set_channel_policy` for that connection. It uses the daemon's primary
+The launch enables `create_channel`, `invite`, `invite_compact`,
+`set_channel_policy`, and `channel_lifecycle_submit` for that connection. It uses the daemon's primary
 identity and conflicts with `--helper` and `--as`. The project installer
 keeps an existing flag when updating the Codex registration. A standard
-connection omits these four tools and refuses direct calls to them.
+connection omits those tools and refuses direct calls to them.
 Existing tools such as `grant`, `revoke`, and `set_channel_forge` keep
 their current availability and role checks.
 
@@ -403,6 +407,12 @@ call. Use the preceding call's outcome to decide whether to call again.
 Policy reads and key requests use the acting identity's existing channel
 scope, including on bound helper connections.
 [Compact invitations](daemon.md#compact-key-sharing) · [Membership roles](protocol.md#membership)
+
+The lifecycle tools use the same signed statements and proofs as the CLI.
+The preview and status tools require the primary identity. Proof
+submission requires the exact group token and the group-administration
+connection. The final part can make the group read-only or start local
+purge under a signed deletion. [Lifecycle requests](daemon.md#channel-lifecycle-requests)
 
 ### Operations kept in the CLI and local clients
 

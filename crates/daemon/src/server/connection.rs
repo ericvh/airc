@@ -490,11 +490,13 @@ impl Shared {
                     Ok(actor) => {
                         let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
-                        let inbox_wait = matches!(call.request, Request::InboxWait { wait_ms, .. } if wait_ms > 0);
+                        let cancel_on_input = matches!(call.request,
+                            Request::InboxWait { wait_ms, .. } | Request::ChannelArchivePreview { wait_ms, .. }
+                            if wait_ms > 0);
                         let outcome = tokio::select! {
                             biased;
                             outcome = actor.dispatch(call.request) => outcome,
-                            () = connection.input_arrives(), if inbox_wait => return,
+                            () = connection.input_arrives(), if cancel_on_input => return,
                         };
                         busy = Some(self.answering(dispatching));
                         stop = stopping && outcome.is_ok();

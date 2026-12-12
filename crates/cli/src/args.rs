@@ -14,7 +14,8 @@ mod runtime;
 
 pub(crate) use activity::{ActivityArgs, ActivityCommand};
 pub(crate) use channels::{
-    ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand, SubchannelCommand,
+    ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand, LifecycleFiles,
+    SubchannelCommand,
 };
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{

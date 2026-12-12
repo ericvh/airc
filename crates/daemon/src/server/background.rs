@@ -80,6 +80,7 @@ impl Shared {
             }
             self.rejoin(&mut core);
             self.forget_join_observations(&mut core);
+            core.lifecycle_uploads.expire(Instant::now());
         }
         if ticks.is_multiple_of(SYNC_EVERY * 3) {
             for peer in self.transport.connected() {

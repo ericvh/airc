@@ -894,6 +894,10 @@ shapes used by JSON clients.
 | `channel revoke-all IDENTITY [--apply]` | Preview membership revocation in tracked groups where the acting identity holds the creator seat. Apply with `--apply`. The result reports each group separately, and a skip or failure gives exit status 1 |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `channel forge CHANNEL [--sub SUBCHANNEL] (--github REPO \| --gitlab REPO [--url URL] \| --clear)` | As an admin, set or clear the forge whose references the channel's messages link. See [forge.md](forge.md) |
+| `channel archive CHANNEL [--accept-partial] [--wait-ms MS] [--out FILE]` | Preview an archive and prepare its exact boundary for signing |
+| `channel delete CHANNEL [--out FILE]` | Prepare the exact group deletion statement for approval |
+| `channel archive\|delete CHANNEL --proof FILE --confirm CHANNEL_TOKEN` | Submit a matching signed proof. Use `--proof -` to read its binary bytes from stdin |
+| `channel lifecycle CHANNEL` | Report the selected archive or deletion and local purge state |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
 | `channel history export CHANNEL --to FILE [--recipient CONTACT] [--part-size BYTES]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An archive over 4 MiB, or any with `--part-size` (1,024 to 4,194,304 bytes), is [written in parts](succession.md#multi-part-archives): the manifest to FILE and the parts to `FILE.part0`, `FILE.part1`, … An existing file is not replaced |
 | `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. For a manifest, the parts the daemon lacks are read from `FILE.partN` beside it; parts already imported are skipped, and the parts still missing are reported, so running the command again continues an interrupted import. The daemon keeps the archive, manifest, and parts and imports them again on start |
@@ -1276,6 +1280,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel direct` | channel |
 | `channel migrate` | successor, or `-` while cutovers dispute it |
+| `channel archive`, `channel delete`, `channel lifecycle` | exact channel token |
 | `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery` | owner ID |
 | `owner endorse` | signer |
 | `owner submit` | owner ID |
@@ -1353,6 +1358,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
+| `lifecycle_upload_limit` | The daemon has two staged lifecycle proof uploads | Yes, after one finishes or expires |
 | `history_purge_pending` | Backup admission found pending channel or invitation reclamation | Yes, after reclamation |
 | `backup_pending` | A running backup found a local update awaiting journal commit | Yes |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
@@ -1428,8 +1434,8 @@ the schema. [Backup and restore](#backup-and-restore)
 `channel_change_member_role` changes the role of a current member. For
 demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.
-`changes`, `message_read`, `message_wait`, `message_fetch`, and
-`attachment_get` cap waits at 300,000 ms.
+`changes`, `message_read`, `message_wait`, `message_fetch`,
+`attachment_get`, and `channel_archive_preview` cap waits at 300,000 ms.
 `history_export` returns a [history archive](succession.md#history-archive)
 of the source epoch keys the acting identity holds, in hexadecimal, sealed
 to the KEM key of the `recipient` contact token or, without one, to the
@@ -1448,6 +1454,7 @@ installed, those no held envelope can check yet, `missing_history` as
 `missing_parts`. An archive sealed to another key, a part that matches no
 imported manifest, or a file that does not decode is refused with
 `invalid_argument`.
+
 Every result that returns a `Message` (`message_read`, `message_history`,
 `message_context`, `message_at`, `message_timeline`, `message_thread`,
 `message_wait`, tasks, and saved messages) carries `edited` on an edited
@@ -1526,6 +1533,49 @@ The Unix state directory protects access to the socket. The Windows pipe
 grants access to its owner and the system account. The local API trusts
 its callers to select an identity. See [local daemon access](trust.md#local-daemon-access)
 for the host's responsibility when giving a helper access.
+
+### Channel lifecycle requests
+
+`airc channel archive` previews the held history and `airc channel delete`
+prepares an unsigned statement. Both can write a JSON file with
+`--out FILE`. A partial preview also needs `--accept-partial` to include
+the statement for the signing authorities. Supply
+the assembled binary proof with `--proof FILE` and the exact `ch:…` token
+with `--confirm`. The command checks the action and group before submitting
+the proof through one daemon connection. `--plain` prints the group token.
+`airc channel lifecycle` reports the durable decision and local purge.
+
+These requests require the daemon's primary identity. The group argument
+accepts a tracked name or a channel token. Use the exact token to inspect
+a purged tombstone. Requesting a draft or submitting proof bytes conveys
+no signing authority. The daemon checks the latest verified creating
+owner and permanent observer evidence before selecting a decision.
+
+| Operation | Result |
+|---|---|
+| `channel_archive_preview` | Exact held author heads, gaps, missing dependencies, excluded ranges and count, and the portable archive boundary. The daemon requests ordinary peer catch-up when the cut is partial and recalculates it after `wait_ms` when supplied. Set `accept_partial` to receive the statement when the cut still has gaps or exclusions. |
+| `channel_delete_prepare` | The deletion statement and the public genesis for the exact group ID. The creating owner and all permanent observer seats approve the same deletion statement. |
+| `channel_lifecycle_submit` | Progress while receiving a signed proof. The final part checks authority and returns how the submission relates to the durable local decision. |
+| `channel_lifecycle_status` | `open`, `archived`, or `deleted`, the selected proof digest, any separate archive awaiting history, and local deletion reclamation. |
+
+The draft fields `genesis`, `statement`, and `boundary` contain the
+canonical protocol files in hexadecimal. Assemble the signed proof with
+the required approvals and authority evidence. Submit `digest` from
+`LifecycleProofRef::new`, `total_bytes`, a zero-based byte `offset`, and
+one hexadecimal `part` of at most 1 MiB before encoding. The result gives
+the next `received` offset. The daemon accepts two staged uploads at a
+time and expires an idle upload after one minute. An overlapping part
+must match the staged bytes and may extend the upload with a new suffix.
+The CLI can continue an upload started through MCP. After a restart or expiry, resume an
+uncommitted upload from offset zero.
+
+The final response has `status` and a `disposition` of `selected`,
+`awaiting_history`, or `superseded`. The last value means a valid
+submission lost the local selection order. A final part may be retried
+against a retained proof or a recent completion. Local reclamation
+reports `pending` until the managed state for the group and journal
+reclamation finish. Journal reclamation can include work for another
+group. The status describes this daemon's copy. [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md)
 
 ### Request latency
 

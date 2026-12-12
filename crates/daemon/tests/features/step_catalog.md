@@ -132,6 +132,29 @@ A wait also reads back the ordinary message before it checks the pending request
 | When | `the source journal commits another message` | [Backup](../backup.rs#L280) |
 | Then | `the backed-up journal holds the checkpoint and the first message` | [Backup](../backup.rs#L285) |
 
+## Prepare and submit lifecycle decisions
+
+| Keyword | Matcher | Binding |
+|---|---|---|
+| Given | `^the primary identity creates the lifecycle group (\w+)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L58) |
+| When | `^the primary identity prepares (an archive\|a deletion)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L65) |
+| Then | `the draft identifies the exact group and held boundary` | [Lifecycle requests](../local_requests/lifecycle.rs#L136) |
+| When | `the primary identity uploads and repeats the first proof part` | [Lifecycle requests](../local_requests/lifecycle.rs#L149) |
+| When | `the primary identity completes the proof upload` | [Lifecycle requests](../local_requests/lifecycle.rs#L161) |
+| Then | `^the local lifecycle reports (open\|archived\|deleted)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L179) |
+| When | `the lifecycle daemon restarts` | [Lifecycle requests](../local_requests/lifecycle.rs#L187) |
+| Then | `the journal and managed state finish local purge` | [Lifecycle requests](../local_requests/lifecycle.rs#L195) |
+| Then | `^group writes fail with (\w+)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L212) |
+| When | `a helper attempts to submit the proof` | [Lifecycle requests](../local_requests/lifecycle.rs#L225) |
+| When | `^the primary identity submits the proof (with a different digest\|to a different group)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L239) |
+| Then | `^the lifecycle request fails with (\w+)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L263) |
+| When | `the primary identity prepares a competing archive after another message` | [Lifecycle requests](../local_requests/lifecycle.rs#L268) |
+| When | `the primary identity switches to the competing proof` | [Lifecycle requests](../local_requests/lifecycle.rs#L284) |
+| Then | `^the upload reports the proof as (selected\|superseded)$` | [Lifecycle requests](../local_requests/lifecycle.rs#L290) |
+| Given | `the primary identity holds a group with a history gap` | [Lifecycle requests](../local_requests/lifecycle.rs#L301) |
+| When | `^the primary identity previews the group (and accepts\|without accepting) partial history$` | [Lifecycle requests](../local_requests/lifecycle.rs#L350) |
+| Then | `^the preview reports a gap and (includes\|withholds) the statement$` | [Lifecycle requests](../local_requests/lifecycle.rs#L366) |
+
 ## Prepare and check signing journals
 
 | Keyword | Step or matcher | Binding |

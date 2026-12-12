@@ -22,9 +22,12 @@ archives, manifests and parts, helper records, and channel-indexed
 preferences. Running and stopped backups check this reclamation before
 copying. Activity reads are scoped by channel. The daemon purges local
 desktop countdowns and legacy mutes. Full and compact invitations give
-proof-only access after closure. Proactive SSH client cache cleanup,
-abandoned staging files outside the history directory, and client
-integration remain open.
+proof-only access after closure. The local API previews archives,
+prepares deletion statements, submits detached proofs, and reports the
+selected decision and local purge. The CLI and MCP use those operations
+for draft and signed proof files. Client signing and desktop integration,
+proactive SSH client cache cleanup, and abandoned staging files outside
+the history directory remain open.
 
 ## Context
 
@@ -571,6 +574,29 @@ retry after a failed sweep, and retention of the tombstone and unrelated
 history in a running snapshot. It also verifies stopped backup admission
 after reclamation and with a surviving archive part.
 [Daemon backup tests](../../crates/daemon/tests/backup.rs)
+
+### Local archive preparation and proof submission
+
+The primary identity can preview the archive cut on its replica and
+request a catch-up window before accepting a partial cut. The draft
+carries the exact group and canonical archive boundary for signing. A
+deletion draft identifies the exact group and returns its public genesis
+even when the selected or pending proof is the only local evidence.
+
+The local API accepts portable proofs in bounded pages. A successful
+final response distinguishes the selected receipt, an archive awaiting
+history, and a valid submission that lost selection. Repeating a final
+part uses the durable receipt or a bounded record of recent completions.
+Local status includes selected proof identity and the deletion purge
+state across restart. CLI application requires the exact group token as
+confirmation. The primary MCP connection requires group-administration
+permission to submit proof pages. A process test archives through the CLI,
+submits the deletion through MCP, and reads the durable state after
+restart. Client signing, GUI controls, and peer acknowledgement
+presentation remain open.
+
+[Local API](../daemon.md#channel-lifecycle-requests) ·
+[Daemon lifecycle scenarios](../../crates/daemon/tests/features/local-requests/lifecycle.feature)
 
 ## Consequences
 

@@ -70,6 +70,55 @@ pub struct Client {
 }
 
 impl Client {
+    /// Submits a signed lifecycle proof in bounded local API requests.
+    /// The final response reports the selected decision and local purge state.
+    pub fn submit_lifecycle_proof(
+        &mut self,
+        channel: airc_proto::ChannelId,
+        proof: &[u8],
+    ) -> Result<serde_json::Value, Error> {
+        use airc_proto::lifecycle::LifecycleProofRef;
+        use airc_proto::limits::LIFECYCLE_PAGE_BYTES;
+
+        if proof.is_empty() {
+            return Err(api::Error::argument("lifecycle proof").into());
+        }
+        let reference = LifecycleProofRef::new(channel, proof, &airc_crypto::Registry::default())
+            .map_err(|error| api::Error::invalid(error.to_string()))?;
+        let channel = crate::text::channel(&reference.channel);
+        let digest = crate::text::hex(&reference.digest.bytes);
+        let total_bytes = u32::try_from(proof.len()).expect("protocol proof limit fits u32");
+        let mut offset = 0;
+        while offset < total_bytes {
+            let start = offset as usize;
+            let end = (start + LIFECYCLE_PAGE_BYTES).min(proof.len());
+            let part = &proof[start..end];
+            let value = self.call(&Request::ChannelLifecycleSubmit {
+                channel: channel.clone(),
+                digest: digest.clone(),
+                total_bytes,
+                offset,
+                part: crate::text::hex(part),
+            })?;
+            let response: api::LifecycleSubmission =
+                serde_json::from_value(value.clone()).map_err(|_| Error::Protocol)?;
+            if (response.received as usize) < end || response.received > total_bytes {
+                return Err(Error::Protocol);
+            }
+            if let Some(status) = response.status {
+                if response.disposition.is_none()
+                    || response.received != total_bytes
+                    || status.channel != channel
+                {
+                    return Err(Error::Protocol);
+                }
+                return Ok(value);
+            }
+            offset = response.received;
+        }
+        Err(Error::Protocol)
+    }
+
     /// Connects to the daemon of a state directory.
     pub fn connect(paths: &Paths) -> Result<Self, Error> {
         let stream =

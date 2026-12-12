@@ -36,7 +36,8 @@ impl Node {
         if !self.mailbox_tracks(expected)
             || !(self.channels.contains_key(expected)
                 || self.retired_channels.contains_key(expected)
-                || self.purged_groups.contains_key(expected))
+                || self.purged_groups.contains_key(expected)
+                || self.lifecycle.has_receipt(expected))
         {
             return Err(Error::UnknownChannel);
         }

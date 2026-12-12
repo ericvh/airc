@@ -77,10 +77,15 @@ impl ArchivePreview {
         self.excluded_entries
     }
 
+    /// Whether signing this preview requires accepting a partial cut.
+    pub fn is_partial(&self) -> bool {
+        !self.gaps.is_empty() || self.excluded_entries != 0
+    }
+
     /// The statement committing to this preview. A preview with gaps or
     /// excluded entries requires explicit acceptance.
     pub fn statement(&self, accept_partial: bool) -> Result<&LifecycleStatement> {
-        if !accept_partial && (!self.gaps.is_empty() || self.excluded_entries != 0) {
+        if !accept_partial && self.is_partial() {
             return Err(ProtocolError::Invalid(
                 "partial archive boundary requires explicit acceptance",
             )

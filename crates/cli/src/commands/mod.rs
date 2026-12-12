@@ -16,6 +16,7 @@ mod daemon;
 mod identity;
 mod ignores;
 mod leases;
+mod lifecycle;
 mod mailbox;
 mod message;
 mod migration;

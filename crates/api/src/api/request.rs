@@ -376,6 +376,45 @@ pub enum Request {
         /// The channel.
         channel: String,
     },
+    /// Previews an archive of the exact group. Primary identity only.
+    /// Result: [`ChannelArchivePreview`].
+    ChannelArchivePreview {
+        /// The group channel.
+        channel: String,
+        /// Permit returning a statement for a partial history boundary.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        accept_partial: bool,
+        /// How long to try history catch-up when the preview is partial, in milliseconds.
+        #[serde(default)]
+        wait_ms: u64,
+    },
+    /// Prepares the statement to take to the creator and permanent observer
+    /// authorities for approval. Primary identity only. Result: [`LifecycleStatement`].
+    ChannelDeletePrepare {
+        /// The group channel.
+        channel: String,
+    },
+    /// Queries a known group's durable decision, including a purged tombstone.
+    /// Primary identity only. Result: [`ChannelLifecycle`].
+    ChannelLifecycleStatus {
+        /// The group channel.
+        channel: String,
+    },
+    /// Submits successive parts of a signed proof for a known group. The
+    /// final part triggers authority verification and journal commit.
+    /// Primary identity only. Result: [`LifecycleSubmission`].
+    ChannelLifecycleSubmit {
+        /// The group channel.
+        channel: String,
+        /// Proof digest in hexadecimal, as in [`ChannelLifecycle::proof`].
+        digest: String,
+        /// Total size of the proof in bytes.
+        total_bytes: u32,
+        /// Offset of the supplied bytes, starting at zero.
+        offset: u32,
+        /// Next contiguous proof bytes in hexadecimal.
+        part: String,
+    },
     /// Issues an invitation: a token whose holder this daemon admits to
     /// the channel while it runs. Requires the operator or admin role.
     /// Only an admin can invite with full history. Result:
@@ -1630,6 +1669,7 @@ impl Request {
         match self {
             Self::MessageWait { wait_ms, .. }
             | Self::MessageRead { wait_ms, .. }
+            | Self::ChannelArchivePreview { wait_ms, .. }
             | Self::InboxWait { wait_ms, .. } => *wait_ms > 0,
             Self::MessageFetch { wait_ms, .. } | Self::AttachmentGet { wait_ms, .. } => {
                 wait_ms.unwrap_or(DEFAULT_FETCH_WAIT_MS) > 0

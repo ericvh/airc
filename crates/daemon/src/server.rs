@@ -37,6 +37,7 @@ mod inbox;
 mod join;
 mod later;
 mod leases;
+mod lifecycle;
 mod mailboxes;
 mod mentions;
 mod messages;
@@ -209,6 +210,7 @@ struct Core {
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
     journal: Journal,
+    lifecycle_uploads: lifecycle::Uploads,
     join_observations: join::State,
     compact: compact::State,
     contact_references: compact::ContactReferences,

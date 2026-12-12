@@ -4,11 +4,12 @@ use airc_crypto::suites::Hybrid;
 use super::{Mcp, Party, json, text};
 
 const OPT_IN: &str = "--allow-group-administration";
-const ADMIN_TOOLS: [&str; 4] = [
+const ADMIN_TOOLS: [&str; 5] = [
     "create_channel",
     "invite",
     "invite_compact",
     "set_channel_policy",
+    "channel_lifecycle_submit",
 ];
 
 fn administration(party: &Party) -> Mcp {
@@ -177,4 +178,205 @@ fn enabled_tools_still_enforce_channel_administration_roles() {
     );
     assert_eq!(holder_mcp.close(), 0);
     assert_eq!(creator_mcp.close(), 0);
+}
+
+fn signed_lifecycle_proof(
+    party: &Party,
+    draft: &serde_json::Value,
+    archive: Option<&str>,
+) -> Vec<u8> {
+    use airc_api::text::unhex;
+    use airc_crypto::Registry;
+    use airc_daemon::state::{Keys, Paths};
+    use airc_proto::lifecycle::{
+        ArchiveBoundary, LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence,
+        LifecycleProof, LifecycleStatement,
+    };
+
+    let registry = Registry::default();
+    let statement =
+        LifecycleStatement::from_bytes(&unhex(&text(draft, "statement")).unwrap(), &registry)
+            .unwrap();
+    let genesis = airc_proto::decode_strict(&unhex(&text(draft, "genesis")).unwrap()).unwrap();
+    let secret = Keys::load(&Paths::at(&party.dir), None).unwrap().identity;
+    let boundary = archive.map(|boundary| {
+        ArchiveBoundary::from_bytes(&unhex(boundary).unwrap(), statement.action(), &registry)
+            .unwrap()
+    });
+    let approval = statement
+        .endorse(
+            LifecycleApprover::CreatingOwner,
+            LifecycleAuthorityHead::Genesis,
+            &secret,
+            &registry,
+        )
+        .unwrap();
+    LifecycleProof::new(
+        statement,
+        LifecycleEvidence {
+            genesis,
+            boundary,
+            approvals: vec![approval],
+            seat_transfers: Vec::new(),
+            owner_history: Vec::new(),
+        },
+        &registry,
+    )
+    .unwrap()
+    .to_bytes(&registry)
+    .unwrap()
+}
+
+#[test]
+fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
+    use airc_crypto::Registry;
+    use airc_proto::lifecycle::LifecycleProofRef;
+
+    let mut party = Party::new("channel-lifecycle");
+    party.start();
+    let mut admin = administration(&party);
+    let group_token = text(
+        &admin.call("create_channel", json!({"name":"Lifecycle"})),
+        "channel",
+    );
+    let group = group_token.as_str();
+    let draft_file = party.dir.join("archive-draft.json");
+    let preview = party.json(&[
+        "channel",
+        "archive",
+        group,
+        "--out",
+        draft_file.to_str().unwrap(),
+    ]);
+    let mcp_preview = admin.call("channel_archive_preview", json!({"channel":group}));
+    assert_eq!(preview["boundary"], mcp_preview["boundary"]);
+    assert_eq!(preview["proposal"], mcp_preview["proposal"]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(draft_file).unwrap()).unwrap();
+    assert_eq!(saved["proposal"], preview["proposal"]);
+    party
+        .assert(&["channel", "archive", group], None)
+        .success()
+        .stdout(predicates::str::contains("Archive preview for Lifecycle"))
+        .stderr("");
+    let archive = signed_lifecycle_proof(
+        &party,
+        &preview["proposal"],
+        Some(&text(&preview, "boundary")),
+    );
+    let id = airc_api::text::parse_channel(group).unwrap();
+    let reference = LifecycleProofRef::new(id, &archive, &Registry::default()).unwrap();
+    let prefix = archive.len() / 2;
+    let held = admin.call(
+        "channel_lifecycle_submit",
+        json!({"channel":group,
+        "digest":airc_api::text::hex(&reference.digest.bytes), "total_bytes":archive.len(),
+        "offset":0, "part":airc_api::text::hex(&archive[..prefix])}),
+    );
+    assert_eq!(held["received"], prefix);
+    let archive_file = party.dir.join("archive.proof");
+    std::fs::write(&archive_file, archive).unwrap();
+    let path = archive_file.to_str().unwrap();
+    party
+        .assert(&["channel", "archive", group, "--proof", path], None)
+        .code(2)
+        .stdout("")
+        .stderr(predicates::str::contains("--confirm"));
+    let arguments = [
+        "channel",
+        "archive",
+        group,
+        "--proof",
+        path,
+        "--confirm",
+        group,
+    ];
+    let applied = party.json(&arguments);
+    assert_eq!(applied["disposition"], "selected");
+    assert_eq!(applied["status"]["state"], "archived");
+    let mut plain = arguments.to_vec();
+    plain.push("--plain");
+    party
+        .assert(&plain, None)
+        .success()
+        .stdout(format!("{group}\n"))
+        .stderr("");
+    assert_eq!(
+        admin.call("channel_lifecycle_status", json!({"channel":group}))["state"],
+        "archived"
+    );
+
+    let draft = admin.call("channel_delete_prepare", json!({"channel":group}));
+    let delete = signed_lifecycle_proof(&party, &draft, None);
+    let wrong_group = party.json(&["channel", "create", "Other lifecycle group"]);
+    let wrong_group = wrong_group["channel"].as_str().unwrap();
+    let deleted_file = party.dir.join("delete.proof");
+    std::fs::write(&deleted_file, &delete).unwrap();
+    party
+        .assert(
+            &[
+                "channel",
+                "delete",
+                group,
+                "--proof",
+                deleted_file.to_str().unwrap(),
+                "--confirm",
+                wrong_group,
+            ],
+            None,
+        )
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "lifecycle proof names another group",
+        ));
+    assert_eq!(
+        party.json(&["channel", "lifecycle", group])["state"],
+        "archived"
+    );
+    assert_eq!(
+        party.json(&["channel", "lifecycle", wrong_group])["state"],
+        "open"
+    );
+    let id = airc_api::text::parse_channel(group).unwrap();
+    let reference = LifecycleProofRef::new(id, &delete, &Registry::default()).unwrap();
+    let digest = airc_api::text::hex(&reference.digest.bytes);
+    let middle = delete.len() / 2;
+    let first = json!({"channel":group, "digest":digest, "total_bytes":delete.len(),
+        "offset":0, "part":airc_api::text::hex(&delete[..middle])});
+    assert_eq!(
+        admin.call("channel_lifecycle_submit", first)["received"],
+        middle
+    );
+    let last = json!({"channel":group, "digest":digest, "total_bytes":delete.len(),
+        "offset":middle, "part":airc_api::text::hex(&delete[middle..])});
+    for _ in 0..2 {
+        let applied = admin.call("channel_lifecycle_submit", last.clone());
+        assert_eq!(applied["disposition"], "selected");
+        assert_eq!(applied["status"]["state"], "deleted");
+    }
+    assert_eq!(admin.close(), 0);
+    party.stop();
+    party.start();
+    let status = party.json(&["channel", "lifecycle", group]);
+    assert_eq!(status["state"], "deleted");
+    assert_eq!(status["proof"], digest);
+    party
+        .assert(
+            &[
+                "channel",
+                "delete",
+                group,
+                "--proof",
+                deleted_file.to_str().unwrap(),
+                "--confirm",
+                group,
+                "--quiet",
+            ],
+            None,
+        )
+        .success()
+        .stdout("")
+        .stderr("");
+    party.stop();
 }
