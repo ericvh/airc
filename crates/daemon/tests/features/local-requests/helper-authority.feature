@@ -7,8 +7,8 @@ Feature: Authorizing a helper on a bound local connection
 
   Background:
     Given the primary identity belongs to the groups Work and Private
-    And the daemon admits a helper to Work
-    And the launcher binds the local connection to that helper
+    And Robin is a writer helper in Work
+    And the launcher binds the local connection to Robin
 
   Rule: Only the admitted group is visible through a bound connection
 
@@ -35,15 +35,16 @@ Feature: Authorizing a helper on a bound local connection
         | token   |
 
     Scenario: A helper can forward a readable message within its group
-      Given the primary identity writes a message in Work
+      Given the primary identity writes "A note" in Work
       When the bound client forwards that message from Work to Work
-      Then the daemon writes a forward in Work
+      Then Work contains the helper's forward
 
     Scenario Outline: Both ends of a forward have to belong to the helper's scope
-      Given the primary identity writes a message in <source>
+      Given the primary identity writes "A note" in <source>
       When the bound client forwards that message from <source> to <destination>
       Then the daemon refuses with "unknown_channel"
-      And neither group contains a forward
+      And Work contains no forward
+      And Private contains no forward
 
       Examples:
         | source  | destination |

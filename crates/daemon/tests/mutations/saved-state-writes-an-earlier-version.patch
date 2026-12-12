@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/state/saved.rs
++++ b/crates/daemon/src/state/saved.rs
+@@ -304,7 +304,7 @@
+     fn encode(&self) -> Zeroizing<Vec<u8>> {
+         Zeroizing::new(
+             serde_json::to_vec_pretty(&SavedFile {
+-                version: VERSION,
++                version: VERSION - 1,
+                 saved: self,
+             })
+             .expect("state serializes"),

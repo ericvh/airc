@@ -1,21 +1,18 @@
 //! Stream reads, addressed inbox waits, and admission through real local sockets.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::time::Duration;
 
 use airc_api::{
-    api::{Inbox, InboxChange, Messages, Request, Status, Sub, Written},
+    api::{Inbox, InboxChange, Messages, Request, Status, Written},
     client,
 };
-use airc_state::Paths;
 use cucumber::{World, given, then, when};
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::{task::JoinSet, time};
 
+use super::Local;
 use super::wire::{SOCKET_DEADLINE, Socket};
-use super::{Daemon, call, create, directory};
 
 const WAIT_MS: u64 = 60_000;
 const BRIEF_WAIT_MS: u64 = 500;
@@ -32,113 +29,49 @@ struct Cursor {
     after: u64,
 }
 
-#[derive(World)]
-#[world(init = Self::new)]
+#[derive(Debug, Default, World)]
 struct Waiting {
-    paths: Paths,
-    daemon: Option<Daemon>,
     streams: BTreeMap<String, Stream>,
     readers: BTreeMap<String, String>,
     cursor: Option<Cursor>,
     written: Option<Written>,
     pending: Option<Socket>,
     initial_revision: Option<String>,
-    earliest_timeout: Option<time::Instant>,
+    waiting_reader: Option<(String, time::Instant)>,
     received_revision: Option<(String, String)>,
     saturated: Vec<Socket>,
     connection_limit: usize,
-    _directory: tempfile::TempDir,
-}
-
-impl fmt::Debug for Waiting {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Waiting")
-            .field("directory", &self.paths.dir)
-            .field("streams", &self.streams.keys())
-            .field("readers", &self.readers.keys())
-            .field("cursor", &self.cursor)
-            .field("waiting_connections", &self.saturated.len())
-            .finish_non_exhaustive()
-    }
+    local: Local,
 }
 
 impl Waiting {
-    fn new() -> Self {
-        let directory = directory("airc-wait-");
-        let paths = Paths::at(directory.path().join("daemon"));
-        Self {
-            paths,
-            daemon: None,
-            streams: BTreeMap::new(),
-            readers: BTreeMap::new(),
-            cursor: None,
-            written: None,
-            pending: None,
-            initial_revision: None,
-            earliest_timeout: None,
-            received_revision: None,
-            saturated: Vec::new(),
-            connection_limit: 0,
-            _directory: directory,
-        }
-    }
-
-    async fn start(&mut self) {
-        assert!(self.daemon.is_none());
-        self.daemon = Some(create(self.paths.clone()).await);
-    }
-
-    async fn primary<T: DeserializeOwned>(&self, request: Value) -> T {
-        serde_json::from_value(call(self.daemon.as_ref().unwrap(), request).await.unwrap()).unwrap()
+    fn add_stream(&mut self, name: String, channel: String, sub: Option<String>) {
+        let stream = Stream { channel, sub };
+        assert!(
+            self.streams.insert(name.clone(), stream).is_none(),
+            "duplicate stream {name}"
+        );
     }
 
     async fn read(&self, stream: &str) -> Messages {
         let stream = &self.streams[stream];
-        self.primary(json!({
-            "op": "message_read",
-            "channel": stream.channel,
-            "sub": stream.sub,
-            "after": 0,
-        }))
-        .await
+        self.local
+            .primary(json!({
+                "op": "message_read",
+                "channel": stream.channel,
+                "sub": stream.sub,
+                "after": 0,
+            }))
+            .await
     }
 
     async fn send_message(&mut self, stream: &str, text: &str, mentions: &[String]) {
         let stream = &self.streams[stream];
-        let written: Written = self
-            .primary(json!({
-                "op": "message_send",
-                "channel": stream.channel,
-                "sub": stream.sub,
-                "text": text,
-                "mentions": mentions,
-            }))
-            .await;
-        assert_eq!(written.channel, stream.channel);
-        self.written = Some(written);
-    }
-
-    async fn start_inbox_wait(&mut self, reader: Option<&str>, wait_ms: u64) -> time::Instant {
-        let mut socket = Socket::connect(&self.paths).await;
-        if let Some(reader) = reader {
-            let identity = &self.readers[reader];
-            let sub: Sub = serde_json::from_value(
-                socket
-                    .call(json!({"op": "sub_bind", "identity": identity}))
-                    .await
-                    .unwrap(),
-            )
-            .unwrap();
-            assert_eq!(sub.identity, *identity);
-            assert!(sub.member);
-        }
-        let inbox = inbox_on(&mut socket).await;
-        assert!(inbox.items.is_empty());
-        let started = time::Instant::now();
-        socket.send(inbox_wait(&inbox.revision, wait_ms)).await;
-        self.initial_revision = Some(inbox.revision);
-        self.pending = Some(socket);
-        started
+        self.written = Some(
+            self.local
+                .send(&stream.channel, stream.sub.as_deref(), text, mentions)
+                .await,
+        );
     }
 
     async fn assert_all_waiting(&mut self) {
@@ -169,29 +102,20 @@ async fn status_on(socket: &mut Socket) -> Status {
 
 #[given("the daemon is running")]
 async fn daemon_running(s: &mut Waiting) {
-    s.start().await;
+    s.local.start().await;
 }
 
 #[given(regex = r"^the group (\w+) exists$")]
 async fn group(s: &mut Waiting, name: String) {
-    let group = s.daemon.as_ref().unwrap().create_group(&name).await;
-    assert!(
-        s.streams
-            .insert(
-                name,
-                Stream {
-                    channel: group.channel,
-                    sub: None,
-                },
-            )
-            .is_none()
-    );
+    let group = s.local.running().create_group(&name).await;
+    s.add_stream(name, group.channel, None);
 }
 
 #[given(regex = r"^(\w+) has a sub-channel named (\w+)$")]
 async fn subchannel(s: &mut Waiting, group: String, name: String) {
     let channel = s.streams[&group].channel.clone();
     let written: Written = s
+        .local
         .primary(json!({
             "op": "subchannel_create",
             "channel": channel,
@@ -199,17 +123,7 @@ async fn subchannel(s: &mut Waiting, group: String, name: String) {
         }))
         .await;
     assert_eq!(written.channel, channel);
-    assert!(
-        s.streams
-            .insert(
-                name,
-                Stream {
-                    channel,
-                    sub: Some(written.id),
-                },
-            )
-            .is_none()
-    );
+    s.add_stream(name, channel, Some(written.id));
 }
 
 #[given(regex = r"^the reader has read an existing message in (\w+)$")]
@@ -230,7 +144,7 @@ async fn read_wait(s: &mut Waiting, name: String) {
     let cursor = s.cursor.as_ref().unwrap();
     assert_eq!(name, cursor.stream);
     let stream = &s.streams[&name];
-    let mut socket = Socket::connect(&s.paths).await;
+    let mut socket = Socket::connect(&s.local.running().paths).await;
     socket
         .send(json!({
             "op": "message_read",
@@ -276,18 +190,10 @@ async fn read_reply(s: &mut Waiting, name: String) {
     assert_eq!(page.next, item.position);
 }
 
-#[given(regex = r"^(\w+) is a helper in (\w+)$")]
-async fn helper(s: &mut Waiting, reader: String, group: String) {
+#[given(regex = r"^(\w+) is a (reader|writer) helper in (\w+)$")]
+async fn helper(s: &mut Waiting, reader: String, role: String, group: String) {
     let channel = &s.streams[&group].channel;
-    let helper: Sub = s
-        .primary(json!({
-            "op": "sub_create",
-            "channel": channel,
-            "role": "reader",
-        }))
-        .await;
-    assert!(helper.member);
-    assert_eq!(&helper.channel, channel);
+    let helper = s.local.admit(channel, &role).await;
     assert!(
         !s.readers
             .values()
@@ -296,9 +202,24 @@ async fn helper(s: &mut Waiting, reader: String, group: String) {
     assert!(s.readers.insert(reader, helper.identity).is_none());
 }
 
-#[when(regex = r"^(\w+) waits for changes to their inbox$")]
-async fn reader_waits(s: &mut Waiting, name: String) {
-    s.start_inbox_wait(Some(&name), WAIT_MS).await;
+#[when(regex = r"^(the primary identity|\w+) (briefly )?waits for inbox changes$")]
+async fn reader_waits(s: &mut Waiting, reader: String, brief: String) {
+    let mut socket = Socket::connect(&s.local.running().paths).await;
+    if reader != "the primary identity" {
+        socket.bind(&s.readers[&reader]).await;
+    }
+    let inbox = inbox_on(&mut socket).await;
+    assert!(inbox.items.is_empty());
+    let wait_ms = if brief.is_empty() {
+        WAIT_MS
+    } else {
+        BRIEF_WAIT_MS
+    };
+    let deadline = time::Instant::now() + Duration::from_millis(wait_ms);
+    socket.send(inbox_wait(&inbox.revision, wait_ms)).await;
+    s.waiting_reader = Some((reader, deadline));
+    s.initial_revision = Some(inbox.revision);
+    s.pending = Some(socket);
 }
 
 #[when(regex = r"^the primary identity addresses a message to (\w+) in (\w+)$")]
@@ -310,7 +231,7 @@ async fn addressed_message(s: &mut Waiting, reader: String, group: String) {
 #[then(regex = r"^(\w+)'s inbox shows the new message$")]
 async fn inbox_message(s: &mut Waiting, reader: String) {
     let result = client::call_as(
-        &s.paths,
+        &s.local.running().paths,
         Some(&s.readers[&reader]),
         &Request::InboxRead { limit: None },
     )
@@ -330,37 +251,34 @@ async fn inbox_message(s: &mut Waiting, reader: String) {
     }
 }
 
-#[then(regex = r"^(\w+)'s inbox wait reports a new revision$")]
-async fn inbox_changed(s: &mut Waiting, reader: String) {
+#[then(
+    regex = r"^(the primary identity|\w+)'s inbox wait reports (a new revision|the original revision at timeout)$"
+)]
+async fn inbox_reply(s: &mut Waiting, reader: String, expected: String) {
+    let (who, deadline) = s.waiting_reader.take().unwrap();
+    assert_eq!(reader, who);
     let result = s.pending.take().unwrap().reply().await.unwrap();
     let reply: InboxChange = serde_json::from_value(result).unwrap();
-    assert!(reply.changed);
-    assert_ne!(&reply.revision, s.initial_revision.as_ref().unwrap());
-    s.received_revision = Some((reader, reply.revision));
-}
-
-#[when("a local client briefly waits on its current inbox revision")]
-async fn brief_wait(s: &mut Waiting) {
-    let started = s.start_inbox_wait(None, BRIEF_WAIT_MS).await;
-    s.earliest_timeout = Some(started + Duration::from_millis(BRIEF_WAIT_MS));
-}
-
-#[then("the timeout reports the original inbox revision unchanged")]
-async fn unchanged_revision(s: &mut Waiting) {
-    let result = s.pending.take().unwrap().reply().await.unwrap();
-    let reply: InboxChange = serde_json::from_value(result).unwrap();
-    assert!(
-        time::Instant::now() >= s.earliest_timeout.take().unwrap(),
-        "the reply arrived before the requested timeout"
-    );
-    assert!(!reply.changed);
-    assert_eq!(&reply.revision, s.initial_revision.as_ref().unwrap());
+    let original = s.initial_revision.take().unwrap();
+    let changed = expected == "a new revision";
+    assert_eq!(reply.changed, changed, "{reader}: {reply:?}");
+    if changed {
+        assert_ne!(reply.revision, original);
+        s.received_revision = Some((reader, reply.revision));
+    } else {
+        assert!(
+            time::Instant::now() >= deadline,
+            "the reply arrived before the requested timeout"
+        );
+        assert_eq!(reply.revision, original);
+    }
 }
 
 #[when(regex = r"^the primary identity revokes (\w+)'s admission to (\w+)$")]
 async fn revoke_reader(s: &mut Waiting, reader: String, group: String) {
     let channel = &s.streams[&group].channel;
     let revoked: Written = s
+        .local
         .primary(json!({
             "op": "channel_revoke",
             "channel": channel,
@@ -377,7 +295,7 @@ async fn revoked_wait(s: &mut Waiting) {
 
 #[when("waiting clients fill the ordinary connection budget")]
 async fn fill_budget(s: &mut Waiting) {
-    let mut first = Socket::connect(&s.paths).await;
+    let mut first = Socket::connect(&s.local.running().paths).await;
     let connections = status_on(&mut first).await.local_connections.unwrap();
     assert_eq!(connections.open, 1);
     assert_eq!(connections.limit, 64);
@@ -388,7 +306,7 @@ async fn fill_budget(s: &mut Waiting) {
     first.send(inbox_wait(&inbox.revision, WAIT_MS)).await;
     s.saturated.push(first);
     for _ in 1..connections.limit {
-        let mut socket = Socket::connect(&s.paths).await;
+        let mut socket = Socket::connect(&s.local.running().paths).await;
         socket.send(inbox_wait(&inbox.revision, WAIT_MS)).await;
         s.saturated.push(socket);
     }
@@ -399,7 +317,7 @@ async fn fill_budget(s: &mut Waiting) {
 
 #[then("a reserved connection reports status and refuses an ordinary request")]
 async fn reserved_status(s: &mut Waiting) {
-    let mut reserve = Socket::connect(&s.paths).await;
+    let mut reserve = Socket::connect(&s.local.running().paths).await;
     let connections = status_on(&mut reserve).await.local_connections.unwrap();
     assert_eq!(connections.limit, s.connection_limit);
     assert_eq!(connections.open, s.connection_limit);
@@ -418,7 +336,7 @@ async fn capacity_returns(s: &mut Waiting) {
     assert_eq!(s.saturated.len() + 1, s.connection_limit);
     let (mut socket, result) = time::timeout(SOCKET_DEADLINE, async {
         loop {
-            let mut socket = Socket::connect(&s.paths).await;
+            let mut socket = Socket::connect(&s.local.running().paths).await;
             match socket.call(json!({"op": "inbox_read"})).await {
                 Ok(result) => break (socket, result),
                 Err(error) if error.code == "connection_limit" && error.retryable => {}
@@ -446,9 +364,7 @@ async fn scenarios() {
             Box::pin(async move {
                 drop(state.pending.take());
                 state.saturated.clear();
-                if passed && let Some(daemon) = state.daemon.take() {
-                    daemon.stop().await;
-                }
+                state.local.finish(passed).await;
             })
         })
         .run()

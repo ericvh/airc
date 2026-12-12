@@ -56,3 +56,17 @@ fn scratch(name: &str) -> (tempfile::TempDir, Paths) {
     let paths = Paths::at(temp.path().join("state"));
     (temp, paths)
 }
+
+/// Checks the exact version diagnostic for a file written by a later build.
+#[cfg(test)]
+pub(crate) fn assert_newer(error: Error, file: std::path::PathBuf, version: u32, limit: u32) {
+    let Error::NewerVersion {
+        path,
+        found,
+        supported,
+    } = error
+    else {
+        panic!("{error}")
+    };
+    assert_eq!((path, found, supported), (file, version, limit));
+}

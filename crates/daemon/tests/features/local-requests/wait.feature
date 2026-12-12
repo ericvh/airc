@@ -32,9 +32,9 @@ Feature: Waiting for changes through a daemon socket
 
     Scenario: An addressed message for a second reader leaves the first inbox wait open
       Given the group Work exists
-      And Alice is a helper in Work
-      And Bob is a helper in Work
-      When Alice waits for changes to their inbox
+      And Alice is a reader helper in Work
+      And Bob is a reader helper in Work
+      When Alice waits for inbox changes
       Then the request is still waiting
       When the primary identity addresses a message to Bob in Work
       Then Bob's inbox shows the new message
@@ -43,14 +43,25 @@ Feature: Waiting for changes through a daemon socket
       Then Alice's inbox wait reports a new revision
       And Alice's inbox shows the new message
 
+    Scenario: A writer helper waits for an addressed message after an ordinary post
+      Given the group Work exists
+      And Robin is a writer helper in Work
+      When Robin waits for inbox changes
+      Then the request is still waiting
+      When the primary identity writes "A note" in Work
+      Then the request is still waiting
+      When the primary identity addresses a message to Robin in Work
+      Then Robin's inbox wait reports a new revision
+      And Robin's inbox shows the new message
+
     Scenario: A wait without new addressed messages reaches its deadline
-      When a local client briefly waits on its current inbox revision
-      Then the timeout reports the original inbox revision unchanged
+      When the primary identity briefly waits for inbox changes
+      Then the primary identity's inbox wait reports the original revision at timeout
 
     Scenario: Revocation closes the helper's outstanding inbox wait
       Given the group Work exists
-      And Alice is a helper in Work
-      When Alice waits for changes to their inbox
+      And Alice is a reader helper in Work
+      When Alice waits for inbox changes
       Then the request is still waiting
       When the primary identity revokes Alice's admission to Work
       Then the bound connection closes without a reply

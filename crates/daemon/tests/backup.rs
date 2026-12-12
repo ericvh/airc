@@ -1,5 +1,8 @@
 //! Executable examples for copying a daemon state directory.
 
+#[path = "common/files.rs"]
+mod files;
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
@@ -14,6 +17,7 @@ use airc_net::PeerId;
 use airc_node::{Checkpoint, Node, Stored};
 use airc_proto::{ChannelId, Content, IdemKey, TransportKind};
 use cucumber::{World, gherkin::Step, given, then, when};
+use files::private;
 
 const OCCUPIED: &[u8] = b"existing destination data";
 
@@ -23,8 +27,7 @@ struct JournalAtBackup {
     identity: PublicKey,
     channel: ChannelId,
     checkpoint: Checkpoint,
-    before_backup: Vec<Stored>,
-    after_backup: Vec<Stored>,
+    messages: Vec<Vec<Stored>>,
 }
 
 #[derive(World)]
@@ -59,16 +62,18 @@ impl Scenario {
             directory,
         }
     }
-
-    fn files(&self) -> &[String] {
-        &self.result.as_ref().unwrap().as_ref().unwrap().files
-    }
 }
 
-#[given(regex = r"^an initialized daemon( with saved state, settings, and history archives)?$")]
+#[given(
+    regex = r"^the source has (no keys|keys|keys, saved state, settings, and history archives)$"
+)]
 fn initialized(s: &mut Scenario, files: String) {
+    assert!(!s.source.keys().exists());
+    if files == "no keys" {
+        return;
+    }
     Keys::create(&s.source, None).unwrap();
-    if files.is_empty() {
+    if files == "keys" {
         return;
     }
     fs::write(s.source.saved(), br#"{"version":5}"#).unwrap();
@@ -79,11 +84,6 @@ fn initialized(s: &mut Scenario, files: String) {
     fs::write(history.join("cd.part"), b"part").unwrap();
     fs::write(history.join("ignored.tmp"), b"temporary").unwrap();
     fs::write(s.source.dir.join("state.json.v4"), b"original").unwrap();
-}
-
-#[given("the source has no keys")]
-fn no_keys(s: &mut Scenario) {
-    assert!(!s.source.keys().exists());
 }
 
 #[given(
@@ -110,22 +110,37 @@ fn destination(s: &mut Scenario, kind: String) {
     s.occupied_file = Some(file);
 }
 
-#[then("the backup destination is absent")]
-fn absent_destination(s: &mut Scenario) {
-    assert!(!s.destination.exists());
-}
-
 #[when("the operator backs up the state directory")]
 fn make_backup(s: &mut Scenario) {
     s.result = Some(backup(&s.source, &s.destination));
 }
 
-#[then("the backup reports and contains exactly these files in the reported order")]
+#[then(
+    "the backup lists these files in order and contains only these files with private Unix permissions"
+)]
 fn reported_files(s: &mut Scenario, step: &Step) {
-    let expected: Vec<_> = cucumber::arguments::rows(step, ["file"])
-        .map(|[file]| file.as_str())
-        .collect();
     let result = s.result.as_ref().unwrap().as_ref().unwrap();
+    let mut expected = Vec::new();
+    for [file, contents] in cucumber::arguments::rows(step, ["file", "contents"]) {
+        expected.push(file.as_str());
+        let copy = s.destination.join(file);
+        match contents.as_str() {
+            "original bytes" => {
+                let source = if file == "daemon.yaml" {
+                    s.source.settings()
+                } else {
+                    s.source.dir.join(file)
+                };
+                // Keep key bytes out of failure output.
+                assert!(
+                    fs::read(copy).unwrap() == fs::read(source).unwrap(),
+                    "backup changed {file}"
+                );
+            }
+            "journal snapshot" => assert_eq!(file, "journal.db"),
+            _ => panic!("unknown contents for {file}: {contents}"),
+        }
+    }
     assert_eq!(result.dir, s.destination);
     assert_eq!(result.files, expected);
     assert_eq!(
@@ -138,6 +153,7 @@ fn files_under(root: &Path) -> BTreeSet<PathBuf> {
     let mut directories = vec![root.to_owned()];
     let mut files = BTreeSet::new();
     while let Some(dir) = directories.pop() {
+        private(&dir, true);
         for entry in fs::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
@@ -145,66 +161,12 @@ fn files_under(root: &Path) -> BTreeSet<PathBuf> {
             if kind.is_dir() {
                 directories.push(path);
             } else {
-                assert!(
-                    kind.is_file(),
-                    "expected a regular file at {}",
-                    path.display()
-                );
+                private(&path, false);
                 files.insert(path.strip_prefix(root).unwrap().to_owned());
             }
         }
     }
     files
-}
-
-#[then("those files match their originals")]
-fn matching_files(s: &mut Scenario) {
-    for file in s.files() {
-        let source = if file == "daemon.yaml" {
-            s.source.settings()
-        } else {
-            s.source.dir.join(file)
-        };
-        // The original key bytes must match, but must not appear in a failure.
-        assert!(
-            fs::read(s.destination.join(file)).unwrap() == fs::read(source).unwrap(),
-            "backup changed {file}"
-        );
-    }
-}
-
-#[then("the backup directories and files are private on Unix")]
-fn private_files(s: &mut Scenario) {
-    private(&s.destination, true);
-    if s.files().iter().any(|file| file.starts_with("history/")) {
-        private(&s.destination.join("history"), true);
-    }
-    for file in s.files() {
-        private(&s.destination.join(file), false);
-    }
-}
-
-fn private(path: &Path, directory: bool) {
-    let metadata = fs::symlink_metadata(path).unwrap();
-    assert!(
-        if directory {
-            metadata.is_dir()
-        } else {
-            metadata.is_file()
-        },
-        "unexpected file type at {}",
-        path.display()
-    );
-    #[cfg(unix)]
-    {
-        let mode = if directory { 0o700 } else { 0o600 };
-        assert_eq!(
-            metadata.permissions().mode() & 0o777,
-            mode,
-            "{}",
-            path.display()
-        );
-    }
 }
 
 #[then(
@@ -223,9 +185,12 @@ fn refused(s: &mut Scenario, reason: String) {
     }
 }
 
-#[then("the destination still holds only its original data")]
+#[then("the backup destination stays unchanged")]
 fn destination_unchanged(s: &mut Scenario) {
-    let file = s.occupied_file.as_ref().unwrap();
+    let Some(file) = &s.occupied_file else {
+        assert!(!s.destination.exists());
+        return;
+    };
     assert_eq!(fs::read(file).unwrap(), OCCUPIED);
     if file != &s.destination {
         assert_eq!(fs::read_dir(&s.destination).unwrap().count(), 1);
@@ -254,18 +219,15 @@ fn live_journal(s: &mut Scenario) {
     let (_, before) = Journal::open(&s.source).unwrap();
     assert!(before.records.is_empty());
     let checkpoint = before.checkpoint.unwrap();
-    node.send(
-        &identity,
-        &channel,
-        Content::text("Before backup"),
-        None,
-        IdemKey([2; 16]),
-        2,
-    )
-    .unwrap();
-    let before_backup = node.take_stored();
-    assert!(!before_backup.is_empty());
-    writer.append(&before_backup).unwrap();
+    let mut live = JournalAtBackup {
+        writer,
+        node,
+        identity,
+        channel,
+        checkpoint,
+        messages: Vec::new(),
+    };
+    live.commit("Before backup", 2);
     assert!(fs::metadata(wal).unwrap().len() > 0);
 
     // Non-empty WAL frames can already have been applied to the main file.
@@ -274,17 +236,28 @@ fn live_journal(s: &mut Scenario) {
     fs::create_dir(&without_wal.dir).unwrap();
     fs::copy(s.source.journal(), without_wal.journal()).unwrap();
     let (_, main_file) = Journal::open(&without_wal).unwrap();
-    assert_eq!(main_file.checkpoint.as_ref(), Some(&checkpoint));
+    assert_eq!(main_file.checkpoint.as_ref(), Some(&live.checkpoint));
     assert!(main_file.records.is_empty());
-    s.journal = Some(JournalAtBackup {
-        writer,
-        node,
-        identity,
-        channel,
-        checkpoint,
-        before_backup,
-        after_backup: Vec::new(),
-    });
+    s.journal = Some(live);
+}
+
+impl JournalAtBackup {
+    fn commit(&mut self, text: &str, sequence: u8) {
+        self.node
+            .send(
+                &self.identity,
+                &self.channel,
+                Content::text(text),
+                None,
+                IdemKey([sequence; 16]),
+                sequence.into(),
+            )
+            .unwrap();
+        let records = self.node.take_stored();
+        assert!(!records.is_empty(), "no records for {text}");
+        self.writer.append(&records).unwrap();
+        self.messages.push(records);
+    }
 }
 
 #[then(regex = r"^the backup reports (no journal version|the version of the copied journal)$")]
@@ -306,34 +279,18 @@ fn journal_version(s: &mut Scenario, expected: String) {
 
 #[when("the source journal commits another message")]
 fn later_message(s: &mut Scenario) {
-    let live = s.journal.as_mut().unwrap();
-    live.node
-        .send(
-            &live.identity,
-            &live.channel,
-            Content::text("After backup"),
-            None,
-            IdemKey([3; 16]),
-            3,
-        )
-        .unwrap();
-    live.after_backup = live.node.take_stored();
-    live.writer.append(&live.after_backup).unwrap();
+    s.journal.as_mut().unwrap().commit("After backup", 3);
 }
 
 #[then("the backed-up journal holds the checkpoint and the first message")]
 fn journal_snapshot(s: &mut Scenario) {
     let expected = s.journal.as_ref().unwrap();
-    assert!(
-        !expected.after_backup.is_empty(),
-        "the source commits a message after backup"
-    );
+    assert_eq!(expected.messages.len(), 2);
     let (_, source) = Journal::open(&s.source).unwrap();
-    let written = [&expected.before_backup[..], &expected.after_backup[..]].concat();
-    assert_eq!(source.records, written);
+    assert_eq!(source.records, expected.messages.concat());
     let (_, copy) = Journal::open(&Paths::at(s.destination.clone())).unwrap();
     assert_eq!(copy.checkpoint.as_ref(), Some(&expected.checkpoint));
-    assert_eq!(copy.records, expected.before_backup);
+    assert_eq!(copy.records, expected.messages[0]);
 }
 
 #[test]

@@ -11,10 +11,10 @@ Feature: Removing stored helper keys
       Given the key store holds the keys for Robin and Casey
       When a directory blocks replacement of the helper key file
       And the daemon removes Robin's keys
-      Then the removal reports a file replacement failure
+      Then the key store reports a file replacement failure
       And the live key store holds only the keys for Casey
       When the original helper key file is restored
       Then a reopened key store holds only the keys for Robin and Casey
       When the live key store retries its pending removals
-      Then the retry succeeds
+      Then the key store reports success
       And a reopened key store holds only the keys for Casey

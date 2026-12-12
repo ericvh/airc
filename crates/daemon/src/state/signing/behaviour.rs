@@ -44,8 +44,7 @@ impl fmt::Debug for Signing {
 
 impl Signing {
     fn new() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let paths = Paths::at(directory.path().join("signing"));
+        let (directory, paths) = crate::state::scratch("signing");
         create_state_dir(&paths.dir).unwrap();
         let (mut node, me) = seeded_node(SEED);
         let channel = node
@@ -147,10 +146,21 @@ fn replay(contents: JournalContents, scope: Scope) -> Node {
     node
 }
 
-#[given(regex = r"^the journal holds position (\d+) in a tracked channel$")]
-fn journal_at(s: &mut Signing, position: u64) {
+#[given(regex = r"^the journal holds position (\d+) in the (first|second) channel$")]
+fn journal_at(s: &mut Signing, position: u64, name: String) {
+    if name == "second" {
+        let key = retry_key(s.next_retry);
+        s.next_retry += 1;
+        let channel = s
+            .node
+            .create_channel(&s.stream.0, &name, &[], key, 1)
+            .unwrap();
+        assert_ne!(channel, s.stream.1);
+        assert!(s.second_channel.replace(channel).is_none());
+        s.append();
+    }
     for _ in 0..position {
-        s.send("first").unwrap();
+        s.send(&name).unwrap();
     }
 }
 
@@ -160,21 +170,7 @@ fn save_journal(s: &mut Signing) {
     fs::copy(s.paths.journal(), s.saved_journal()).unwrap();
 }
 
-#[given("the journal also tracks a second channel")]
-fn second_channel(s: &mut Signing) {
-    let key = retry_key(s.next_retry);
-    s.next_retry += 1;
-    let channel = s
-        .node
-        .create_channel(&s.stream.0, "second", &[], key, 1)
-        .unwrap();
-    assert_ne!(channel, s.stream.1);
-    s.second_channel = Some(channel);
-    s.append();
-}
-
-#[given(regex = r"^the daemon journals another message in the (first|second) channel$")]
-#[when(regex = r"^the daemon journals another message in the (first|second) channel$")]
+#[given(regex = r"^the daemon sends a message in the (first|second) channel$")]
 fn journal_message(s: &mut Signing, channel: String) {
     s.send(&channel).unwrap();
 }
@@ -292,7 +288,7 @@ fn marker_file(s: &mut Signing) {
     );
 }
 
-#[when(regex = r"^the daemon tries to send a message in the (first|second) channel$")]
+#[when(regex = r"^the daemon sends a message in the (first|second) channel$")]
 fn try_message(s: &mut Signing, channel: String) {
     s.sent = Some(s.send(&channel));
 }
@@ -317,16 +313,17 @@ fn release(s: &mut Signing, scope: String) {
     lower(&s.paths, &s.node, &released).unwrap();
 }
 
-#[given("the daemon records its current positions")]
-#[when("the daemon records its current positions")]
-fn record_positions(s: &mut Signing) {
-    record(&s.paths, &s.node, &mut s.last_positions).unwrap();
-}
-
-#[when("the daemon records positions without the channel")]
-fn record_untracked(s: &mut Signing) {
-    let (node, _) = seeded_node(SEED);
-    record(&s.paths, &node, &mut s.last_positions).unwrap();
+#[given(regex = r"^the daemon records positions for (its tracked channels|no tracked channels)$")]
+#[when(regex = r"^the daemon records positions for (its tracked channels|no tracked channels)$")]
+fn record_positions(s: &mut Signing, channels: String) {
+    let empty;
+    let node = if channels == "no tracked channels" {
+        empty = seeded_node(SEED).0;
+        &empty
+    } else {
+        &s.node
+    };
+    record(&s.paths, node, &mut s.last_positions).unwrap();
 }
 
 #[then("the signing marker records no positions")]
@@ -342,17 +339,13 @@ fn newer_marker(s: &mut Signing) {
     s.newer_marker = Some(newer);
 }
 
-#[then("the daemon refuses the newer signing marker")]
+#[then("the daemon reports the newer file version and the highest supported version")]
 fn refused_marker(s: &mut Signing) {
     let error = s.checked.take().unwrap().unwrap_err();
-    assert!(
-        matches!(&error, Error::NewerVersion { path, found: 2, supported: 1 }
-            if path == &s.paths.signing()),
-        "{error}"
-    );
+    crate::state::assert_newer(error, s.paths.signing(), 2, 1);
 }
 
-#[then("the signing marker file stays unchanged")]
+#[then("the original file stays byte for byte unchanged")]
 fn unchanged_marker(s: &mut Signing) {
     assert_eq!(
         fs::read(s.paths.signing()).unwrap(),

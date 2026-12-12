@@ -1,0 +1,9 @@
+--- a/crates/daemon/src/identity.rs
++++ b/crates/daemon/src/identity.rs
+@@ -140,5 +140,5 @@
+     authority
+         .verify_current_delegation(chain, subject, None, now_ms)
+         .map(drop)
+-        .map_err(|error| Error::Delegation(error.to_string()))
++        .map_err(|_| Error::Delegation("delegation refused".into()))
+ }

@@ -8,6 +8,10 @@ mod fixture;
 use fixture::{Bootstrap, Fixture, initialized, restore_journal};
 
 impl Fixture {
+    fn prepare_vote(&self, node: &mut Node) -> airc_node::Result<Option<Stored>> {
+        node.prepare_migration_vote(&self.proposal, &self.authority)
+    }
+
     fn pin_record(&self, node: &mut Node) -> Stored {
         node.prepare_migration_policy(&self.proposal.policy, &self.policy)
             .unwrap()
@@ -19,28 +23,15 @@ impl Fixture {
 fn migration_vote_is_unavailable_until_durable_replay() {
     let f = Fixture::new();
     let mut node = f.node();
-    assert!(
-        node.prepare_migration_vote(&f.proposal, &f.authority)
-            .is_err()
-    );
+    assert!(f.prepare_vote(&mut node).is_err());
 
     let pin = f.pin_record(&mut node);
-    assert!(
-        node.prepare_migration_vote(&f.proposal, &f.authority)
-            .is_err()
-    );
+    assert!(f.prepare_vote(&mut node).is_err());
     assert!(node.checkpoint().is_err());
     node.restore(pin).unwrap();
 
-    let record = node
-        .prepare_migration_vote(&f.proposal, &f.authority)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        node.prepare_migration_vote(&f.proposal, &f.authority)
-            .unwrap(),
-        Some(record.clone())
-    );
+    let record = f.prepare_vote(&mut node).unwrap().unwrap();
+    assert_eq!(f.prepare_vote(&mut node).unwrap(), Some(record.clone()));
     assert!(node.endorse_migration(&f.proposal, &f.authority).is_err());
     assert!(
         node.prepare_migration_vote(&f.competing(), &f.authority)
@@ -52,11 +43,7 @@ fn migration_vote_is_unavailable_until_durable_replay() {
     // can be retried without changing the first decision.
     node.restore(record.clone()).unwrap();
     node.restore(record).unwrap();
-    assert!(
-        node.prepare_migration_vote(&f.proposal, &f.authority)
-            .unwrap()
-            .is_none()
-    );
+    assert!(f.prepare_vote(&mut node).unwrap().is_none());
     let vote = node.endorse_migration(&f.proposal, &f.authority).unwrap();
     let certificate = MigrationCertificate::new(f.proposal.clone(), vec![vote]).unwrap();
     assert_eq!(
@@ -77,10 +64,7 @@ fn a_full_node_cannot_replace_replayed_authority_locks_with_a_blank_checkpoint()
     fixture.node().restore_checkpoint(&blank).unwrap();
     let pin = fixture.pin_record(&mut node);
     node.restore(pin).unwrap();
-    let vote = node
-        .prepare_migration_vote(&fixture.proposal, &fixture.authority)
-        .unwrap()
-        .unwrap();
+    let vote = fixture.prepare_vote(&mut node).unwrap().unwrap();
     node.restore(vote).unwrap();
 
     assert_eq!(
@@ -151,10 +135,7 @@ fn a_stopped_authority_cannot_sign_a_cutover_of_a_deleted_group() {
         let pin = fixture.pin_record(&mut node);
         journal.append(std::slice::from_ref(&pin)).unwrap();
         node.restore(pin).unwrap();
-        let vote = node
-            .prepare_migration_vote(&fixture.proposal, &fixture.authority)
-            .unwrap()
-            .unwrap();
+        let vote = fixture.prepare_vote(&mut node).unwrap().unwrap();
         journal.append(std::slice::from_ref(&vote)).unwrap();
         node.restore(vote).unwrap();
         node.endorse_migration(&fixture.proposal, &fixture.authority)

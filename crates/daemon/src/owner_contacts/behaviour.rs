@@ -71,13 +71,6 @@ impl Configuration {
         self.write(document.to_string().as_bytes());
     }
 
-    fn pairings(&self) -> &Pairings {
-        let Some(Ok(Some(pairings))) = &self.result else {
-            panic!("expected a loaded owner contact file");
-        };
-        pairings
-    }
-
     fn refusal(&mut self) -> state::Error {
         self.result
             .take()
@@ -107,42 +100,41 @@ fn document(s: &mut Configuration, step: &Step) {
 }
 
 #[given(
-    regex = r"^its (watch|share) list contains (a bare address|an address mapping with(?:out)? a pin)$"
+    regex = r"^its (watch|share) list contains (a bare address|an address mapping with(?:out)? a pin|this route)$"
 )]
-fn address(s: &mut Configuration, list: String, form: String) {
+fn address(s: &mut Configuration, list: String, form: String, #[step] step: &Step) {
     let addr = text::peer_addr(&s.endpoint);
     let route = match form.as_str() {
         "a bare address" => json!(addr),
         "an address mapping with a pin" => {
             json!({"addr": addr, "peer_auth": text::peer_auth_key(&s.pin)})
         }
-        _ => json!({"addr": addr}),
+        "an address mapping without a pin" => json!({"addr": addr}),
+        _ => {
+            let document = step.docstring.as_deref().expect("include one JSON route");
+            serde_json::from_str(&document.replace("{{address}}", &addr)).unwrap()
+        }
     };
     s.add_route(&list, route);
 }
 
-#[given(regex = r"^its (watch|share) list contains this route$")]
-fn route_document(s: &mut Configuration, list: String, #[step] step: &Step) {
-    let document = step.docstring.as_deref().expect("include one JSON route");
-    let route =
-        serde_json::from_str(&document.replace("{{address}}", &text::peer_addr(&s.endpoint)))
-            .unwrap();
-    s.add_route(&list, route);
+#[when(regex = r"^the daemon (reads|checks) the owner contact file$")]
+fn read(s: &mut Configuration, operation: String) {
+    s.result = Some(if operation == "reads" {
+        Pairings::load(&s.paths).map(Some)
+    } else {
+        check_owner_contacts(&s.paths).map(|()| None)
+    });
 }
 
-#[when("the daemon reads the owner contact file")]
-fn read(s: &mut Configuration) {
-    s.result = Some(Pairings::load(&s.paths).map(Some));
-}
-
-#[when("the daemon checks the owner contact file")]
-fn check(s: &mut Configuration) {
-    s.result = Some(check_owner_contacts(&s.paths).map(|()| None));
-}
-
-#[then(regex = r"^it reads (\d+) (watch|share) routes? for the configured owner$")]
-fn routes(s: &mut Configuration, expected: usize, list: String) {
-    let [owner] = s.pairings().owners.as_slice() else {
+#[then(
+    regex = r"^it reads (\d+) (watch|share) routes? for the configured owner with (no pin|only the mapped endpoint's pin)$"
+)]
+fn routes(s: &mut Configuration, expected: usize, list: String, pin: String) {
+    let Some(Ok(Some(pairings))) = &s.result else {
+        panic!("expected a loaded owner contact file")
+    };
+    let [owner] = pairings.owners.as_slice() else {
         panic!("expected one configured owner");
     };
     assert_eq!(owner.id, s.owner);
@@ -156,49 +148,37 @@ fn routes(s: &mut Configuration, expected: usize, list: String) {
     for route in routes {
         assert_eq!(route.addr, s.endpoint);
     }
-}
-
-#[then(regex = r"^the routes supply (no pin|only the mapped endpoint's pin)$")]
-fn pins(s: &mut Configuration, expected: String) {
-    let pins = s.pairings().peer_auth_pins();
-    if expected == "no pin" {
+    let pins = pairings.peer_auth_pins();
+    if pin == "no pin" {
         assert!(pins.is_empty());
     } else {
         assert_eq!(pins, [(s.endpoint.peer.clone(), s.pin.clone())]);
     }
 }
 
-#[then("it refuses the file because an address mapping requires version 2")]
-fn old_mapping(s: &mut Configuration) {
+#[then(regex = r#"^it reports a settings error (containing|equal to) "([^"]+)"$"#)]
+fn settings_error(s: &mut Configuration, comparison: String, expected: String) {
     let error = s.refusal();
-    assert!(
-        matches!(&error, state::Error::Settings { path, reason }
-            if path == &s.path() && reason == "owner entry 1: a route with 'addr' and 'peer_auth' needs 'version: 2'"),
-        "{error}"
-    );
+    let state::Error::Settings { path, reason } = error else {
+        panic!("{error}")
+    };
+    assert_eq!(path, s.path());
+    if comparison == "equal to" {
+        assert_eq!(reason, expected);
+    } else {
+        assert!(
+            reason.contains(&expected),
+            "expected {expected:?} in {reason:?}"
+        );
+    }
 }
 
-#[then(regex = r#"^it reports a settings error containing "([^"]+)"$"#)]
-fn settings_error(s: &mut Configuration, expected: String) {
-    let error = s.refusal();
-    assert!(
-        matches!(&error, state::Error::Settings { path, reason }
-            if path == &s.path() && reason.contains(&expected)),
-        "{error}"
-    );
+#[then("the daemon reports the newer file version and the highest supported version")]
+fn newer(s: &mut Configuration) {
+    state::assert_newer(s.refusal(), s.path(), 3, VERSION);
 }
 
-#[then(regex = r"^it reports version (\d+) as newer than this build$")]
-fn newer(s: &mut Configuration, version: u32) {
-    let error = s.refusal();
-    assert!(
-        matches!(&error, state::Error::NewerVersion { path, found, supported }
-            if path == &s.path() && *found == version && *supported == VERSION),
-        "{error}"
-    );
-}
-
-#[then("the owner contact file stays byte for byte unchanged")]
+#[then("the original file stays byte for byte unchanged")]
 fn original(s: &mut Configuration) {
     assert_eq!(fs::read(s.path()).unwrap(), s.original);
 }

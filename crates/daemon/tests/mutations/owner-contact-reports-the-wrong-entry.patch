@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/owner_contacts.rs
++++ b/crates/daemon/src/owner_contacts.rs
+@@ -359,7 +359,7 @@
+ }
+
+ fn owner_error(path: &Path, index: usize, message: &str) -> state::Error {
+-    refused(path, format!("owner entry {}: {message}", index + 1))
++    refused(path, format!("owner entry {}: {message}", index + 2))
+ }
+
+ #[cfg(test)]
