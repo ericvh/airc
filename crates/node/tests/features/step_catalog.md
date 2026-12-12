@@ -135,7 +135,7 @@ remains a separate step.
 | When | `^(\w+) completes local purge and sends a deletion claim to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) checks for an archive to report to (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | Then | `^(\w+) has (an\|no) archive claim from (\w+)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
-| When | `^(\w+) sends (\w+) a signed deletion claim (for another proof\|for another endpoint\|from the future\|that has expired)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
+| When | `^(\w+) sends (\w+) a signed (archive\|deletion) claim (for the selected proof\|for another proof\|for another endpoint\|from the future\|that has expired)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) receives (\w+)'s deletion (claim twice\|claims in issue order\|claims in reverse order)$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(?:(\w+)\|the mailbox) records received lifecycle evidence$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |
 | When | `^(\w+) prepares receipt of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/lifecycle.rs) |

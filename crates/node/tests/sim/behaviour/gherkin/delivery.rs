@@ -39,6 +39,49 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
     s.direct = Some(channel);
 }
 
+#[when(
+    regex = r"^Ben requests sync from Alice at (\d+) seconds after setup and the response is (lost|delivered)$"
+)]
+fn restore_sync(s: &mut Scenario, seconds: u64, response: String) {
+    let direct = s.direct.clone().unwrap();
+    let c = s.channel();
+    let alice = &c.participants["Alice"].0;
+    let ben = &c.participants["Ben"].0;
+    let now = NOW + seconds * 1_000;
+    c.world.advance_to(now);
+    c.world.node(ben).sync(alice, now).unwrap();
+    let mut requested_group = false;
+    for request in c.world.node(ben).take_outbox() {
+        assert_eq!(&request.to, alice);
+        if let Ok(Wire::Sync {
+            summaries, reply, ..
+        }) = Wire::from_bytes(&request.bytes)
+        {
+            assert!(summaries.iter().all(|summary| summary.channel == c.id));
+            requested_group |= !reply && !summaries.is_empty();
+        }
+        c.world.node(alice).handle(&request, now);
+    }
+    assert!(requested_group, "expected a group-only sync request");
+    if response == "lost" {
+        let dropped = c.world.node(alice).take_outbox();
+        let registry = Registry::default();
+        let offered = dropped.iter().any(|packet| {
+            assert_eq!(&packet.to, ben);
+            let Ok(Wire::Envelopes(entries)) = Wire::from_bytes(&packet.bytes) else {
+                return false;
+            };
+            entries.iter().any(|entry| {
+                let verified = Envelope::open(entry, &registry).unwrap();
+                verified.envelope.channel == direct
+            })
+        });
+        assert!(offered, "expected a direct channel offer before loss");
+    } else {
+        c.world.run();
+    }
+}
+
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]
 fn no_direct_copy(s: &mut Scenario, actor: String) {
     let channel = s.direct.clone().unwrap();

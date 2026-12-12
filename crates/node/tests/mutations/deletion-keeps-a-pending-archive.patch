@@ -1,0 +1,7 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -119,3 +119,4 @@
+                 .as_ref()
+                 .is_some_and(|pending| decision.order() <= pending.order())
++                && decision.action != LifecycleAction::Delete
+             {

@@ -33,6 +33,7 @@ airc-store.workspace = true
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
 airc-runtime = { workspace = true, features = ["test-utils"] }
