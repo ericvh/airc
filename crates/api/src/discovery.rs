@@ -247,6 +247,15 @@ mod tests {
         let (file, stale) = abandoned.keep().unwrap();
         file.unlock().unwrap();
         drop(file);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&stale, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(find(&registry).await.unwrap().is_empty());
+            assert!(stale.exists());
+            fs::set_permissions(&stale, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         assert!(find(&registry).await.unwrap().is_empty());
         assert!(live.path().exists());
         assert!(!stale.exists());
