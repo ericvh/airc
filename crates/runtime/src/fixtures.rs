@@ -1,8 +1,9 @@
 //! Nodes, envelopes, and retry keys shared by unit tests and benchmarks.
 
-use airc_crypto::{PublicKey, Registry, SeededEntropy, suites::Classic};
+use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy, suites::Classic};
 use airc_node::Node;
-use airc_proto::IdemKey;
+use airc_proto::lifecycle::{ArchiveBoundary, LifecycleStatement};
+use airc_proto::{ChannelId, IdemKey};
 
 /// A signed envelope derived from `seed`; the journal does not look inside.
 pub fn envelope(seed: u8) -> airc_proto::Signed<airc_proto::Envelope> {
@@ -53,4 +54,69 @@ pub fn retry_key(n: u64) -> IdemKey {
     let mut key = [0u8; 16];
     key[..8].copy_from_slice(&n.to_le_bytes());
     IdemKey(key)
+}
+
+/// Owner deletion proof for a group whose genesis is still queued.
+pub fn deletion_proof(node: &Node, channel: &ChannelId, secret: &SecretKey) -> Vec<u8> {
+    let statement = LifecycleStatement::delete(channel.clone(), node.registry()).unwrap();
+    lifecycle_proof(node, secret, statement, None)
+}
+
+/// Owner archive proof for a group whose genesis is still queued.
+pub fn archive_proof(node: &mut Node, channel: &ChannelId, secret: &SecretKey) -> Vec<u8> {
+    let preview = node.preview_archive(channel).unwrap();
+    let statement = preview.statement(false).unwrap().clone();
+    lifecycle_proof(node, secret, statement, Some(preview.boundary().clone()))
+}
+
+fn lifecycle_proof(
+    node: &Node,
+    secret: &SecretKey,
+    statement: LifecycleStatement,
+    boundary: Option<ArchiveBoundary>,
+) -> Vec<u8> {
+    use airc_proto::lifecycle::{
+        LifecycleApprover, LifecycleAuthorityHead, LifecycleEvidence, LifecycleProof,
+    };
+    use airc_proto::{AclOp, Body, Envelope};
+
+    let registry = node.registry();
+    let genesis_entry = node
+        .pending_records()
+        .iter()
+        .find_map(|record| {
+            let signed = record.envelope()?;
+            let envelope = Envelope::open(signed, registry).ok()?.envelope;
+            (envelope.channel == *statement.channel()).then_some(signed)
+        })
+        .unwrap();
+    let Body::Acl(AclOp::Create(genesis, _)) = Envelope::open(genesis_entry, registry)
+        .unwrap()
+        .envelope
+        .body
+    else {
+        panic!("expected the group genesis")
+    };
+    let approval = statement
+        .endorse(
+            LifecycleApprover::CreatingOwner,
+            LifecycleAuthorityHead::Genesis,
+            secret,
+            registry,
+        )
+        .unwrap();
+    LifecycleProof::new(
+        statement,
+        LifecycleEvidence {
+            genesis,
+            boundary,
+            approvals: vec![approval],
+            seat_transfers: Vec::new(),
+            owner_history: Vec::new(),
+        },
+        registry,
+    )
+    .unwrap()
+    .to_bytes(registry)
+    .unwrap()
 }

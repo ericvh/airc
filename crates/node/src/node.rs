@@ -28,7 +28,7 @@ mod continuity;
 mod cutover_exchange;
 mod exchange;
 
-pub use checkpoint::Checkpoint;
+pub use checkpoint::{Checkpoint, JournalClosures};
 pub use quota::Quota;
 mod epochs;
 mod history;
@@ -220,7 +220,7 @@ pub struct Node {
     sub_addressed_changes: BTreeSet<PublicKey>,
     addressing_pending: BTreeSet<ChannelId>,
     /// Join requests received since the last [`Node::take_join_requests`].
-    joins: Vec<JoinRequest>,
+    joins: Vec<(PeerId, JoinRequest)>,
     quota: Option<Quota>,
     buckets: BTreeMap<(ChannelId, PublicKey), Bucket>,
     throttled: u64,
@@ -372,6 +372,25 @@ impl Node {
         self.emit(peer, &Wire::Join(signed))
     }
 
+    /// Sends a full invitation join and accepts lifecycle proof replies
+    /// from this issuer until the invitation expires.
+    pub fn request_join_until(
+        &mut self,
+        me: &PublicKey,
+        peer: &PeerId,
+        channel: &ChannelId,
+        secret: [u8; 16],
+        expires_ms: u64,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        if now_ms >= expires_ms {
+            return Err(airc_proto::Error::Invalid("the invitation has expired").into());
+        }
+        self.request_join(me, peer, channel, secret, now_ms)?;
+        self.expect_invitation_lifecycle(peer, channel, expires_ms, now_ms);
+        Ok(())
+    }
+
     /// Signs admission to a hybrid channel for an authenticated compact exchange.
     /// The driver transports this request and starts tracking after redemption.
     pub fn compact_join(
@@ -398,14 +417,11 @@ impl Node {
         Ok(Signed::seal(&request, &local.secret, &self.registry)?)
     }
 
-    /// Join requests received since the last call, with valid signatures.
-    /// Whether a request names a valid invitation is for the driver to
-    /// decide; it admits the requester with [`Node::grant`].
-    pub fn take_join_requests(&mut self) -> Vec<JoinRequest> {
+    /// Takes the signed join requests and their authenticated sending endpoints.
+    /// The driver decides whether an invitation admits the requester or
+    /// permits only an offer of lifecycle evidence.
+    pub fn take_join_requests(&mut self) -> Vec<(PeerId, JoinRequest)> {
         std::mem::take(&mut self.joins)
-            .into_iter()
-            .filter(|request| self.require_lifecycle_writable(&request.channel).is_ok())
-            .collect()
     }
 
     /// Whether `identity` was a member of `channel` and has been removed.
@@ -865,6 +881,13 @@ impl Node {
     /// IDs of every valid entry held for `channel`, regardless of reader.
     pub fn valid_ids(&mut self, channel: &ChannelId) -> crate::Result<BTreeSet<MsgId>> {
         Ok(self.replica(channel)?.valid_ids())
+    }
+
+    /// The live channel holding this message ID, without opening its body.
+    pub fn channel_holding(&self, id: &MsgId) -> Option<&ChannelId> {
+        self.channels
+            .iter()
+            .find_map(|(channel, replica)| replica.entry(id).map(|_| channel))
     }
 
     /// A held entry as signed, sealed body included.

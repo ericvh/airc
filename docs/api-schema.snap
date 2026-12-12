@@ -47,6 +47,7 @@ source: crates/cli/tests/cli/output.rs
     "contact_withdraw": "{}",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
+    "daemon_backup": "Backup",
     "history_export": "HistoryExport",
     "history_export_part": "HistoryArchivePart",
     "history_import": "HistoryImport",
@@ -206,6 +207,47 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           }
         ]
+      },
+      "BackupPath": {
+        "anyOf": [
+          {
+            "description": "A Unicode path.",
+            "type": "string"
+          },
+          {
+            "description": "A Unix path containing non-Unicode bytes.",
+            "properties": {
+              "unix_bytes": {
+                "description": "The path bytes in hexadecimal.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "unix_bytes"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A Windows path containing unpaired code units.",
+            "properties": {
+              "windows_units": {
+                "description": "The Windows path as UTF-16 code units.",
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "windows_units"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A path on the daemon's machine. Unicode paths use a JSON string."
       },
       "Forge": {
         "description": "The forge that issue, change request and commit references in a\nconversation point to. Clients build each link locally.",
@@ -535,6 +577,24 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Copies a consistent state snapshot. Primary identity only. Result: [`Backup`].",
+        "properties": {
+          "op": {
+            "const": "daemon_backup",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/$defs/BackupPath",
+            "description": "Absolute destination in the daemon's filesystem, absent or empty."
+          }
+        },
+        "required": [
+          "op",
+          "to"
         ],
         "type": "object"
       },
@@ -6080,6 +6140,38 @@ source: crates/cli/tests/cli/output.rs
         "data"
       ],
       "title": "AvatarData",
+      "type": "object"
+    },
+    "Backup": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A state directory snapshot written by the daemon.",
+      "properties": {
+        "dir": {
+          "description": "The destination directory, for display.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Files written, relative to the destination, in the order written.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "journal_version": {
+          "description": "Format version of the copied journal, if present.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir",
+        "files"
+      ],
+      "title": "Backup",
       "type": "object"
     },
     "Card": {

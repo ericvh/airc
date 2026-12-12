@@ -26,6 +26,17 @@ use super::{
 use crate::acl::inline_ancestry;
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
+/// Selected group closures read from journal metadata.
+#[derive(Default)]
+pub struct JournalClosures {
+    /// All groups with a selected archive or deletion.
+    pub closed: BTreeSet<ChannelId>,
+    /// The subset permanently deleted.
+    pub deleted: BTreeSet<ChannelId>,
+    /// Whether any deleted history still needs journal reclamation.
+    pub history_purge_pending: bool,
+}
+
 const VERSION_WITH_ROWS: u8 = 4;
 const VERSION_WITH_OWNERS: u8 = 5;
 const VERSION_WITH_MIGRATION_VOTES: u8 = 6;
@@ -412,6 +423,45 @@ impl Node {
             rows,
             removed,
         })
+    }
+
+    /// Reads committed lifecycle closures from checkpoint metadata and the
+    /// journal tail without restoring entry rows or keys.
+    pub fn inspect_journal_closures(
+        checkpoint: Option<&[u8]>,
+        records: &[super::Stored],
+    ) -> crate::Result<JournalClosures> {
+        let registry = airc_crypto::Registry::default();
+        let deleted = super::lifecycle::journal_deletions(records, &registry)?;
+        let closed = records
+            .iter()
+            .filter_map(|record| match record {
+                super::Stored::LifecycleReceipt {
+                    channel,
+                    proof: Some(_),
+                    ..
+                } => Some(channel.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut closures = JournalClosures {
+            history_purge_pending: !deleted.is_empty(),
+            deleted,
+            closed,
+        };
+        if let Some(state) = checkpoint {
+            let decoded = decode_checkpoint_state(state)?;
+            let lifecycle = LifecycleReceipts::restore(decoded.lifecycle, &registry)?;
+            closures
+                .deleted
+                .extend(lifecycle.deleted_channels().cloned());
+            closures.closed.extend(lifecycle.closed_channels().cloned());
+            closures.history_purge_pending = closures
+                .deleted
+                .iter()
+                .any(|channel| !decoded.purged_groups.contains_key(channel));
+        }
+        Ok(closures)
     }
 
     /// Restores only the pinned histories in trusted local checkpoint state.

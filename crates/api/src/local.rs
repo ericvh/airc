@@ -57,7 +57,7 @@ mod platform {
     pub struct Listener {
         inner: tokio::net::UnixListener,
         socket: PathBuf,
-        _lock: fs::File,
+        lock: std::sync::Arc<fs::File>,
     }
 
     impl Listener {
@@ -86,8 +86,13 @@ mod platform {
             Ok(Self {
                 inner,
                 socket,
-                _lock: lock,
+                lock: std::sync::Arc::new(lock),
             })
+        }
+
+        /// Retains the state lock after the listener closes.
+        pub fn state_lock(&self) -> std::sync::Arc<fs::File> {
+            std::sync::Arc::clone(&self.lock)
         }
 
         /// The next client connection.
@@ -153,7 +158,7 @@ mod platform {
     pub struct Listener {
         inner: interprocess::local_socket::tokio::Listener,
         locator: PathBuf,
-        _lock: fs::File,
+        lock: std::sync::Arc<fs::File>,
     }
 
     impl Listener {
@@ -175,8 +180,13 @@ mod platform {
             Ok(Self {
                 inner,
                 locator,
-                _lock: lock,
+                lock: std::sync::Arc::new(lock),
             })
+        }
+
+        /// Retains the state lock after the listener closes.
+        pub fn state_lock(&self) -> std::sync::Arc<fs::File> {
+            std::sync::Arc::clone(&self.lock)
         }
 
         /// The next client connection.
@@ -303,6 +313,22 @@ mod tests {
 
     fn length(read: &io::Result<Option<Bytes>>) -> Option<usize> {
         read.as_ref().unwrap().as_ref().map(Bytes::len)
+    }
+
+    #[tokio::test]
+    async fn a_closed_listener_retains_the_state_lock_for_an_active_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::at(directory.path().to_owned());
+        let listener = Listener::bind(&paths).unwrap();
+        let snapshot_lock = listener.state_lock();
+        drop(listener);
+        assert!(connect_blocking(&paths).is_err());
+        assert_eq!(
+            claim_stopped_daemon(&paths).unwrap_err().kind(),
+            io::ErrorKind::AddrInUse,
+        );
+        drop(snapshot_lock);
+        claim_stopped_daemon(&paths).unwrap();
     }
 
     #[tokio::test]

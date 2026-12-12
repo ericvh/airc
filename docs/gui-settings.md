@@ -17,7 +17,7 @@ optional `update_check` with daily checks enabled. AiRC leaves this field
 out until you answer the [update question](gui.md#update-check).
 
 ```yaml
-version: 13
+version: 14
 window:
   width: 1180     # points, minimum 650
   height: 780     # points, minimum 480
@@ -67,6 +67,11 @@ uses placeholders for keys, channel tokens and message references.
   which rules each daemon and identity handled in `mute_imports`.
 - [Countdowns](gui.md#countdowns) started here are stored separately for
   the local daemon and for each pinned SSH identity.
+- The local daemon records group tombstones in `deleted_local_channels`.
+  It removes those groups' local countdowns, global legacy mute rules, and
+  local records of handled mutes. The desktop applies the tombstones to
+  running countdowns and new saves. SSH countdowns and records of handled
+  mutes retain their target scope.
 
 ```yaml
 daemon_directories:   # recently selected local state directories, omitted when empty
@@ -99,14 +104,16 @@ remote_countdowns:    # each SSH daemon's running countdowns, by pinned identity
   "0001:PUBLIC_KEY":
     - at_ms: 1797000060000
       text: Deploy
+deleted_local_channels:
+  - ch:GROUP_DELETED
 ```
 
 ## Version checks
 
 | File version | Startup behaviour |
 |---|---|
-| Current (13) | Reads it. An unknown key stops the client. |
-| Older (1–12) | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
+| Current (14) | Reads it. An unknown key stops the client. |
+| Older (1–13) | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | Missing, zero or non-integer version | Stops with a message on stderr. |
 
@@ -119,6 +126,7 @@ version before the upgrade. New fields take their defaults.
 
 | Version | Change |
 |---|---|
+| 14 | Record local group tombstones and remove the deleted groups' local countdowns and legacy mute records. |
 | 13 | Track handled legacy notification mutes by daemon location and identity. Keep the version 12 rules as a local fallback. Upgrading sends no rules. |
 | 12 | Store `remote_countdowns` by pinned SSH identity. Version 11 had no daemon identity, so its countdowns stay in the local list. |
 | 11 | Keep running `countdowns` started in this client. |

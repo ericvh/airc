@@ -25,8 +25,11 @@ isolates retained history before purge. Archive boundaries limit shared
 history using signed structural positions and held authority evidence.
 Authenticated peer delivery records proofs before archive backfill.
 Journal purge removes retired replica rows and preserves proof-only
-routing. Invitation replies, managed history files, backup admission,
-and client integration remain open.
+routing. The daemon removes managed history files and channel-indexed
+preferences. Backups check that reclamation before copying. Full
+invitations retrieve proofs from their issuer after a closure. Compact
+invitation replies, proactive SSH client cache cleanup, and client
+integration remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

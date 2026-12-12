@@ -2,14 +2,14 @@
 //! and the journal, with the sub-identities and the saved local state
 //! restored into it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{OsEntropy, PublicKey, Registry};
 use airc_net::iroh::Transport;
 use airc_node::Node;
 use airc_proto::TransportKind;
 
-use super::{Core, Error, channels, now, subs};
+use super::{Core, Error, now, subs};
 use crate::identity::Identity;
 use crate::state::{self, Journal, Keys, Paths, Profile, SubStore};
 use crate::text;
@@ -75,7 +75,7 @@ pub(super) fn prepare_core(
     }
     node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
     node.restored();
-    channels::restore_history_archives(paths, &mut node);
+    crate::history_files::restore(paths, &mut node);
     held.retain(|identity, helper| {
         if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
             && end > now()
@@ -155,6 +155,8 @@ pub(super) fn prepare_core(
             signing_due: false,
             signing_released: Vec::new(),
             history_export: None,
+            reclaimed_history: BTreeSet::new(),
+            history_cleanup_retry: None,
         },
     ))
 }

@@ -24,7 +24,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 34 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). Version 33 adds lifecycle receipts and channel-scoped authority evidence. Version 34 retains tombstone routing in checkpoint version 16 after removing the retired replica. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 7. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
+| `state.json` | Format version 9. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
@@ -78,7 +78,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–6 `state.json` to version 7. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v6`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity.
+- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–8 `state.json` to version 9. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v8`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity. Version 8 stores new Activity reads by identity and channel. When a deletion is reclaimed, the daemon scopes previous Activity marks to the live channels still holding their source entries or certified quorum decisions, and discards unresolved marks. An unresolved mark from a live channel can appear unread if its entry returns later. Version 9 replaces usable full invitations for archived or deleted groups with proof-only verifiers. It drops closed invitations when their original expiry passes.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
 - `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades a valid version 1 file and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
@@ -160,23 +160,29 @@ committed transactions that are still in `journal.db-wal`, and can be
 inconsistent. A pre-upgrade copy, `journal.db.vN`, stops at the upgrade.
 Two procedures give a consistent copy:
 
-- `airc daemon backup --to DIR`, with or without a running daemon. It
-  writes DIR, which must not exist or be empty, with mode 0700, and each
-  file with mode 0600. The files of the table above are copied whole (their
-  writers replace them atomically), then the journal with SQLite's
-  `VACUUM INTO` in one read transaction: the copy holds every transaction
-  committed when it starts, including those in the write-ahead log. Saved
-  state is copied before the journal, so the journal copy is no older than
-  the saved state. `history/` holds the `*.archive` files. Upgrade copies (`*.vN`),
-  the socket, the lock, the log, and `service.plist` are left out. The
-  JSON result has `dir`, `files` (relative paths in the order written), and
-  `journal_version` (null without a journal); `--plain` prints the
-  directory. A destination that holds anything gives `invalid_argument`; a
-  state directory without keys gives `not_initialized`. A failure can leave
-  a partial copy in DIR.
+- `airc daemon backup --to DIR` accepts an absent or empty destination.
+  The directory has mode 0700 and each file has mode 0600 on Unix. A
+  running daemon admits and copies the snapshot while holding its state
+  lock. A stopped backup takes the state directory lock directly. SQLite's
+  `VACUUM INTO` includes committed transactions in the write-ahead log.
+  The snapshot includes `history/*.archive` and `history/*.part`. It omits
+  upgrade copies (`*.vN`), the socket, the lock, the log, and service files.
+  The JSON result has `dir`, `files` (relative paths in the order written),
+  and `journal_version` (null without a journal). `--plain` prints the
+  directory. The command returns `history_purge_pending` while a deletion
+  still has journal or managed-file reclamation due, or a closed group's
+  raw full invitation still awaits removal. A running snapshot
+  can return `backup_pending` while a local update awaits journal commit.
+  The desktop settings are checked before the destination is created. The
+  copy uses the exact bytes checked at admission.
+  Both errors are retryable and leave the destination untouched. A
+  nonempty destination gives `invalid_argument`, and a state directory
+  without keys gives `not_initialized`. An I/O failure during copying can
+  leave a partial copy in DIR.
 - With the daemon stopped (`airc daemon stop`, or `service stop`), copy the
   whole state directory, including `journal.db-wal` if it is present, and
-  the settings directory if it is apart.
+  the settings directory if it is apart. Use `daemon backup` for a
+  snapshot that checks deletion reclamation before copying.
 
 To restore, stop any daemon of the identity and start one with
 `--state-dir DIR`, or move the copy into the platform's state directory.
@@ -1343,6 +1349,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
+| `history_purge_pending` | Backup admission found pending deletion reclamation or a raw full invitation for a closed group | Yes, after reclamation |
+| `backup_pending` | A running backup found a local update awaiting journal commit | Yes |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
@@ -1408,6 +1416,11 @@ does not count, so a client that reads no answer holds back no datagram
 
 `airc schema` prints the operation names, request fields, and result shapes
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
+`daemon_backup` copies the running daemon's state to an absolute path on
+its machine. It requires the primary identity. The `to` field accepts a
+Unicode path or lossless platform-specific path encoding as specified in
+the schema. [Backup and restore](#backup-and-restore)
+
 `channel_change_member_role` changes the role of a current member. For
 demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.

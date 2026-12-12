@@ -32,12 +32,12 @@ pub use node::activity_feed::{
 };
 pub use node::{
     Activity, Attachment, AttachmentUpload, Ballot, ChannelTerms, Checkpoint, ContractPrecondition,
-    CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest,
-    MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange, MemberRoleUpdate,
-    MigrationDraft, Node, OutboundDatagram, PreparedLifecycleReceipt, QuorumLeaseRequest, Quota,
-    Reaction, ReactionUpdate, ReadableStream, SearchMatch, SearchPage, SocialActor, Stored,
-    SubGrant, SubIdentityAdmission, SubchannelDraft, Succession, SuccessorDraft, Thread,
-    ThreadWatch, UnsupportedSuccessor, VersionKind, VersionObservation,
+    CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, JournalClosures,
+    LeaseRequest, MailboxReport, MailboxStatus, MemberAdmission, MemberRoleChange,
+    MemberRoleUpdate, MigrationDraft, Node, OutboundDatagram, PreparedLifecycleReceipt,
+    QuorumLeaseRequest, Quota, Reaction, ReactionUpdate, ReadableStream, SearchMatch, SearchPage,
+    SocialActor, Stored, SubGrant, SubIdentityAdmission, SubchannelDraft, Succession,
+    SuccessorDraft, Thread, ThreadWatch, UnsupportedSuccessor, VersionKind, VersionObservation,
 };
 pub use node::{
     EditMessage, HoldReason, PendingNotice, RetractMessage, Retracted, SealedNotice, SigningHold,

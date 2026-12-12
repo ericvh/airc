@@ -17,8 +17,14 @@ New proofs also commit to the structural positions the preview retains.
 Bounded peer exchange delivers proofs on authenticated group routes and
 records them before archived backfill. Deleted replicas retain proof-only
 access after journal purge. The journal removes retired replica history
-and restarts reclamation when interrupted. Invitation replies, managed
-history files, backup admission, and client integration remain open.
+and restarts reclamation when interrupted. The daemon sweeps imported
+archives, manifests and parts, helper records, and channel-indexed
+preferences. Running and stopped backups check this reclamation before
+copying. Activity reads are scoped by channel. The daemon purges local
+desktop countdowns and legacy mutes. Full invitations give proof-only
+access after closure. Compact invitation replies, proactive SSH client
+cache cleanup, abandoned staging files outside the history
+directory, and client integration remain open.
 
 ## Context
 
@@ -439,7 +445,7 @@ runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
 Receipts close authoring and filter shared reads and transfers.
-Operator-facing APIs and managed-file cleanup remain open.
+Operator-facing lifecycle APIs remain open.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -474,6 +480,23 @@ through the real transport remains to be checked.
 [Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
 
+### Proof-only full invitations
+
+Saved state format 9 replaces an issuer's usable full invitation with
+channel- and expiry-bound verifiers after a selected archive or deletion.
+The authenticated sender of a matching invitation can fetch the selected
+proof in bounded pages. The proof route grants no membership, history
+access, or archive backfill. An unadmitted invitee can record an archive
+as awaiting history and keep asking its issuer for the current decision
+until the invitation expires. A later deletion can supersede that
+pending archive. Running and stopped backups refuse to copy bearer
+secrets for groups with selected closures.
+
+The loopback fixture verifies retrieval after issuer restart, checks
+original expiry and remaining uses, and exercises an archive followed by
+a deletion. Compact invitation replies remain open.
+[Daemon invitation tests](../../crates/daemon/tests/invitation_lifecycle.rs)
+
 ### Live journal purge
 
 Journal format 34 writes checkpoint version 16. Version 15 checkpoints
@@ -499,6 +522,36 @@ The mailbox fixture serves a deletion after journal purge and restart.
 
 [Runtime purge and mailbox tests](../../crates/runtime/src/journal.rs)
 
+### Managed files and snapshot admission
+
+The daemon identifies each kept history file by the source in its encoded
+contents. An interrupted sweep can remove a surviving part without a
+manifest. The same pass removes unpublished import stages and
+channel-indexed preferences, clears deleted group positions from the
+signing marker, and retries helper key removal. Saved state format 8 scopes
+Activity reads by identity and channel. The sweep keeps legacy read marks
+whose entries or certified decisions survive in a live channel. Marks with
+no surviving source are discarded. A stopped backup cannot attribute unscoped marks and
+requires a daemon sweep first. Stopped backup admission reads deletion and purge
+metadata under the process lock without restoring replica rows. Running
+backup admission holds the daemon core through the snapshot. A damaged
+archive delays reclamation until its source can be identified or the file
+is removed.
+
+Desktop settings format 14 records local tombstones and removes local
+countdowns, global legacy mute rules naming the group, and local records
+of handled mutes. The sweep retries when another process holds the
+settings writer lock. Desktop countdown lookups stop a watch when the
+daemon reports deletion. Backups check the exact desktop settings bytes
+they write. SSH countdowns and SSH mute import records retain their
+target scope.
+
+The backup fixture verifies refusal before creating the destination,
+retry after a failed sweep, and retention of the tombstone and unrelated
+history in a running snapshot. It also verifies stopped backup admission
+after reclamation and with a surviving archive part.
+[Daemon backup tests](../../crates/daemon/tests/backup.rs)
+
 ## Consequences
 
 Upgraded groups give their creating owner a new power over shared
@@ -509,9 +562,10 @@ loss on replicas that apply it before learning of a key retirement.
 
 A partitioned replica continues with its last known state until it
 receives the proof. Modified clients can ignore it indefinitely. History
-already copied into external backups, pre-upgrade journal copies retained
-under [ADR 0017](0017-versioned-upgrades.md), filesystem snapshots, exports,
-downloads, forwarded copies, and agent state remains outside this purge.
+already copied into external backups, pre-upgrade journal, saved-state,
+and desktop settings copies retained under [ADR 0017](0017-versioned-upgrades.md),
+filesystem snapshots, exports, downloads, forwarded copies, and agent state
+remains outside this purge.
 Legacy wrapped keys retained in successor envelopes are also outside the
 purge. AiRC can verify removal of the data in scope from its managed live
 files after cleanup. It cannot attest to physical erasure or discover

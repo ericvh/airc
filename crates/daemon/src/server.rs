@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
@@ -221,9 +221,68 @@ struct Core {
     /// The latest multi-part history archive exported, for
     /// `history_export_part`, until its last part is fetched or it expires.
     history_export: Option<HeldExport>,
+    /// Tombstones whose managed files and channel indexes have been swept.
+    reclaimed_history: BTreeSet<ChannelId>,
+    /// Earliest retry after a managed history cleanup failure.
+    history_cleanup_retry: Option<Instant>,
 }
 
 impl Core {
+    /// Retries filesystem reclamation for tombstones after they are journaled.
+    fn reclaim_history(&mut self, paths: &Paths) -> bool {
+        if self
+            .history_cleanup_retry
+            .is_some_and(|when| Instant::now() < when)
+        {
+            return false;
+        }
+        let deleted: BTreeSet<_> = self
+            .node
+            .deleted_channels()
+            .filter(|channel| !self.reclaimed_history.contains(*channel))
+            .cloned()
+            .collect();
+        let closed: BTreeSet<_> = self.node.closed_channels().cloned().collect();
+        let at = now();
+        if deleted.is_empty()
+            && !self.saved.has_raw_invitation_in(&closed)
+            && !self.saved.closed_invitation_expired(at)
+        {
+            return false;
+        }
+        let mut saved = self.saved.clone();
+        saved.retire_invitations(&closed, at);
+        if deleted.is_empty() {
+            return match self.replace_saved(paths, saved) {
+                Ok(()) => {
+                    self.history_cleanup_retry = None;
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "invitation verifiers are pending reclamation");
+                    self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+                    false
+                }
+            };
+        }
+        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
+        saved.scope_legacy_activity_reads(&mut self.node);
+        saved.forget_channels(&deleted);
+        let saved = self.replace_saved(paths, saved);
+        let helpers = self.store.retry_removals(paths);
+        let signing = state::signing::record(paths, &self.node, &mut self.signing_recorded);
+        let desktop = crate::backup::reclaim_desktop(paths, &deleted);
+        if let Err(error) = files.and(saved).and(helpers).and(signing).and(desktop) {
+            tracing::warn!(%error, "deleted channel files are pending reclamation");
+            self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+            false
+        } else {
+            self.reclaimed_history.extend(deleted);
+            self.history_cleanup_retry = None;
+            true
+        }
+    }
+
     /// Applies `edit` to a copy of the saved state and writes the copy.
     /// The state in memory changes only once the write succeeded, so a
     /// failed write leaves memory and `state.json` alike.
@@ -234,8 +293,7 @@ impl Core {
     ) -> Result<R, state::Error> {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
-        saved.store(paths)?;
-        self.saved = saved;
+        self.replace_saved(paths, saved)?;
         Ok(result)
     }
 
@@ -249,14 +307,20 @@ impl Core {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
         if saved != self.saved {
-            saved.store(paths)?;
-            self.saved = saved;
+            self.replace_saved(paths, saved)?;
         }
         Ok(result)
     }
 
-    /// Writes the saved state from a background task, where a failure can
-    /// only be logged: the state in memory is already in effect.
+    /// Stores the saved state before making it visible to local requests.
+    fn replace_saved(&mut self, paths: &Paths, saved: Saved) -> Result<(), state::Error> {
+        saved.store(paths)?;
+        self.saved = saved;
+        Ok(())
+    }
+
+    /// Writes the saved state from a background task. The state in memory
+    /// is already in effect, so a write failure is logged.
     fn store_saved_or_warn(&self, paths: &Paths, what: &str) {
         if let Err(error) = self.saved.store(paths) {
             tracing::warn!(%error, "{what} not saved");
@@ -266,6 +330,8 @@ impl Core {
 
 /// What every request and the daemon's own loop share.
 struct Inner {
+    /// Keeps the state directory claimed through shutdown and active snapshots.
+    _state_lock: Arc<std::fs::File>,
     core: Mutex<Core>,
     /// The requests the daemon's loop lets go before the next datagram.
     precedence: precedence::Precedence,
@@ -638,6 +704,9 @@ impl Shared {
             {
                 core.history_export = None;
             }
+            if core.reclaim_history(&self.paths) {
+                self.touch();
+            }
             core.node.take_outbound()
         };
         self.outbox
@@ -796,6 +865,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
+            _state_lock: listener.state_lock(),
             core: Mutex::new(core),
             precedence: precedence::Precedence::default(),
             bound: Mutex::default(),

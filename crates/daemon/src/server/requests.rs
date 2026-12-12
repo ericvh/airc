@@ -82,6 +82,7 @@ requests! {
 
     Status => [Identity] handle_daemon.await;
     Stop => [Daemon] handle_daemon.await;
+    DaemonBackup => [Daemon] handle_daemon.await;
     SigningRelease => [Daemon, local] handle_daemon.await;
     SubBind => [Daemon] handle_daemon.await;
     Changes => [Daemon] handle_daemon.await;
@@ -398,11 +399,53 @@ impl Shared {
         })
     }
 
+    /// Copies the journal and managed files while holding the same lock used
+    /// for lifecycle commitments, imports, and reclamation.
+    async fn backup_to(self: &Arc<Self>, to: std::path::PathBuf) -> Result<Value, api::Error> {
+        let shared = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let mut core = shared.core();
+            if core.journal_failed {
+                return Err(super::journal_failed());
+            }
+            let deleted = core.node.deleted_channels().cloned().collect();
+            let pending = core.node.has_retired_history()
+                || core.journal.history_purge_pending()
+                || !core.reclaimed_history.is_superset(&deleted);
+            let closed = core.node.closed_channels().cloned().collect();
+            crate::backup::check_purge(&shared.paths, pending, &deleted, &closed)
+                .map_err(crate::BackupError::api)?;
+            // A request can write saved state before its queued journal records
+            // are committed by the request loop.
+            if !core.node.pending_records().is_empty() {
+                return Err(api::Error::retryable(
+                    "backup_pending",
+                    "another local update is waiting for the journal",
+                ));
+            }
+            let backup =
+                crate::backup::copy_snapshot(&shared.paths, &to, &deleted).map_err(|error| {
+                    if matches!(error, crate::BackupError::PurgePending) {
+                        core.reclaimed_history.clear();
+                    }
+                    error.api()
+                })?;
+            result(api::Backup {
+                dir: backup.dir.display().to_string(),
+                files: backup.files,
+                journal_version: backup.journal_version,
+            })
+        })
+        .await
+        .map_err(api::Error::internal)?
+    }
+
     /// Answers the requests about the daemon itself.
     async fn handle_daemon(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         match request {
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),
+            Request::DaemonBackup { to } => self.backup_to(to.into_absolute_path()?).await,
             Request::SigningRelease { channel } => self.release_signing(channel),
             Request::SubBind { .. } => Err(api::Error::new(
                 "invalid_request",

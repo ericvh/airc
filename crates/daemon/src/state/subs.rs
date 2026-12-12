@@ -89,6 +89,17 @@ impl SubStore {
         Self::read(paths).map(drop)
     }
 
+    /// Checks which channels have helper key records without opening their keys.
+    pub(crate) fn has_channels(
+        paths: &Paths,
+        channels: &std::collections::BTreeSet<airc_proto::ChannelId>,
+    ) -> Result<bool, Error> {
+        Ok(Self::read(paths)?.iter().any(|record| {
+            crate::text::parse_channel(&record.channel)
+                .is_some_and(|channel| channels.contains(&channel))
+        }))
+    }
+
     fn read(paths: &Paths) -> Result<Vec<SubRecord>, Error> {
         let path = paths.subs();
         let bytes = match fs::read(&path) {

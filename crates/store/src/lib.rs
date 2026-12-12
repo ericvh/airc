@@ -350,16 +350,50 @@ pub struct StateAndTail {
 /// that store owner histories (21 and later) share this table layout.
 /// The per-entry checkpoint rows are not loaded.
 pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
+    read_state_and_private(path, None).map(|(state, _)| state)
+}
+
+/// Reads the checkpoint and tail with one private value, in the same
+/// read-only transaction. Private values are supported from version 32.
+pub fn read_state_and_tail_with_private(
+    path: &Path,
+    key: &[u8],
+) -> Result<(StateAndTail, Option<Vec<u8>>), Error> {
+    read_state_and_private(path, Some(key))
+}
+
+fn read_state_and_private(
+    path: &Path,
+    key: Option<&[u8]>,
+) -> Result<(StateAndTail, Option<Vec<u8>>), Error> {
     let sqlite = sqlite_at(path);
     let mut connection = connect(path, false).map_err(sqlite)?;
     let transaction = connection.transaction().map_err(sqlite)?;
     let found = format_version(&transaction)
         .map_err(sqlite)?
         .unwrap_or_default();
-    check_version(path, found, STATE_AND_TAIL_SINCE..=VERSION)?;
+    let oldest = if key.is_some() {
+        32
+    } else {
+        STATE_AND_TAIL_SINCE
+    };
+    check_version(path, found, oldest..=VERSION)?;
     let head = read_head(&transaction, path)?;
+    let private = key
+        .map(|key| {
+            transaction
+                .query_row(
+                    "SELECT value FROM private_state WHERE key = ?1",
+                    [key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(sqlite)
+        })
+        .transpose()?
+        .flatten();
     transaction.commit().map_err(sqlite)?;
-    Ok(head)
+    Ok((head, private))
 }
 
 fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {

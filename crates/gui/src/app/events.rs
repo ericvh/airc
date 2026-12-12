@@ -309,6 +309,7 @@ impl Chat {
                             self.activity_poll.invalidate();
                         }
                         self.app.workspace = Some(workspace);
+                        self.refresh_deleted_countdowns();
                         self.app.refresh_forge(&self.ctx);
                         self.ask_direct_names();
                         self.refresh_own_face();
@@ -626,9 +627,12 @@ impl Chat {
             }
             Event::Alerts(identity, result) => {
                 self.alerts_poll.busy = false;
-                if let Ok(page) = result
+                if let Ok(mut page) = result
                     && self.receive_mutes(&identity, &page)
                 {
+                    self.refresh_deleted_countdowns();
+                    page.items
+                        .retain(|item| !self.channel_deleted(&item.target.channel));
                     self.notify(&page);
                     self.countdowns.receive(&page, airc_api::text::now_ms());
                 }
@@ -662,7 +666,15 @@ impl Chat {
                         .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
             }
+            Event::CountdownDeleted(channel) => {
+                self.remember_deleted_channel(channel);
+                self.save_countdowns();
+            }
             Event::Countdown(channel, message, read) => {
+                self.refresh_deleted_countdowns();
+                if self.channel_deleted(&channel) {
+                    return;
+                }
                 let ended = self.countdowns.ended(
                     &channel,
                     &message,

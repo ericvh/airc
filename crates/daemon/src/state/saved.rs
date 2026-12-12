@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-/// Version 7 adds notification mutes for each acting identity.
-const VERSION: u32 = 7;
+/// Version 9 adds proof-only verifiers for closed group invitations.
+const VERSION: u32 = 9;
 
 fn legacy_version() -> u32 {
     1
@@ -76,6 +76,9 @@ pub struct Saved {
     /// Invitations this daemon issued and still honours.
     #[serde(default)]
     pub invites: Vec<IssuedInvite>,
+    /// Unexpired proof-only verifiers of retired full invitations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub closed_invites: BTreeMap<String, ClosedInvite>,
     /// Invitations this daemon used and has not been admitted under yet.
     #[serde(default)]
     pub joins: Vec<String>,
@@ -90,9 +93,12 @@ pub struct Saved {
     /// token, and message token.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub later: std::collections::BTreeMap<String, Later>,
-    /// Seen activity source tokens by acting identity token.
+    /// Seen activity tokens written by builds before format version 8.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub activity_reads: BTreeMap<String, BTreeSet<String>>,
+    /// Seen activity tokens by acting identity and channel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity_reads_in: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     /// Private chat filters, by acting identity token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ignores: BTreeMap<String, BTreeSet<airc_api::api::IgnoreScope>>,
@@ -170,6 +176,52 @@ pub struct IssuedInvite {
     pub expires_ms: u64,
     /// Admissions left.
     pub uses: u32,
+}
+
+/// An issued invitation retained only for authenticated lifecycle replies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedInvite {
+    channel: String,
+    expires_ms: u64,
+    verifier: String,
+}
+
+impl ClosedInvite {
+    fn lookup(channel: &str, secret: &[u8]) -> String {
+        use airc_crypto::{Suite, suites::Classic};
+        crate::text::hex(
+            &Classic
+                .hash(&[
+                    b"airc/closed-invitation-lookup/v1",
+                    channel.as_bytes(),
+                    secret,
+                ])
+                .bytes,
+        )
+    }
+
+    fn verifier(channel: &str, expires_ms: u64, secret: &[u8]) -> String {
+        use airc_crypto::{Suite, suites::Classic};
+        crate::text::hex(
+            &Classic
+                .hash(&[
+                    b"airc/closed-invitation/v1",
+                    channel.as_bytes(),
+                    &expires_ms.to_be_bytes(),
+                    secret,
+                ])
+                .bytes,
+        )
+    }
+}
+
+fn same_secret(left: &str, right: &str) -> bool {
+    left.bytes()
+        .zip(right.bytes())
+        .fold(left.len() ^ right.len(), |difference, (a, b)| {
+            difference | usize::from(a ^ b)
+        })
+        == 0
 }
 
 /// Read positions by channel token.
@@ -259,6 +311,208 @@ impl Saved {
             }),
             Some(token) => self.subs.get(token).map(Reads::positions),
         }
+    }
+
+    pub(crate) fn live_invitation(
+        &self,
+        channel: &str,
+        secret: &[u8; 16],
+        at: u64,
+    ) -> Option<usize> {
+        let secret = crate::text::hex(secret);
+        self.invites.iter().position(|invite| {
+            invite.channel == channel
+                && invite.expires_ms > at
+                && invite.uses > 0
+                && same_secret(&invite.secret, &secret)
+        })
+    }
+
+    pub(crate) fn closed_invitation(
+        &self,
+        channel: &str,
+        secret: &[u8; 16],
+        at: u64,
+    ) -> Option<u64> {
+        let invite = self
+            .closed_invites
+            .get(&ClosedInvite::lookup(channel, secret))?;
+        (invite.channel == channel
+            && invite.expires_ms > at
+            && same_secret(
+                &invite.verifier,
+                &ClosedInvite::verifier(channel, invite.expires_ms, secret),
+            ))
+        .then_some(invite.expires_ms)
+    }
+
+    pub(crate) fn has_raw_invitation_in(&self, closed: &BTreeSet<airc_proto::ChannelId>) -> bool {
+        !closed.is_empty()
+            && (self.invites.iter().any(|invite| {
+                crate::text::parse_channel(&invite.channel)
+                    .is_some_and(|channel| closed.contains(&channel))
+            }) || self.joins.iter().any(|token| {
+                crate::text::parse_invite(token)
+                    .is_some_and(|invite| closed.contains(&invite.channel))
+            }))
+    }
+
+    pub(crate) fn closed_invitation_expired(&self, at: u64) -> bool {
+        self.closed_invites
+            .values()
+            .any(|invite| invite.expires_ms <= at)
+    }
+
+    /// Replaces the bearer secrets of closed groups with proof-only verifiers.
+    pub(crate) fn retire_invitations(&mut self, closed: &BTreeSet<airc_proto::ChannelId>, at: u64) {
+        self.closed_invites
+            .retain(|_, invite| invite.expires_ms > at);
+        self.joins.retain(|token| {
+            crate::text::parse_invite(token).is_none_or(|invite| !closed.contains(&invite.channel))
+        });
+        self.invites.retain(|invite| {
+            let Some(channel) = crate::text::parse_channel(&invite.channel)
+                .filter(|id| closed.contains(id))
+                .map(|id| crate::text::channel(&id))
+            else {
+                return true;
+            };
+            if invite.expires_ms > at
+                && invite.uses > 0
+                && let Some(secret) =
+                    crate::text::unhex(&invite.secret).filter(|bytes| bytes.len() == 16)
+            {
+                self.closed_invites.insert(
+                    ClosedInvite::lookup(&channel, &secret),
+                    ClosedInvite {
+                        verifier: ClosedInvite::verifier(&channel, invite.expires_ms, &secret),
+                        expires_ms: invite.expires_ms,
+                        channel,
+                    },
+                );
+            }
+            false
+        });
+    }
+
+    /// Checks channel-scoped activity reads and the legacy unscoped set.
+    pub(crate) fn activity_seen(&self, identity: &str, channel: &str, event: &str) -> bool {
+        self.activity_reads_in
+            .get(identity)
+            .and_then(|channels| channels.get(channel))
+            .is_some_and(|events| events.contains(event))
+            || self
+                .activity_reads
+                .get(identity)
+                .is_some_and(|events| events.contains(event))
+    }
+
+    /// Records newly seen Activity sources by channel for one acting identity.
+    pub(crate) fn mark_activity_reads(
+        &mut self,
+        identity: String,
+        markers: BTreeMap<String, BTreeSet<String>>,
+    ) {
+        if markers.is_empty() {
+            return;
+        }
+        let saved = self.activity_reads_in.entry(identity).or_default();
+        for (channel, events) in markers {
+            saved.entry(channel).or_default().extend(events);
+        }
+    }
+
+    /// Preserves old activity reads whose source is still held in a live channel.
+    /// After deletion an unresolved token may refer to the purged group.
+    pub(crate) fn scope_legacy_activity_reads(&mut self, node: &mut airc_node::Node) {
+        for (identity, events) in std::mem::take(&mut self.activity_reads) {
+            let mut scoped = BTreeMap::<String, BTreeSet<String>>::new();
+            let mut unresolved = BTreeMap::new();
+            for event in events {
+                let Some(id) = crate::text::parse_message(&event) else {
+                    continue;
+                };
+                if let Some(channel) = node.channel_holding(&id) {
+                    scoped
+                        .entry(crate::text::channel(channel))
+                        .or_default()
+                        .insert(event);
+                } else {
+                    unresolved.insert(id, event);
+                }
+            }
+            // Activity for a certified quorum lease end or fence uses the
+            // decision ID instead of the enclosing entry's ID.
+            if !unresolved.is_empty()
+                && let Some(reader) = crate::text::parse_identity(&identity)
+            {
+                let channels: Vec<_> = node.channels().cloned().collect();
+                for channel in channels {
+                    let Ok(quorums) = node.quorums(&reader, &channel) else {
+                        continue;
+                    };
+                    for decision in quorums
+                        .into_iter()
+                        .flat_map(|quorum| quorum.final_decisions)
+                    {
+                        if let Some(event) = unresolved.remove(&decision.id) {
+                            scoped
+                                .entry(crate::text::channel(&channel))
+                                .or_default()
+                                .insert(event);
+                        }
+                    }
+                    if unresolved.is_empty() {
+                        break;
+                    }
+                }
+            }
+            self.mark_activity_reads(identity, scoped);
+        }
+    }
+
+    /// Removes deleted channel indexes and any remaining unattributed Activity marks.
+    pub(crate) fn forget_channels(&mut self, deleted: &BTreeSet<airc_proto::ChannelId>) {
+        let removed = |token: &str| {
+            crate::text::parse_channel(token).is_some_and(|channel| deleted.contains(&channel))
+        };
+        self.channels.retain(|channel| !removed(channel));
+        self.cursors.retain(|channel, _| !removed(channel));
+        self.sub_cursors.retain(|channel, _| !removed(channel));
+        self.mention_reads.retain(|channel, _| !removed(channel));
+        for reads in self.subs.values_mut() {
+            reads.cursors.retain(|channel, _| !removed(channel));
+            reads.sub_cursors.retain(|channel, _| !removed(channel));
+            reads.mention_reads.retain(|channel, _| !removed(channel));
+        }
+        self.thread_watches.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.activity_reads.clear();
+        self.activity_reads_in.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.later.retain(|_, channels| {
+            channels.retain(|channel, _| !removed(channel));
+            !channels.is_empty()
+        });
+        self.mutes.retain(|_, rules| {
+            rules.retain(|rule| !removed(&rule.channel));
+            !rules.is_empty()
+        });
+        self.ignores.retain(|_, rules| {
+            use airc_api::api::IgnoreScope;
+            rules.retain(|rule| match rule {
+                IgnoreScope::Message { channel, .. } => !removed(channel),
+                IgnoreScope::Identity { channel, .. } => {
+                    channel.as_ref().is_none_or(|channel| !removed(channel))
+                }
+                IgnoreScope::Owner { .. } => true,
+            });
+            !rules.is_empty()
+        });
     }
 
     /// Reads `state.json` without replacing it. Empty if the file does not exist.

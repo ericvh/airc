@@ -1031,6 +1031,13 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 - The issuer admits only while its node runs.
 - The invitation carries its expiry. The holder's node refuses an expired one and stops asking when it expires.
 - An identity the channel removed is not admitted by an invitation. Bringing it back takes a grant.
+- After a group archives or is deleted, the full invitation's issuer
+  replaces each usable bearer secret with proof-only verifiers bound to
+  the channel and original expiry. The same authenticated `Join` route can
+  fetch the portable [lifecycle proof](adr/0075-owner-channel-archive-and-deletion.md#deliver-the-decision-after-a-peer-reconnects).
+  It grants no membership or history transfer. If the invitee can verify
+  the archive's authority but lacks its underlying history, it can keep
+  polling the issuing peer for a later proof until expiry.
 
 ### Compact key sharing
 

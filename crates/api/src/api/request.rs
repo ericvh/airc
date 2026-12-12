@@ -53,6 +53,11 @@ pub enum Request {
     },
     /// Stops the daemon. Result: `{}`.
     Stop,
+    /// Copies a consistent state snapshot. Primary identity only. Result: [`Backup`].
+    DaemonBackup {
+        /// Absolute destination in the daemon's filesystem, absent or empty.
+        to: BackupPath,
+    },
     /// Releases the signing hold (ADR 0037) after the owner established
     /// that the state directory holds the latest entries and votes it
     /// signed: for `channel` alone, or the whole hold, migration votes
