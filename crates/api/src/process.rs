@@ -83,7 +83,8 @@ pub fn collect_within(
 }
 
 /// Like [`collect_within`], also stopping and reaping the child when
-/// `cancelled` returns true during the wait. Cancellation returns `None`.
+/// `cancelled` returns true during the wait. Cancellation returns `None`
+/// even while waiting for pipes held open after the child exits.
 pub fn collect_cancellable(
     mut child: Child,
     limit: Option<Duration>,
@@ -111,15 +112,21 @@ pub fn collect_cancellable(
         let drained = Instant::now().checked_add(DRAIN).unwrap_or(deadline);
         deadline.max(drained)
     });
-    for _ in 0..2 {
-        let received = match deadline {
-            Some(deadline) => {
-                finished.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            }
-            None => finished.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
-        if received.is_err() {
+    let mut readers = 2;
+    while readers > 0 {
+        if cancelled() {
+            return Ok(None);
+        }
+        let wait = deadline.map_or(POLL, |end| {
+            end.saturating_duration_since(Instant::now()).min(POLL)
+        });
+        if wait.is_zero() {
             break;
+        }
+        match finished.recv_timeout(wait) {
+            Ok(()) => readers -= 1,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
     Ok(Some(Output {
@@ -179,6 +186,25 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(output.status.success());
         assert_eq!(output.stdout, b"x\n");
+    }
+
+    #[test]
+    fn cancellation_interrupts_the_pipe_wait_after_child_exit() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 3 &"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+
+        let started = Instant::now();
+        let output = collect_cancellable(child, None, u64::MAX, || {
+            started.elapsed() >= Duration::from_millis(100)
+        })
+        .unwrap();
+        assert!(output.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
