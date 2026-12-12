@@ -893,6 +893,22 @@ To repeat, set `AIRC_TEST_BEFORE_CLAIMS` to the absolute path of the
 directory. From the current Git checkout, run
 `cargo test --locked -p airc-cli --test cli deletion_across_claim_versions -- --ignored`.
 
+With current loopback daemons, the owner deleted a group while a member
+was offline. The member restarted with the owner still offline and read
+its earlier message. After reconnection the member applied the exact
+proof and reported local purge complete. The owner saw both a receipt
+and a signed deletion claim for the member's endpoint. Reads failed
+with `deleted_channel` even after another offline restart. Repeat with
+`cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_restart`.
+
+The pre-lifecycle upgrade run remains pending. Set
+`AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of an `airc` build
+from before the daemon supported `channel_lifecycle_status`. Run
+`cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_lifecycle_upgrade -- --ignored`.
+Both peers start on that build. The owner upgrades before deleting the
+group. The member upgrades after deletion and must retain its journal
+upgrade copy as well as its identity, endpoint and earlier message.
+
 Verify these cases before release.
 
 - In the node simulation, accept a creating owner's proof for a group
