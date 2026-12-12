@@ -27,9 +27,10 @@ without closing the current conversation. **Later** lists saved messages.
 
 - Select a group to see its nested sub-channels. Each stream has its own
   history and read position.
-- Click **Channels** to collapse or expand the list. Hover or focus the
-  heading for **New channel**, **Filter conversations** and **Channel
-  options**. Filtering shows matches even in a collapsed section.
+- Click **Channels** or **Direct messages** to collapse or expand that
+  section independently. Filtering temporarily shows matches in collapsed
+  sections. Hover over or focus **Channels** for **New channel**,
+  **Filter conversations** and **Channel options**.
 - Click the toolbar status button to retry the connection and see the
   [attached daemon](gui-connections.md). On macOS the window controls
   sit at the left edge. Drag empty toolbar space to move the window or

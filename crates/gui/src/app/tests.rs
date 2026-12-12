@@ -856,7 +856,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         let channel = screen.chat.app.channel()?;
         (channel.peer.as_deref() == Some(agent.as_str())).then(|| channel.channel.clone())
     });
-    screen.until("DIRECT MESSAGES");
+    screen.until("Direct messages");
     let composer = screen.wait_for_label("the composer", |label, _| label.starts_with("Message "));
     screen.click_at(composer);
     screen.input("Only for the agent");

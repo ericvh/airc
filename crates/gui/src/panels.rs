@@ -18,12 +18,12 @@ pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
 const RAIL_AVATAR_SIZE: f32 = 36.0;
 const SIDEBAR_ROW_HEIGHT: f32 = 27.0;
-mod channel_header;
 mod inspector;
+mod section_header;
 mod sidebar;
-#[cfg(test)]
-pub(crate) use channel_header::CHANNEL_SECTION;
 pub(crate) use inspector::{InfoAction, Inspector, may_change_role};
+#[cfg(test)]
+pub(crate) use section_header::CHANNEL_SECTION;
 use sidebar::NavRow;
 pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 
@@ -333,30 +333,24 @@ impl Sidebar {
         if self.rows.is_empty() {
             ui.label(caption("No conversations yet"));
         }
-        let hidden = self.hidden_channels();
-        let visible_count = self.rows.len() - hidden;
+        let visible = self.visible_indices();
         ui.spacing_mut().item_spacing.y = 3.0;
         ScrollArea::vertical()
             .id_salt("navigation")
             .auto_shrink([false, false])
-            .show_rows(ui, SIDEBAR_ROW_HEIGHT, visible_count, |ui, range| {
-                for index in range {
-                    let index = if index == 0 { 0 } else { index + hidden };
+            .show_rows(ui, SIDEBAR_ROW_HEIGHT, visible.len(), |ui, range| {
+                for index in visible.skip(range.start).take(range.len()) {
                     match &self.rows[index] {
                         NavRow::Channels => {
-                            match channel_header::show(
+                            action = section_header::channels(
                                 ui,
-                                self.channels_collapsed,
+                                &mut self.channels_collapsed,
                                 self.filtering,
                                 online,
-                            ) {
-                                Some(channel_header::Action::Toggle) => {
-                                    self.channels_collapsed = !self.channels_collapsed;
-                                    ui.ctx().request_repaint();
-                                }
-                                Some(channel_header::Action::Navigate(next)) => action = Some(next),
-                                None => {}
-                            }
+                            );
+                        }
+                        NavRow::Direct => {
+                            section_header::direct(ui, &mut self.direct_collapsed, self.filtering);
                         }
                         NavRow::Label(title) => {
                             ui.allocate_ui_with_layout(

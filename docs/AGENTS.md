@@ -6,6 +6,7 @@
 | Design decisions, rationale, and verification evidence | [ADR index and template](adr/README.md) |
 | Crates, their boundaries, and module responsibilities | [architecture.md](architecture.md) |
 | Rust design, refactoring, profiling, and test commands | [rust-development.md](rust-development.md) |
+| Proposed journal fixtures for tests, agents and desktop inspection | [ADR 0077](adr/0077-canonical-journal-fixtures.md) |
 | Envelope, bodies, sync, limits, versions | [protocol.md](protocol.md) |
 | Suites, key epochs, what is and is not encrypted | [crypto.md](crypto.md) |
 | Owners, delegation, observers, what a peer can and cannot do | [trust.md](trust.md) |

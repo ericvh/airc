@@ -1,4 +1,4 @@
-//! The Channels section's disclosure and contextual controls.
+//! Sidebar section disclosures and contextual channel controls.
 
 use egui::{Align2, CursorIcon, FontId, Id, Popup, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
@@ -7,14 +7,14 @@ use crate::theme::{MUTED, SURFACE, TEXT};
 
 use super::{NavAction, SIDEBAR_ROW_HEIGHT};
 
-pub(super) enum Action {
-    Toggle,
-    Navigate(NavAction),
-}
-
 pub(crate) const CHANNEL_SECTION: &str = "channel-section";
 
-pub(super) fn show(ui: &mut Ui, collapsed: bool, filtering: bool, online: bool) -> Option<Action> {
+pub(super) fn channels(
+    ui: &mut Ui,
+    collapsed: &mut bool,
+    filtering: bool,
+    online: bool,
+) -> Option<NavAction> {
     const BUTTON_WIDTH: f32 = 24.0;
     let id = Id::unique(CHANNEL_SECTION);
     let create = id.with("create");
@@ -42,38 +42,7 @@ pub(super) fn show(ui: &mut Ui, collapsed: bool, filtering: bool, online: bool) 
     }
 
     let label_rect = Rect::from_min_max(rect.min, pos2(button(2.0).left(), rect.bottom()));
-    // Filtering temporarily opens the section so matching groups stay visible.
-    let expanded = !collapsed || filtering;
-    let sense = if filtering {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let heading = ui.interact(label_rect, id, sense);
-    heading.widget_info(|| WidgetInfo::selected(Role::Button, !filtering, expanded, "Channels"));
-    let heading = if filtering {
-        heading
-    } else {
-        heading.on_hover_cursor(CursorIcon::PointingHand)
-    };
-    let color = if reveal { TEXT } else { MUTED };
-    let origin = pos2(rect.left() + 14.0, rect.center().y);
-    Icon::Disclosure(expanded).paint(ui.painter(), origin, 12.0, color);
-    ui.painter().text(
-        pos2(rect.left() + 27.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        "Channels",
-        FontId::proportional(14.0),
-        color,
-    );
-    if heading.has_focus() {
-        ui.painter().rect_stroke(
-            label_rect,
-            5.0,
-            egui::Stroke::new(1.0, crate::theme::accent()),
-            egui::StrokeKind::Inside,
-        );
-    }
+    disclosure(ui, label_rect, id, "Channels", collapsed, filtering, reveal);
 
     let disabled =
         (!online).then(|| ui.new_child(egui::UiBuilder::new().max_rect(rect).disabled()));
@@ -105,14 +74,78 @@ pub(super) fn show(ui: &mut Ui, collapsed: bool, filtering: bool, online: bool) 
         })
         .is_some_and(|menu| menu.inner);
     if add.clicked() {
-        Some(Action::Navigate(NavAction::Create))
+        Some(NavAction::Create)
     } else if find.clicked() {
-        Some(Action::Navigate(NavAction::Filter))
+        Some(NavAction::Filter)
     } else if join {
-        Some(Action::Navigate(NavAction::Join))
-    } else if heading.clicked() {
-        Some(Action::Toggle)
+        Some(NavAction::Join)
     } else {
         None
+    }
+}
+
+pub(super) fn direct(ui: &mut Ui, collapsed: &mut bool, filtering: bool) {
+    let id = Id::unique("direct-section");
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT));
+    let reveal = ui.memory(|memory| memory.has_focus(id))
+        || ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+    if reveal {
+        ui.painter().rect_filled(rect, 5.0, SURFACE);
+    }
+    disclosure(
+        ui,
+        rect,
+        id,
+        "Direct messages",
+        collapsed,
+        filtering,
+        reveal,
+    );
+}
+
+fn disclosure(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    title: &str,
+    collapsed: &mut bool,
+    filtering: bool,
+    reveal: bool,
+) {
+    // Filtering temporarily opens the section so matches stay visible.
+    let expanded = !*collapsed || filtering;
+    let sense = if filtering {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let heading = ui.interact(rect, id, sense);
+    heading.widget_info(|| WidgetInfo::selected(Role::Button, !filtering, expanded, title));
+    let heading = if filtering {
+        heading
+    } else {
+        heading.on_hover_cursor(CursorIcon::PointingHand)
+    };
+    let color = if reveal { TEXT } else { MUTED };
+    let origin = pos2(rect.left() + 14.0, rect.center().y);
+    Icon::Disclosure(expanded).paint(ui.painter(), origin, 12.0, color);
+    ui.painter().text(
+        pos2(rect.left() + 27.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(14.0),
+        color,
+    );
+    if heading.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            5.0,
+            egui::Stroke::new(1.0, crate::theme::accent()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if heading.clicked() {
+        *collapsed = !*collapsed;
+        ui.ctx().request_repaint();
     }
 }

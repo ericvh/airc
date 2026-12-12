@@ -12,6 +12,7 @@ This file is an index. Read the file a row points to before working on that topi
 | Why a design was chosen and how to verify it | [Architecture decision records](docs/adr/README.md) |
 | How the crates fit together | [docs/architecture.md](docs/architecture.md) |
 | How to design, refactor, and profile Rust code | [docs/rust-development.md](docs/rust-development.md) |
+| How to reuse synthetic daemon state for tests and desktop inspection | [ADR 0077, proposed journal fixtures](docs/adr/0077-canonical-journal-fixtures.md) (commands pending) |
 | How to format and regenerate all visual studies | [Shared study layout and gallery](docs/gui-development.md#visual-studies) |
 | How to prepare, publish, and verify a release | [docs/release.md](docs/release.md) |
 | Which document covers a topic | [docs/AGENTS.md](docs/AGENTS.md) |
