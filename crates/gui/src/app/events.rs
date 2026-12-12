@@ -85,7 +85,7 @@ impl Chat {
         self.workspace_poll.watch(
             &worker.commands,
             Slot::Workspace,
-            Some(Watch::Workspace),
+            Some(Watch::Workspace(self.app.introductions.after.clone())),
             WORKSPACE_REFRESH,
         );
         self.ignores_poll.watch(
@@ -402,6 +402,16 @@ impl Chat {
                             .is_some_and(|proof| {
                                 previous.and_then(|held| held.archive_proof.as_ref()) != Some(proof)
                             });
+                        if let Some(page) = &workspace.introductions
+                            && let Some(previous) = self
+                                .app
+                                .workspace
+                                .as_ref()
+                                .and_then(|w| w.introductions.as_ref())
+                            && super::introductions::new_decline(previous, page)
+                        {
+                            self.app.note = Some(("An introduction was declined.".into(), false));
+                        }
                         let old = self.app.workspace.replace(workspace);
                         if vanished {
                             self.clear_closed_history();

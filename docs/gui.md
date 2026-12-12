@@ -75,6 +75,37 @@ group. Until the other daemon tracks the DM, the shared group card
 supplies the display name and initials replace the picture. If no card
 is available, AiRC shows the short key and tries again when a DM is added.
 
+### Contact introductions
+
+After sending a direct message with one unambiguous third-party
+reference, you may see **Request introduction** above the composer.
+AiRC checks only local membership. **Just mention** remembers your
+choice for this pair in either order. Open a participant and select
+**Introduce to…** to make an explicit request independently.
+
+The handshake next to **Introductions** opens your requests and status.
+**More introductions** advances the local scan. The window refreshes the
+selected page, including when someone withdraws. When a request you
+started changes to declined in the current view, AiRC shows a private
+notice. The outcome stays in your introduction history.
+Check the introducer's full signing identity. A dishonest introducer
+could substitute contact keys. The trust checkbox applies to this
+request alone. Each recipient must make that choice separately. You can
+decline, withdraw before release, dismiss silently or block the introducer.
+Check the receipt before assuming a withdrawal reached the introducer.
+
+After both approvals, the other person learns your chosen signing and
+encryption keys and endpoint. Choose a private identity for independent
+keys and a blank profile. Keep the folder and separate passphrase.
+Install the contact there when it arrives and use the
+[separate daemon](daemon.md#private-identities-for-introductions).
+Timing and the introducer's knowledge can still link identities.
+For a primary contact choose **New direct message** to draft a DM.
+Sending it is a separate action. If there is no connection, choose
+**Copy endpoint** while the hint is valid and use `airc peer lookup
+ENDPOINT`. Add the returned address in **Settings → Peers**. If lookup
+is unavailable, exchange current peer addresses separately.
+
 ### Keyboard shortcuts
 
 Use Command and Option on macOS, Ctrl and Alt elsewhere. See **Settings →

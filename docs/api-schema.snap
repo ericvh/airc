@@ -66,10 +66,16 @@ source: crates/cli/tests/cli/output.rs
     "inbox_read": "Inbox",
     "inbox_wait": "InboxChange",
     "introduction_accept": "{}",
+    "introduction_activity": "IntroductionActivity",
     "introduction_block": "{}",
     "introduction_decline": "{}",
     "introduction_dismiss": "{}",
+    "introduction_evidence": "IntroductionValue",
+    "introduction_permit": "IntroductionValue",
+    "introduction_private": "IntroductionValue",
     "introduction_requests": "IntroductionPage",
+    "introduction_start": "{}",
+    "introduction_suppress": "{}",
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
@@ -453,6 +459,50 @@ source: crates/cli/tests/cli/output.rs
           "authority"
         ],
         "type": "object"
+      },
+      "PrivateIntroduction": {
+        "description": "Separate key reservation, consent and installation.",
+        "oneOf": [
+          {
+            "const": "prepare",
+            "description": "Reserve a private identity without answering.",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Approve this introduction with the reserved identity.",
+            "properties": {
+              "accept": {
+                "properties": {
+                  "permission": {
+                    "description": "Signed owner permission for an agent.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "trust_introducer": {
+                    "description": "Verified introducer trusted only for this exchange.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "trust_introducer"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "accept"
+            ],
+            "type": "object"
+          },
+          {
+            "const": "install",
+            "description": "Install the peer's contact in the chosen private directory.",
+            "type": "string"
+          }
+        ]
       },
       "Role": {
         "description": "Permission level in a channel.",
@@ -1770,6 +1820,72 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Ask the first participant before contacting the second.",
+        "properties": {
+          "first": {
+            "description": "Full identity to ask first.",
+            "type": "string"
+          },
+          "op": {
+            "const": "introduction_start",
+            "type": "string"
+          },
+          "second": {
+            "description": "Full identity to ask second.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "first",
+          "second"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Remember Just mention for this unordered pair only.",
+        "properties": {
+          "first": {
+            "description": "Mentioned participant.",
+            "type": "string"
+          },
+          "op": {
+            "const": "introduction_suppress",
+            "type": "string"
+          },
+          "second": {
+            "description": "Other DM participant.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "first",
+          "second"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Local outgoing exchanges and contact handoffs.",
+        "properties": {
+          "after": {
+            "description": "Opaque continuation from a previous page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "introduction_activity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
         "description": "List the primary identity's pending introduction requests.",
         "properties": {
           "after": {
@@ -1790,11 +1906,102 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Get the signed request for owner review.",
+        "properties": {
+          "op": {
+            "const": "introduction_evidence",
+            "type": "string"
+          },
+          "request": {
+            "description": "Local reference to the exact request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "request"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Explicitly permit one agent to disclose a chosen contact.",
+        "properties": {
+          "agent": {
+            "description": "Agent's full signing identity.",
+            "type": "string"
+          },
+          "contact": {
+            "description": "Selected contact's signing identity.",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "Signed request from the agent.",
+            "type": "string"
+          },
+          "op": {
+            "const": "introduction_permit",
+            "type": "string"
+          },
+          "trust_introducer": {
+            "description": "Verified introducer for this exchange.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "evidence",
+          "agent",
+          "contact",
+          "trust_introducer"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Manage a separate private identity for one introduction.",
+        "properties": {
+          "action": {
+            "$ref": "#/$defs/PrivateIntroduction",
+            "description": "Explicit operation."
+          },
+          "op": {
+            "const": "introduction_private",
+            "type": "string"
+          },
+          "passphrase": {
+            "description": "Separate passphrase supplied on the local socket only.",
+            "type": "string"
+          },
+          "request": {
+            "description": "Local reference to the exact request.",
+            "type": "string"
+          },
+          "root": {
+            "description": "Absolute path of the owner-only private root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "request",
+          "root",
+          "passphrase",
+          "action"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Choose the primary identity and explicitly trust this introducer for one request.",
         "properties": {
           "op": {
             "const": "introduction_accept",
             "type": "string"
+          },
+          "permission": {
+            "description": "Signed owner permission for an agent.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "request": {
             "description": "Local reference to the exact request.",
@@ -8711,6 +8918,164 @@ source: crates/cli/tests/cli/output.rs
       "title": "InboxChange",
       "type": "object"
     },
+    "IntroductionActivity": {
+      "$defs": {
+        "IntroductionHandoff": {
+          "description": "A completed handoff. Private contacts can only be read in the new directory.",
+          "properties": {
+            "contact": {
+              "description": "Full contact for opening a DM as the primary identity.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "endpoint": {
+              "description": "Verified endpoint for that contact.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "description": "Request selector for private installation.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ],
+          "type": "object"
+        },
+        "IntroductionRequest": {
+          "description": "One local request awaiting a choice or still open to withdrawal.",
+          "properties": {
+            "approved": {
+              "description": "The recipient approved this request and can still withdraw.",
+              "type": "boolean"
+            },
+            "expires_ms": {
+              "description": "Exclusive deadline in Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "introducer": {
+              "description": "Verified signing identity of the introducer.",
+              "type": "string"
+            },
+            "request": {
+              "description": "Stable local reference to this exact signed request.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approved",
+            "request",
+            "introducer",
+            "expires_ms"
+          ],
+          "type": "object"
+        },
+        "OutgoingIntroduction": {
+          "description": "One exchange visible to the local introducer.",
+          "properties": {
+            "expires_ms": {
+              "description": "End of the delivery window.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "participants": {
+              "description": "The pair in request order.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "status": {
+              "description": "Current phase or terminal reason.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "participants",
+            "status",
+            "expires_ms"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A bounded page of local exchange activity.",
+      "properties": {
+        "handoffs": {
+          "description": "Contacts received locally.",
+          "items": {
+            "$ref": "#/$defs/IntroductionHandoff"
+          },
+          "type": "array"
+        },
+        "next": {
+          "description": "Continuation when the local scan has more rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcomes": {
+          "description": "Request selectors and local outcomes for settled or in-flight decisions.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "outgoing": {
+          "description": "Exchanges started locally.",
+          "items": {
+            "$ref": "#/$defs/OutgoingIntroduction"
+          },
+          "type": "array"
+        },
+        "requests": {
+          "description": "Pending decisions on this page for the primary desktop.",
+          "items": {
+            "$ref": "#/$defs/IntroductionRequest"
+          },
+          "type": "array"
+        },
+        "suggestion": {
+          "description": "Most recent confirmed DM reference, when eligible. Never forwarded.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "outgoing",
+        "handoffs"
+      ],
+      "title": "IntroductionActivity",
+      "type": "object"
+    },
     "IntroductionPage": {
       "$defs": {
         "IntroductionRequest": {
@@ -8766,6 +9131,21 @@ source: crates/cli/tests/cli/output.rs
         "requests"
       ],
       "title": "IntroductionPage",
+      "type": "object"
+    },
+    "IntroductionValue": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Result of an explicit local introduction operation.",
+      "properties": {
+        "value": {
+          "description": "Signed evidence, permission, private identity or installed directory.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "IntroductionValue",
       "type": "object"
     },
     "InvitationApproval": {

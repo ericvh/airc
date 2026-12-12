@@ -1,5 +1,5 @@
-//! Seed signed requests or a final sealed contact before launching the daemon.
-//! The daemon integration suite exercises the exchange between these states.
+//! Check seeded recovery states and live exchanges between three daemons.
+//! The introducer only has an independent relationship with each recipient.
 use super::*;
 use airc_api::text as tokens;
 use airc_crypto::{OsEntropy, Registry};
@@ -147,7 +147,7 @@ fn a_damaged_contact_is_not_a_missing_contact() {
     cedar.stop();
 }
 
-// Stage signed requests offline. There is no introduction transport yet.
+// Stage signed requests offline for deterministic expiry and paging.
 fn requests(party: &Party, alice: &Party, count: u8) -> Vec<Value> {
     use airc_node::introduction::{RecipientRequest, Response, ResponseStatus};
     use airc_proto::{
@@ -371,4 +371,533 @@ fn introduction_pages_continue_after_unrelated_rows_without_returning_their_keys
     assert_eq!(mcp.close(), 0);
     bob.stop();
     alice.stop();
+}
+
+fn participant(p: &Party) -> String {
+    tokens::identity(&Keys::public(&Paths::at(&p.dir)).unwrap().identity)
+}
+fn trio() -> (Party, Party, Party) {
+    let (alice, bob, _) = pair(("alice", "bob"));
+    let mut charlie = Party::new("charlie");
+    charlie.start();
+    let other = alice.json(&["channel", "create", "other"]);
+    invite_writer(&alice, &charlie, &text(&other, "channel"));
+    alice.json(&[
+        "contact",
+        "introduce",
+        &participant(&charlie),
+        &participant(&bob),
+    ]);
+    (alice, bob, charlie)
+}
+fn pending(p: &Party, alice: &Party) -> String {
+    let page = p.until(&["contact", "requests"], |v| {
+        v["requests"][0]["approved"] == false
+    });
+    let row = &page["requests"][0];
+    assert_eq!(row["introducer"], participant(alice));
+    assert_eq!(row.as_object().unwrap().len(), 4);
+    text(row, "request")
+}
+fn approve(p: &Party, alice: &Party, request: &str) {
+    assert_ne!(
+        p.plain(
+            &[
+                "contact",
+                "accept",
+                request,
+                "--trust-introducer",
+                &participant(p)
+            ],
+            None
+        )
+        .2,
+        0
+    );
+    p.json(&[
+        "contact",
+        "accept",
+        request,
+        "--trust-introducer",
+        &participant(alice),
+    ]);
+}
+#[test]
+fn live_exchange_needs_two_independent_trust_choices() {
+    let (mut alice, bob, charlie) = trio();
+    let first = pending(&charlie, &alice);
+    alice.json(&[
+        "contact",
+        "introduce",
+        &participant(&bob),
+        &participant(&charlie),
+    ]);
+    assert_eq!(
+        alice.json(&["contact", "introductions"])["outgoing"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
+    approve(&charlie, &alice, &first);
+    let second = pending(&bob, &alice);
+    assert_eq!(
+        charlie.json(&["contact", "introductions"])["handoffs"],
+        json!([])
+    );
+    approve(&bob, &alice, &second);
+    for (local, other) in [(&bob, &charlie), (&charlie, &bob)] {
+        let page = local.until(&["contact", "introductions"], |v| {
+            v["handoffs"][0]["contact"].is_string()
+        });
+        let keys = Keys::public(&Paths::at(&other.dir)).unwrap();
+        assert_eq!(
+            page["handoffs"][0]["contact"],
+            tokens::contact(&keys.identity, &keys.kem, &[])
+        );
+    }
+    let status = alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Delivered"
+    });
+    assert_eq!(status["handoffs"], json!([]));
+    alice.crash();
+    alice.start();
+    assert_eq!(
+        alice.json(&["contact", "introductions"])["outgoing"][0]["status"],
+        "Delivered"
+    );
+    bob.json(&[
+        "peer",
+        "add",
+        &text(&charlie.json(&["daemon", "status"]), "addr"),
+    ]);
+    let contact = text(
+        &bob.json(&["contact", "introductions"])["handoffs"][0],
+        "contact",
+    );
+    let dm = bob.json(&["message", "dm", &contact, "direct only"]);
+    let channel = text(&dm, "channel");
+    charlie.sees(&channel, &["direct only"]);
+    charlie.json(&["message", "send", &channel, "received"]);
+    bob.sees(&channel, &["direct only", "received"]);
+    assert_eq!(
+        alice.error(&["message", "read", &channel]).0,
+        "unknown_channel"
+    );
+}
+
+#[test]
+fn live_exchange_refusal_ends_only_the_issued_leg_after_restart() {
+    let (alice, bob, mut charlie) = trio();
+    let first = pending(&charlie, &alice);
+    charlie.json(&["contact", "decline", &first]);
+    charlie.crash();
+    charlie.start();
+    // Restore the loopback route after losing the socket and invite's ephemeral hints.
+    charlie.json(&[
+        "peer",
+        "add",
+        &text(&alice.json(&["daemon", "status"]), "addr"),
+    ]);
+    alice.json(&[
+        "peer",
+        "add",
+        &text(&charlie.json(&["daemon", "status"]), "addr"),
+    ]);
+    assert!(
+        charlie
+            .json(&["daemon", "status"])
+            .get("signing_hold")
+            .is_none()
+    );
+    assert_eq!(
+        charlie.json(&["contact", "requests"]),
+        json!({"requests":[]})
+    );
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Declined"
+    });
+    assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
+    assert_ne!(
+        charlie
+            .plain(
+                &[
+                    "contact",
+                    "accept",
+                    &first,
+                    "--trust-introducer",
+                    &participant(&alice)
+                ],
+                None
+            )
+            .2,
+        0
+    );
+}
+
+#[test]
+fn live_exchange_first_private_identity_survives_install_and_hides_the_primary() {
+    private_exchange(true);
+}
+
+#[test]
+fn live_exchange_second_private_identity_survives_install_and_hides_the_primary() {
+    private_exchange(false);
+}
+
+fn private_exchange(private_first: bool) {
+    let (alice, second, first) = trio();
+    // Charlie chooses the private identity in either order.
+    let (charlie, bob) = if private_first {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    if !private_first {
+        approve(&bob, &alice, &pending(&bob, &alice));
+    }
+    let private_request = pending(&charlie, &alice);
+    let temp = daemon_tempdir("airc-p-", &"a".repeat(32));
+    let dir = temp.path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = dir.join("pass");
+    std::fs::write(&file, "private test passphrase").unwrap();
+    let pass = file.to_str().unwrap();
+    let root = dir.to_str().unwrap();
+    let reserved = text(
+        &charlie.json(&[
+            "contact",
+            "prepare-private",
+            &private_request,
+            "--root",
+            root,
+            "--private-passphrase-file",
+            pass,
+        ]),
+        "value",
+    );
+    assert_ne!(reserved, participant(&charlie));
+    if private_first {
+        assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
+    } else {
+        assert_eq!(
+            bob.json(&["contact", "introductions"])["handoffs"],
+            json!([])
+        );
+    }
+    assert_ne!(
+        charlie
+            .plain(
+                &[
+                    "contact",
+                    "accept",
+                    &private_request,
+                    "--trust-introducer",
+                    &participant(&alice)
+                ],
+                None
+            )
+            .2,
+        0
+    );
+    let consent = charlie.json(&[
+        "contact",
+        "accept",
+        &private_request,
+        "--trust-introducer",
+        &participant(&alice),
+        "--private-root",
+        root,
+        "--private-passphrase-file",
+        pass,
+    ]);
+    assert_eq!(consent["value"], reserved);
+    if private_first {
+        approve(&bob, &alice, &pending(&bob, &alice));
+    }
+    let received = bob.until(&["contact", "introductions"], |v| {
+        v["handoffs"][0]["contact"].is_string()
+    });
+    let chosen = tokens::parse_contact(&text(&received["handoffs"][0], "contact")).unwrap();
+    assert_eq!(tokens::identity(&chosen.identity), reserved);
+    let ready = charlie.until(&["contact", "introductions"], |v| {
+        v["handoffs"][0]["request"] == private_request
+    });
+    assert_eq!(ready["handoffs"][0], json!({"request":private_request}));
+    let install = [
+        "contact",
+        "install-private",
+        &private_request,
+        "--root",
+        root,
+        "--private-passphrase-file",
+        pass,
+    ];
+    let installed = charlie.json(&install);
+    assert_eq!(installed, charlie.json(&install));
+    let path = Paths::at(text(&installed, "value"));
+    assert_eq!(
+        tokens::identity(&Keys::public(&path).unwrap().identity),
+        reserved
+    );
+    assert!(path.journal().is_file());
+
+    // A completed private exchange suppresses the suggestion. It does not
+    // establish that Bob knows the primary identity behind the reference.
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Delivered"
+    });
+    // Alice knows Bob's contact separately. The introduction gives
+    // Alice no authority to create a DM from the exchanged contacts.
+    let bob_contact = text(&bob.json(&["daemon", "status"]), "contact");
+    let direct = text(
+        &alice.json(&["message", "dm", &bob_contact, "Hello Bob"]),
+        "channel",
+    );
+    let written = alice.json(&[
+        "message",
+        "send",
+        &direct,
+        "Ask @Charlie",
+        "--mention",
+        &participant(&charlie),
+    ]);
+    let revisions = bob.until(
+        &["message", "revisions", &direct, &text(&written, "id")],
+        |v| v["items"][0]["text"] == "Ask @Charlie",
+    );
+    assert_eq!(revisions["items"][0]["mentions"], json!([]));
+    assert!(!revisions.to_string().contains(&reserved));
+    assert!(!revisions.to_string().contains(&participant(&charlie)));
+    assert!(
+        alice
+            .json(&["contact", "introductions"])
+            .get("suggestion")
+            .is_none()
+    );
+}
+
+#[test]
+fn live_exchange_withdrawal_closes_both_issued_legs() {
+    let (alice, bob, charlie) = trio();
+    let first = pending(&charlie, &alice);
+    approve(&charlie, &alice, &first);
+    let second = pending(&bob, &alice);
+    charlie.json(&["contact", "decline", &first]);
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Withdrawn"
+    });
+    bob.until(&["contact", "requests"], |v| v["requests"] == json!([]));
+    charlie.until(&["contact", "introductions"], |v| {
+        v["outcomes"][0][1] == "Refusal confirmed (Closed)"
+    });
+    assert_ne!(
+        bob.plain(
+            &[
+                "contact",
+                "accept",
+                &second,
+                "--trust-introducer",
+                &participant(&alice)
+            ],
+            None
+        )
+        .2,
+        0
+    );
+    assert_eq!(
+        bob.json(&["contact", "introductions"])["handoffs"],
+        json!([])
+    );
+}
+
+#[test]
+fn live_exchange_detected_restore_invalidates_both_saved_approvals() {
+    let (mut alice, bob, mut charlie) = trio();
+    let first = pending(&charlie, &alice);
+    approve(&charlie, &alice, &first);
+    let second = pending(&bob, &alice);
+    alice.stop();
+    charlie.stop();
+    approve(&bob, &alice, &second);
+    alice.start_with(&["--restored"]);
+    charlie.start_with(&["--restored"]);
+    assert_eq!(
+        alice.json(&["contact", "introductions"])["outgoing"][0]["status"],
+        "Expired"
+    );
+    assert_eq!(
+        charlie.json(&["contact", "requests"]),
+        json!({"requests":[]})
+    );
+    assert_ne!(
+        charlie
+            .plain(
+                &[
+                    "contact",
+                    "accept",
+                    &first,
+                    "--trust-introducer",
+                    &participant(&alice)
+                ],
+                None
+            )
+            .2,
+        0
+    );
+    for party in [&alice, &charlie, &bob] {
+        assert_eq!(
+            party.json(&["contact", "introductions"])["handoffs"],
+            json!([])
+        );
+    }
+}
+
+#[test]
+fn an_agent_needs_the_owner_and_the_exact_request_in_addition_to_trust() {
+    let mut owner = Party::new("owner");
+    let mut agent = Party::new("agent");
+    let alice = Party::new("alice");
+    let contact = text(&agent.json(&["identity", "show"]), "contact");
+    let delegation = text(
+        &owner.json(&["identity", "delegate", &contact, "--kind", "agent"]),
+        "delegation",
+    );
+    agent.json(&["identity", "adopt", &delegation]);
+    let pending = requests(&agent, &alice, 2);
+    owner.start();
+    agent.start();
+    let first = text(&pending[0], "request");
+    let second = text(&pending[1], "request");
+    let trusted = participant(&alice);
+    let who = participant(&agent);
+    let evidence = text(&agent.json(&["contact", "evidence", &first]), "value");
+    let permit = |identity: &str| {
+        text(
+            &owner.json(&[
+                "contact",
+                "permit",
+                &evidence,
+                "--agent",
+                &who,
+                "--contact",
+                identity,
+                "--trust-introducer",
+                &trusted,
+            ]),
+            "value",
+        )
+    };
+    let permission = permit(&who);
+    let other = Party::new("unrelated");
+    let wrong = permit(&participant(&other));
+    let accept = |id: &str, proof: &str| {
+        agent
+            .plain(
+                &[
+                    "contact",
+                    "accept",
+                    id,
+                    "--trust-introducer",
+                    &trusted,
+                    "--permission",
+                    proof,
+                ],
+                None,
+            )
+            .2
+    };
+    assert_ne!(
+        agent
+            .plain(
+                &["contact", "accept", &first, "--trust-introducer", &trusted],
+                None
+            )
+            .2,
+        0
+    );
+    assert_ne!(accept(&first, &wrong), 0);
+    assert_ne!(accept(&second, &permission), 0);
+    assert_eq!(accept(&first, &permission), 0);
+    assert_eq!(
+        agent.json(&["contact", "requests"])["requests"][0]["approved"],
+        true
+    );
+}
+
+#[test]
+fn live_exchange_second_decline_never_releases_a_contact() {
+    let (alice, bob, charlie) = trio();
+    let first = pending(&charlie, &alice);
+    approve(&charlie, &alice, &first);
+    let second = pending(&bob, &alice);
+    bob.json(&["contact", "decline", &second]);
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Declined"
+    });
+    charlie.until(&["contact", "requests"], |v| v["requests"] == json!([]));
+    for party in [&bob, &charlie] {
+        assert_eq!(
+            party.json(&["contact", "introductions"])["handoffs"],
+            json!([])
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires AIRC_TEST_BEFORE_INTRODUCTIONS pointing at a compatible daemon without delivery frames"]
+fn live_exchange_waits_for_both_capabilities_while_ordinary_chat_keeps_working() {
+    let previous = std::path::PathBuf::from(
+        std::env::var_os("AIRC_TEST_BEFORE_INTRODUCTIONS").expect("supply an earlier daemon"),
+    );
+    let (alice, charlie, ac) = pair(("alice", "charlie"));
+    let mut bob = Party::new("bob");
+    bob.start_daemon_using(&previous, &["--no-relay", "--loopback"]);
+    let ab = text(&alice.json(&["channel", "create", "mixed"]), "channel");
+    invite_writer(&alice, &bob, &ab);
+    let start = [
+        "contact",
+        "introduce",
+        &participant(&charlie),
+        &participant(&bob),
+    ];
+    alice.json(&start);
+
+    // Round trips on each route let multiple sync rounds pass. No
+    // request should reach even the upgraded first recipient.
+    for (peer, channel) in [(&bob, &ab), (&charlie, &ac)] {
+        peer.json(&["message", "send", channel, "hello"]);
+        alice.sees(channel, &["hello"]);
+        alice.json(&["message", "send", channel, "still working"]);
+        peer.sees(channel, &["hello", "still working"]);
+    }
+    assert_eq!(
+        charlie.json(&["contact", "requests"]),
+        json!({"requests":[]})
+    );
+    assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
+    assert_eq!(
+        alice.json(&["contact", "introductions"])["outgoing"][0]["status"],
+        "Waiting for first participant"
+    );
+
+    bob.restart();
+    bob.json(&[
+        "peer",
+        "add",
+        &text(&alice.json(&["daemon", "status"]), "addr"),
+    ]);
+    bob.sees(&ab, &["hello", "still working"]);
+    let request = pending(&charlie, &alice);
+    assert_eq!(bob.json(&["contact", "requests"]), json!({"requests":[]}));
+    approve(&charlie, &alice, &request);
+    approve(&bob, &alice, &pending(&bob, &alice));
+    alice.until(&["contact", "introductions"], |v| {
+        v["outgoing"][0]["status"] == "Delivered"
+    });
 }

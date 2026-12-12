@@ -172,7 +172,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
             return channels::revoke_all(identity, apply, &session, mode);
         }
         Command::Channel(command) => channels::execute(command, &session, &input),
-        Command::Contact(command) => channels::contact(command, &session),
+        Command::Contact(command) => channels::contact(command, &session, &input),
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),
         Command::Message(command) => return message::execute(command, &session, mode),

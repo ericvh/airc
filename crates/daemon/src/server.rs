@@ -219,6 +219,8 @@ struct Core {
     journal: Journal,
     lifecycle_uploads: lifecycle::Uploads,
     join_observations: join::State,
+    introductions: introductions::State,
+    suggestion: Option<[PublicKey; 2]>,
     web: web::State,
     compact: compact::State,
     contact_references: compact::ContactReferences,

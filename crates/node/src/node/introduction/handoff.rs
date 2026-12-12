@@ -75,3 +75,50 @@ impl Node {
         Ok(peer)
     }
 }
+
+impl Node {
+    /// Actor-private lookup for one verified primary handoff or coordinator acknowledgement.
+    pub fn introduction_delivery_key(
+        &self,
+        actor: &PublicKey,
+        id: &airc_crypto::Digest,
+    ) -> crate::Result<[u8; 48]> {
+        let key = self.handoff_key(actor)?;
+        Ok(KeyFingerprint::of(
+            "airc introduction delivery row v1",
+            &[key.expose(), &encode(id)?],
+        )
+        .to_bytes())
+    }
+
+    /// Store evidence separately from the time-limited release state.
+    pub fn seal_introduction_delivery(
+        &mut self,
+        actor: &PublicKey,
+        selector: &[u8; 48],
+        value: &[u8],
+    ) -> crate::Result<Vec<u8>> {
+        Sealed::new(
+            self.registry.get(actor.suite)?,
+            &self.handoff_key(actor)?,
+            selector,
+            value,
+            &mut *self.entropy,
+        )?
+        .row()
+    }
+
+    /// Authenticate the saved delivery to this request and acting primary.
+    pub fn open_introduction_delivery(
+        &self,
+        actor: &PublicKey,
+        selector: &[u8; 48],
+        row: &[u8],
+    ) -> crate::Result<Vec<u8>> {
+        Sealed::decode(row)?.open(
+            self.registry.get(actor.suite)?,
+            &self.handoff_key(actor)?,
+            selector,
+        )
+    }
+}

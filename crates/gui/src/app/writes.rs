@@ -12,6 +12,7 @@ use super::{Chat, error_text};
 
 /// The write in flight, and what its result is for.
 pub(super) enum PendingWrite {
+    Introduction,
     Send(Destination),
     /// The message of a countdown: where it was written from, when the
     /// countdown ends in Unix milliseconds, and its text.
@@ -62,6 +63,22 @@ impl Chat {
         let Some(target) = self.app.pending_write.take() else {
             return;
         };
+        if matches!(target, PendingWrite::Introduction) {
+            match result {
+                Ok(value) => {
+                    self.app.introductions.finished(match value {
+                        WriteResult::Introduction(value) => Some(value),
+                        _ => None,
+                    });
+                    self.workspace_poll.invalidate();
+                }
+                Err(error) if self.app.introductions.open => {
+                    self.app.introductions.error = Some(error_text(&error));
+                }
+                Err(error) => self.app.note = Some((error_text(&error), true)),
+            }
+            return;
+        }
         let (target, countdown) = match target {
             PendingWrite::Countdown(destination, at_ms, text) => {
                 (PendingWrite::Send(destination), Some((at_ms, text)))
@@ -290,7 +307,10 @@ impl Chat {
                     body,
                 });
             }
-            WriteResult::Profile(_) | WriteResult::Ignores(_) | WriteResult::Updated => {}
+            WriteResult::Introduction(_)
+            | WriteResult::Profile(_)
+            | WriteResult::Ignores(_)
+            | WriteResult::Updated => {}
         }
         self.workspace_poll.invalidate();
         self.page_poll.invalidate();

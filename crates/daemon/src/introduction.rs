@@ -19,7 +19,10 @@ use crate::state::{Journal, Keys, Profile};
 /// Failure to prepare the separate state directory for an introduction.
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError {
-    /// A file or journal operation failed. The driver stops on a journal error.
+    /// The primary journal failed. Stop the driver.
+    #[error(transparent)]
+    Journal(airc_state::Error),
+    /// A private directory or its journal could not be used.
     #[error(transparent)]
     State(#[from] airc_state::Error),
     /// A request, reservation or identity was rejected.
@@ -192,7 +195,10 @@ pub fn provision_private_identity(
         return Err(ProvisionError::EmptyPassphrase);
     }
     check_path(root, true)?;
-    match journal.respond_to_introduction(primary, request, Response::PrivateIdentity, now_ms)?? {
+    match journal
+        .respond_to_introduction(primary, request, Response::PrivateIdentity, now_ms)
+        .map_err(ProvisionError::Journal)??
+    {
         ResponseStatus::PrivateIdentity(saved) => {
             return PrivateParticipant::reopen(root, &saved, passphrase, now_ms);
         }
@@ -218,7 +224,10 @@ pub fn provision_private_identity(
         node: &private.node,
         identity: &private.identity,
     };
-    match journal.respond_to_introduction(primary, request, reserve, now_ms)?? {
+    match journal
+        .respond_to_introduction(primary, request, reserve, now_ms)
+        .map_err(ProvisionError::Journal)??
+    {
         ResponseStatus::PrivateIdentity(saved) if saved.directory == id => Ok(private),
         _ => Err(ProvisionError::Unavailable),
     }
@@ -237,23 +246,24 @@ fn verified_handoff(
     now_ms: u64,
 ) -> Result<(Box<PrivateIdentity>, Handoff), ProvisionError> {
     let row = journal
-        .private(selector)?
+        .private(selector)
+        .map_err(ProvisionError::Journal)?
         .ok_or(ProvisionError::Unavailable)?;
     let request = primary.recover_introduction_request(actor, selector, &row)?;
-    let saved = match journal.respond_to_introduction(
-        primary,
-        &request,
-        Response::PrivateIdentity,
-        now_ms,
-    )?? {
+    let saved = match journal
+        .respond_to_introduction(primary, &request, Response::PrivateIdentity, now_ms)
+        .map_err(ProvisionError::Journal)??
+    {
         ResponseStatus::PrivateIdentity(saved) => saved,
         ResponseStatus::Expired => {
-            let ResponseStatus::PrivateIdentity(saved) = journal.respond_to_introduction(
-                primary,
-                &request,
-                Response::ExpiredPrivateIdentity,
-                now_ms,
-            )??
+            let ResponseStatus::PrivateIdentity(saved) = journal
+                .respond_to_introduction(
+                    primary,
+                    &request,
+                    Response::ExpiredPrivateIdentity,
+                    now_ms,
+                )
+                .map_err(ProvisionError::Journal)??
             else {
                 return Err(ProvisionError::Unavailable);
             };
@@ -266,8 +276,9 @@ fn verified_handoff(
         }
         _ => return Err(ProvisionError::Unavailable),
     };
-    let ResponseStatus::Received { identity, peer } =
-        journal.respond_to_introduction(primary, &request, Response::RecoverContact, now_ms)??
+    let ResponseStatus::Received { identity, peer } = journal
+        .respond_to_introduction(primary, &request, Response::RecoverContact, now_ms)
+        .map_err(ProvisionError::Journal)??
     else {
         return Err(ProvisionError::Unavailable);
     };

@@ -489,10 +489,57 @@ pub enum Request {
         /// Number of identities admitted.
         uses: u32,
     },
+    /// Ask the first participant before contacting the second.
+    IntroductionStart {
+        /// Full identity to ask first.
+        first: String,
+        /// Full identity to ask second.
+        second: String,
+    },
+    /// Remember Just mention for this unordered pair only.
+    IntroductionSuppress {
+        /// Mentioned participant.
+        first: String,
+        /// Other DM participant.
+        second: String,
+    },
+    /// Local outgoing exchanges and contact handoffs.
+    IntroductionActivity {
+        /// Opaque continuation from a previous page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
     /// List the primary identity's pending introduction requests.
     IntroductionRequests {
         /// Local continuation returned by the previous page.
         after: Option<String>,
+    },
+    /// Get the signed request for owner review.
+    IntroductionEvidence {
+        /// Local reference to the exact request.
+        request: String,
+    },
+    /// Explicitly permit one agent to disclose a chosen contact.
+    IntroductionPermit {
+        /// Signed request from the agent.
+        evidence: String,
+        /// Agent's full signing identity.
+        agent: String,
+        /// Selected contact's signing identity.
+        contact: String,
+        /// Verified introducer for this exchange.
+        trust_introducer: String,
+    },
+    /// Manage a separate private identity for one introduction.
+    IntroductionPrivate {
+        /// Local reference to the exact request.
+        request: String,
+        /// Absolute path of the owner-only private root.
+        root: String,
+        /// Separate passphrase supplied on the local socket only.
+        passphrase: String,
+        /// Explicit operation.
+        action: PrivateIntroduction,
     },
     /// Choose the primary identity and explicitly trust this introducer for one request.
     IntroductionAccept {
@@ -500,6 +547,9 @@ pub enum Request {
         request: String,
         /// Verified signing identity trusted to confirm the opposite contact for this exchange.
         trust_introducer: String,
+        /// Signed owner permission for an agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<String>,
     },
     /// Decline or withdraw one local decision before contact release.
     IntroductionDecline {

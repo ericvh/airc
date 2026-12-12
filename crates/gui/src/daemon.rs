@@ -74,6 +74,7 @@ pub(crate) enum Detail {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Workspace {
+    pub introductions: Option<api::IntroductionActivity>,
     pub identity: api::Status,
     pub channels: Vec<api::Channel>,
     pub profile: api::ProfileState,
@@ -119,7 +120,7 @@ pub(crate) struct ThreadKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Watch {
     Sources(u64, local::Keys),
-    Workspace,
+    Workspace(Option<String>),
     Group(String),
     References(Arc<References>),
     Page(PageKey),
@@ -226,6 +227,7 @@ pub(crate) enum WriteResult {
     Profile(api::ProfileState),
     Ignores(api::Ignores),
     MembershipRevocations(api::MembershipRevocations),
+    Introduction(String),
     Updated,
 }
 
@@ -434,7 +436,9 @@ impl Watch {
     fn read(&self, connection: &mut Connection) -> Result<Answer, Error> {
         connection.call(|client| {
             Ok(match self {
-                Self::Workspace => Answer::Workspace(Box::new(workspace(client)?)),
+                Self::Workspace(after) => {
+                    Answer::Workspace(Box::new(workspace(client, after.clone())?))
+                }
                 Self::Sources(_, keys) => Answer::Sources(local::read(client, keys)),
                 Self::References(keys) => Answer::References(keys.names(client)?),
                 Self::Group(channel) => Answer::Group(group(client, channel)?),
@@ -497,7 +501,7 @@ impl Watch {
             };
         }
         match self {
-            Self::Workspace => Event::Workspace(Box::new(take!(Workspace).map(|w| *w))),
+            Self::Workspace(_) => Event::Workspace(Box::new(take!(Workspace).map(|w| *w))),
             Self::Sources(generation, keys) => {
                 Event::Sources(*generation, keys.clone(), take!(Sources))
             }
@@ -1136,11 +1140,73 @@ pub(crate) fn workspace_status(mut status: api::Status) -> api::Status {
     status
 }
 
-fn workspace(client: &mut Client) -> Result<Workspace, Error> {
+// Each daemon page counts *all* private rows, including unrelated records.
+// Follow short or empty pages without giving a large journal unbounded
+// work on the workspace thread. The selected range stays under watch.
+fn introductions(
+    after: Option<String>,
+    mut fetch: impl FnMut(Option<String>) -> Result<api::IntroductionActivity, Error>,
+) -> Result<api::IntroductionActivity, Error> {
+    let mut activity = fetch(after)?;
+    for _ in 1..4 {
+        let Some(next) = activity.next.take() else {
+            break;
+        };
+        let page = fetch(Some(next))?;
+        activity.requests.extend(page.requests);
+        activity.outgoing.extend(page.outgoing);
+        activity.handoffs.extend(page.handoffs);
+        activity.outcomes.extend(page.outcomes);
+        activity.next = page.next;
+    }
+    Ok(activity)
+}
+
+#[test]
+fn introductions_follow_empty_pages_and_refresh_the_selected_range() {
+    let read = |start, pending| {
+        introductions(start, |after| {
+            let index = after.map_or(0, |s| s.parse::<u32>().unwrap());
+            let mut page = api::IntroductionActivity {
+                next: (index < 5).then(|| (index + 1).to_string()),
+                ..Default::default()
+            };
+            if pending && matches!(index, 1 | 5) {
+                page.requests.push(api::IntroductionRequest {
+                    request: index.to_string(),
+                    introducer: "Alice".into(),
+                    approved: false,
+                    expires_ms: 42,
+                });
+            }
+            Ok(page)
+        })
+        .unwrap()
+    };
+    let first = read(None, true);
+    assert_eq!(first.requests[0].request, "1");
+    assert_eq!(first.next.as_deref(), Some("4"));
+    let next = read(first.next.clone(), true);
+    assert_eq!(next.requests[0].request, "5");
+    assert!(next.next.is_none());
+    assert!(read(first.next, false).requests.is_empty());
+}
+
+fn workspace(client: &mut Client, after: Option<String>) -> Result<Workspace, Error> {
     let identity = workspace_status(client.check_version()?);
     let channels = lists::channels(client)?;
     let profile = client.call_as(&Request::ProfileGet)?;
+    // Optional on older daemons.
+    let introductions = if identity.private_dm_references {
+        introductions(after, |after| {
+            client.call_as(&Request::IntroductionActivity { after })
+        })
+        .ok()
+    } else {
+        None
+    };
     Ok(Workspace {
+        introductions,
         identity,
         channels,
         profile,
@@ -1386,6 +1452,9 @@ fn write(client: &mut Client, mut request: Request) -> Result<WriteResult, Error
         Request::ChannelInvite { .. } | Request::ChannelInviteCompact { .. } => {
             client.call_as(request).map(WriteResult::Invite)
         }
+        Request::IntroductionPrivate { .. } => client
+            .call_as::<api::IntroductionValue>(request)
+            .map(|v| WriteResult::Introduction(v.value)),
         Request::ContactIssue { .. } => client.call_as(request).map(WriteResult::CompactContact),
         Request::IgnoreSet { .. } => client.call_as(request).map(WriteResult::Ignores),
         Request::ChannelRevokeBatch { .. } => client

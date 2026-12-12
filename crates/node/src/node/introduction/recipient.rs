@@ -26,6 +26,11 @@ pub struct RecipientRequest {
 }
 
 impl RecipientRequest {
+    /// Locate one saved leg by its authenticated request ID.
+    pub fn selector(id: &Digest) -> [u8; 48] {
+        KeyFingerprint::of(INDEX, &[&id.suite.0.to_be_bytes(), id.bytes.as_slice()]).to_bytes()
+    }
+
     /// Verify the request against the intended local identity.
     pub fn new(
         signed: Signed<Request>,
@@ -44,6 +49,11 @@ impl RecipientRequest {
         })
     }
 
+    /// Signed request for the local owner's review. Never share with the opposite participant.
+    pub fn evidence(&self) -> &Signed<Request> {
+        &self.signed
+    }
+
     /// The authenticated request to display when asking for consent.
     pub fn request(&self) -> &Request {
         &self.request
@@ -56,11 +66,7 @@ impl RecipientRequest {
 
     /// Row selector, authenticated as associated data.
     pub fn journal_key(&self) -> [u8; 48] {
-        KeyFingerprint::of(
-            INDEX,
-            &[&self.id.suite.0.to_be_bytes(), self.id.bytes.as_slice()],
-        )
-        .to_bytes()
+        Self::selector(&self.id)
     }
 }
 
@@ -121,6 +127,10 @@ pub enum Response<'a> {
         /// Signing key held by the fresh node.
         identity: &'a PublicKey,
     },
+    /// Invalidate stale requests and approvals on detected restore.
+    Restore,
+    /// A verified closure sent by the coordinator. Never discard a delivered contact.
+    End,
     /// Dismiss a pending request without informing anyone.
     Dismiss,
     /// Decline or request withdrawal of an uncommitted approval.
@@ -371,7 +381,14 @@ impl Node {
             held.state,
             State::Declined(_) | State::Withdrawing(_) | State::Acknowledged { .. }
         );
-        let status = if matches!(held.state, State::Expired)
+        let status = if matches!(action, Response::Restore) {
+            // Restore cannot tell whether the missing changes included a
+            // withdrawal. Signed refusals still need their original receipt.
+            if matches!(held.state, State::Waiting | State::Accepted(_)) {
+                held.state = State::Expired;
+            }
+            ResponseStatus::Closed
+        } else if matches!(held.state, State::Expired)
             && held.private.is_some()
             && matches!(action, Response::ExpiredPrivateIdentity)
         {
@@ -495,6 +512,14 @@ impl Node {
             }
             (State::RefusalPending { .. }, Response::Decline) => {}
             (State::Withdrawing(_) | State::RefusalPending { .. }, _) => return Ok(Status::Closed),
+            (State::Accepted(approval), Response::End) if approval.delivery.is_none() => {
+                *state = State::Dismissed;
+                return Ok(Status::Closed);
+            }
+            (State::Waiting, Response::End) => {
+                *state = State::Dismissed;
+                return Ok(Status::Closed);
+            }
             (State::Waiting, Response::Receive | Response::ResumeDecision) => {
                 return Ok(Status::Waiting);
             }
@@ -856,5 +881,42 @@ impl Node {
             secret,
             delivery: None,
         })
+    }
+}
+
+impl Node {
+    /// Owner authorisation for exactly one agent, verified request and selected contact.
+    /// The agent must still accept explicitly. Its current delegation determines the owner.
+    pub fn permit_introduction(
+        &self,
+        owner: &PublicKey,
+        handle: &RecipientRequest,
+        contact: PublicKey,
+        trusted: &PublicKey,
+        at: u64,
+    ) -> crate::Result<Signed<Permission>> {
+        if self.signing_hold().is_some() {
+            return Err(Error::SigningHeld);
+        }
+        let local = self.locals.get(owner).ok_or(Error::UnknownIdentity)?;
+        let request = handle.request();
+        if local.owner != *owner
+            || !local.chain.is_empty()
+            || &request.introducer != trusted
+            || request.expires_ms <= at
+            || contact.suite != owner.suite
+            || contact == *owner
+            || contact == *trusted
+        {
+            return Err(Invalid("invalid introduction permission").into());
+        }
+        self.require_current_direct_parties(owner, &request.recipient)?;
+        let permission = Permission {
+            owner: owner.clone(),
+            agent: request.recipient.clone(),
+            request: handle.id().clone(),
+            contact,
+        };
+        Ok(Signed::seal(&permission, &local.secret, &self.registry)?)
     }
 }

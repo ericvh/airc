@@ -90,6 +90,7 @@ impl ParticipantView {
 
 /// What the pane asks for.
 pub(crate) enum PaneAction {
+    Introduce(String),
     Close,
     /// Opens the profile of another participant.
     Open(String),
@@ -202,6 +203,15 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
                 profile.identity.clone(),
                 name.map(str::to_owned),
             ));
+        }
+        if ui
+            .add_sized(
+                [ui.available_width(), 28.0],
+                egui::Button::new("Introduce to…"),
+            )
+            .clicked()
+        {
+            action = Some(PaneAction::Introduce(profile.identity.clone()));
         }
     }
 

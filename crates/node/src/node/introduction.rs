@@ -4,6 +4,8 @@
 mod handoff;
 mod recipient;
 mod sealed;
+mod suggestion;
+mod transport;
 pub use recipient::{
     Challenge, ContactChoice, PreparedResponse, PrivateIdentity, RecipientRequest, Response,
     ResponseStatus,
@@ -55,7 +57,18 @@ impl Introduction {
 
 /// Authenticated coordinator row rediscovered without the initial retry key.
 /// It can be resumed but cannot be used to start a replacement exchange.
+#[derive(Clone)]
 pub struct SavedIntroduction {
+    /// The two local routing identities. Never forward this pair.
+    pub recipients: [PublicKey; 2],
+    /// Request digests in order of issue. Earlier journals may lack the second.
+    pub requests: [Option<Digest>; 2],
+    /// Exclusive deadline for this pair.
+    pub expires_ms: u64,
+    /// Whether both approvals had committed when this row was read.
+    pub committed: bool,
+    /// Terminal outcome at the time of discovery.
+    pub closed: Option<Closure>,
     actor: PublicKey,
     selector: [u8; 48],
 }
@@ -71,7 +84,7 @@ impl SavedIntroduction {
 /// a contact or act on stale approval. Recheck the row on each operation.
 pub enum IntroductionRecord {
     /// The local participant initiated this exchange.
-    Coordinator(SavedIntroduction),
+    Coordinator(Box<SavedIntroduction>),
     /// The local participant received this verified request. Check current
     /// status with [`Response::Receive`] before presenting it.
     Recipient(Box<RecipientRequest>),
@@ -104,6 +117,8 @@ pub enum Action<'a> {
         /// Start with None. Retry with the signed answer from the opposite leg.
         revalidation: Option<&'a Signed<Revalidation>>,
     },
+    /// Close outstanding delivery after restoring potentially stale consent.
+    Restore,
     /// Retrieve the pending request or the previously committed result.
     Resume,
 }
@@ -267,13 +282,26 @@ impl IntroductionReader<'_> {
         };
         if let Ok(plain) = row.open(self.suite, &self.coordinator, selector) {
             let exchange: Exchange = decode_strict(&plain)?;
-            if exchange.first.open(&self.node.registry)?.value.introducer != *self.actor {
+            let first = exchange.first.open(&self.node.registry)?;
+            if first.value.introducer != *self.actor {
                 return Err(Invalid("wrong introduction coordinator").into());
             }
-            return Ok(Some(IntroductionRecord::Coordinator(SavedIntroduction {
-                actor: self.actor.clone(),
-                selector: *selector,
-            })));
+            let second = match &exchange.phase {
+                Phase::Second { request, .. } => Some(request.open(&self.node.registry)?.id),
+                Phase::ClosedSecond { request, .. } => Some(request.clone()),
+                _ => None,
+            };
+            return Ok(Some(IntroductionRecord::Coordinator(Box::new(
+                SavedIntroduction {
+                    committed: exchange.committed(),
+                    closed: exchange.closed(),
+                    recipients: [first.value.recipient, exchange.intended],
+                    requests: [Some(first.id), second],
+                    expires_ms: first.value.expires_ms,
+                    actor: self.actor.clone(),
+                    selector: *selector,
+                },
+            ))));
         }
         let Ok(plain) = row.open(self.suite, &self.recipient, selector) else {
             return Ok(None);
@@ -355,7 +383,9 @@ impl Node {
             return Err(Error::SigningHeld);
         }
         let local = self.locals.get(actor).ok_or(Error::UnknownIdentity)?;
-        self.verify_current_delegation(&local.chain, actor, None, now_ms)?;
+        if !matches!(action, Action::Restore) {
+            self.verify_current_delegation(&local.chain, actor, None, now_ms)?;
+        }
         if !local.chain.is_empty() {
             return Err(Invalid("introduction requires a primary introducer").into());
         }
@@ -407,8 +437,10 @@ impl Node {
         if first.value.introducer != *actor {
             return Err(Invalid("wrong introduction coordinator").into());
         }
-        self.require_current_signer(&first.value.recipient)?;
-        self.require_current_signer(&exchange.intended)?;
+        if !matches!(action, Action::Restore) {
+            self.require_current_signer(&first.value.recipient)?;
+            self.require_current_signer(&exchange.intended)?;
+        }
         if let Action::Start {
             first: a,
             second: b,
@@ -422,7 +454,9 @@ impl Node {
         }
         // Record a deadline even under a signing hold. Before the deadline
         // only a refusal can advance the exchange while signing is held.
-        if exchange.closed().is_none() && now_ms >= first.value.expires_ms {
+        if exchange.closed().is_none()
+            && (matches!(action, Action::Restore) || now_ms >= first.value.expires_ms)
+        {
             if exchange.committed() {
                 exchange.delivery_expired = true;
             } else {

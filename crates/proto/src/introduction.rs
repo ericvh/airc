@@ -9,6 +9,8 @@
 
 mod consent;
 mod contact;
+/// Authenticated, versioned introduction traffic.
+pub mod delivery;
 pub use consent::{Confirmation, Permission, RefusalOutcome, RefusalReceipt, Revalidation};
 pub use contact::{Contact, Disclosure, Relay};
 

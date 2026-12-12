@@ -34,6 +34,8 @@ impl Shared {
         let revision = revisions(&core.node);
         if self.owner_only(&core, &datagram.from) {
             core.node.handle_owner_contact(datagram, now());
+        } else if airc_proto::introduction::delivery::Frame::recognizes(&datagram.bytes) {
+            self.receive_introduction(&mut core, datagram, now());
         } else {
             core.node
                 .handle_with_peer_key(datagram, peer_key, now(), || {
@@ -107,6 +109,7 @@ impl Shared {
             for peer in owner_routes.difference(&peers) {
                 let _ = node.sync_owner_contact(peer, now());
             }
+            self.drive_introductions(&mut core, ticks.is_multiple_of(SYNC_EVERY * 10), now());
             self.rejoin(&mut core);
             self.forget_join_observations(&mut core);
             core.lifecycle_uploads.expire(Instant::now());

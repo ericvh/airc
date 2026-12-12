@@ -35,7 +35,10 @@ fn clicking_offline_status_retries_before_the_next_poll() {
         .commands
         .send(crate::daemon::Query::Watch(
             crate::daemon::Slot::Workspace,
-            Some((crate::daemon::Watch::Workspace, Duration::from_secs(60))),
+            Some((
+                crate::daemon::Watch::Workspace(None),
+                Duration::from_secs(60),
+            )),
         ))
         .unwrap();
     std::thread::sleep(Duration::from_millis(200));

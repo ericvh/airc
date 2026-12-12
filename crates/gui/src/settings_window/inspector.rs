@@ -60,6 +60,7 @@ fn settings_inspector() {
     }))
     .expect("a sample status");
     let workspace = crate::daemon::Workspace {
+        introductions: None,
         identity,
         channels: Vec::new(),
         profile: api::ProfileState {
