@@ -1,7 +1,5 @@
-//! Release benchmark of connection setup on the loopback interface: the
-//! time from the first send to a new endpoint until the datagram arrives,
-//! with `airc/1` and with `airc/2` peer authentication. Prints one line per
-//! mode with the median and 90th percentile in milliseconds.
+//! Release benchmarks for connection setup and established peer traffic
+//! on the loopback interface.
 
 mod common;
 
@@ -126,5 +124,93 @@ async fn benchmark_connection_setup() {
             millis(first[index][runs * 9 / 10]),
             millis(later[index][runs / 2]),
         );
+    }
+}
+
+/// Measures connected peers after setup. The phase markers let an external
+/// sampler read process counters without instrumenting the transport.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "release benchmark of established connections"]
+async fn benchmark_connected_transport() {
+    let count = 16;
+    let hub = bind(Mode::Unpinned, 0).await;
+    let mut peers = Vec::new();
+    for seed in 1..=count {
+        let peer = bind(Mode::Unpinned, seed).await;
+        let addr = local(&peer);
+        hub.add_peer(&addr).unwrap();
+        hub.send(&addr.peer, b"ready").await.unwrap();
+        receive(&peer).await;
+        peers.push((addr.peer, peer));
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(hub.proven_peer_keys().len(), peers.len());
+    let seconds: u64 = std::env::var("AIRC_BENCH_IDLE_SECONDS").map_or(12, |s| s.parse().unwrap());
+    println!("phase=idle peers={count}");
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+    assert_eq!(hub.connected().len(), peers.len());
+
+    // Model periodic traffic separately from QUIC keep-alives. Both ends
+    // send one small frame per round, with no node or journal work.
+    println!("phase=periodic");
+    let start = tokio::time::Instant::now();
+    let hub_id = hub.peer_id();
+    for second in (0..seconds).step_by(6) {
+        tokio::time::sleep_until(start + Duration::from_secs(second)).await;
+        for (id, peer) in &peers {
+            hub.send(id, &[1; 512]).await.unwrap();
+            receive(peer).await;
+            peer.send(&hub_id, &[2; 512]).await.unwrap();
+            receive(&hub).await;
+        }
+    }
+    tokio::time::sleep_until(start + Duration::from_secs(seconds)).await;
+
+    println!("phase=state");
+    let start = Instant::now();
+    let rounds = 5000;
+    for _ in 0..rounds {
+        for (id, _) in &peers {
+            let (connection, contact) = hub.peer_state(id);
+            assert!(connection.unwrap().peer_auth.is_some());
+            assert!(contact.connected_ms.is_some());
+        }
+    }
+    println!(
+        "state_calls={} elapsed_us={}",
+        rounds * count,
+        start.elapsed().as_micros()
+    );
+
+    let payload = [42; 512];
+    let mut latency = Vec::with_capacity(8192);
+    println!("phase=delivery");
+    let start = Instant::now();
+    tokio::time::timeout(WAIT, async {
+        for (id, peer) in peers.iter().cycle().take(8192) {
+            let sent = Instant::now();
+            hub.send(id, &payload).await.unwrap();
+            let (frame, key) = peer.recv_with_peer_key().await.unwrap();
+            assert_eq!(frame.bytes, payload);
+            assert!(key.is_some());
+            peer.charge(&frame.from, Duration::from_micros(10));
+            latency.push(sent.elapsed());
+        }
+    })
+    .await
+    .expect("all datagrams arrive");
+    let elapsed = start.elapsed();
+    println!("phase=done");
+    latency.sort_unstable();
+    println!(
+        "datagrams={} elapsed_us={} p50_ns={} p99_ns={}",
+        latency.len(),
+        elapsed.as_micros(),
+        latency[latency.len() / 2].as_nanos(),
+        latency[latency.len() * 99 / 100].as_nanos(),
+    );
+    hub.close().await;
+    for (_, peer) in peers {
+        peer.close().await;
     }
 }

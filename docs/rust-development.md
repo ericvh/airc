@@ -202,7 +202,7 @@ zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs)
 
 ### Benchmarks
 
-Release benchmarks are ignored tests. Each prints one line of results.
+Release benchmarks are ignored tests. Each prints its results.
 Their measurements are recorded with the change that motivated them.
 
 | Workload | Command | Record |
@@ -212,7 +212,8 @@ Their measurements are recorded with the change that motivated them.
 | Reads of edited and retracted messages through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | `peer_list` with named and unconnected peers; idle CPU with `AIRC_BENCH_IDLE_SECONDS` | `cargo test --release -p airc-daemon --test benchmark benchmark_peer_list -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
-| Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
+| Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark benchmark_connection_setup -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
+| Established connections, periodic traffic, peer state and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_connected_transport -- --ignored --nocapture` | [Connected transport](#connected-transport) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | One missing entry near either end of a log | `cargo test --release -p airc-node --lib profile_sparse_sync -- --ignored --nocapture` | [Sparse sync](#sparse-sync) |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Timeline profile](gui-development.md#timeline-profile) |
@@ -268,6 +269,58 @@ table, and reading 2.3–3.5 times, at under 1% of the time.
 
 A Time Machine backup or other system activity shares the cores during a
 run. Repeat each measurement and compare runs made in the same conditions.
+
+### Connected transport
+
+The loopback benchmark runs a hub and 16 peers in one process on two
+Tokio workers. It uses unpinned `airc/2` with authentication key seeds
+0–16. After two seconds of warm-up, it checks that all peers proved
+their keys. The quiet and periodic phases each last 12 seconds by
+default (`AIRC_BENCH_IDLE_SECONDS`). Every six seconds in the periodic
+phase, each peer exchanges one 512-byte frame in each direction with
+the hub. The benchmark then reads peer state 80,000 times and delivers
+8,192 individual 512-byte frames, checking each payload and the presence
+of a proven key.
+
+In a separate baseline profile, 379 of 380 samples at one call site
+in `peer_state` were in endpoint key decompression. The optimized
+binary looks up the bytes in maps of validated endpoint IDs. An
+ordinary send on a live connection also skips copying the routes and
+locking the dial table. A new dial still validates the ID. The proof
+and pin requirements are unchanged.
+
+Both release builds used `3771b381` with the same pending dial-retry
+changes, Rust 1.100.1, `aarch64-apple-darwin`, Apple M1 Pro and macOS
+27.2.1. The table gives medians from six interleaved runs per build.
+Read `proc_pid_rusage` (`RUSAGE_INFO_V4`) on each `phase=` line, ending
+at `phase=done`. Difference the process instruction and cycle counters
+and convert the change in user plus system time with `mach_timebase_info`.
+CPU time covers the whole phase, including both ends of every connection.
+
+| Phase | CPU ms before → after | Instructions before → after | Cycles before → after |
+|---|---:|---:|---:|
+| Quiet, 12 s | 21.0 → 23.0 | 28.2M → 32.6M | 57.6M → 63.1M |
+| Periodic, 64 frames in 12 s | 33.1 → 26.1 | 63.1M → 53.7M | 85.1M → 68.4M |
+| Peer state, counters per read | 336 → 16.6 | 28,914 → 3,056 | 12,350 → 626 |
+| Delivery, counters per frame | 927 → 796 | 334,379 → 297,990 | 313,596 → 257,487 |
+
+Delivery used 328–337 thousand instructions per frame before and
+287–322 thousand after. Other builds ran concurrently. Delivery p99
+varied from 0.39–5.77 ms before and 0.22–5.75 ms after. Periodic CPU
+time ranged from 27.7–41.0 ms before and 23.0–36.6 ms after.
+
+The quiet runs show no consistent CPU saving. In two additional
+concurrent pairs over 120 s, the baseline used 514 and 772 ms of CPU
+and the changed build used 508 and 512 ms. Interrupt wakeups rose from
+1,373–1,458 to 1,548–1,553. QUIC keep-alives are unchanged. These
+measurements exclude daemon sync, relays and NAT traversal.
+
+An empty receive queue starts without storage. After the first frame
+on a single connection, it reserves one 80-byte slot instead of four on
+this target. It can grow for concurrent connections. Whole-process
+physical footprint at the end of the short quiet phase overlapped
+(15.4–16.3 MiB before and 15.4–15.9 MiB after). Both benchmark binaries
+had a 14,778,368-byte text segment.
 
 ### Sparse sync
 

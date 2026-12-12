@@ -50,9 +50,14 @@ pub(super) fn peer_id(id: &EndpointId) -> PeerId {
     PeerId(id.as_bytes().to_vec())
 }
 
+/// Lookup key for maps populated with validated endpoint IDs. Constructing
+/// an endpoint for a new route or dial still checks the curve point.
+pub(super) fn endpoint_bytes(peer: &PeerId) -> Result<&[u8; 32], Error> {
+    peer.0.as_slice().try_into().map_err(|_| Error::PeerId)
+}
+
 pub(super) fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
-    let bytes: &[u8; 32] = peer.0.as_slice().try_into().map_err(|_| Error::PeerId)?;
-    EndpointId::from_bytes(bytes).map_err(|_| Error::PeerId)
+    EndpointId::from_bytes(endpoint_bytes(peer)?).map_err(|_| Error::PeerId)
 }
 
 #[derive(Default)]
@@ -107,7 +112,7 @@ impl AddressBook {
         &self.advertised.peers
     }
 
-    pub(super) fn contains(&self, peer: &EndpointId) -> bool {
+    pub(super) fn contains(&self, peer: &[u8; 32]) -> bool {
         self.advertised.peers.contains_key(peer)
             || self.private.peers.contains_key(peer)
             || self.sponsored.peers.contains_key(peer)
@@ -119,13 +124,13 @@ impl AddressBook {
             || self.sponsored.direct.contains_key(socket)
     }
 
-    pub(super) fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
+    pub(super) fn route(&self, peer: &[u8; 32]) -> Option<EndpointAddr> {
         match (
             self.advertised.peers.get(peer),
             self.private.peers.get(peer),
         ) {
             (Some(public), Some(private)) => Some(EndpointAddr::from_parts(
-                *peer,
+                public.id,
                 public.addrs.union(&private.addrs).cloned(),
             )),
             (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
@@ -137,6 +142,34 @@ impl AddressBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_borrowed_endpoint_matches_only_its_own_routes() {
+        let id = ::iroh::SecretKey::from_bytes(&[1; 32]).public();
+        let other = ::iroh::SecretKey::from_bytes(&[2; 32]).public();
+        let public = "127.0.0.1:5000".parse().unwrap();
+        let private = "127.0.0.1:5001".parse().unwrap();
+        let mut book = AddressBook::default();
+        book.add_advertised(EndpointAddr::new(id).with_ip_addr(public));
+        book.add_private(EndpointAddr::new(id).with_ip_addr(private));
+
+        let peer = peer_id(&id);
+        let bytes = endpoint_bytes(&peer).unwrap();
+        assert!(book.contains(bytes));
+        assert_eq!(
+            book.route(bytes),
+            Some(
+                EndpointAddr::new(id)
+                    .with_ip_addr(public)
+                    .with_ip_addr(private)
+            )
+        );
+        assert!(!book.contains(other.as_bytes()));
+        assert!(book.route(other.as_bytes()).is_none());
+        let mut longer = peer;
+        longer.0.push(0);
+        assert!(endpoint_bytes(&longer).is_err());
+    }
 
     #[test]
     fn a_socket_stays_indexed_only_while_an_approved_route_uses_it() {
