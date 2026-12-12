@@ -5,13 +5,18 @@ import hashlib
 import json
 import re
 import shutil
+import time
 import tomllib
 from pathlib import Path
 
+import workspace
 from participant import check_disk
-from runtime import coding, require, worker
+from runtime import coding, locked, require, worker
 
 INDEX = "index.crates.io-1949cf8c6b5b557f"
+# The installed zipapp can be replaced while a trial is running. Keep the
+# same helper for normal turns and later pressure recovery, even on old images.
+WORKSPACE_COMMAND = ("python3", "-I", "-c", workspace.__loader__.get_source("workspace"))
 METADATA = "cargo metadata --offline --locked --format-version 1 --filter-platform \"$(rustc -vV | sed -n 's/^host: //p')\" >/dev/null"
 
 
@@ -112,18 +117,45 @@ def refill(s, lock):
         )
 
 
+def headroom(directory, s):
+    host = shutil.disk_usage(directory).free // 1048576
+    vm = int(worker(s, "df", "-Pm", "/build").splitlines()[-1].split()[3])
+    s["service"].update(host_free_mib=host, docker_free_mib=vm)
+    return host >= 10240 and vm >= 6144
+
+
+def space(directory, s):
+    """Serialize idle cache recovery across roles while Docker returns space to the host."""
+    if headroom(directory, s):
+        return
+    o = s["service"]
+    if coding(s) and not o.get("in_turn") and time.time() >= o.get("trim_after", 0):
+        shared = directory.parent / ".disk-pressure"
+        try:
+            with locked(shared):
+                stamp = shared / "last-trim"
+                if headroom(directory, s):
+                    return
+                if not stamp.exists() or time.time() - stamp.stat().st_mtime >= 45:
+                    result = worker(s, *WORKSPACE_COMMAND, "--pressure", timeout=60)
+                    if result.isdecimal():
+                        stamp.touch()
+                        o["trim_after"] = time.time() + 600
+                        if headroom(directory, s):
+                            return
+        except BlockingIOError:
+            pass
+    raise Unavailable("Low host or Docker disk")
+
+
 def check(directory, s, lock):
+    space(directory, s)
     try:
         check_disk(s)
     except RuntimeError:
         if s.get("disk_blocker"):
             raise Unavailable("Workspace disk limit") from None
         raise
-    host = shutil.disk_usage(directory).free // 1048576
-    vm = int(worker(s, "df", "-Pm", "/build").splitlines()[-1].split()[3])
-    s["service"].update(host_free_mib=host, docker_free_mib=vm)
-    if host < 10240 or vm < 6144:
-        raise Unavailable("Low host or Docker disk")
     if not coding(s):
         return
     try:

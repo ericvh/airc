@@ -205,9 +205,14 @@ primary stream. Every role checks the main stream and followed streams.
 The local queue survives restarts independently of AiRC read cursors.
 A mention, watched reply or assigned task wakes the agent. It classifies
 each chat as `seen`, `answered`, `handed_off` or `waiting` in its local
-`handled` map. The runner confirms replies by signing identity and parent
-ID. An unresolved entry gets one follow-up. A reaction leaves a question
-open and a chat reply leaves a structured task open.
+`handled` map. A value may be a string or an object with a `state` field.
+The runner confirms replies by signing identity and parent ID, regardless
+of any reply ID the model returns. Each turn receives up to 50 new or
+due conversations. An unresolved chat gets follow-ups after one minute
+and ten more minutes, within the grant. Later turns can still resolve
+deferred items. Missing classifications and unanswered questions have
+separate statuses. A reaction leaves a question open and a chat reply
+leaves a structured task open.
 
 A teammate can use `request` for an independent check by another
 same-owner agent in the group, within the assignment deadline. It
@@ -289,7 +294,12 @@ airc-dev integrate integrator --approve merge
 Run `airc-dev resume NAME --approve codex` for each original assignment
 under separate supervisors. The integrator uses its own AiRC identity,
 an offline checkout and a build volume. It runs a fixed procedure and
-needs no model login. Inspect its queue with `airc-dev status integrator`.
+needs no model login. Use `airc-dev status integrator` and inspect
+`service.current_prs` for the latest registered head and attempt per PR.
+`review` awaits a signed decision, while `queued` has approval.
+`service.jobs` retains earlier heads and their results.
+The [trial report](../../docs/development-agent-trial.md) records the
+observed recovery behaviour, pending work and next checks.
 Use `airc-dev stop NAME` for cancellation. An interrupted integration
 process can restart with the same `integrate` command before expiry.
 
@@ -308,10 +318,22 @@ and the separate roadmap task alone.
    next line is `approve hugoferreira/airc!N` or
    `changes hugoferreira/airc!N` with the actual PR number. A replacement
    head needs another review. This decision belongs to AiRC.
-3. The integrator creates a signed task per head. It marks approved PRs
+3. The integrator creates a signed task per attempt. It marks approved PRs
    ready, checks the forge status and tests the combined Git tree offline
    in approval order. A blocked entry can yield to another ready PR.
-   A conflict, requested change or failed test returns to the author.
+   A local test failure records the candidate, command, exit status and
+   first failing Rust test name when available. Raw output stays out of
+   chat. After 90 seconds the same approved head gets one automatic
+   retest behind fresh work. A repeated failure needs a change in a
+   touched crate, a workspace manifest, lockfile or Cargo configuration
+   on master before another automatic attempt. Each attempt keeps the
+   earlier task and receipt. A new head needs a new signed review.
+   Conflicts, requested changes and failed forge checks return to the author.
+   For a failure reproduced on master, the author can submit an
+   independent fix with top-level `"new_pr": true` in the `ready` result.
+   Base the fix on master and exclude the failed topic. Repairers still
+   need the signed master review in `reports`. The original PR keeps its
+   own branch, review and test history.
 4. The integrator alone can fast-forward master to the tested two-parent
    commit. It requires a live publication lease and the same base and
    head. It confirms the commit in master and the merged PR on GitHub
@@ -321,6 +343,10 @@ Use `python3 -B scripts/development-agents/check_service.py --images "$revision"
 to exercise staged images in a disposable group before handover.
 The [local Git tests](test_pulls.py) exercise branch ownership, review
 binding, stale bases, queue order, lost responses and merge publication.
+
+The offline import skips commits already present. At twelve Git packs
+it consolidates repeated copies of the public history, retaining even
+commits that have no branch yet.
 
 ### Write a pull request for a maintainer
 
@@ -526,6 +552,13 @@ a revoked key again if it may have been exposed.
 
 ## Stop and recover
 
+Standing assignments back off after timeouts or interrupted turns, up
+to ten minutes between attempts. The runner stops orphaned work and
+checks the checkpoint and grant before resuming. During a known owner
+outage the containers remain stopped while the runner checks for the
+same owner at intervals of up to a minute. Cancellation, grant loss,
+uncertain direct publication and expiry still prevent further work.
+
 For a one-turn session, if a read-only assignment check times out, the supervisor checks the
 deadline and retries verification once from the owner's view. A revoked
 grant, a mismatched identity or a second timeout stops the assignment.
@@ -567,6 +600,13 @@ debug build lock. At 80% usage it removes old debug incremental output.
 If usage still reaches 90% it also removes generated debug dependencies,
 build script outputs and fingerprints. It leaves the checkout, offline
 Cargo home and installed tools alone.
+
+The host and Docker VM also need 10 GiB and 6 GiB free respectively.
+If either falls below its floor, a coding worker can reclaim its idle
+debug outputs even below its own quota. A shared lock and a 45-second
+cooldown allow Docker to return space before another worker cleans.
+Each worker waits ten minutes between pressure cleanups. The runner
+checks both floors again before continuing.
 
 During a long command the worker samples usage every two seconds. At the
 limit it stops that command, reclaims cache and reports what happened

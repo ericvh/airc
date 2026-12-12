@@ -94,6 +94,45 @@ class Trial(unittest.TestCase):
             self.assertTrue(self.s["service"]["again"])
             self.assertIn("missing or invalid", pulls.instructions(self.s))
 
+    def test_standalone_base_repair_preserves_the_failed_revision(self):
+        s = self.s
+        integration.migrate(s, self.trial, {})
+        s.update(base=self.item["base"])
+        old = dict(self.item, state="failed")
+        o = s["service"]
+        o.update(revising=old["head"], pulls=[old], watch_authors=["reviewer"])
+        result = {"head": "d" * 40, "checks": ["pairing test"]}
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch("pulls.description", return_value="public"),
+            patch("deploy.publication", return_value=(result["head"], b"data")),
+            patch("pulls.worker", return_value=s["base"]) as ancestor,
+            patch("pulls.delivery.handoffs", return_value=[]) as reports,
+            patch("pulls.finish") as finish,
+        ):
+            with self.assertRaises(pulls.Retry):
+                pulls.submit(Path(d), s, Mock(), result)
+            result["new_pr"] = True
+            with self.assertRaises(pulls.Retry):
+                pulls.submit(Path(d), s, Mock(), result)
+            reports.return_value = [{"report": "signed"}]
+            ancestor.return_value = old["head"]
+            with self.assertRaises(pulls.Retry):
+                pulls.submit(Path(d), s, Mock(), result)
+            ancestor.return_value = s["base"]
+            old["state"] = "changes"
+            with self.assertRaises(pulls.Retry):
+                pulls.submit(Path(d), s, Mock(), result)
+            finish.assert_not_called()
+            old["state"] = "failed"
+            pulls.submit(Path(d), s, Mock(), result)
+            finish.assert_called_once()
+            self.assertEqual(o["revising"], old["head"])
+            self.assertEqual(o["submitting"]["ref"], s["branch"] + "-" + result["head"][:12])
+            self.assertNotIn("previous", o["submitting"])
+            self.assertEqual(o["submitting"]["links"], reports.return_value)
+            self.assertNotIn("check_topic", o)
+
     def test_draft_revision_and_manual_edits(self):
         s = self.s
         integration.migrate(s, self.trial, {})
@@ -140,6 +179,20 @@ class Trial(unittest.TestCase):
         ):
             with patch("pulls.outcomes", side_effect=states):
                 self.assertIs(pulls.shared_failure(self.item, "c" * 40), expected)
+
+    def test_integration_failures_include_only_the_first_test_name(self):
+        cmd = "cargo test --offline"
+        with patch("integration.worker") as run:
+            run.return_value = "exit 0"
+            self.assertIsNone(integration.check_command(self.s, cmd, 60))
+            run.return_value = "gui::pairing\nexit 101"
+            reason = integration.check_command(self.s, cmd, 60)
+            self.assertIn("gui::pairing", reason)
+            self.assertIn("101", reason)
+            run.return_value = "private output\nexit 0"
+            self.assertIn("Unconfirmed", integration.check_command(self.s, cmd, 60))
+            run.side_effect = RuntimeError("ignored details")
+            self.assertIn("Worker failed", integration.check_command(self.s, cmd, 60))
 
     def test_author_has_no_master_path(self):
         integration.migrate(self.s, self.trial, {"daemon": "new"})
@@ -266,6 +319,19 @@ class Trial(unittest.TestCase):
         ):
             self.assertEqual([k for k, _, _ in integration.queue(Path(d), self.s)], ["two", "one"])
 
+    def test_stale_first_branch_does_not_hide_second_review(self):
+        second = dict(self.item, number=43, head="c" * 40, ref="other", started=2)
+        first = dict(self.item, started=1)
+        mirror = Mock()
+        mirror.observe.return_value = second["head"]
+        mirror.contains.return_value = True
+        with (
+            patch("pulls.entries", return_value=[("one", first), ("two", second)]),
+            patch("pulls.lookup", side_effect=[pulls.Retry("changed"), {"state": "open"}]),
+        ):
+            self.assertEqual(pulls.review_next(None, self.reviewer, mirror), second["head"])
+            self.assertEqual(self.reviewer["service"]["pull_review"], 43)
+
     def test_ci_pending_failed_or_missing_cannot_pass(self):
         for state, conclusion, expected in [
             ("queued", None, "waiting"),
@@ -284,6 +350,124 @@ class Trial(unittest.TestCase):
                 self.assertEqual(integration.checks(self.item), expected)
         with patch("pulls.api", return_value={"total_count": 0, "check_runs": []}):
             self.assertEqual(integration.checks(dict(self.item, code=True)), "waiting")
+
+    def test_retry_keeps_cancelled_task_and_requires_a_fresh_test(self):
+        s = self.s
+        integration.migrate(s, dict(self.trial, reviewer="other"), {})
+        failed = {
+            "number": 42,
+            "state": "failed",
+            "candidate": "d" * 40,
+            "base": self.item["base"],
+            "approved": 10,
+            "report": "signed",
+            "task": "first",
+            "receipt": "old",
+            "result": "cancel",
+        }
+        s["service"]["jobs"] = {self.item["head"]: failed}
+        mirror = Mock()
+        mirror.observe.return_value = self.item["base"]
+        mirror.contains.side_effect = lambda a, b: a == b
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("pulls.sibling", return_value=self.reviewer),
+            patch("participant.membership", return_value=True),
+            patch("pulls.entries", return_value=[("one", self.item)]),
+            patch("integration.accepted", return_value=None) as accepted,
+            patch("pulls.lookup", return_value={"state": "open"}),
+            patch("participant.agent", return_value={"id": "second"}) as task,
+        ):
+            d = Path(tmp)
+            self.assertEqual(integration.queue(d, s, mirror), [])
+            task.assert_not_called()
+            accepted.return_value = {"decision": "approve", "reviewed_at": 10, "report": "signed"}
+            ready = integration.queue(d, s, mirror)
+            self.assertEqual(len(ready), 1)
+            job = ready[0][-1]
+            self.assertEqual(job["attempts"][0]["result"], "cancel")
+            self.assertNotIn("candidate", job)
+            self.assertNotIn("tested_base", job)
+            self.assertEqual(job["task"], "second")
+            key = task.call_args.args[-1]
+            self.assertNotEqual(key, integration.coordination.key("integrate", self.item["head"]))
+            integration.queue(d, s, mirror)
+            task.assert_called_once()
+            self.assertEqual(integration.attempt_id(job, "failed"), "failed/retry-1")
+            self.assertEqual(integration.attempt_id(job["attempts"][0], "failed"), "failed")
+
+    def test_retry_never_loops_on_the_same_base_or_bypasses_forge_failure(self):
+        mirror = Mock()
+        mirror.contains.side_effect = lambda a, b: b == self.item["base"]
+        job = {
+            "candidate": "c" * 40,
+            "base": self.item["base"],
+            "approved": 1,
+            "result": "id",
+            "receipt": "id",
+        }
+        self.assertFalse(
+            integration.retryable(mirror, self.item, dict(job, failure_kind="ci"), "e" * 40)
+        )
+        self.assertFalse(
+            integration.retryable(mirror, self.item, dict(job, retry_at=self.end), "e" * 40)
+        )
+        job["attempts"] = [{}]
+        self.assertFalse(integration.retryable(mirror, self.item, job, self.item["base"]))
+        mirror.git.side_effect = [
+            "crates/gui/src/thread.rs",
+            "docs/readme.md",
+            "crates/gui/src/thread.rs",
+            "crates/gui/src/app/tests.rs",
+        ]
+        self.assertFalse(integration.retryable(mirror, self.item, job, "e" * 40))
+        self.assertTrue(integration.retryable(mirror, self.item, job, "e" * 40))
+
+    def test_retest_and_merge_release_writer_revision_without_losing_work(self):
+        s = self.s
+        s["pr_trial"] = {"integrator": "runner"}
+        item = dict(self.item, state="failed")
+        o = s["service"]
+        o.update(pulls=[item], revising=item["head"], retained="saved")
+        job = {"state": "failed", "candidate": "c" * 40}
+        other = {"service": {"jobs": {item["head"]: job}}}
+        with patch("pulls.sibling", return_value=other):
+            self.assertTrue(pulls.update(None, s))
+            self.assertEqual(item["state"], "retesting")
+            self.assertNotIn("revising", o)
+            job.update(attempts=[{}])
+            self.assertTrue(pulls.update(None, s))
+            self.assertEqual(o["revising"], item["head"])
+            job.update(state="merged", merged="f" * 40)
+            self.assertTrue(pulls.update(None, s))
+            self.assertNotIn("revising", o)
+            self.assertEqual(o["retained"], "saved")
+
+    def test_lost_receipt_replays_only_the_completion(self):
+        s = self.s
+        s["name"] = "airc-dev-" + "b" * 16
+        integration.migrate(s, dict(self.trial, reviewer="other"), {})
+        item = dict(self.item, author="writer", links=[])
+        job = {"number": 42, "state": "testing", "task": "request"}
+        s["service"]["jobs"] = {item["head"]: job}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("integration.sign", return_value="receipt") as sign,
+            patch("pulls.sibling", return_value=self.reviewer),
+            patch("participant.membership", return_value=True),
+            patch("pulls.entries", return_value=[("one", item)]),
+            patch(
+                "participant.agent", side_effect=[RuntimeError("lost"), {"id": "cancel"}]
+            ) as task,
+        ):
+            d = Path(tmp)
+            with self.assertRaisesRegex(RuntimeError, "lost"):
+                integration.finish(d, s, item, job, "failed", "Test failed")
+            restored = pulls.r.load(d)
+            self.assertEqual(integration.queue(d, restored), [])
+            self.assertEqual(sign.call_args_list[0].args[3:], sign.call_args_list[1].args[3:])
+            self.assertEqual(task.call_args_list[0].args[-1], task.call_args_list[1].args[-1])
+            self.assertEqual(restored["service"]["jobs"][item["head"]]["state"], "failed")
 
     def test_topic_retry_recovers_pr_and_resets_only_after_confirmation(self):
         s = self.s

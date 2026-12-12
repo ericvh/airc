@@ -147,6 +147,18 @@ class Assignment(unittest.TestCase):
         self.assertTrue(wake.relevant(self.s, self.row(author="reviewer"), "review"))
         self.assertFalse(wake.relevant(self.s, self.row(author="reviewer"), "roadmap"))
 
+    def test_status_distinguishes_new_heads_and_approvals_from_prior_failures(self):
+        self.o["jobs"] = {
+            BASE: {"number": 1, "state": "failed"},
+            HEAD: {"number": 1, "state": "review", "approved": 123, "attempts": [{}]},
+            NEW: {"number": 2, "state": "review"},
+        }
+        summary = service.summary(self.s)
+        self.assertEqual(summary["current_prs"][1]["state"], "queued")
+        self.assertEqual(summary["current_prs"][1]["attempt"], 2)
+        self.assertEqual(summary["current_prs"][2]["state"], "review")
+        self.assertEqual(summary["jobs"][BASE]["state"], "failed")
+
     def test_idle_mention_and_unmentioned_thread_resume_after_crash(self):
         other = self.row(mentions=["self"], text="Ping")
         question = self.row(id=REPLY, refers_to="own", author="peer", text="Which branch?")
@@ -209,6 +221,81 @@ class Assignment(unittest.TestCase):
         ):
             wake.collect(self.s)
         self.assertEqual(self.o["handled"][MID]["reply"], "new")
+
+    def test_object_dispositions_recover_prior_stalled_triage_once(self):
+        self.o["triage"] = True
+        self.o["pending"] = {
+            mid: {
+                "kind": "chat",
+                "stream": "review",
+                "question": True,
+                "attempts": 2,
+                "due": self.o["end"],
+                "classified": True,
+            }
+            for mid in (MID, REPLY)
+        }
+        with patch("wake.history", return_value=[]):
+            batch = wake.collect(self.s)
+            self.assertEqual(batch, [MID, REPLY])
+            wake.completed(
+                self.s,
+                batch,
+                handled={
+                    MID: {"state": "seen"},
+                    REPLY: {"state": "answered", "reply": "unverified"},
+                },
+            )
+            self.assertNotIn(MID, self.o["pending"])
+            self.assertNotIn(REPLY, self.o["handled"])
+            self.assertTrue(self.o["pending"][REPLY]["question"])
+            self.assertFalse(wake.collect(self.s))
+            wake.completed(self.s, [], handled={REPLY: {"state": "waiting"}})
+            self.assertFalse(wake.collect(self.s))
+            wake.completed(self.s, [], handled={REPLY: "seen"})
+            self.assertFalse(self.o["pending"])
+
+    def test_omitted_triage_does_not_spend_attempts_outside_batch(self):
+        self.o["triage"] = True
+        events = [self.row(position=i + 1, id=str(i), mentions=["self"]) for i in range(51)]
+        with patch("wake.history", side_effect=[events, [], [], []]):
+            batch = wake.collect(self.s)
+            self.assertEqual(len(batch), 50)
+            wake.completed(self.s, batch)
+            self.assertEqual(wake.collect(self.s), ["50"])
+            self.assertEqual(self.o["pending"]["50"]["attempts"], 0)
+            self.assertTrue(self.o["pending"]["0"]["needs_triage"])
+
+    def test_transient_interruptions_back_off_until_recovery_or_cancellation(self):
+        pauses = []
+
+        def pause(d, s, delay):
+            pauses.append(delay)
+            if len(pauses) == 5:
+                (d / "cancel").touch()
+
+        with (
+            patch("service.pause", side_effect=pause),
+            patch("service.cycle", side_effect=[service.TurnInterrupted()] * 4 + [15]) as cycle,
+        ):
+            service.supervise(self.d, self.s, Mock(), resume=False, watcher=Mock(poll=lambda: None))
+        self.assertEqual(pauses, [10, 20, 40, 80, 15])
+        self.assertEqual(cycle.call_count, 5)
+
+    def test_transient_retry_never_repeats_pending_publication_or_lost_grant(self):
+        for error, pending in [
+            (service.TurnInterrupted(), "pending"),
+            (RuntimeError("revoked"), None),
+        ]:
+            self.s["delivery"] = pending
+            with (
+                patch("service.cycle", side_effect=error) as cycle,
+                self.assertRaises(RuntimeError),
+            ):
+                service.supervise(
+                    self.d, self.s, Mock(), resume=False, watcher=Mock(poll=lambda: None)
+                )
+            cycle.assert_called_once()
 
     def test_fence_must_match_at_both_replicas(self):
         grant = {"request": MID, "counter": 4, "deadline_ms": time.time() * 1000 + 60000}
@@ -344,6 +431,7 @@ class Assignment(unittest.TestCase):
 
     def test_interrupted_writer_preserves_partial_work(self):
         self.s["phase"] = "working"
+        self.o.update(in_turn=True, turn_history=[{"turn": 1, "start": time.time()}])
         with (
             patch("runtime.stop"),
             patch("participant.start_node"),
@@ -355,6 +443,8 @@ class Assignment(unittest.TestCase):
         ):
             service.restart(self.d, self.s)
         self.assertTrue(self.o["recovering"])
+        self.assertFalse(self.o["in_turn"])
+        self.assertEqual(self.o["turn_history"][-1]["outcome"], "interrupted")
         self.assertEqual(self.s["checkpoint"], "dirty")
         (self.d / "cancel").touch()
         with self.assertRaisesRegex(RuntimeError, "expired"):
@@ -743,6 +833,65 @@ class Assignment(unittest.TestCase):
             sender.assert_called_once()
             self.assertEqual(mirror.observe(), head)
         self.assertEqual(r.load(self.d)["service"]["receipt"], head)
+
+    def test_repeated_imports_bound_packs_and_preserve_unreferenced_candidates(self):
+        source, work = self.root / "origin", self.root / "work"
+        for repo in (source, work):
+            subprocess.run(["git", "init", "-q", "-b", "master", str(repo)], check=True)
+        mirror = upstream.Mirror(self.root)
+
+        def local(*args, command, data, **kwargs):
+            subprocess.run(
+                command,
+                input=data,
+                cwd=work,
+                check=True,
+                env={
+                    "PATH": os.environ["PATH"],
+                    "TMPDIR": str(self.root),
+                    "HOME": str(self.root),
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                },
+            )
+
+        heads = []
+        with (
+            patch("upstream.URL", source.as_uri()),
+            patch("upstream.mount", return_value="work"),
+            patch("upstream.container", side_effect=local),
+        ):
+            for i in range(13):
+                subprocess.run(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "commit",
+                        "--allow-empty",
+                        "-qm",
+                        str(i),
+                    ],
+                    cwd=source,
+                    check=True,
+                )
+                heads.append(mirror.observe())
+                mirror.deliver(self.s, heads[-1])
+                if i == 0:
+                    subprocess.run(
+                        ["git", "switch", "-q", "--detach", heads[0]], cwd=work, check=True
+                    )
+                    (work / "unfinished").write_text("keep")
+            mirror.deliver(self.s, heads[-1])
+        self.assertLess(len(list((work / ".git/objects/pack").glob("*.pack"))), 12)
+        self.assertEqual((work / "unfinished").read_text(), "keep")
+        self.assertEqual(
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip(),
+            heads[0],
+        )
+        for head in heads:
+            subprocess.run(["git", "cat-file", "-e", head], cwd=work, check=True)
 
     def test_real_git_preserves_stale_work_on_ref(self):
         repo = self.root / "repo"

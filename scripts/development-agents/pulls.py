@@ -36,14 +36,14 @@ def api(path, payload=None, *, method="POST"):
 
 
 def validate(row, item):
-    require(
+    if not (
         row["number"] == item.get("number", row["number"])
         and row["base"]["repo"]["full_name"] == row["head"]["repo"]["full_name"] == PROJECT
         and row["base"]["ref"] == "master"
         and row["head"]["ref"] == item["ref"]
-        and row["head"]["sha"] == item["head"],
-        "PR identity or revision changed",
-    )
+        and row["head"]["sha"] == item["head"]
+    ):
+        raise Retry("PR identity or revision changed")
     return row
 
 
@@ -127,16 +127,31 @@ def submit(d, s, mirror, result):
     head, data = deploy.publication(s)
     require(head == result["head"] and result["checks"], "Unverified HEAD")
     prior = o.get("revising")
+    separate = result.get("new_pr") is True
     if prior:
         old = next(x for x in o["pulls"] if x["head"] == prior)
-        require(lookup(old)["state"] == "open", "PR closed")
-        worker(s, "git", "merge-base", "--is-ancestor", prior, head)
+        includes_prior = worker(s, "git", "merge-base", prior, head) == prior
+        if includes_prior == separate or (
+            separate and old.get("state") not in ("failed", "retesting")
+        ):
+            o.update(again=True, check_topic=True)
+            save(d, s)
+            raise Retry("Check which PR the retained commit belongs to")
+    if prior and not separate:
+        if lookup(old)["state"] != "open":
+            o.update(again=True, recovering=True)
+            save(d, s)
+            raise Retry("PR closed during work. Reconcile retained changes")
         item = revision(old, s["base"], head)
         item["previous_body"] = old.get("body")
     else:
         links = delivery.handoffs(s, result.get("reports", []), mirror)
-        require(not o["watch_authors"] or links, "No signed repair report")
+        if o["watch_authors"] and not links:
+            o.update(again=True, check_topic=True)
+            save(d, s)
+            raise Retry("Independent repair needs a signed master report")
         item = {"ref": s["branch"] + "-" + head[:12], "links": links, "author": s["identity"]}
+    o.pop("check_topic", None)
     item.update(base=s["base"], head=head, checks=result["checks"], started=time.time(), body=body)
     o["submitting"] = item
     save(d, s)
@@ -275,7 +290,13 @@ def review_next(d, s, mirror):
     for _, item in sorted(entries(d, s), key=lambda x: x[1]["started"]):
         if item["head"] in known:
             continue
-        if lookup(item)["state"] != "open":
+        try:
+            row = lookup(item)
+        except Retry:
+            # A writer can be between its topic push and its signed handoff.
+            # Never review a different head or stall an unrelated PR.
+            continue
+        if row["state"] != "open":
             continue
         require(
             mirror.observe(item["ref"]) == item["head"]
@@ -318,15 +339,28 @@ def update(d, s):
     integrator = sibling(d, s, s["pr_trial"]["integrator"])
     jobs = integrator["service"].get("jobs", {})
     changed = False
+    revisions = []
     for item in latest(s):
         job = jobs.get(item["head"], {})
         state = job.get("state", "review")
+        if (
+            state == "failed"
+            and job.get("candidate")
+            and not job.get("attempts")
+            and job.get("failure_kind", "local") == "local"
+        ):
+            state = "retesting"
         if item.get("state") != state:
             item.update(state=state, report=job.get("report"), merged=job.get("merged"))
             changed = True
-        if state in ("changes", "conflict", "failed") and not o.get("revising"):
-            o["revising"] = item["head"]
-            changed = True
+        if state in ("changes", "conflict", "failed"):
+            revisions.append(item["head"])
+    if o.get("revising") and o["revising"] not in revisions:
+        o.pop("revising")
+        changed = True
+    if revisions and not o.get("revising"):
+        o["revising"] = revisions[0]
+        changed = True
     return changed
 
 
@@ -482,6 +516,14 @@ Use 10 to 700 printable characters per field. Use backticks for repository paths
 {"Your last PR summary was missing or invalid. Reuse the retained work and correct it." if o.get("rewrite_pr") else ""}
 Check PR handoffs in code-review. Answer findings on your own PRs. Active PRs {json.dumps(active_items)}.
 Recent outcomes {json.dumps(items[-4:])}. Revision requested for {o.get("revising")}.
+The integrator retests a local failure once and rechecks after a relevant change on master.
+Leave a retesting PR alone. Diagnose repeated failures and avoid empty revision commits.
+{"Publication paused. Check the retained commit's ancestry and signed reports before retrying." if o.get("check_topic") else ""}
+If a failure also reproduces on master, submit the independent fix from master with
+top-level "new_pr": true in your ready JSON. Exclude the failed topic from that commit.
+Repairers must include the signed top-level master review ID in reports, including when the
+finding is in a reply to that review. Keep the original PR pending. Once the fix lands,
+merge the previous topic into current master locally on your assigned branch and retest.
 If revising, inspect the signed report and integrate that exact previous topic head into your
 assigned local branch with git merge --no-ff --no-edit <previous-head>. Resolve conflicts with
 the relevant authors and retest. Ready must descend from both the previous PR head and the

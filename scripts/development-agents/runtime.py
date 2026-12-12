@@ -11,6 +11,8 @@ from uuid import uuid4
 
 REPO = "https://github.com/hugoferreira/airc.git"
 LABEL = "org.airc.assignment"
+# A resumed controller must use the skill bundled with its running launcher.
+SKILL = __loader__.get_data("airc-cooperate.md") if hasattr(__loader__, "archive") else None
 LIMITS = [
     "--read-only",
     "--security-opt=no-new-privileges",
@@ -386,14 +388,13 @@ def configure_controller(state):
         printf '%s\n' '{"mcpServers":{"airc":{"command":"/usr/local/bin/airc-bridge"}}}' > ~/mcp.json
     """,
     )
-    if state.get("service") and hasattr(__loader__, "archive"):
-        skill = __loader__.get_data("airc-cooperate.md")
+    if state.get("service") and SKILL is not None:
         dev(
             state,
             "sh",
             "-ec",
             'set -eu; umask 077; d=$HOME/.agents/skills/airc-cooperate; test -L "$d"; unlink "$d"; mkdir "$d"; cat > "$d/SKILL.md"',
-            data=skill,
+            data=SKILL,
         )
     if coding(state):
         dev(

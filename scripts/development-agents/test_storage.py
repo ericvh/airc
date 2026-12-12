@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import participant
+import preflight
 import workspace
 
 
@@ -33,6 +34,34 @@ class StorageTest(unittest.TestCase):
             self.assertEqual(workspace.reclaim(99), 75)
         self.assertFalse(self.cache.exists())
         self.assertTrue(self.deps.exists())
+
+    def test_shared_pressure_can_clear_idle_debug_output_below_role_limit(self):
+        with patch("workspace.usage", return_value=20):
+            with self.lock.open("w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertEqual(workspace.maintain(pressure=True), "busy")
+                self.assertTrue(self.deps.exists())
+            self.assertEqual(workspace.maintain(pressure=True), "20")
+            self.assertFalse(self.deps.exists())
+
+    def test_global_recovery_is_serialized_and_never_runs_during_a_turn(self):
+        d = self.debug.parent / "role"
+        self.state["service"] = {"in_turn": True}
+        with (
+            patch("preflight.headroom", return_value=False) as enough,
+            patch("preflight.worker", return_value="300") as trim,
+            patch.object(workspace, "__loader__", None),
+        ):
+            with self.assertRaises(preflight.Unavailable):
+                preflight.space(d, self.state)
+            trim.assert_not_called()
+            self.state["service"]["in_turn"] = False
+            enough.side_effect = [False, False, True, False, False]
+            preflight.space(d, self.state)
+            self.assertEqual(trim.call_args.args[1:], (*preflight.WORKSPACE_COMMAND, "--pressure"))
+            with self.assertRaises(preflight.Unavailable):
+                preflight.space(d, dict(self.state, service={}))
+            trim.assert_called_once()
 
     def test_high_pressure_preserves_offline_dependencies_and_links(self):
         cargo = self.debug.parent / "cargo"

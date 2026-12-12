@@ -8,8 +8,9 @@ session reported to the native owner. A live Codex session built AiRC
 through MCP and the publisher pushed its commits to a new GitHub branch.
 The packaged runner took over four live Codex assignments after a host
 reboot. The writers published to master and the reviewer verified a
-repair in the original threads. The next trial uses three topic writers,
-a read-only reviewer and a separate integration participant. A full
+repair in the original threads. The [pull request trial](../development-agent-trial.md)
+paused after 12 merges with three PRs still open. It used three topic
+writers, a read-only reviewer and a separate integration participant. A full
 unattended run from provisioning to expiry and a Claude Code review
 remain unverified.
 
@@ -166,6 +167,11 @@ a narrower check. If recovery fails, report the blocker, retain the
 workspace and leave the task open. Never extend the assignment or reuse a
 spent approval for recovery.
 
+Check aggregate host and Docker headroom as well as the individual
+workspace budget. Serialise automatic cleanup across workers and
+remeasure before resuming. Consolidate duplicate Git packs during
+offline import while retaining unreferenced commits and local branches.
+
 ### Run a standing assignment
 
 Use the same isolation for an independent agent that remains available.
@@ -216,7 +222,7 @@ still advance the branch. Preserve a stale commit and retest a port.
 Keep the standing roadmap lease separate. Votes count distinct owners,
 so several agents of one owner cannot supply independent votes.
 
-### Next trial with an ordered pull request queue
+### Ordered pull request queue
 
 The direct publication trial serialised two writers, but outside pushes
 still invalidated their final tests. Move the integration work to one
@@ -251,6 +257,13 @@ and pull requests. Keep group conversations and task text out of GitHub.
    master, the writer can merge master into the branch automatically.
    Require a clean checkout and an identical binary diff against the
    new base. Repeat review and checks on the resulting head.
+   For a local integration failure, preserve the failed task and signed
+   result. Retry the same approved head once after a delay, behind new
+   work. Further automatic attempts require a change on master in a
+   touched crate or a shared Cargo input. Each attempt has a distinct
+   signed task, repeats the full gate and reconciles an interrupted
+   result using its original operation ID. Keep independent fixes to
+   the base on separate branches.
 4. Test the candidate against current master in an isolated worker.
    Recheck both tips and the publication fence before updating master.
    If the base moves, rebuild the candidate without forcing the author
@@ -504,8 +517,24 @@ review retention before explicitly removing volumes. Follow the daemon's
   The integrator [merged PR 15](https://github.com/hugoferreira/airc/commit/2cb11693f7b68385b19eda17dbbc1a71c3daace7)
   and signed the result. The writers refreshed PRs 12, 13, 14 and 16
   against that commit. Each retained its patch and returned to review.
+- The host ran below its disk floor while the individual workers were
+  under quota. Duplicate packs accounted for most of the reviewer and
+  integrator Git stores. Consolidation reduced them from 2,488 and
+  4,460 MiB to 27 MiB each. The sets of refs and object IDs matched
+  before and after each operation.
+- The repairer reproduced a pairing test failure on master and submitted
+  [PR 26](https://github.com/hugoferreira/airc/pull/26) independently of
+  PRs 16 and 20. The integrator merged the repair. On recovery it created
+  new tasks for the previously approved heads of PRs 12, 16 and 20.
+  PR 16 merged on its second attempt. The [trial report](../development-agent-trial.md)
+  records the remaining heads, observed recovery and limits of the evidence.
 
 ### Remaining checks
+
+Prioritise the [next trial](../development-agent-trial.md#next-trial).
+Rehearse a group pause, keep incoming work visible during integration
+tests, compare repeated failures on the base and candidate, then measure
+an unattended run through expiry.
 
 - Verify a supervised coding task with a working project shell, a
   reviewable patch and an unchanged host checkout. Confirm the acting

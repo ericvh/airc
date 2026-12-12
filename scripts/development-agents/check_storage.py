@@ -5,6 +5,7 @@ import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import preflight
 import runtime as r
@@ -132,6 +133,18 @@ def check():
         assert r.worker(s, "cat", "progress") == "saved"
         r.dev(s, "test", "-e", "/home/agent/session-marker")
         print("Worker replaced without losing edits or the controller")
+        # Simulate an aggregate floor breach without filling the operator's disk.
+        r.worker(s, "sh", "-ec", "mkdir -p /build/debug/build; touch /build/debug/build/output")
+        with (
+            tempfile.TemporaryDirectory() as path,
+            patch("preflight.headroom", side_effect=[False, False, True]),
+        ):
+            preflight.space(Path(path) / "role", s)
+        r.worker(s, "test", "!", "-e", "/build/debug/build/output")
+        r.worker(s, "test", "-e", "/build/cargo/keep")
+        assert r.worker(s, "cat", "progress") == "saved"
+        r.dev(s, "test", "-e", "/home/agent/session-marker")
+        print("Aggregate pressure cleared idle Cargo output below the role quota")
         offline_dependency(s)
     finally:
         r.cleanup_fixture(s)

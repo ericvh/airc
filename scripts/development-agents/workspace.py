@@ -55,10 +55,10 @@ def usage():
     return sum(int(line.split()[0]) for line in data.splitlines())
 
 
-def reclaim(used):
+def reclaim(used, *, pressure=False):
     """Reclaim disposable Cargo output only between commands in the offline worker."""
     debug = BUILD / "debug"
-    if used * 10 < LIMIT * 8 or debug.is_symlink() or not debug.is_dir():
+    if (not pressure and used * 10 < LIMIT * 8) or debug.is_symlink() or not debug.is_dir():
         return used
     # Respect concurrent Cargo users, including a background build.
     flags = os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CREAT | os.O_RDWR
@@ -72,7 +72,7 @@ def reclaim(used):
         except BlockingIOError:
             return used
         for names in (("incremental",), ("deps", "build", ".fingerprint")):
-            if names[0] == "deps" and used * 10 < LIMIT * 9:
+            if names[0] == "deps" and not pressure and used * 10 < LIMIT * 9:
                 break
             for name in names:
                 path = debug / name
@@ -82,13 +82,13 @@ def reclaim(used):
     return used
 
 
-def maintain():
+def maintain(*, pressure=False):
     with LOCK.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "busy"
-        return str(reclaim(usage()))
+        return str(reclaim(usage(), pressure=pressure))
 
 
 def execute(arguments):
@@ -215,8 +215,8 @@ def respond(request):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--maintain"]:
-        print(maintain())
+    if sys.argv[1:] in (["--maintain"], ["--pressure"]):
+        print(maintain(pressure=sys.argv[1] == "--pressure"))
         sys.exit(0)
     for line in sys.stdin:
         request = json.loads(line)

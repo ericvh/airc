@@ -93,8 +93,16 @@ class Mirror:
                 "sh",
                 "-ec",
                 """
-            cat >/tmp/sync.bundle
-            git bundle unbundle /tmp/sync.bundle >/dev/null
+            cat >"${TMPDIR:-/tmp}/sync.bundle"
+            if grep -Fqx "$1" .git/shallow 2>/dev/null || ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+                git bundle unbundle "${TMPDIR:-/tmp}/sync.bundle" >/dev/null
+            fi
+            # Each bundle includes history. Bound duplicate packs while preserving
+            # even the unreferenced commits waiting for the next checkout switch.
+            set -- "$1" .git/objects/pack/*.pack
+            if test "$#" -gt 12; then
+                git -c pack.threads=1 repack -a -d --keep-unreachable -q
+            fi
             git cat-file -e "$1^{commit}"
             """,
                 "sync",

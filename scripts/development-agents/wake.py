@@ -101,6 +101,13 @@ def collect(s, *, active=None):
     """Persist the queue and positions together. A reaction never discharges a question."""
     o = s["service"]
     pending = o["pending"]
+    if o.get("triage") and not o.get("structured_triage"):
+        # Earlier runners ignored object-shaped dispositions. Reoffer those
+        # conversations once without changing journal or read cursors.
+        for item in pending.values():
+            if item["kind"] == "chat" and item["question"] and item["due"] >= o["end"]:
+                item.update(attempts=0, due=0)
+        o["structured_triage"] = True
     reclassify(s)
     for sub in [None, s["stream"], *s["follow"]]:
         key = sub or "main"
@@ -153,7 +160,10 @@ def collect(s, *, active=None):
                 result = task.get("ended_by") or {}
                 if result.get("author") == s["identity"] and result.get("refers_to") == request:
                     o.setdefault("task_results", {})[request] = result["id"]
-    return [mid for mid, m in pending.items() if m["due"] <= time.time()]
+    due = [mid for mid, m in pending.items() if m["due"] <= time.time()]
+    # Do not charge a missed disposition to an item outside the prompt.
+    chats = [mid for mid in due if pending[mid]["kind"] == "chat"]
+    return [mid for mid in due if pending[mid]["kind"] != "chat"] + chats[:50]
 
 
 def completed(s, batch, *, blocked=False, handled=None):
@@ -161,8 +171,18 @@ def completed(s, batch, *, blocked=False, handled=None):
     o = s["service"]
     decisions = handled if isinstance(handled, dict) else {}
     log = o.setdefault("handled", {})
-    for mid in batch:
+    deferred = [
+        mid
+        for mid in decisions
+        if mid not in batch
+        and mid in o["pending"]
+        and o["pending"][mid]["kind"] == "chat"
+        and o["pending"][mid]["attempts"]
+    ]
+    for mid in [*batch, *deferred]:
         decision = decisions.get(mid)
+        if isinstance(decision, dict):
+            decision = decision.get("state")
         if decision == "handed_off" and log.get(mid, {}).get("reply"):
             log[mid]["state"] = "handed_off"
         item = o["pending"].get(mid)
@@ -175,15 +195,23 @@ def completed(s, batch, *, blocked=False, handled=None):
                 continue
             if decision == "waiting":
                 log[mid] = {"state": "waiting"}
-                item.update(question=False, due=o["end"])
+                item.update(question=False, attempts=item["attempts"] + 1, due=o["end"])
+                continue
+            if mid in deferred:
                 continue
             if o.get("triage") or decision in ("answered", "handed_off"):
                 item["question"] = True
+                item["needs_triage"] = decision not in ("answered", "handed_off")
         if item["kind"] != "request" and not item["question"] and not blocked:
             del s["service"]["pending"][mid]
             continue
         item["attempts"] += 1
-        item["due"] = time.time() + 60 if item["attempts"] == 1 else s["service"]["end"]
+        if item["attempts"] == 1:
+            item["due"] = time.time() + 60
+        elif item["question"] and item["attempts"] == 2:
+            item["due"] = min(o["end"], time.time() + 600)
+        else:
+            item["due"] = o["end"]
     o["handled"] = dict(list(log.items())[-500:])
 
 

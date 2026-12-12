@@ -240,7 +240,40 @@ def accepted(d, s, reviewer, item):
             return row
 
 
-def queue(d, s):
+def attempt_id(job, value):
+    """Keep existing operation IDs on the first attempt and across restarts."""
+    count = len(job.get("attempts", []))
+    return f"{value}/retry-{count}" if count else value
+
+
+def retryable(mirror, item, job, tip):
+    """One independent retest, then require a relevant change on master."""
+    if not (
+        job.get("candidate")
+        and job.get("base")
+        and job.get("approved")
+        and job.get("result")
+        and job.get("receipt")
+    ):
+        return False
+    if job.get("failure_kind", "local") != "local" or job.get("retry_at", 0) > time.time():
+        return False
+    if not mirror.contains(tip, job["base"]) or mirror.contains(tip, item["head"]):
+        return False
+    if not job.get("attempts"):
+        return True
+    if tip == job["base"]:
+        return False
+    paths = mirror.git("diff", "--name-only", item["base"], item["head"]).splitlines()
+    crates = tuple("/".join(p.split("/")[:2]) + "/" for p in paths if p.startswith("crates/"))
+    changes = mirror.git("diff", "--name-only", job["base"], tip).splitlines()
+    return any(
+        p.startswith(crates) or p in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml")
+        for p in changes
+    )
+
+
+def queue(d, s, mirror=None):
     o = s["service"]
     trial = s["pr_trial"]
     reviewer = pulls.sibling(d, s, trial["reviewer"])
@@ -249,10 +282,34 @@ def queue(d, s):
         "Review assignment stopped",
     )
     ready = []
+    tip = None
     for name, item in pulls.entries(d, s):
         job = o["jobs"].setdefault(item["head"], {"number": item["number"], "state": "review"})
-        if job["state"] in ("merged", "closed", "failed", "conflict", "changes"):
+        if "finishing" in job:
+            finish(d, s, item, job, *job["finishing"])
             continue
+        if job["state"] in ("merged", "closed", "conflict", "changes"):
+            continue
+        if job["state"] == "failed":
+            if not mirror or not job.get("candidate"):
+                continue
+            tip = tip or mirror.observe()
+            if not retryable(mirror, item, job, tip):
+                continue
+            verdict = accepted(d, s, reviewer, item)
+            if not verdict or verdict["decision"] != "approve":
+                continue
+            try:
+                row = pulls.lookup(item)
+            except pulls.Retry:
+                continue
+            if row["state"] != "open":
+                continue
+            history = job.pop("attempts", [])
+            history.append(job.copy())
+            job.clear()
+            job.update(number=item["number"], state="review", attempts=history)
+            save(d, s)
         if not job.get("task"):
             pulls.active(d, s)
             job["task"] = p.agent(
@@ -260,11 +317,12 @@ def queue(d, s):
                 "task",
                 "request",
                 s["channel"],
-                "Verify and integrate " + label(item),
+                ("Retest and integrate " if job.get("attempts") else "Verify and integrate ")
+                + label(item),
                 "--mention",
                 s["identity"],
                 "--idem",
-                coordination.key("integrate", item["head"]),
+                coordination.key(attempt_id(job, "integrate"), item["head"]),
             )["id"]
             save(d, s)
         row = accepted(d, s, reviewer, item)
@@ -274,12 +332,23 @@ def queue(d, s):
                 finish(d, s, item, job, "changes", "Changes requested by the reviewer")
             else:
                 ready.append((name, item, job))
-    return sorted(ready, key=lambda x: (x[2]["approved"], x[1]["number"]))
+    return sorted(
+        ready,
+        key=lambda x: (
+            x[2]["state"] != "publishing",
+            bool(x[2].get("attempts")),
+            x[2]["approved"],
+            x[1]["number"],
+        ),
+    )
 
 
 def finish(d, s, item, job, state, text):
+    if "finishing" not in job:
+        job["finishing"] = [state, text]
+        save(d, s)
     note = text + " for " + label(item) + "."
-    job["receipt"] = sign(d, s, item, note, state, mention=item["author"])
+    job["receipt"] = sign(d, s, item, note, attempt_id(job, state), mention=item["author"])
     if state == "merged":
         for link in item["links"]:
             sign(
@@ -301,9 +370,10 @@ def finish(d, s, item, job, state, text):
         job["task"],
         *([note] if action == "result" else []),
         "--idem",
-        coordination.key("queue-result", item["head"], state),
+        coordination.key("queue-result", item["head"], attempt_id(job, state)),
     )["id"]
     job["state"] = state
+    job.pop("finishing")
     s["service"]["last_progress"] = int(time.time())
     save(d, s)
 
@@ -349,6 +419,38 @@ def candidate(mirror, item, base):
     )
 
 
+def check_command(s, command, seconds):
+    """Report a command failure and the first Rust test name without forwarding logs."""
+    try:
+        result = worker(
+            s,
+            "bash",
+            "-c",
+            r"""
+            set -o pipefail
+            "$@" 2>&1 | awk '/^test [a-zA-Z0-9_:]+ \.\.\. FAILED$/ && !seen++ {print $2}'
+            printf 'exit %d\n' "$?"
+            """,
+            "check",
+            "timeout",
+            "-k",
+            "3",
+            str(seconds),
+            *command.split(),
+            timeout=seconds + 15,
+        )
+    except RuntimeError:
+        return f"Worker failed running `{command}`"
+    if result == "exit 0":
+        return None
+    match = re.fullmatch(r"(?:([a-zA-Z0-9_:]{1,180})\n)?exit ([0-9]{1,3})", result)
+    if not match:
+        return f"Unconfirmed result for `{command}`"
+    test, code = match.groups()
+    detail = f" First failing test `{test}`." if test else ""
+    return f"`{command}` exited with {code}." + detail
+
+
 def test_candidate(d, s, mirror, base, commit):
     mirror.deliver(s, commit)
     require(not worker(s, "git", "status", "--porcelain"), "Unexpected integration edits")
@@ -380,10 +482,8 @@ def test_candidate(d, s, mirror, base, commit):
         pulls.active(d, s)
         seconds = min(1200, int(s["deadline"] - time.time()) - 30)
         require(seconds > 20, "Insufficient time")
-        try:
-            worker(s, "timeout", "-k", "3", str(seconds), *command.split(), timeout=seconds + 15)
-        except RuntimeError:
-            return command
+        if failure := check_command(s, command, seconds):
+            return failure
         p.check_disk(s)
     require(
         worker(s, "git", "rev-parse", "HEAD") == commit
@@ -463,12 +563,15 @@ def integrate(d, s, mirror, name, item, job):
     )
     ci = checks(item)
     if ci == "failed":
+        job["failure_kind"] = "ci"
         finish(d, s, item, job, "failed", "GitHub checks failed. Inspect the failing check")
         return False
     if ci != "passed" or row.get("mergeable_state") != "clean":
         return False
     if job.get("tested_base") != base:
-        commit = candidate(mirror, item, base)
+        preflight.space(d, s)
+        commit = job.get("candidate") if job.get("base") == base else None
+        commit = commit or candidate(mirror, item, base)
         if not commit:
             finish(d, s, item, job, "conflict", "Check the merge and any overlapping changes")
             return False
@@ -477,7 +580,15 @@ def integrate(d, s, mirror, name, item, job):
         service.status(d, s, "testing", f"PR {item['number']}")
         failed = test_candidate(d, s, mirror, base, commit)
         if failed:
-            finish(d, s, item, job, "failed", "Integration failed running `" + failed + "`")
+            job.update(failure_kind="local", failure=failed, retry_at=time.time() + 90)
+            finish(
+                d,
+                s,
+                item,
+                job,
+                "failed",
+                f"Integration failed on local merge `{commit}`. {failed} Check the result",
+            )
             return False
         job["tested_base"] = base
         save(d, s)
@@ -561,10 +672,15 @@ def run(d, s):
             require(watcher.poll() is None, "Lost guard")
             try:
                 p.verify_assignment(s)
-                ready = queue(d, s)
+                ready = queue(d, s, mirror)
                 for entry in ready:
-                    if integrate(d, s, mirror, *entry):
-                        break
+                    try:
+                        if integrate(d, s, mirror, *entry):
+                            break
+                    except pulls.Retry:
+                        if entry[2]["state"] == "publishing":
+                            raise
+                        continue
                 service.status(d, s, "queued" if ready else "available")
             except (RuntimeError, ValueError, OSError) as exc:
                 print(type(exc).__name__, str(exc)[:125], flush=True)
