@@ -150,7 +150,7 @@ async fn a_client_that_reads_no_answer_holds_back_no_datagram() {
     writer.abort();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
     use airc_api::{
         api::{DaemonActivity, DaemonEventKind, Request},
@@ -185,22 +185,33 @@ async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
             .iter()
             .any(|e| matches!(&e.event, DaemonEventKind::Sending(_)))
     );
-    hub.call(json!({"op":"peer_add", "addr":address})).await;
-    time::timeout(Duration::from_secs(10), async {
-        loop {
-            let activity: DaemonActivity =
-                hub.request(Request::DaemonActivity { after: None }).await;
-            if activity
-                .events
-                .iter()
-                .any(|e| matches!(&e.event, DaemonEventKind::Sending(p) if p.frame == "sync"))
-            {
-                break;
+    // Freeze both daemons before correcting the address so neither can
+    // initiate periodic sync. A blocking task prevents Tokio from advancing
+    // the paused clock while loopback I/O is pending.
+    let expected = text::peer(&unavailable.peer);
+    time::pause();
+    let frozen = time::Instant::now();
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    let watchdog = tokio::task::spawn_blocking(move || hold.recv_timeout(Duration::from_secs(10)));
+    tokio::select! {
+        _ = watchdog => panic!("no sync on admission before periodic maintenance"),
+        () = async {
+            hub.call(json!({"op":"peer_add", "addr":address})).await;
+            loop {
+                let activity: DaemonActivity =
+                    hub.request(Request::DaemonActivity { after: None }).await;
+                if activity.events.iter().any(|e| {
+                    matches!(&e.event, DaemonEventKind::Sending(p)
+                        if p.frame == "sync" && p.peer == expected)
+                }) {
+                    break;
+                }
+                tokio::task::yield_now().await;
             }
-            time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("sync after admission");
+        } => {}
+    }
+    assert_eq!(time::Instant::now(), frozen);
+    time::resume();
+    drop(release);
     assert_eq!(hub.status().await.connected, 1);
 }
