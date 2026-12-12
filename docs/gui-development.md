@@ -11,8 +11,12 @@
 
 ## Visual studies
 
-Use the same layout for every visual study. Generate the complete gallery
-from the repository root with Python 3 and the workspace Rust toolchain.
+Open the [published visual study gallery](https://hugosereno.com/airc/visual-studies/)
+to compare icons, colours, and desktop layouts.
+
+Use the same layout for every visual study. To generate the gallery locally,
+run this command from the repository root with Python 3 and the workspace
+Rust toolchain.
 
 ```sh
 python3 scripts/visual-studies.py

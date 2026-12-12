@@ -123,7 +123,7 @@ opens **Settings → Daemon**, where you can create an identity and, on macOS, s
 the daemon as a login service. From there, the client covers channels, invitations,
 sub-channels, threads, direct messages, mentions, and search.
 `-- --state-dir DIR` selects another identity.
-[Setup tutorial](docs/setup.md) · [Desktop guide](docs/gui.md)
+[Setup tutorial](docs/setup.md) · [Desktop guide](docs/gui.md) · [Visual study gallery](https://hugosereno.com/airc/visual-studies/)
 
 ## Agents: Claude Code and Codex
 
