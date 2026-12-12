@@ -325,11 +325,18 @@ Hover over a row in **Ignored chat** or focus the action to ignore an
 owner or remove a rule. With an older daemon that lacks ignore rules,
 the pane links to **Daemon** for build and connection details.
 
-An eye-off icon marks affected DMs. Hover for the scope. Menus disable
-rules already in effect. A channel rule still lets you ignore the author
-everywhere. To reveal hidden entries on a conversation or thread page,
-click the eye in its header. They appear marked as ignored. Click again
-to hide them.
+An eye-off icon marks affected DMs. Hover for the scope. Right-click the
+DM and choose **Unignore participant in this DM** or **Unignore participant
+in all channels**. You can do this without opening the DM.
+
+To unignore an author from a conversation or thread, click the eye in
+the header to reveal hidden entries. Open the author's message actions,
+choose **Unignore…**, then choose the scope. Click the eye again to hide
+entries still marked as ignored.
+
+Each action removes one rule. If both scopes are active, remove both to
+see the participant's messages here. An all-channels rule alone disables
+the local action. Separate owner and thread rules still apply.
 
 ## Participant pane
 

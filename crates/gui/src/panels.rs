@@ -316,8 +316,8 @@ pub(crate) enum NavAction {
     Select(Stream),
     /// Mutes or unmutes the notifications of a conversation.
     Mute(Stream, bool),
-    /// Ignores a direct message's other participant.
-    Ignore(IgnoreScope),
+    /// Adds or removes an ignore for the other participant in a DM.
+    SetIgnore(IgnoreScope, bool),
 }
 
 impl Sidebar {
@@ -388,13 +388,7 @@ impl Sidebar {
                                     .participant(peer)
                                 },
                             );
-                            let ignore_hint = if ignored.everywhere {
-                                Some("Ignored in all channels")
-                            } else if ignored.here() {
-                                Some("Ignored in this DM")
-                            } else {
-                                None
-                            };
+                            let ignore_hint = ignored.dm_hint();
                             #[cfg(test)]
                             if *direct {
                                 ui.ctx().data_mut(|data| {
@@ -517,28 +511,13 @@ impl Sidebar {
                                 if let Some(peer) = direct_peer {
                                     ui.separator();
                                     ui.add_enabled_ui(can_ignore && ignores.is_some(), |ui| {
-                                        for (label, applied, channel) in [
-                                            (
-                                                "Ignore participant in this DM",
-                                                "Participant ignored in this DM",
-                                                Some(target.channel.as_str()),
-                                            ),
-                                            (
-                                                "Ignore participant in all channels",
-                                                "Participant ignored in all channels",
-                                                None,
-                                            ),
-                                        ] {
-                                            if ignored.action(ui, label, applied, channel.is_none())
-                                            {
-                                                action = Some(NavAction::Ignore(
-                                                    IgnoreScope::Identity {
-                                                        identity: peer.clone(),
-                                                        channel: channel.map(str::to_owned),
-                                                    },
-                                                ));
-                                                ui.close();
-                                            }
+                                        if let Some((scope, active)) = ignored.menu(
+                                            ui,
+                                            crate::ignores::Subject::DmPeer(peer),
+                                            &target.channel,
+                                        ) {
+                                            action = Some(NavAction::SetIgnore(scope, active));
+                                            ui.close();
                                         }
                                     });
                                 }

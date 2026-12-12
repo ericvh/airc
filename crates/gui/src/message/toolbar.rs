@@ -252,9 +252,7 @@ impl<'a> Toolbar<'a> {
                                     copy: content,
                                     watched: activity.is_some_and(Activity::watched),
                                     saved: crate::later::Saved::of(ui.ctx(), &message.id),
-                                    ignores: can
-                                        .ignores
-                                        .map(|rules| rules.participant(&message.author)),
+                                    ignores: can.ignores,
                                     revise,
                                 },
                             )
@@ -269,7 +267,7 @@ impl<'a> Toolbar<'a> {
 }
 
 /// What the menu of a message offers.
-struct Menu {
+struct Menu<'a> {
     /// Mark unread: the client is connected.
     unread: bool,
     /// Save for later and remind: a message with content.
@@ -282,8 +280,8 @@ struct Menu {
     watched: bool,
     /// Whether it is saved for later, and its reminder.
     saved: Option<crate::later::Saved>,
-    /// The author's ignore state when the app is ready to write a rule.
-    ignores: Option<crate::ignores::Participant>,
+    /// The channel's ignore rules when the app is ready to write a rule.
+    ignores: Option<crate::ignores::InChannel<'a>>,
     /// Which edits and retractions it offers.
     revise: Revise,
 }
@@ -324,7 +322,7 @@ impl Revise {
 }
 
 /// The items of a message's menu of actions, and the one chosen.
-fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
+fn menu(ui: &mut Ui, message: &Message, offer: &Menu<'_>) -> Option<Action> {
     let mut chosen = None;
     let mut choose = |ui: &mut Ui, action: Action| {
         chosen = Some(action);
@@ -393,45 +391,37 @@ fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
         }
         ui.separator();
     }
-    if let Some(ignored) = &offer.ignores
+    if let Some(rules) = offer.ignores
         && matches!(
             message.kind,
             airc_api::api::MessageKind::Chat | airc_api::api::MessageKind::Forward
         )
     {
-        ui.menu_button((Icon::EyeOff.menu_glyph(), "Ignore…"), |ui| {
+        let ignored = rules.participant(&message.author);
+        let (icon, label) = if ignored.here() {
+            (Icon::Eye, "Unignore…")
+        } else {
+            (Icon::EyeOff, "Ignore…")
+        };
+        ui.menu_button((icon.menu_glyph(), label), |ui| {
             if !message.ignored && ui.button("This thread").clicked() {
                 choose(
                     ui,
-                    Action::Ignore {
-                        id: message.id.clone(),
-                        identity: None,
-                        everywhere: false,
-                    },
+                    Action::SetIgnore(
+                        airc_api::api::IgnoreScope::Message {
+                            channel: rules.channel.to_owned(),
+                            message: message.id.clone(),
+                        },
+                        true,
+                    ),
                 );
             }
-            for (label, applied, everywhere) in [
-                (
-                    "Author in this channel",
-                    "Author ignored in this channel",
-                    false,
-                ),
-                (
-                    "Author in all channels",
-                    "Author ignored in all channels",
-                    true,
-                ),
-            ] {
-                if ignored.action(ui, label, applied, everywhere) {
-                    choose(
-                        ui,
-                        Action::Ignore {
-                            id: message.id.clone(),
-                            identity: Some(message.author.clone()),
-                            everywhere,
-                        },
-                    );
-                }
+            if let Some((scope, active)) = ignored.menu(
+                ui,
+                crate::ignores::Subject::Author(&message.author),
+                rules.channel,
+            ) {
+                choose(ui, Action::SetIgnore(scope, active));
             }
         });
     }

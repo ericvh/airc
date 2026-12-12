@@ -198,12 +198,8 @@ pub(crate) enum Action {
     Inspect(String),
     CopyReference(String),
     ShowTask(String),
-    /// Hides this thread or the author's chat in the selected scope.
-    Ignore {
-        id: String,
-        identity: Option<String>,
-        everywhere: bool,
-    },
+    /// Ignores this thread or changes an ignore for its author.
+    SetIgnore(airc_api::api::IgnoreScope, bool),
     /// Move the read cursor back to just before a message.
     Unread(String),
     /// Forward a message to another conversation.
