@@ -94,6 +94,24 @@ pub fn collect_cancellable(
     let (done, finished) = mpsc::channel::<()>();
     let stdout = spawn_reader(child.stdout.take(), max_bytes, done.clone());
     let stderr = spawn_reader(child.stderr.take(), max_bytes, done);
+    wait_for_output(child, limit, cancelled, &finished, &stdout, &stderr)
+}
+
+fn wait_for_output(
+    mut child: Child,
+    limit: Option<Duration>,
+    cancelled: impl Fn() -> bool,
+    finished: &mpsc::Receiver<()>,
+    stdout: &Collected,
+    stderr: &Collected,
+) -> io::Result<Option<Output>> {
+    // Descendants can keep either pipe open. Stop retaining bytes even
+    // though the readers must keep draining the pipes.
+    let cancel = || {
+        take(stdout);
+        take(stderr);
+        Ok(None)
+    };
     let deadline = limit.and_then(|limit| Instant::now().checked_add(limit));
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -102,7 +120,7 @@ pub fn collect_cancellable(
         if cancelled() || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(None);
+            return cancel();
         }
         std::thread::sleep(POLL);
     };
@@ -115,7 +133,7 @@ pub fn collect_cancellable(
     let mut readers = 2;
     while readers > 0 {
         if cancelled() {
-            return Ok(None);
+            return cancel();
         }
         let wait = deadline.map_or(POLL, |end| {
             end.saturating_duration_since(Instant::now()).min(POLL)
@@ -131,8 +149,8 @@ pub fn collect_cancellable(
     }
     Ok(Some(Output {
         status,
-        stdout: take(&stdout),
-        stderr: take(&stderr),
+        stdout: take(stdout),
+        stderr: take(stderr),
     }))
 }
 
@@ -263,5 +281,61 @@ mod tests {
         assert!(bytes.lock().unwrap().is_none(), "and keeps nothing");
         stop.store(true, Ordering::SeqCst);
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn cancellation_discards_both_buffers_while_the_readers_drain() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        for exited in [true, false] {
+            let mut child = Command::new("/bin/sleep")
+                .arg(if exited { "0" } else { "30" })
+                .spawn()
+                .unwrap();
+            if exited {
+                assert!(child.wait().unwrap().success());
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            let reads = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+            let (done, finished) = mpsc::channel();
+            let buffers = reads.each_ref().map(|reads| {
+                let pipe = Endless {
+                    stop: Arc::clone(&stop),
+                    reads: Arc::clone(reads),
+                };
+                spawn_reader(Some(pipe), u64::MAX, done.clone())
+            });
+            let output = wait_for_output(
+                child,
+                Some(Duration::from_secs(5)),
+                || reads.iter().all(|count| count.load(Ordering::SeqCst) >= 2),
+                &finished,
+                &buffers[0],
+                &buffers[1],
+            )
+            .unwrap();
+            let before = reads.each_ref().map(|count| count.load(Ordering::SeqCst));
+            let started = Instant::now();
+            while (0..2).any(|i| reads[i].load(Ordering::SeqCst) <= before[i])
+                && started.elapsed() < Duration::from_secs(5)
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            stop.store(true, Ordering::SeqCst);
+            for _ in 0..2 {
+                finished.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            assert!(output.is_none());
+            for i in 0..2 {
+                assert!(
+                    reads[i].load(Ordering::SeqCst) > before[i],
+                    "reader stopped"
+                );
+                assert!(
+                    buffers[i].lock().unwrap().is_none(),
+                    "retained pipe {i}, exited={exited}"
+                );
+            }
+        }
     }
 }
