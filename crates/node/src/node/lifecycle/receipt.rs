@@ -54,8 +54,7 @@ impl Node {
                 .get_mut(expected)
                 .or_else(|| self.retired_channels.get_mut(expected)),
             self.purged_groups.get(expected),
-        )
-        .expect("tracked group");
+        );
         let received = self.lifecycle.group(expected);
         let learned = received.map(|group| &group.seats);
         let scoped = received.map(|group| &group.owners);
@@ -91,7 +90,7 @@ impl Node {
                 .get_mut(expected)
                 .or_else(|| self.retired_channels.get_mut(expected)),
             self.purged_groups.get(expected),
-        )?;
+        );
         let received = self.lifecycle.group(expected);
         let scoped = received.map(|group| &group.owners);
         let owner = proof.creating_owner();
@@ -206,18 +205,21 @@ impl<'a> SignerEvidence<'a> {
 enum SeatHistory<'a> {
     Replica(&'a Channel),
     Purged(&'a PurgedGroup),
+    Untracked,
 }
 
 fn seat_history<'a>(
     replica: Option<&'a mut Channel>,
     purged: Option<&'a PurgedGroup>,
-) -> crate::Result<(SeatHistory<'a>, Rotations)> {
+) -> (SeatHistory<'a>, Rotations) {
     if let Some(replica) = replica {
         let rotations = replica.permanent_rotations();
-        return Ok((SeatHistory::Replica(replica), rotations));
+        (SeatHistory::Replica(replica), rotations)
+    } else if let Some(purged) = purged {
+        (SeatHistory::Purged(purged), purged.rotations.clone())
+    } else {
+        (SeatHistory::Untracked, Rotations::default())
     }
-    let purged = purged.ok_or(Error::UnknownChannel)?;
-    Ok((SeatHistory::Purged(purged), purged.rotations.clone()))
 }
 
 struct SeatEvidence<'a> {
@@ -333,6 +335,7 @@ impl<'a> SeatEvidence<'a> {
                                 return Err(Error::NotSynced);
                             }
                         }
+                        SeatHistory::Untracked => {}
                     }
                     current = &transfer.successor;
                 }
@@ -344,7 +347,7 @@ impl<'a> SeatEvidence<'a> {
                         SeatHistory::Purged(purged) if purged.disputed_seats.contains(current) => {
                             return Err(Error::UnavailableSigner);
                         }
-                        SeatHistory::Purged(_) => {}
+                        SeatHistory::Purged(_) | SeatHistory::Untracked => {}
                     }
                     return Ok(current);
                 }

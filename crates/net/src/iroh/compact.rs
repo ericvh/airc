@@ -10,19 +10,26 @@ use std::sync::{Arc, Weak};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use ::iroh::endpoint::{Connection, SendStream};
+use ::iroh::endpoint::{Connection, ConnectionError, SendStream};
 use ::iroh::{EndpointAddr, EndpointId, TransportAddr};
 use airc_crypto::{KeyFingerprint, PublicKey};
 use airc_proto::compact::{ExchangeReply, ExchangeRequest};
-use airc_proto::limits::MAX_COMPACT_EXCHANGE_BYTES;
+use airc_proto::lifecycle::LifecycleProofRef;
+use airc_proto::limits::{
+    LIFECYCLE_PAGE_BYTES, MAX_COMPACT_EXCHANGE_BYTES, MAX_LIFECYCLE_PROOF_BYTES,
+};
 use airc_proto::{decode_strict, encode};
 use n0_future::{StreamExt, stream};
 use tokio::sync::{Notify, mpsc, oneshot};
+
+use crate::DatagramPermit;
 
 use super::rate::RateBudget;
 use super::{Error, PeerAddr, PeerId, Shared, Transport, endpoint_id, peer_auth, relay_url, tls};
 
 pub(super) const ALPN: &[u8] = b"airc/compact/1";
+pub(super) const ALPN_LIFECYCLE: &[u8] = b"airc/compact/2";
+pub(super) const MAX_PROOF_READS: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_ACTIVE: usize = 24;
 const MAX_UNKNOWN: usize = 16;
@@ -134,6 +141,7 @@ struct Session {
     shared: Arc<Shared>,
     id: u64,
     ended: Arc<Notify>,
+    close_on_drop: bool,
 }
 
 impl Session {
@@ -144,7 +152,8 @@ impl Session {
     ) -> Result<Self, Error> {
         let configured = shared.addresses.lock().expect("lock").contains(&peer);
         let mut state = shared.compact.lock().expect("lock");
-        let known = connection.is_none() || configured || state.has_pin(&peer);
+        let outgoing = connection.is_none();
+        let known = outgoing || configured || state.has_pin(&peer);
         let active = state.active.values();
         if active.len() >= MAX_ACTIVE
             || active.clone().filter(|gate| gate.peer == peer).count() >= MAX_PER_ENDPOINT
@@ -176,6 +185,7 @@ impl Session {
             shared: Arc::clone(shared),
             id,
             ended,
+            close_on_drop: outgoing,
         })
     }
 
@@ -203,6 +213,23 @@ impl Session {
 
     fn allows(&self, key: KeyFingerprint, needs_pin: bool) -> bool {
         self.allowed(&self.shared.compact.lock().expect("lock"), key, needs_pin)
+    }
+
+    fn allows_completed_reply(&self, key: KeyFingerprint) -> bool {
+        let state = self.shared.compact.lock().expect("lock");
+        let gate = &state.active[&self.id];
+        gate.valid
+            && state.allows(gate.peer, key, false)
+            && gate
+                .connection
+                .as_ref()
+                .is_none_or(|connection| match connection.close_reason() {
+                    None => true,
+                    Some(ConnectionError::ApplicationClosed(close)) => {
+                        close.error_code == 0u32.into()
+                    }
+                    _ => false,
+                })
     }
 
     fn admit_request(&self, key: KeyFingerprint, needs_pin: bool) -> Result<(), Error> {
@@ -246,6 +273,7 @@ impl Session {
         key: KeyFingerprint,
         needs_pin: bool,
         expires_ms: Option<u64>,
+        permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let mut write = pin!(send.write_all(bytes));
         // A pending write can resume only under the same policy that began it.
@@ -257,10 +285,18 @@ impl Session {
             if expires_ms.is_some_and(expired) {
                 return Poll::Ready(Err(Error::CompactExchange));
             }
-            write
-                .as_mut()
-                .poll(context)
-                .map_err(|_| Error::CompactExchange)
+            let mut write = || {
+                write
+                    .as_mut()
+                    .poll(context)
+                    .map_err(|_| Error::CompactExchange)
+            };
+            match permit {
+                Some(permit) => permit
+                    .while_valid(write)
+                    .unwrap_or(Poll::Ready(Err(Error::CompactExchange))),
+                None => write(),
+            }
         })
         .await
     }
@@ -276,7 +312,9 @@ impl Drop for Session {
             .active
             .remove(&self.id)
             .expect("active session");
-        if let Some(connection) = gate.connection {
+        if self.close_on_drop
+            && let Some(connection) = gate.connection
+        {
             connection.close(0u32.into(), b"compact exchange ended");
         }
     }
@@ -287,7 +325,18 @@ pub struct IncomingCompact {
     /// The decoded request.
     pub request: ExchangeRequest,
     connection: Connection,
-    reply: oneshot::Sender<ExchangeReply>,
+    reply: oneshot::Sender<Reply>,
+}
+
+struct Reply {
+    message: ExchangeReply,
+    lifecycle: Option<LifecycleTransfer>,
+}
+
+struct LifecycleTransfer {
+    bytes: Arc<Vec<u8>>,
+    expires_ms: u64,
+    permit: DatagramPermit,
 }
 
 /// A reply verified on its compact exchange connection.
@@ -296,6 +345,8 @@ pub struct CompactResponse {
     pub reply: ExchangeReply,
     /// The successful tentative path, if the exchange needed one.
     pub route: Option<PeerAddr>,
+    /// The detached proof named by a lifecycle reply.
+    pub lifecycle_proof: Option<Vec<u8>>,
 }
 
 impl IncomingCompact {
@@ -306,7 +357,33 @@ impl IncomingCompact {
 
     /// Returns the result on the originating connection.
     pub fn reply(self, reply: ExchangeReply) {
-        let _ = self.reply.send(reply);
+        let _ = self.reply.send(Reply {
+            message: reply,
+            lifecycle: None,
+        });
+    }
+
+    /// Returns a bounded proof on the originating authenticated connection.
+    /// Protocol 1 callers receive the ordinary refusal.
+    pub fn reply_lifecycle(
+        self,
+        proof: LifecycleProofRef,
+        bytes: Arc<Vec<u8>>,
+        expires_ms: u64,
+        permit: DatagramPermit,
+    ) {
+        if self.connection.alpn() != ALPN_LIFECYCLE || bytes.len() > MAX_LIFECYCLE_PROOF_BYTES {
+            self.reply(ExchangeReply::Refused);
+            return;
+        }
+        let _ = self.reply.send(Reply {
+            message: ExchangeReply::Lifecycle(proof),
+            lifecycle: Some(LifecycleTransfer {
+                bytes,
+                expires_ms,
+                permit,
+            }),
+        });
     }
 }
 
@@ -371,19 +448,63 @@ impl Shared {
                 },
             )?;
             let response = response.await.map_err(|_| Error::CompactExchange)?;
-            let bytes = encode(&response).map_err(|_| Error::CompactExchange)?;
+            let bytes = encode(&response.message).map_err(|_| Error::CompactExchange)?;
             if bytes.len() > MAX_COMPACT_EXCHANGE_BYTES {
                 return Err(Error::TooLarge);
             }
-            session
-                .write(&mut send, &bytes, fingerprint, self.require_peer_auth, None)
-                .await?;
-            send.finish().map_err(|_| Error::CompactExchange)?;
-            let _ = send.stopped().await;
-            Ok(())
+            let expires_ms = response
+                .lifecycle
+                .as_ref()
+                .map(|transfer| transfer.expires_ms);
+            let permit = response.lifecycle.as_ref().map(|transfer| &transfer.permit);
+            let transmit = async {
+                session
+                    .write(
+                        &mut send,
+                        &bytes,
+                        fingerprint,
+                        self.require_peer_auth,
+                        expires_ms,
+                        permit,
+                    )
+                    .await?;
+                send.finish().map_err(|_| Error::CompactExchange)?;
+                if let Some(transfer) = &response.lifecycle {
+                    let mut proof_stream = connection
+                        .open_uni()
+                        .await
+                        .map_err(|_| Error::CompactExchange)?;
+                    for page in transfer.bytes.chunks(LIFECYCLE_PAGE_BYTES) {
+                        session
+                            .write(
+                                &mut proof_stream,
+                                page,
+                                fingerprint,
+                                self.require_peer_auth,
+                                expires_ms,
+                                permit,
+                            )
+                            .await?;
+                    }
+                    proof_stream.finish().map_err(|_| Error::CompactExchange)?;
+                    let _ = proof_stream.stopped().await;
+                }
+                let _ = send.stopped().await;
+                Ok(())
+            };
+            match permit {
+                Some(permit) => tokio::select! {
+                    biased;
+                    () = permit.revoked() => Err(Error::CompactExchange),
+                    result = transmit => result,
+                },
+                None => transmit.await,
+            }
         })
         .await;
-        if !matches!(result, Ok(Ok(()))) {
+        if matches!(result, Ok(Ok(()))) {
+            connection.close(0u32.into(), b"compact exchange ended");
+        } else {
             connection.close(1u32.into(), b"compact exchange refused");
         }
     }
@@ -515,7 +636,14 @@ impl Transport {
                     let connection = self
                         .shared
                         .endpoint
-                        .connect(route, ALPN)
+                        .connect_with_opts(
+                            route,
+                            ALPN_LIFECYCLE,
+                            ::iroh::endpoint::ConnectOptions::new()
+                                .with_additional_alpns(vec![ALPN.to_vec()]),
+                        )
+                        .await
+                        .map_err(|_| Error::CompactExchange)?
                         .await
                         .map_err(|_| Error::CompactExchange)?;
                     (connection, None)
@@ -524,7 +652,7 @@ impl Transport {
                     (connection, Some(path))
                 };
                 session.attach(&connection)?;
-                let reply = self
+                let (reply, lifecycle_proof) = self
                     .exchange_on(&session, &connection, expected, expires_ms, request)
                     .await?;
                 if tracing::enabled!(tracing::Level::TRACE) {
@@ -537,7 +665,11 @@ impl Transport {
                         "compact exchange connection traffic"
                     );
                 }
-                Ok(CompactResponse { reply, route: path })
+                Ok(CompactResponse {
+                    reply,
+                    route: path,
+                    lifecycle_proof,
+                })
             });
             tokio::select! {
                 biased;
@@ -612,7 +744,11 @@ impl Transport {
                 dials.spawn(async move {
                     let connection = tokio::time::timeout(
                         timeout,
-                        endpoint.connect_fixed_path(peer, candidate.clone(), ALPN),
+                        endpoint.connect_fixed_path_with_alpns(
+                            peer,
+                            candidate.clone(),
+                            &[ALPN_LIFECYCLE, ALPN],
+                        ),
                     )
                     .await
                     .ok()?
@@ -661,8 +797,9 @@ impl Transport {
         expected: KeyFingerprint,
         expires_ms: u64,
         request: ExchangeRequest,
-    ) -> Result<ExchangeReply, Error> {
+    ) -> Result<(ExchangeReply, Option<Vec<u8>>), Error> {
         tls::require_hybrid(connection)?;
+        let joining = matches!(&request, ExchangeRequest::Join(_));
         let key = Arc::clone(&self.shared.peer_auth_key.lock().expect("lock"));
         let streams = connection
             .open_bi()
@@ -699,20 +836,53 @@ impl Transport {
             return Err(Error::CompactExchange);
         }
         session
-            .write(&mut send, &bytes, expected, false, Some(expires_ms))
+            .write(&mut send, &bytes, expected, false, Some(expires_ms), None)
             .await?;
         send.finish().map_err(|_| Error::CompactExchange)?;
         let bytes = recv
             .read_to_end(MAX_COMPACT_EXCHANGE_BYTES)
             .await
             .map_err(|_| Error::CompactExchange)?;
-        if !session.allows(expected, false) {
+        let reply: ExchangeReply = decode_strict(&bytes).map_err(|_| Error::CompactExchange)?;
+        let proof = if let ExchangeReply::Lifecycle(reference) = &reply {
+            if !joining || connection.alpn() != ALPN_LIFECYCLE {
+                return Err(Error::CompactExchange);
+            }
+            if expired(expires_ms) || !session.allows(expected, false) {
+                return Err(Error::CompactExchange);
+            }
+            let _reader = self
+                .shared
+                .compact_proof_reads
+                .try_acquire()
+                .map_err(|_| Error::CompactExchange)?;
+            let mut stream = connection
+                .accept_uni()
+                .await
+                .map_err(|_| Error::CompactExchange)?;
+            let bytes = stream
+                .read_to_end(MAX_LIFECYCLE_PROOF_BYTES)
+                .await
+                .map_err(|_| Error::CompactExchange)?;
+            let actual =
+                LifecycleProofRef::new(reference.channel.clone(), &bytes, &self.shared.registry)
+                    .map_err(|_| Error::CompactExchange)?;
+            if &actual != reference {
+                return Err(Error::CompactExchange);
+            }
+            Some(bytes)
+        } else {
+            None
+        };
+        // The issuer may close successfully as soon as its stream is read.
+        // The local gate and peer pins must still authorize the verified reply.
+        if !session.allows_completed_reply(expected) {
             return Err(Error::PeerAuthUnpinned);
         }
         if expired(expires_ms) {
             return Err(Error::CompactExchange);
         }
-        decode_strict(&bytes).map_err(|_| Error::CompactExchange)
+        Ok((reply, proof))
     }
 }
 

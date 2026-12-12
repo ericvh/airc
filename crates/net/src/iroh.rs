@@ -256,6 +256,7 @@ struct Shared {
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
     compact: Mutex<compact::State>,
+    compact_proof_reads: tokio::sync::Semaphore,
 }
 
 /// A signing key of suite `0x0003` and its verification key.
@@ -707,7 +708,12 @@ impl Transport {
         let alpns = if v1_only {
             vec![ALPN_V1.to_vec()]
         } else {
-            vec![ALPN.to_vec(), ALPN_V1.to_vec(), compact::ALPN.to_vec()]
+            vec![
+                ALPN.to_vec(),
+                ALPN_V1.to_vec(),
+                compact::ALPN_LIFECYCLE.to_vec(),
+                compact::ALPN.to_vec(),
+            ]
         };
         let relay_map = relay_mode.relay_map();
         let mut builder = Endpoint::builder(presets::Empty)
@@ -766,6 +772,7 @@ impl Transport {
             live: Mutex::default(),
             contacts: Mutex::default(),
             compact: Mutex::default(),
+            compact_proof_reads: tokio::sync::Semaphore::new(compact::MAX_PROOF_READS),
         });
         tokio::spawn(Arc::clone(&shared).accept());
         Ok(Self {

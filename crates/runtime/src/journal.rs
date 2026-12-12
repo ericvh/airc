@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use airc_node::{Checkpoint, JournalClosures, Node, Stored};
+use airc_node::{Checkpoint, JournalClosures, Node, PreparedLifecycleReceipt, Stored};
 use airc_proto::{ChannelId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
@@ -316,7 +316,28 @@ impl Journal {
         channel: &ChannelId,
         proof: &[u8],
     ) -> Result<LifecycleReceiptOutcome, Error> {
-        let prepared = match node.prepare_lifecycle_receipt(channel, proof) {
+        let prepared = node.prepare_lifecycle_receipt(channel, proof);
+        self.commit_lifecycle_receipt(node, prepared)
+    }
+
+    /// Records a proof received through an authenticated invitation route.
+    /// This may commit a receipt for a group with no local replica.
+    pub fn record_invitation_lifecycle_receipt(
+        &mut self,
+        node: &mut Node,
+        channel: &ChannelId,
+        proof: &[u8],
+    ) -> Result<LifecycleReceiptOutcome, Error> {
+        let prepared = node.prepare_invitation_lifecycle_receipt(channel, proof);
+        self.commit_lifecycle_receipt(node, prepared)
+    }
+
+    fn commit_lifecycle_receipt(
+        &mut self,
+        node: &mut Node,
+        prepared: airc_node::Result<PreparedLifecycleReceipt>,
+    ) -> Result<LifecycleReceiptOutcome, Error> {
+        let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return Ok(LifecycleReceiptOutcome::Refused(error)),
         };
@@ -329,6 +350,14 @@ impl Journal {
                 // Revoke frames from the previous history before commit.
                 // Sync can regenerate them if the write fails.
                 node.invalidate_outbound();
+            }
+            if let Stored::LifecycleReceipt {
+                channel,
+                proof: Some(_),
+                ..
+            } = &record
+            {
+                node.invalidate_lifecycle_reply(channel);
             }
             self.append_records(
                 node.pending_records()
@@ -381,7 +410,7 @@ impl Journal {
         Ok(closures)
     }
 
-    /// Whether a deletion's journal reclamation still has a durable marker.
+    /// Whether lifecycle reclamation still has a durable journal marker.
     pub fn history_purge_pending(&self) -> bool {
         self.history_purge != HistoryPurge::Idle
     }
@@ -435,6 +464,23 @@ impl Journal {
             self.append_with_private(&[], Some(airc_store::Change::Delete(PURGE_KEY)))?;
             self.history_purge = HistoryPurge::Idle;
         }
+        Ok(())
+    }
+
+    /// Replaces private state and keeps reclamation pending until SQLite
+    /// has compacted the journal after the replacement transaction.
+    pub fn replace_private_for_purge(&mut self, key: &[u8], value: &[u8]) -> Result<(), Error> {
+        self.append_with_private(
+            &[],
+            [
+                airc_store::Change::Put(key, value),
+                airc_store::Change::Put(PURGE_KEY, b"pending"),
+            ],
+        )?;
+        if self.history_purge != HistoryPurge::Checkpoint {
+            self.history_purge = HistoryPurge::Compact;
+        }
+        self.compaction = Compaction::Pending;
         Ok(())
     }
 

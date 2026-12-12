@@ -171,7 +171,7 @@ Two procedures give a consistent copy:
   and `journal_version` (null without a journal). `--plain` prints the
   directory. The command returns `history_purge_pending` while a deletion
   still has journal or managed-file reclamation due, or a closed group's
-  raw full invitation still awaits removal. A running snapshot
+  full or compact invitation still awaits reclamation. A running snapshot
   can return `backup_pending` while a local update awaits journal commit.
   The desktop settings are checked before the destination is created. The
   copy uses the exact bytes checked at admission.
@@ -801,6 +801,10 @@ daemon retries an unanswered compact invitation until its expiry.
 `airc channel join-cancel CHANNEL` discards the local pending token and
 stops further retries. Its JSON result reports whether a token was
 removed. A request already sent can still result in admission.
+If the issuer supplies a closure proof, the join reports `archived_channel`
+or `deleted_channel`. An invitee that lacks the archive history can keep
+polling the issuer with the pending token until expiry or until a deletion
+supersedes the archive. This exchange creates no membership or replica.
 Pass the compact token through stdin so it stays out of process
 arguments. CLI and API error diagnostics redact compact bearer
 tokens. The existing full export remains available without `--compact`.
@@ -1349,7 +1353,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
-| `history_purge_pending` | Backup admission found pending deletion reclamation or a raw full invitation for a closed group | Yes, after reclamation |
+| `history_purge_pending` | Backup admission found pending channel or invitation reclamation | Yes, after reclamation |
 | `backup_pending` | A running backup found a local update awaiting journal commit | Yes |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |

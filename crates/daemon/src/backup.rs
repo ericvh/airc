@@ -102,7 +102,8 @@ pub fn backup(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
     let closures = Journal::inspect_closures(paths)?;
     check_purge(
         paths,
-        closures.history_purge_pending,
+        closures.history_purge_pending
+            || crate::server::stopped_compact_reclamation_pending(paths, &closures.closed)?,
         &closures.deleted,
         &closures.closed,
     )?;

@@ -13,6 +13,7 @@ use airc_proto::{ChannelId, Error as ProtocolError};
 use serde::{Deserialize, Serialize};
 
 use super::{Node, TransferPosition};
+use crate::channel::Channel;
 use crate::node::contacts::{Contacts, SavedContacts, SavedContactsRef};
 use crate::{Result, Stored};
 
@@ -42,7 +43,8 @@ pub(super) struct Received {
 
 struct Decision {
     reference: LifecycleProofRef,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
+    permit: airc_net::DatagramPermit,
     action: LifecycleAction,
     boundary: Option<Arc<ArchiveBoundary>>,
     approvals: Vec<LifecycleApproval>,
@@ -111,7 +113,9 @@ impl Received {
             {
                 self.pending_archive = None;
             }
-            self.decision = Some(decision);
+            if let Some(previous) = self.decision.replace(decision) {
+                previous.permit.revoke();
+            }
         }
         if let Some(pending) = pending_archive
             && self.wants_pending(&pending.action, &pending.digest, &pending.approvals)
@@ -257,6 +261,17 @@ impl LifecycleReceipts {
             .filter_map(|(channel, receipt)| receipt.is_deleted().then_some(channel))
     }
 
+    pub(in crate::node) fn pending_boundary(
+        &self,
+        channel: &ChannelId,
+    ) -> Option<Arc<ArchiveBoundary>> {
+        self.group(channel)?
+            .pending_archive
+            .as_ref()?
+            .boundary
+            .clone()
+    }
+
     pub(in crate::node) fn archive_boundaries(
         &self,
         pending: bool,
@@ -334,7 +349,8 @@ fn decode_decision(
             let digest = proof.statement().commitment(registry)?;
             Ok(Decision {
                 reference: LifecycleProofRef::new(channel.clone(), &bytes, registry)?,
-                bytes,
+                bytes: Arc::new(bytes),
+                permit: airc_net::DatagramPermit::default(),
                 action: proof.statement().action().clone(),
                 boundary: proof.evidence().boundary.clone().map(Arc::new),
                 approvals: proof.approvals().to_vec(),
@@ -425,15 +441,46 @@ impl Node {
         Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
     }
 
+    /// The selected proof in a format suitable for authenticated replies.
+    /// Its bytes are shared with the receipt. Superseding it revokes the
+    /// transfer permit, including for a stream already in progress.
+    pub fn lifecycle_reply(
+        &self,
+        channel: &ChannelId,
+    ) -> Option<(LifecycleProofRef, Arc<Vec<u8>>, airc_net::DatagramPermit)> {
+        let selected = self.exchangeable_lifecycle(channel)?;
+        Some((
+            selected.reference.clone(),
+            Arc::clone(&selected.bytes),
+            selected.permit.clone(),
+        ))
+    }
+
+    /// Revokes replies in flight before the driver commits a replacement.
+    /// If the write fails, the still-selected proof can be sent again.
+    pub fn invalidate_lifecycle_reply(&mut self, channel: &ChannelId) {
+        if let Some(selected) = self
+            .lifecycle
+            .0
+            .get_mut(channel)
+            .and_then(|group| group.decision.as_mut())
+        {
+            selected.permit.revoke();
+            selected.permit = airc_net::DatagramPermit::default();
+        }
+    }
+
     pub(in crate::node) fn offered_lifecycle_proof(
         &self,
         channel: &ChannelId,
     ) -> Option<(&LifecycleProofRef, &[u8])> {
+        let selected = self.exchangeable_lifecycle(channel)?;
+        Some((&selected.reference, &selected.bytes))
+    }
+
+    fn exchangeable_lifecycle(&self, channel: &ChannelId) -> Option<&Decision> {
         let selected = self.lifecycle.group(channel)?.decision.as_ref()?;
-        selected
-            .action
-            .permits_peer_exchange()
-            .then_some((&selected.reference, &selected.bytes))
+        selected.action.permits_peer_exchange().then_some(selected)
     }
 
     pub(in crate::node) fn knows_lifecycle_proof(&self, reference: &LifecycleProofRef) -> bool {
@@ -501,6 +548,33 @@ impl Node {
         bytes: &[u8],
     ) -> Result<PreparedLifecycleReceipt> {
         self.require_lifecycle_group(expected)?;
+        self.prepare_group_lifecycle_receipt(expected, bytes)
+    }
+
+    /// Prepares a receipt from the authenticated issuer of a local pending
+    /// invitation without starting a replica. The proof needs owner authority.
+    pub fn prepare_invitation_lifecycle_receipt(
+        &mut self,
+        expected: &ChannelId,
+        bytes: &[u8],
+    ) -> Result<PreparedLifecycleReceipt> {
+        if expected.is_direct() || self.mailbox {
+            return Err(crate::Error::UnknownChannel);
+        }
+        if !LifecycleProof::permits_peer_exchange(bytes, &self.registry)? {
+            return Err(ProtocolError::Invalid(
+                "an invitation requires a portable lifecycle proof",
+            )
+            .into());
+        }
+        self.prepare_group_lifecycle_receipt(expected, bytes)
+    }
+
+    fn prepare_group_lifecycle_receipt(
+        &mut self,
+        expected: &ChannelId,
+        bytes: &[u8],
+    ) -> Result<PreparedLifecycleReceipt> {
         if self
             .lifecycle_proof(expected)
             .is_some_and(|known| known == bytes)
@@ -529,7 +603,10 @@ impl Node {
                 .boundary
                 .as_ref()
                 .map_or(Ok(()), |boundary| {
-                    self.verify_archive_boundary(proof.statement(), boundary)
+                    match self.verify_archive_boundary(proof.statement(), boundary) {
+                        Err(crate::Error::UnknownChannel) => Err(crate::Error::NotSynced),
+                        result => result,
+                    }
                 })
         } else {
             Ok(())
@@ -656,7 +733,6 @@ impl Node {
         let owner = decode_owner(&owner_history, &self.registry)?;
         let movements = decode_transfers(&channel, transfers, &self.registry)?;
         let was_live = self.require_not_deleted(&channel).is_ok();
-        self.join(&channel);
         let group = self.lifecycle.0.entry(channel.clone()).or_default();
         if discard_pending_archive.as_ref().is_some_and(|discard| {
             group
@@ -683,6 +759,11 @@ impl Node {
             .and_then(|decision| decision.boundary.clone());
         if was_live && self.require_not_deleted(&channel).is_err() {
             self.retire_channel(&channel);
+            // An unopened group has no rows to erase. Its empty retirement
+            // still checkpoints the tombstone and marks recovery as complete.
+            self.retired_channels
+                .entry(channel.clone())
+                .or_insert_with(|| Channel::group(channel));
         } else if let Some(replica) = self.channels.get_mut(&channel) {
             let pending = waiting.is_some();
             replica.set_pending_archive(waiting);

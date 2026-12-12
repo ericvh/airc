@@ -139,7 +139,8 @@ impl Shared {
                         let connected = tokio::time::timeout(CONNECT_TIMEOUT, incoming).await;
                         drop(permit);
                         if let Ok(Ok(connection)) = connected {
-                            if connection.alpn() == compact::ALPN {
+                            if [compact::ALPN, compact::ALPN_LIFECYCLE].contains(&connection.alpn())
+                            {
                                 shared.serve_compact(connection).await;
                             } else {
                                 let _ = shared.adopt(connection, false).await;

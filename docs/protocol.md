@@ -1044,8 +1044,9 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 Compact invitations and contacts use `invite:v4.` and `contact:v3.` with
 canonical unpadded base64url. They contain an endpoint and a full SHA-384
 fingerprint of its peer authentication key. The daemon opens a dedicated
-`airc/compact/1` QUIC connection with `X25519MLKEM768` and exchanges the
-same exporter-bound peer proofs as `airc/2`. It checks the proof and
+QUIC connection with `X25519MLKEM768` and offers `airc/compact/2` and
+`airc/compact/1` in that order. Either version exchanges the same
+exporter-bound peer proofs as `airc/2`. It checks the proof and
 receives a readiness byte before sending the bearer secret. The protocol
 uses one bidirectional stream for the proof and a second for the compact
 request and its reply. The ordinary datagram queue carries the resulting
@@ -1056,7 +1057,19 @@ KEM key, delegation chain, and the 32-byte invitation secret under
 `airc/join/v2`. The issuer commits the grant and its use in one
 transaction. Contact resolution returns the bundle committed to in the
 token. The holder verifies that fingerprint before using the bundle.
-Full invitations and contacts retain their existing format.
+For an archived or deleted group, an otherwise usable compact invitation
+can retrieve the selected portable lifecycle proof from its issuer. The
+issuer retains the invitation verifier, channel, original expiry and peer
+key fingerprint. It discards admission metadata and exhausted verifiers.
+The `airc/compact/2` reply carries the proof reference on the request
+stream and the bounded proof on one unidirectional stream. The invitee
+reads at most two such proofs at once per endpoint process. The issuer
+checks pins and expiry throughout the transfer and revokes the transfer
+if the proof is superseded. The invitee checks the reference and records
+the proof after verifying its authority. The proof exchange adds no
+membership, history access, or ordinary sync route. Version 1 returns
+its existing refusal for a closed group. Invitation and contact token
+formats are unchanged.
 [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) ·
 [Compact messages](../crates/proto/src/compact.rs)
 

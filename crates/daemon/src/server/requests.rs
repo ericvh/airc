@@ -409,10 +409,14 @@ impl Shared {
                 return Err(super::journal_failed());
             }
             let deleted = core.node.deleted_channels().cloned().collect();
+            let closed: std::collections::BTreeSet<_> =
+                core.node.closed_channels().cloned().collect();
             let pending = core.node.has_retired_history()
                 || core.journal.history_purge_pending()
-                || !core.reclaimed_history.is_superset(&deleted);
-            let closed = core.node.closed_channels().cloned().collect();
+                || !core.reclaimed_history.is_superset(&deleted)
+                || core
+                    .compact
+                    .has_closed_residue(|channel| closed.contains(channel));
             crate::backup::check_purge(&shared.paths, pending, &deleted, &closed)
                 .map_err(crate::BackupError::api)?;
             // A request can write saved state before its queued journal records

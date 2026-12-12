@@ -89,6 +89,8 @@ pub enum ExchangeReply {
     Contact(ContactBundle),
     /// Invalid, expired, withdrawn, or exhausted capability.
     Refused,
+    /// The lifecycle proof follows on a separate stream in compact protocol 2.
+    Lifecycle(crate::lifecycle::LifecycleProofRef),
 }
 
 #[cfg(test)]

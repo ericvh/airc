@@ -10,7 +10,9 @@ manifest. The upstream license notices are included here.
 
 AiRC uses `Endpoint::connect_fixed_path` to dial a tentative compact
 route on the existing socket without adding that route to iroh's
-ordinary remote path map. The patch reuses iroh's TLS identity,
+ordinary remote path map. `Endpoint::connect_fixed_path_with_alpns`
+offers several protocol versions on the same tentative connection.
+The patch reuses iroh's TLS identity,
 connection hooks, and path statistics. It disables server handshake
 migration and multipath on fixed-path dials. Relay packet address
 translation still uses iroh's existing relay address map for the

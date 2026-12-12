@@ -686,8 +686,9 @@ impl Node {
         if channel.is_direct() {
             self.awaited_direct.insert(channel.clone());
         } else {
-            self.channels
-                .insert(channel.clone(), Channel::group(channel.clone()));
+            let mut replica = Channel::group(channel.clone());
+            replica.set_pending_archive(self.lifecycle.pending_boundary(channel));
+            self.channels.insert(channel.clone(), replica);
         }
     }
 

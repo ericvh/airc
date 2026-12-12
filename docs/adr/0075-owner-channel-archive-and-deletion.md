@@ -21,10 +21,10 @@ and restarts reclamation when interrupted. The daemon sweeps imported
 archives, manifests and parts, helper records, and channel-indexed
 preferences. Running and stopped backups check this reclamation before
 copying. Activity reads are scoped by channel. The daemon purges local
-desktop countdowns and legacy mutes. Full invitations give proof-only
-access after closure. Compact invitation replies, proactive SSH client
-cache cleanup, abandoned staging files outside the history
-directory, and client integration remain open.
+desktop countdowns and legacy mutes. Full and compact invitations give
+proof-only access after closure. Proactive SSH client cache cleanup,
+abandoned staging files outside the history directory, and client
+integration remain open.
 
 ## Context
 
@@ -480,7 +480,7 @@ through the real transport remains to be checked.
 [Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
 
-### Proof-only full invitations
+### Proof-only invitations
 
 Saved state format 9 replaces an issuer's usable full invitation with
 channel- and expiry-bound verifiers after a selected archive or deletion.
@@ -494,8 +494,28 @@ secrets for groups with selected closures.
 
 The loopback fixture verifies retrieval after issuer restart, checks
 original expiry and remaining uses, and exercises an archive followed by
-a deletion. Compact invitation replies remain open.
-[Daemon invitation tests](../../crates/daemon/tests/invitation_lifecycle.rs)
+a deletion.
+
+Compact invitations negotiate `airc/compact/2` for a detached proof
+reply. Earlier peers negotiate `airc/compact/1` and receive its existing
+refusal for a closed group. The issuer keeps unexpired verifiers with a
+use left and removes their roles, history policies, and redeemed grant
+records. The invitee journals the independently verified decision
+without joining the group. Its pending archive and invitation survive an
+ordinary restart so it can retrieve a later deletion. After a selected
+closure the invitee's token is reclaimed, with a durable journal marker
+until SQLite compacts the replacement. Both backup paths check pending
+compact reclamation. A restore from a copied journal still invalidates
+issued compact invitations under ADR 0069.
+
+The daemon fixture checks an exhausted invitation, refusal of stopped
+backup before reclamation, proof-only retrieval across both peers'
+restarts, and bearer removal from the invitee's journal and WAL. The
+transport fixture transfers a proof larger than the request stream
+limit, checks refusal under version 1, and revokes a transfer while the
+proof stream is in progress.
+[Daemon invitation tests](../../crates/daemon/tests/invitation_lifecycle.rs) ·
+[Compact transport tests](../../crates/net/src/iroh/compact/tests.rs)
 
 ### Live journal purge
 

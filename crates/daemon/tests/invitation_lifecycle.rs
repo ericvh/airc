@@ -1,14 +1,14 @@
-//! A full invitation can retrieve a detached decision after issuer restart.
+//! Full and compact invitations retrieve detached decisions after issuer restart.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;
 
 use airc_api::{
-    api::{Request, Status},
+    api::{History, Invite, Request, Role, Status},
     client, text,
 };
-use airc_crypto::{OsEntropy, PublicKey, Registry, SecretKey};
+use airc_crypto::{OsEntropy, PublicKey, Registry, SecretKey, suites::Hybrid};
 use airc_daemon::state::{IssuedInvite, Journal, Keys, Paths, Saved};
 use airc_net::PeerId;
 use airc_node::Node;
@@ -181,8 +181,170 @@ async fn a_pending_archive_keeps_the_invitation_route_for_a_later_deletion() {
     issuer.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compact_invitation_keeps_only_proof_authority_across_archive_and_deletion() {
+    let directory = common::directory("airc-compact-lifecycle-");
+    let issuer_paths = Paths::at(directory.path().join("issuer"));
+    let reader_paths = Paths::at(directory.path().join("reader"));
+    let redeemed_paths = Paths::at(directory.path().join("redeemed"));
+    let keys = Keys::create_with_suite(&issuer_paths, Hybrid::ID, None).unwrap();
+    for paths in [&reader_paths, &redeemed_paths] {
+        Keys::create_with_suite(paths, Hybrid::ID, None).unwrap();
+    }
+    let (mut node, group, _, owner) = group_for(keys, text::now_ms());
+    let archive = fixtures::archive_proof(&mut node, &group, &owner);
+    let deletion = fixtures::deletion_proof(&node, &group, &owner);
+    Saved {
+        channels: vec![text::channel(&group)],
+        ..Saved::default()
+    }
+    .store(&issuer_paths)
+    .unwrap();
+    let (mut journal, _) = Journal::open(&issuer_paths).unwrap();
+    journal.append(&node.take_stored()).unwrap();
+    drop(journal);
+
+    let issuer = common::Daemon::start(&issuer_paths).await;
+    let active = compact_invite(&issuer_paths, &group, 120_000, 2).await;
+    let consumed = compact_invite(&issuer_paths, &group, 120_000, 1).await;
+    let redeemed = common::Daemon::start(&redeemed_paths).await;
+    client::call(&redeemed_paths, &compact_join(&consumed))
+        .await
+        .unwrap();
+    redeemed.stop().await;
+    issuer.stop().await;
+
+    let (mut journal, _) = Journal::open(&issuer_paths).unwrap();
+    assert_eq!(
+        journal
+            .record_lifecycle_receipt(&mut node, &group, &archive)
+            .unwrap(),
+        LifecycleReceiptOutcome::Authorized,
+    );
+    drop(journal);
+    let destination = directory.path().join("stopped-backup");
+    assert!(matches!(
+        airc_daemon::backup(&issuer_paths, &destination),
+        Err(airc_daemon::BackupError::PurgePending),
+    ));
+    assert!(!destination.exists());
+
+    let issuer = common::Daemon::start(&issuer_paths).await;
+    let reader = common::Daemon::start(&reader_paths).await;
+    client::call(
+        &reader_paths,
+        &Request::PeerAdd {
+            addr: status(&issuer_paths).await.addr,
+        },
+    )
+    .await
+    .unwrap();
+    for (token, error) in [
+        (&consumed, "compact_refused"),
+        (&active, "archived_channel"),
+    ] {
+        let response = client::call(&reader_paths, &compact_join(token)).await;
+        assert!(
+            matches!(&response, Err(client::Error::Api(e)) if e.code == error),
+            "expected {error}, got {response:?}"
+        );
+    }
+    let members = Request::ChannelMembers {
+        channel: text::channel(&group),
+    };
+    assert!(matches!(client::call(&reader_paths, &members).await,
+        Err(client::Error::Api(error)) if error.code == "unknown_channel"));
+    assert!(Saved::load(&reader_paths).unwrap().channels.is_empty());
+    let secret = airc_proto::encode(&active.capability.secret).unwrap();
+    assert!(compact_has_bytes(&reader_paths, &secret));
+    assert!(!compact_has_bytes(&issuer_paths, &secret));
+    reader.stop().await;
+    issuer.stop().await;
+    let reader = common::Daemon::start(&reader_paths).await;
+    assert!(matches!(client::call(&reader_paths, &members).await,
+        Err(client::Error::Api(error)) if error.code == "unknown_channel"));
+    reader.stop().await;
+    airc_daemon::backup(&issuer_paths, &destination).unwrap();
+
+    let (_, _, archive_permit) = node.lifecycle_reply(&group).unwrap();
+    let (mut journal, _) = Journal::open(&issuer_paths).unwrap();
+    assert_eq!(
+        journal
+            .record_lifecycle_receipt(&mut node, &group, &deletion)
+            .unwrap(),
+        LifecycleReceiptOutcome::Authorized,
+    );
+    assert!(!archive_permit.is_valid());
+    drop(journal);
+    let issuer = common::Daemon::start(&issuer_paths).await;
+    let reader = common::Daemon::start(&reader_paths).await;
+    client::call(
+        &reader_paths,
+        &Request::PeerAdd {
+            addr: status(&issuer_paths).await.addr,
+        },
+    )
+    .await
+    .unwrap();
+    wait_for_deletion(&reader_paths, &group).await;
+    reader.stop().await;
+    assert!(!compact_has_bytes(&reader_paths, &secret));
+    for file in [
+        reader_paths.journal(),
+        reader_paths.journal().with_extension("db-wal"),
+    ] {
+        match fs::read(file) {
+            Ok(bytes) => assert!(!bytes.windows(secret.len()).any(|part| part == secret)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+    assert_eq!(
+        Journal::inspect_history_purge(&reader_paths).unwrap(),
+        (BTreeSet::from([group]), false)
+    );
+    issuer.stop().await;
+}
+
+async fn compact_invite(
+    paths: &Paths,
+    group: &ChannelId,
+    ttl_ms: u64,
+    uses: u32,
+) -> text::compact::Invitation {
+    let response = client::call(
+        paths,
+        &Request::ChannelInviteCompact {
+            channel: text::channel(group),
+            role: Role::Writer,
+            history: History::Full,
+            ttl_ms,
+            uses,
+        },
+    )
+    .await
+    .unwrap();
+    let invite: Invite = serde_json::from_value(response).unwrap();
+    text::compact::parse_invitation(&invite.invite).unwrap()
+}
+
+fn compact_join(invite: &text::compact::Invitation) -> Request {
+    Request::ChannelJoin {
+        channel: text::compact::invitation(invite).unwrap(),
+    }
+}
+
+fn compact_has_bytes(paths: &Paths, bytes: &[u8]) -> bool {
+    airc_store::read_private(&paths.journal(), b"compact-capabilities/v1")
+        .unwrap()
+        .is_some_and(|state| state.windows(bytes.len()).any(|part| part == bytes))
+}
+
 fn issuer_group(paths: &Paths, at: u64) -> (Node, ChannelId, PublicKey, SecretKey) {
-    let keys = Keys::create(paths, None).unwrap();
+    group_for(Keys::create(paths, None).unwrap(), at)
+}
+
+fn group_for(keys: Keys, at: u64) -> (Node, ChannelId, PublicKey, SecretKey) {
     let mut node = Node::new(
         Registry::default(),
         PeerId(Vec::new()),

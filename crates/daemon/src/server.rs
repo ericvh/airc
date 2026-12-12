@@ -61,6 +61,13 @@ mod subs;
 mod tasks;
 mod waiting;
 
+pub(crate) fn stopped_compact_reclamation_pending(
+    paths: &Paths,
+    closed: &BTreeSet<ChannelId>,
+) -> Result<bool, state::Error> {
+    compact::stopped_reclamation_pending(paths, closed)
+}
+
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
 /// Longest wait of one `message_read`.
@@ -664,6 +671,9 @@ impl Shared {
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
                 self.fail_journal(&mut core);
+                return false;
+            }
+            if self.reclaim_compact(&mut core).is_err() {
                 return false;
             }
             let streams = core.node.take_readable_streams();
