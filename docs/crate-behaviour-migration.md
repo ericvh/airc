@@ -1,6 +1,6 @@
 # Crate-local behaviour test migration
 
-The proposals below extend the crate-level approach in
+The records below extend the crate-level approach in
 [ADR 0039](adr/0039-node-behaviour-tests.md). The
 [migration records](#migration-records) track what has landed.
 Each applies the [decision rule](#decision-rule) to every
@@ -9,7 +9,8 @@ test in its crate. The
 retained these suites in Rust because exact bytes, on-disk contents,
 fixture versions, and staged replay were their observations. Under the
 decision rule those observations are expressible as steps and are not
-reasons to retain Rust; the proposals replace those dispositions.
+reasons to retain Rust. The [ADR index](adr/README.md) distinguishes
+accepted migrations from proposals.
 [ADR 0040](adr/0040-integration-behaviour-tests.md) owns the integration
 study. Its desktop migration follows the notification families of ADR 0046.
 Its MCP migration has no crate-local prerequisite.
@@ -132,14 +133,15 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-Node, CLI, and Store runners use it. Step definitions, scenario state, fixtures,
+CLI, Daemon, Node, Protocol, Runtime, State and Store runners use it.
+Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
 needs it.
 [ADR 0047](adr/0047-shared-behaviour-test-crate.md) ·
 [Crate rules](../crates/testing/AGENTS.md) ·
 [Node runner: `scenarios`](../crates/node/tests/sim/behaviour/gherkin.rs) ·
-[CLI runner: `scenarios`](../crates/cli/tests/cli/thread_watch/gherkin.rs)
+[CLI runner: `scenarios`](../crates/cli/tests/cli/behaviour/gherkin.rs)
 
 ## Migration records
 

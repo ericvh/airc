@@ -5,8 +5,9 @@
 Proposed. The protocol crate has its runner and the features of
 `body/`, written first because a mutation run showed that no test
 offered an invalid body of those kinds
-([ADR 0054](0054-mutation-testing.md)). The migration of the existing
-tests is pending.
+([ADR 0054](0054-mutation-testing.md)). The runner also covers
+[channel lifecycle statements and proofs](../../crates/proto/tests/features/lifecycle).
+Migration of the existing Protocol and Crypto tests remains pending.
 
 ## Context
 
@@ -25,8 +26,8 @@ loaded by a step and compared field by field, a validation case is a
 row, and a pinned digest is a row with its inputs. This ADR replaces that
 disposition. The fuzz targets under `fuzz/` are not tests and stay.
 
-There are 83 protocol tests and 20 cryptography tests. Laid out as
-Examples rows, they show these gaps:
+The initial assessment covered 83 protocol tests and 20 cryptography
+tests. Laying them out as Examples rows exposed these gaps:
 
 - Tests named for every suite cover Classic and Insecure only; the
   post-quantum and hybrid suites have no rows. Peer authentication

@@ -2,7 +2,11 @@
 
 ## Status
 
-Proposed. Command-line feature migration is pending.
+Proposed. The CLI runner covers [thread watching](../../crates/cli/tests/features/threads/watching.feature),
+[chat ignores](../../crates/cli/tests/features/ignores/private-chat.feature)
+and [compact key sharing](../../crates/cli/tests/features/compact/key-sharing.feature).
+The migration of the existing command tests, starting with channel
+membership, is pending.
 
 ## Context
 
@@ -25,7 +29,7 @@ those are not reasons to retain Rust. This ADR replaces those
 dispositions. [ADR 0048](0048-mcp-behaviour-tests.md) owns the MCP tests
 and [ADR 0049](0049-mailbox-behaviour-tests.md) the mailbox tests.
 
-There are 126 tests in scope: 64 conversation, membership, coordination,
+The initial assessment covered 126 tests: 64 conversation, membership, coordination,
 identity, and recovery process tests; 45 command-contract and service
 process tests; and 17 unit tests. Laid out as Examples rows, they show
 these gaps and defects:

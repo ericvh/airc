@@ -3,7 +3,9 @@
 Read the relevant record's status and decision before changing an interface,
 trust boundary, storage format, or protocol rule. Each record links to the
 owning reference and the evidence or checks for the decision.
-The [roadmap](../roadmap.md) tracks sequencing and pending work.
+The [roadmap](../roadmap.md#adr-priorities) ranks remaining work by
+impact and progress. Status records agreement. A proposed decision can
+already be implemented, and an accepted decision can still need work.
 
 Copy the [template](template.md) for a new decision. Use the next unused
 four-digit ID and a descriptive filename. Record one decision per file.

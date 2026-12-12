@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed on 2026-12-10. Implemented: four aliases in
-`.cargo/config.toml` and the tasks `check`, `scenario`, and `mutate` in
-[`crates/xtask`](../../crates/xtask/AGENTS.md). No CI job calls them.
+Proposed on 2026-12-10. Four aliases in [Cargo configuration](../../.cargo/config.toml)
+and four tasks in [`crates/xtask`](../../crates/xtask/AGENTS.md) are
+implemented. No CI job calls them.
 
 ## Context
 
@@ -32,6 +32,8 @@ command lines and in tasks of several commands.
    `build-all`, and `test-all` up to the first failure. `scenario` holds
    the scenario selector and the test arguments of each feature target.
    `mutate` is the subject of [ADR 0054](0054-mutation-testing.md).
+   `step-usage` reports compiled definitions and authored uses for
+   [ADR 0076](0076-composable-behaviour-test-steps.md).
 3. **`xtask` uses the standard library only** and is a workspace member,
    so the workspace lints and `unsafe_code = "forbid"` apply to it. No
    crate depends on it, and no release contains it.
@@ -72,4 +74,9 @@ Recorded on 2026-12-10, on macOS:
 - `cargo xtask` with no task prints the usage and fails.
 - `mutate`: see [ADR 0054](0054-mutation-testing.md#verification).
 
-Not run: `cargo xtask scenario` for `node`, `relay`, and `cli`.
+ADR 0076 records subsequent selector checks for
+[CLI](0076-composable-behaviour-test-steps.md#first-pass-evidence)
+and [Node](0076-composable-behaviour-test-steps.md#second-pass-evidence).
+The [relay baseline](../node-behaviour-migration.md) used the environment
+selector directly. Verify the wrapper with
+`cargo xtask scenario relay relay_messages`.

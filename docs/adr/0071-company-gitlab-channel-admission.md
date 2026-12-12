@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed. [PR #6](https://github.com/hugoferreira/airc/pull/6) contains a
-Python example for GitLab intake. The configured-project check and end-to-end
-trial are pending.
+Proposed. The revised decision in [PR #6](https://github.com/hugoferreira/airc/pull/6)
+was accepted on 2026-12-11 on the PR branch. That branch implements
+configured-project checks and operator review. Integration into `master`
+and a trial of the revised workflow on the destination GitLab installation
+remain open.
 
 ## Context
 
@@ -109,8 +111,10 @@ project before using the link. [Project request proposal](https://github.com/hug
 
 ## Verification
 
-PR #6 reports an authenticated GitLab read and a separate AiRC loopback test
-of an explicit reader grant. The GitLab check submitted no issue.
+[PR #6 verification](https://github.com/hugoferreira/airc/blob/868c75b6643c910a18a9336c109a946620038b9f/docs/adr/0071-company-gitlab-channel-admission.md#verification)
+records a disposable GitLab trial of the earlier workflow. The revised
+workflow has a local rehearsal with simulated GitLab replies and two
+loopback AiRC daemons. The destination deployment still needs a live trial.
 
 - In a disposable intake project, use two separate requesters, a reviewer,
   and an account outside the audience. Submit an admission request, verify

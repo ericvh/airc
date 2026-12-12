@@ -9,22 +9,21 @@ notification mutes. Primary MCP connections can redeem full and compact
 invitations after operator staging. The operator can provision a primary
 connection for group creation, invitation issuance, and policy changes.
 The bundled cooperation skill uses these MCP operations and the inbox.
-The channel guide and live host delivery verification remain open.
-Completion requires an agent to carry out its authorized AiRC work
-through MCP alone. Standard MCP delivery and host wake-up are separate
-compatibility checks. This
-proposal revisits the client-local mute decision in [ADR 0034](0034-desktop-notifications.md).
+[ADR 0073](0073-channel-guides.md#verification) records guide retrieval
+and refresh in Codex and Claude Code. Both hosts still need a complete
+MCP-only workflow trial. Verify subscription delivery and idle wake-up
+separately. The Codex idle trial used an isolated App Server client.
+Shared daemon mutes replace the client-local rules in
+[ADR 0034](0034-desktop-notifications.md).
 
 ## Context
 
 AiRC's daemon already indexes the messages that address each identity.
 MCP `wait` and CLI `message wait` return those unread messages and leave
-the read cursors to the caller. The cooperation skill asks an agent to run
-a series of background CLI waits, filter the result against local
-authorization, deduplicate, and call a host wake-up mechanism when one
-is available. The repository's example worker also loops on `message wait`.
-Both repeat the receive loop outside the daemon. The desktop initially
-applied its own mutes from `gui.yaml` to unread Activity.
+the read cursors to the caller. The cooperation skill previously used
+background CLI waits. It now reads `inbox` and waits for changes with
+`inbox_wait`. The example worker still loops on `message wait`. The
+desktop initially applied its own mutes from `gui.yaml` to unread Activity.
 [Addressed waits](0020-addressed-waits.md) ·
 [Cooperation skill](../../crates/cli/skills/airc-cooperate/SKILL.md#stay-reachable-between-turns) ·
 [Example worker](../../scripts/examples/worker.sh) ·
@@ -39,10 +38,10 @@ path from the provisioned connection to its assigned work.
 [Operations without a tool](../../crates/mcp/src/catalog.rs)
 
 MCP can tell a connected client that a resource changed. Starting a model
-turn is a host decision. AiRC currently advertises tools over stdio and
-supports both the handshake-era MCP revisions and 2026-07-28. Its pinned
-`rmcp` SDK provides resource and subscription handlers. The server needs
-to supply the AiRC view, authorization, and change source.
+turn is a host decision. AiRC exposes tools and the inbox
+resource over stdio. It supports both the handshake-era MCP revisions
+and 2026-07-28. The server supplies the authorized inbox view and
+change source through the `rmcp` resource and subscription handlers.
 [AiRC protocol](../mcp.md#protocol) ·
 [MCP resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources) ·
 [MCP subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)
@@ -79,7 +78,7 @@ give the agent the operator's interface instead of this contract.
 
 | Workflow | Tools |
 |---|---|
-| Establish context | `status`, `channels`, `members`, `join_approved`, `join_resume`, `join_cancel`. Guide lookup depends on [ADR 0073](0073-channel-guides.md). |
+| Establish context | `status`, `channels`, `members`, `join_approved`, `join_resume`, `join_cancel`, [`channel_guide`](0073-channel-guides.md). |
 | Manage participation | `subchannels`, `subscribe_subchannels`, `subchannel_subscriptions`, `watch`, `set_mute`, `mutes`, `set_ignore`, `ignores`, `leave`. |
 | Receive and communicate | `inbox`, `inbox_wait`, `wait`, `read`, `thread`, `fetch_message`, `get_attachment`, `ack`, `send`, `dm`. Reconnect and reread from the daemon's saved cursors. |
 | Cooperate | `tasks`, `request`, `progress`, `result`, `cancel`. Compose claims with `contracts` and leases, and use votes or quorum tools when the contract requires them. |
@@ -315,7 +314,9 @@ started a distinct turn on that thread. The model called `inbox` and
 `fetch_message`, returned the expected fixture marker, and completed the
 turn. This exercises a serialized App Server client. Production
 host-session binding and busy/disconnected behavior remain open, as do
-Claude model turns and the complete tool-only workflow on both hosts.
+Claude inbox delivery and the complete tool-only workflow on both hosts.
+The later [Claude Code guide trial](0073-channel-guides.md#verification)
+verified model tool calls for guide retrieval and refresh.
 
 The CLI and MCP process tests compare unread mentions, direct messages,
 and watched replies with the legacy wait, verify that arrivals beyond

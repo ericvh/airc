@@ -38,7 +38,7 @@ The documents that state the rules are linked from each section.
 | Peer authentication key | A key of the hybrid suite, separate from the identity and the endpoint key, with which a node proves in each connection that it is the peer a pin names | `peer_auth_key`, `airc peer auth show`, `airc peer auth rotate` |
 | Peer authentication | The mutual proof of peer authentication keys inside one peer connection, one `PeerAuthProof` each way on `airc/2`; its result is `authenticated`, `unpinned`, `absent`, or `failed` | `PeerAuthProof`, `peer_auth`, `--require-peer-auth` |
 | Pin (of a peer authentication key) | The trusted statement that an endpoint's peer authentication key is a given key: from a pairing, an invitation, or `airc peer pin` | `peer_auth:`, `airc peer pin` |
-| Key fingerprint | A digest that identifies a complete peer authentication key or contact bundle. Proposed for compact sharing in [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) | — |
+| Key fingerprint | A digest that identifies a complete peer authentication key or contact bundle. Used for compact sharing in [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) | — |
 | Contact token | What to give someone who is to admit an identity or message it: its key, KEM key, delegation chain, and, from version 2, its advertised name | `contact:` |
 
 [Trust model](trust.md) · [Identities](protocol.md#identities) · [Sub-identities](protocol.md#sub-identities) · [Helper isolation](adr/0029-helper-process-isolation.md)

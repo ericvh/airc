@@ -33,7 +33,9 @@ with read-only history. The Channel window previews, prepares, and exports
 drafts, confirms the exact group before submitting a signed proof, and
 shows the local decision and purge. Forwarded-original cache invalidation,
 proactive SSH client cache cleanup, and abandoned staging files outside
-the history directory remain open.
+the history directory remain open. The desktop reports local completion.
+Displaying peer acknowledgements and the remaining
+[release checks](#verification) are outstanding.
 
 ## Context
 
@@ -357,8 +359,8 @@ The scenarios exercise both orders of conflicting detached transfers,
 duplicate observer endorsements, reuse of a former seat key as an
 ordinary member, journal replay, and planned rotation and recovery.
 The verifier checks authority against the supplied proof and held
-history. Durable recording of conflicting transfer evidence and
-acceptance of decisions during replay remain open.
+history. [Durable receipts](#durable-receipts-and-scoped-authority)
+preserve conflicts and the selected decision across replay.
 [Node authority scenarios](../../crates/node/tests/features/sim/lifecycle/authority.feature)
 
 All 29 authority scenarios and their 262 steps passed. The Node and
@@ -386,8 +388,9 @@ with no detachable header cannot be served as a structural record.
 The portable boundary carries signed structural ranges. A replica applies
 them even when it lacks the revocation or fork evidence held by the signer.
 A heads-only receipt remains readable and relies on local evidence for
-structural positions. The daemon catch-up and confirmation flow remains
-open. The preview reports missing IDs directly referenced by
+structural positions. The [daemon preview](../daemon.md#channel-lifecycle-requests)
+can request catch-up and requires confirmation of a partial cut.
+The preview reports missing IDs directly referenced by
 valid excluded entries. Catch-up also needs to follow structural records
 that those entries depend on.
 Thirteen archive scenarios passed, along with the Node and Protocol suites
@@ -454,7 +457,8 @@ runtime writer records queued node events and the receipt in one append
 transaction. It preserves the forced checkpoint for queued retention.
 
 Receipts close authoring and filter shared reads and transfers.
-Operator-facing lifecycle APIs remain open.
+[Local operations](#local-archive-preparation-and-proof-submission)
+expose the decision and purge status.
 
 Twelve durable receipt scenarios passed. SQLite replay and checkpoint
 tests passed, including a version-32 journal with a version-14 checkpoint.
@@ -598,8 +602,10 @@ state across restart. CLI application requires the exact group token as
 confirmation. The primary MCP connection requires group-administration
 permission to submit proof pages. A process test archives through the CLI,
 submits the deletion through MCP, and reads the durable state after
-restart. Client signing, GUI controls, and peer acknowledgement
-presentation remain open.
+restart. The stopped-state CLI collects signatures and assembles proofs.
+The [Channel window](../gui.md#archive-or-delete-a-group) exports drafts,
+confirms the group and submits signed proofs. Peer acknowledgements are
+not shown.
 
 [Local API](../daemon.md#channel-lifecycle-requests) ·
 [Daemon lifecycle scenarios](../../crates/daemon/tests/features/local-requests/lifecycle.feature)

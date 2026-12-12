@@ -2,15 +2,13 @@
 
 ## Status
 
-Proposed on 2026-12-10. Implemented for `airc-store`: fifteen patches in
-[`crates/store/tests/mutations`](../../crates/store/tests/mutations),
-the task `cargo xtask mutate` in [`crates/xtask`](../../crates/xtask/AGENTS.md),
-and one measured run of `cargo-mutants`. A CLI patch checks the read
-scenarios for chat ignores.
-[CLI mutation](../../crates/cli/tests/mutations/ignore-omits-only-on-explicit-inclusion.patch) ·
-[ADR 0067](0067-ignore-messages-and-participants.md)
-
-No scheduled or CI run exists.
+Proposed on 2026-12-10. [`cargo xtask mutate`](../../crates/xtask/AGENTS.md)
+runs patches kept in [CLI](../../crates/cli/tests/mutations),
+[Daemon](../../crates/daemon/tests/mutations), [Node](../../crates/node/tests/mutations),
+[Protocol](../../crates/proto/tests/mutations), [Runtime](../../crates/runtime/tests/mutations),
+[State](../../crates/state/tests/mutations) and [Store](../../crates/store/tests/mutations).
+The [measured runs](#verification) cover generated mutants in Store and
+Protocol. Scope and frequency remain undecided. No scheduled or CI run exists.
 
 ## Context
 

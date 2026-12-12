@@ -19,13 +19,13 @@ the [decision rule](../crate-behaviour-migration.md#decision-rule) a
 step can stage a journal, read records, and search files, so those are
 not reasons to retain Rust. This ADR replaces that disposition.
 
-The crate has 12 tests. Two are ignored benchmarks. Several public
-behaviours have no test: the send timeout, `Outbox::clear`, a limit of
-zero, every branch of `record` through the function itself, the
-`held / 16` term of the checkpoint interval, background compaction and
-its retry, and `rehearse` with no journal or a current one. The upgrade
-tests cover journal versions 20–29 but not 17, 18 as an upgrade, 19, or
-the current version.
+The original baseline had 12 tests, including two ignored benchmarks.
+The [outbox scenarios](#outbox-evidence) now cover the send timeout,
+`Outbox::clear` and a zero limit. Other gaps in the baseline included
+branches of `record` through the function itself, the `held / 16` term of
+the checkpoint interval, background compaction and retry, and `rehearse`
+with no journal or a current one. The upgrade tests covered versions
+20–29 but omitted 17, 18 as an upgrade, 19 and the then-current version.
 
 ## Decision
 
@@ -91,8 +91,8 @@ paused clock. Step matching is checked at run time.
 
 ## Verification
 
-`cargo test --locked -p airc-runtime` runs the native baseline: 10
-passed and 2 ignored. Map each assertion of the
+The original `cargo test --locked -p airc-runtime` baseline had 10
+passing tests and 2 ignored benchmarks. Map each assertion of the
 [outbox](../../crates/runtime/src/driver.rs) and
 [journal](../../crates/runtime/src/journal.rs) tests to a scenario
 observation or to the retained overlap test. An out-of-order expected

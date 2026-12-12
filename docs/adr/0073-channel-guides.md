@@ -38,7 +38,7 @@ acting identity.
 
 A channel guide is one short UTF-8 Markdown document for a group and all
 its sub-channels. It includes conventions specific to that group. Direct
-conversations and sub-channel overrides are outside this proposal. Start
+conversations and sub-channel overrides are outside this decision. Start
 with an 8 KiB text limit, checked on publication and decode. Put detailed
 reference material behind explicit links. Reads and rendering leave those
 links inert until the host or reader chooses to open them.
@@ -130,7 +130,7 @@ Use it as scoped context under the host's existing instruction hierarchy.
 
 ### Refresh on work boundaries and changes
 
-| Trigger | Proposed behavior |
+| Trigger | Refresh behavior |
 |---|---|
 | Admission, resumption, or first work in a different group | Resolve the group and fetch its guide. After reconnect, verify the current revision and acting identity again. |
 | Guide edited or cleared during active work | A read before the next channel task can compare the last revision. A host with an open resource subscription can invalidate its copy sooner. Apply the new view before starting new channel work. |
@@ -148,10 +148,11 @@ addressed `wait` starts a terminated agent session.
 
 ### MCP facilities and rollout
 
-AiRC currently advertises tools over stdio. Its SDK handles the legacy
-`initialize` revisions and the request-metadata lifecycle in 2026-07-28.
-Use the read-only tool and CLI first. Add a standard resource when a host
-can demonstrably use it. It should expose the same result under an
+AiRC exposes `channel_guide` as a read-only tool over stdio. Its SDK
+handles the legacy `initialize` revisions and the request-metadata
+lifecycle in 2026-07-28. The [inbox resource](0074-mcp-message-delivery.md#map-the-view-to-standard-mcp)
+supports subscriptions. A separate guide resource remains optional.
+Add one when a host can demonstrably use it. It should expose the same result under an
 AiRC-owned URI keyed by channel ID, with membership checked on each read.
 [Shared resource delivery proposal](0074-mcp-message-delivery.md) ·
 [Current MCP capabilities](../mcp.md#protocol) ·
