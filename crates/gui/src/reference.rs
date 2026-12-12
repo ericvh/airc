@@ -1,5 +1,6 @@
 //! One transient preview per window. No preview participates in row layout.
 
+pub(crate) mod card;
 pub(crate) mod local;
 
 use egui::{Context, Id, Response, Ui};
@@ -35,13 +36,18 @@ fn dismiss(ctx: &Context) {
     ctx.data_mut(|d| d.remove::<Hover>(id));
 }
 
-pub(crate) fn hover(response: &Response, width: f32, draw: impl FnOnce(&mut Ui)) {
-    hover_menu(response, width, draw, |_| {});
+pub(crate) enum Layout {
+    Card,
+    File,
+}
+
+pub(crate) fn hover(response: &Response, draw: impl FnOnce(&mut Ui)) {
+    hover_menu(response, Layout::Card, draw, |_| {});
 }
 
 pub(crate) fn hover_menu(
     response: &Response,
-    width: f32,
+    layout: Layout,
     draw: impl FnOnce(&mut Ui),
     menu: impl FnOnce(&mut Ui),
 ) {
@@ -127,19 +133,29 @@ pub(crate) fn hover_menu(
     } else {
         h.open = true;
         let screen = ctx.content_rect();
+        let popup = egui::Frame::popup(&ctx.global_style());
+        let (width, frame) = match layout {
+            Layout::Card => (456_f32, popup.inner_margin(0).corner_radius(10)),
+            Layout::File => (620., popup),
+        };
         let width = width.min((screen.width() - 32.).max(40.));
         let height =
             (screen.bottom() - response.rect.bottom()).max(response.rect.top() - screen.top());
         let shown = egui::Popup::from_response(response)
             .id(id.with(target))
             .open(true)
+            .frame(frame)
             .gap(5.)
             .width(width)
             .show(|ui| {
                 ui.set_width(width);
-                egui::ScrollArea::vertical()
-                    .max_height((height - 28.).clamp(60., 560.))
-                    .show(ui, draw);
+                if matches!(layout, Layout::Card) {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                }
+                // A previous frame may have shown only a loading label or
+                // a collapsed footer. Let the area grow to fit new content.
+                ui.set_max_height((height - 28.).clamp(60., 560.));
+                egui::ScrollArea::vertical().show(ui, draw);
             });
         h.card = shown.map(|s| (s.response.layer_id, s.response.rect));
         if over || explicit || in_card {
@@ -170,7 +186,7 @@ mod tests {
                 },
                 |ui| {
                     let response = ui.add_sized([120., 32.], egui::Button::new("Hover"));
-                    hover(&response, 380., |ui| {
+                    hover(&response, |ui| {
                         seen = true;
                         ui.label("Details");
                     });
@@ -213,7 +229,7 @@ mod tests {
                 },
                 |ui| {
                     let response = ui.add_sized([100., 30.], egui::Button::new("Hover"));
-                    hover(&response, 410., |ui| {
+                    hover(&response, |ui| {
                         control = Some(ui.link("Open this revision"));
                     });
                 },

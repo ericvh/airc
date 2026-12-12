@@ -4,6 +4,7 @@
 mod excerpt;
 #[cfg(test)]
 mod study;
+mod summary;
 
 use super::{Forge, Provider, valid_part, valid_repo};
 use crate::{
@@ -151,6 +152,7 @@ struct Ticket {
     author: String,
     state: String,
     description: String,
+    date: Option<String>,
     source: Option<String>,
     target: Option<String>,
     head: Option<String>,
@@ -192,10 +194,8 @@ impl Snapshot {
             .then_some((id, commit))
     }
 
-    fn show(&self, ui: &mut Ui, item: &Item, url: &str) -> Result<(), &'static str> {
-        if !matches!(item, Item::File { .. }) {
-            ui.label(caption(plain(&self.project)));
-        }
+    /// Return whether the snapshot controls should be visible.
+    fn show(&self, ui: &mut Ui, item: &Item, url: &str) -> Result<bool, &'static str> {
         match item {
             Item::File {
                 revision,
@@ -263,74 +263,13 @@ impl Snapshot {
                     ui.label(caption(plain(&self.project)));
                 });
             }
-            Item::Commit(short) => {
-                let (id, c) = self
-                    .commit(short)
-                    .ok_or("Commit unavailable or abbreviation ambiguous.")?;
-                ui.strong(plain(&c.subject));
-                ui.monospace(id);
-                ui.label(caption(format!("{} · {}", plain(&c.author), date(&c.date))));
-                if let Some(files) = c.files {
-                    let changes = match (c.added, c.removed) {
-                        (Some(a), Some(d)) => format!("  +{a}  −{d}"),
-                        _ => String::new(),
-                    };
-                    ui.label(format!("{files} files{changes}"));
-                }
-            }
-            Item::Branch(branch) => {
-                let b = self.branches.get(branch).ok_or("Branch unavailable.")?;
-                ui.strong(branch);
-                ui.monospace(plain(&b.tip));
-                if let Some(c) = self.commits.get(&b.tip) {
-                    ui.label(plain(&c.subject));
-                    ui.label(caption(format!("{} · {}", plain(&c.author), date(&c.date))));
-                }
-                if let (Some(a), Some(d)) = (b.ahead, b.behind) {
-                    ui.label(format!("{a} ahead · {d} behind {}", plain(&self.default)));
-                }
-            }
-            Item::Ticket(id) => {
-                let t = self
-                    .tickets
-                    .get(id)
-                    .ok_or("No description cached for this reference.")?;
-                let (kind, number) = id.split_once('/').ok_or("Unknown reference")?;
-                let label = match kind {
-                    "issues" => "Issue",
-                    "pull" => "Pull request",
-                    _ => "Merge request",
-                };
-                ui.label(caption(format!(
-                    "{label} #{number} · {} · {}",
-                    plain(&t.state),
-                    plain(&t.author)
-                )));
-                ui.strong(plain(&t.title));
-                if kind != "issues"
-                    && let (Some(source), Some(target)) = (&t.source, &t.target)
-                {
-                    ui.monospace(format!("{} → {}", plain(source), plain(target)));
-                }
-                ui.label(plain(&t.description));
-                if kind != "issues"
-                    && let Some(head) = &t.head
-                    && hash(head)
-                    && head.len() == 40
-                    && let Some(checks) = &t.checks
-                {
-                    ui.label(caption(format!("Checks for {head}")));
-                    for (check, result) in checks.iter().take(10) {
-                        ui.label(format!("{} · {}", plain(check), plain(result)));
-                    }
-                }
-            }
+            _ => return self.summary(ui, item, url),
         }
         ui.label(caption(format!(
             "Local snapshot · {}",
             date(&self.captured)
         )));
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -405,14 +344,14 @@ impl Target {
         self.provider == t.provider && self.project == t.project
     }
     pub fn hover(&self, response: &egui::Response, url: &str) {
-        let width = if matches!(self.item, Item::File { .. }) {
-            620.
+        let layout = if matches!(self.item, Item::File { .. }) {
+            crate::reference::Layout::File
         } else {
-            410.
+            crate::reference::Layout::Card
         };
         crate::reference::hover_menu(
             response,
-            width,
+            layout,
             |ui| {
                 let slot = index(ui.ctx());
                 let (data, error, busy) = {
@@ -430,37 +369,54 @@ impl Target {
                         state.loading.is_some() || state.picker.is_some(),
                     )
                 };
-                if let Some(data) = &data {
-                    if let Err(error) = data.show(ui, &self.item, url) {
+                let file = matches!(self.item, Item::File { .. });
+                let result = data.as_ref().map(|data| data.show(ui, &self.item, url));
+                if matches!(result, Some(Ok(false))) && error.is_none() && !busy {
+                    return;
+                }
+                if !file && !matches!(result, Some(Ok(_))) {
+                    self.summary_header(ui);
+                }
+                let details = |ui: &mut Ui| {
+                    if let Some(Err(reason)) = result {
+                        ui.label(reason);
+                    }
+                    if busy {
+                        ui.label("Loading snapshot…");
+                    } else if let Some(error) = error {
                         ui.label(error);
                     }
-                } else if busy {
-                    ui.label("Loading snapshot…");
-                } else if let Some(error) = error {
-                    ui.label(error);
-                }
-                ui.separator();
-                ui.label(caption(format!("Open {}", literal(url, false))));
-                if !busy {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .link(if data.is_some() {
-                                "Replace snapshot…"
-                            } else {
-                                "Load preview snapshot…"
-                            })
-                            .clicked()
-                            && let Some(picker) =
-                                Pending::file_named(ui.ctx(), "Choose an AiRC preview snapshot")
-                        {
-                            let mut state = slot.lock().unwrap();
-                            state.error = None;
-                            state.picker = Some((self.clone(), picker));
-                        }
-                        if data.is_some() && ui.link("Forget snapshot").clicked() {
-                            clear(ui.ctx());
-                        }
-                    });
+                    if !file && let Some(data) = &data {
+                        data.snapshot_details(ui, &self.item);
+                    }
+                    ui.label(caption(format!("Open {}", literal(url, false))));
+                    if !busy {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .link(if data.is_some() {
+                                    "Replace snapshot…"
+                                } else {
+                                    "Load preview snapshot…"
+                                })
+                                .clicked()
+                                && let Some(picker) =
+                                    Pending::file_named(ui.ctx(), "Choose an AiRC preview snapshot")
+                            {
+                                let mut state = slot.lock().unwrap();
+                                state.error = None;
+                                state.picker = Some((self.clone(), picker));
+                            }
+                            if data.is_some() && ui.link("Forget snapshot").clicked() {
+                                clear(ui.ctx());
+                            }
+                        });
+                    }
+                };
+                if file {
+                    ui.separator();
+                    details(ui);
+                } else {
+                    crate::reference::card::body(ui, details);
                 }
             },
             |ui| {

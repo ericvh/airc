@@ -667,7 +667,13 @@ holding the selected proof after the deletion.
 
 The backup fixture verifies refusal before creating the destination,
 retry after a failed sweep, and retention of the tombstone and unrelated
-history in a running snapshot. To model an interrupted sweep, the test
+history in a running snapshot. With only live imports remaining after
+cleanup, the test truncates a live part whose manifest is absent. Stopped
+backup reports the exact malformed path, leaves the damaged bytes intact
+and creates no destination. After repair, a retry at the same destination
+copies the live part byte for byte.
+
+To model an interrupted sweep, the test
 leaves the second part of each of two exports without either manifest.
 The live group’s part sorts first. Stopped backup still refuses the
 snapshot because the second file belongs to the deleted group. The test
@@ -886,6 +892,22 @@ To repeat, set `AIRC_TEST_BEFORE_CLAIMS` to the absolute path of the
 `airc` executable built from `87bd1637` in a separate Cargo target
 directory. From the current Git checkout, run
 `cargo test --locked -p airc-cli --test cli deletion_across_claim_versions -- --ignored`.
+
+With current loopback daemons, the owner deleted a group while a member
+was offline. The member restarted with the owner still offline and read
+its earlier message. After reconnection the member applied the exact
+proof and reported local purge complete. The owner saw both a receipt
+and a signed deletion claim for the member's endpoint. Reads failed
+with `deleted_channel` even after another offline restart. Repeat with
+`cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_restart`.
+
+The pre-lifecycle upgrade run remains pending. Set
+`AIRC_TEST_BEFORE_LIFECYCLE` to the absolute path of an `airc` build
+from before the daemon supported `channel_lifecycle_status`. Run
+`cargo test --locked -p airc-cli --test cli offline_member_learns_deletion_after_lifecycle_upgrade -- --ignored`.
+Both peers start on that build. The owner upgrades before deleting the
+group. The member upgrades after deletion and must retain its journal
+upgrade copy as well as its identity, endpoint and earlier message.
 
 Verify these cases before release.
 

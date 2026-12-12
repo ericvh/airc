@@ -281,7 +281,26 @@ fn seeking_keeps_the_selected_peer_until_its_packets_leave_the_capture() {
     assert_eq!(inspector.peer, "B");
     assert!(inspector.index.peers["B"].incoming.is_empty());
     assert_eq!(inspector.volumes, volumes);
+
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let shows_empty_caption = |inspector: &mut Inspector| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            inspector.exchange_rows(ui, 390.);
+            if inspector.position.selected.is_none() {
+                inspector.show_empty(ui);
+            }
+        });
+        output.textures_delta.clear();
+        output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+            if text.galley.text() == "No packets for this peer at the selected time.")
+        })
+    };
+    assert!(shows_empty_caption(&mut inspector));
     inspector.seek(None);
+    assert!(!shows_empty_caption(&mut inspector));
+    assert_eq!(inspector.position.selected, Some(2));
     assert_eq!(inspector.peer, "B");
     assert_eq!(inspector.index.peers["B"].incoming, [2]);
 

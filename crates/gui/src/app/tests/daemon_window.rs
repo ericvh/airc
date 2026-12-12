@@ -54,6 +54,24 @@ fn clicking_offline_status_retries_before_the_next_poll() {
 }
 
 #[test]
+fn daemon_inspector_is_visible_in_settings_even_before_connection() {
+    use crate::settings_window::Pane;
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("inspector-offline");
+    let mut screen = Screen::new(&paths);
+    screen.size = crate::settings::Window::MIN.size().into();
+    screen.until("Stopped");
+    screen.chat.open_settings(Pane::Appearance);
+    screen.click("Daemon activity");
+    screen.until("Reconnect to inspect daemon activity.");
+    screen.click("Daemon");
+    screen.until("Stopped");
+    screen.click("Other daemons");
+    screen.until("Open state folder…");
+}
+
+#[test]
 fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("inspector");
@@ -63,8 +81,8 @@ fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
     screen.until("Connected");
     screen
         .chat
-        .open_settings(crate::settings_window::Pane::Daemon);
-    screen.click("Inspect activity");
+        .open_settings(crate::settings_window::Pane::Profile);
+    screen.click("Daemon activity");
     screen.until("Auto size");
     daemon.send(&channel, "Fresh observation", &[]);
     // The surrounding chat can also show the message. Only the inspector
@@ -79,7 +97,8 @@ fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
     screen.click("Peer exchange");
     screen.until("Packet exchange");
     screen.click("Daemon");
-    screen.until("Inspect activity");
+    screen.click("Inspect activity");
+    screen.until("Auto size");
 }
 
 #[test]

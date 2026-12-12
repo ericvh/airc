@@ -1,34 +1,29 @@
 //! The grid never allocates one widget per event in the capture.
 use std::cmp::Ordering;
-use std::sync::LazyLock;
 
 use super::{DaemonPane, Event, Inspector, MessageKind, Position, Size, View};
-use crate::preferences::Accent;
-use crate::theme::{self, Palette, TEXT, caption, literal, short};
+use crate::theme::{self, TEXT, caption, literal, short};
 use egui::{
     Align, Color32, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
 
-/// Keep category colours stable across appearance changes. Use the same
-/// Surface and Mark pair as the controls, computed once for the whole grid.
-static SWATCHES: LazyLock<[(Color32, Color32); 4]> = LazyLock::new(|| {
-    [
-        Accent::LAVENDER,
-        Accent::Mint,
-        Accent::Orange,
-        Accent::Graphite,
-    ]
-    .map(|accent| {
-        let [r, g, b] = accent.colour().expect("fixed activity swatch");
-        let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
-        (palette.surface(), palette.accent)
-    })
-});
+/// Activity categories keep the same colours across appearance changes.
+const SWATCHES: [Color32; 4] = [
+    Color32::from_rgb(101, 151, 255),
+    Color32::from_rgb(32, 206, 132),
+    Color32::from_rgb(255, 181, 55),
+    Color32::from_rgb(206, 128, 247),
+];
+
+fn highlight(fill: Color32) -> Color32 {
+    fill.lerp_to_gamma(Color32::WHITE, 0.34)
+}
 
 #[test]
 fn activity_blocks_stand_out_from_empty_slots_and_the_board() {
-    for &(fill, mark) in SWATCHES.iter() {
+    for fill in SWATCHES {
+        let mark = highlight(fill);
         for background in [theme::SURFACE, theme::BACKGROUND] {
             assert!(theme::contrast(fill, background) >= 3.0);
             assert!(theme::contrast(mark, background) >= 3.0);
@@ -220,13 +215,13 @@ impl Inspector {
                 Sense::click(),
             );
             let category = self.view.category(&event.event);
-            let (fill, mark) = SWATCHES[category];
+            let fill = SWATCHES[category];
             let selected = self.position.selected == Some(seq) || response.has_focus();
             ui.painter().rect_filled(
                 cell,
                 radius,
                 if selected || response.hovered() {
-                    mark
+                    highlight(fill)
                 } else {
                     fill
                 },
@@ -486,7 +481,7 @@ impl Inspector {
         measure
     }
 
-    fn exchange_rows(&mut self, ui: &mut Ui, grid_width: f32) -> Measure {
+    pub(super) fn exchange_rows(&mut self, ui: &mut Ui, grid_width: f32) -> Measure {
         let grid = Grid {
             cols: ((grid_width / 22.) as usize).clamp(1, 14),
             rows: 2,
@@ -606,7 +601,7 @@ impl Inspector {
                     )));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for (&(color, _), name) in SWATCHES.iter().zip(self.view.legend()) {
+                    for (color, name) in SWATCHES.into_iter().zip(self.view.legend()) {
                         let (box_, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
                         ui.painter().rect_filled(box_, 2., color);
                         ui.label(caption(name));

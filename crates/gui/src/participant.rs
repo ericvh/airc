@@ -13,6 +13,7 @@ use egui::{
 
 use crate::icons::Icon;
 use crate::people::People;
+use crate::reference::card;
 use crate::theme::{self, MUTED, WARNING, accent, caption, literal, short};
 use crate::widgets;
 
@@ -34,41 +35,63 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
     let people = People::get(ui.ctx());
     let glance = people.glances.get(identity).cloned().unwrap_or_default();
     let name = glance.name.as_deref().or(name);
-    ui.set_max_width(280.0);
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        crate::people::paint(ui, rect, people.faces.get(identity), identity, name);
-        ui.vertical(|ui| {
-            ui.label(RichText::new(theme::display_name(name, identity)).strong());
+    card::header(ui, |ui| {
+        ui.label(card::bold("Participant"));
+        if let Some(channel) = &people.group {
+            ui.label(card::meta(ui, people.location(channel, None)));
+        }
+    });
+    card::body(ui, |ui| {
+        card::person(ui, &people, identity, name, |ui| {
+            card::prose(ui, theme::display_name(name, identity), true);
+            let mut facts = Vec::new();
             if let Some(kind) = glance.kind {
-                ui.label(caption(kind_label(kind)));
+                facts.push(kind_label(kind).to_owned());
+            }
+            if let Some(role) = people.roles.get(identity) {
+                facts.push((*role).to_owned());
+            }
+            if let Some(owner) = &glance.owner {
+                facts.push(format!("Owner {}", literal(owner, false)));
+            }
+            if !facts.is_empty() {
+                ui.label(card::meta(ui, facts.join(" · ")));
+            }
+            let full = literal(identity, false);
+            let abbreviated = if full.len() > 16 && full.is_ascii() {
+                format!("{}…{}", &full[..9], &full[full.len() - 4..])
+            } else {
+                full.clone()
+            };
+            ui.label(card::code(ui, abbreviated).color(theme::PROSE))
+                .on_hover_text(full);
+            if !glance.about.is_empty() {
+                card::prose(ui, literal(&glance.about, false), false);
+            }
+            let now = airc_api::text::now_ms();
+            if let Some(status) = people.statuses.get(identity)
+                && status.until_ms.is_none_or(|ms| ms > now)
+            {
+                let mut label = "Published status".to_owned();
+                if let Some(ms) = status.until_ms {
+                    label.push_str(&format!(" · Until {}", theme::time(ms, "%H:%M UTC")));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(ms - now));
+                }
+                card::excerpt(ui, &label, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(emoji) = &status.emoji {
+                            let (rect, _) = ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+                            crate::emoji::paint(ui, rect, emoji, theme::TEXT);
+                        }
+                        if !status.text.is_empty() {
+                            card::prose(ui, literal(&status.text, false), false);
+                        }
+                    });
+                });
             }
         });
     });
-    if let Some(role) = people.roles.get(identity) {
-        ui.label(caption(*role));
-    }
-    ui.label(caption(literal(identity, false)));
-    if let Some(status) = people.statuses.get(identity)
-        && status
-            .until_ms
-            .is_none_or(|ms| ms > airc_api::text::now_ms())
-    {
-        status_row(ui, status);
-        if let Some(ms) = status.until_ms {
-            ui.label(caption(format!("Until {}", theme::time(ms, "%H:%M UTC"))));
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(
-                    ms.saturating_sub(airc_api::text::now_ms()),
-                ));
-        }
-    }
-    if !glance.about.is_empty() {
-        ui.label(literal(&glance.about, false));
-    }
-    if let Some(owner) = &glance.owner {
-        ui.label(caption(format!("Owner · {}", literal(owner, false))));
-    }
 }
 
 /// The participant pane's state.

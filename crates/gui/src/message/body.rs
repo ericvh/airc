@@ -641,7 +641,7 @@ impl Text {
                 id.with(("mention", index, who)),
                 egui::Sense::click(),
             );
-            crate::reference::hover(&response, 280., |ui| {
+            crate::reference::hover(&response, |ui| {
                 let people = crate::people::People::get(ui.ctx());
                 crate::participant::glance(ui, who, people.names.get(who).map(String::as_str));
             });

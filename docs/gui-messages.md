@@ -82,10 +82,10 @@ when needed. Keys, fingerprints and hashes use a monospaced font.
 ### Links
 
 Click an HTTP or HTTPS link in a timeline or thread to open it in the
-system browser. AiRC shows the destination on hover and beside the label
-when the two differ. Nothing opens or loads before the click. Other
-schemes stay text with an explanation on hover. Links in **Message
-details** are inert.
+system browser. AiRC shows the destination beside the label when the
+two differ. Hover to inspect the destination or its reference preview.
+The site only opens when you click. Other schemes stay text with an
+explanation on hover. Links in **Message details** are inert.
 
 A bare `http://` or `https://` address must start a word and have a valid
 domain (including internationalized names) or IP address. Spaces and
@@ -103,9 +103,8 @@ In chat and task messages, `765d0114`, `commit 765d0114` and
 The forge can only show commits published there. Commands such as
 `git show 765d0114` and fenced code blocks stay plain text.
 
-Commit links show up to ten characters of the hash. Hover for the full
-destination or right-click and choose **Copy commit hash** to copy the
-hash as written in the message.
+Commit links show up to ten characters of the hash. Right-click and
+choose **Copy commit hash** to copy the hash as written in the message.
 The setting and bridge setup are in [Forge integration](forge.md).
 
 ### Reference previews
@@ -116,8 +115,9 @@ choose **Preview** from the reference menu. Clicking the reference still opens i
 
 - The arrow beside a task update previews the request, requester,
   recipients, deadline and latest visible report. A reply link or
-  forward previews the original. Hover over an author, avatar or
-  unambiguous signed mention for the participant's profile.
+  forward previews the original message and its reply count when
+  available. Hover over an author, avatar or unambiguous signed mention
+  for the participant's profile and current published status.
 - **Mentioned you in #channel ↗** shows the current local message below
   the author's name. Click the path or arrow to open the source. Use
   **Show more** for long messages. When the message is missing, **Load
@@ -127,6 +127,10 @@ choose **Preview** from the reference menu. Clicking the reference still opens i
   uses a snapshot you choose. Hovering makes no network requests.
   A file location without a revision uses the captured default branch.
   **Open this revision** pins the destination to the displayed commit.
+  For a cached commit, branch, issue or change request, click **Local
+  snapshot** or the cache time in the footer to see the full destination,
+  snapshot date, individual checks when available and controls to replace
+  or forget the snapshot.
 
 #### Making a private snapshot
 
@@ -150,7 +154,8 @@ Regenerate it under a new filename to refresh the data.
 
 Optionally pass `--tickets` with a local JSON file keyed by `issues/12`,
 `pull/34` or `merge_requests/56`. Each value has string fields `title`,
-`author`, `state` and `description`. For change requests include `source`
+`author`, `state` and `description`. Optionally include the creation `date`
+as `YYYY-MM-DD` or an RFC 3339 timestamp. For change requests include `source`
 and `target` branch names and optionally a full `head` commit and its
 `checks` map from check name to result. The script does not contact the
 forge.

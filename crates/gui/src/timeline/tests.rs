@@ -1392,17 +1392,23 @@ fn a_mention_renders_only_its_current_visible_source_without_changing_the_notice
         timeline.rows[&2].body_galley().text().to_owned()
     };
     assert!(render(1, Value::Missing).contains("locally"));
-    assert!(render(2, Value::Message(reply.clone().into())).contains("invitation"));
+    assert!(render(2, Value::Message(reply.clone().into(), None)).contains("invitation"));
     reply.text = "**Changed**".into();
-    assert_eq!(render(3, Value::Message(reply.clone().into())), "Changed");
+    assert_eq!(
+        render(3, Value::Message(reply.clone().into(), None)),
+        "Changed"
+    );
     reply.sub = Some("other".into());
     assert_eq!(
-        render(4, Value::Message(reply.clone().into())),
+        render(4, Value::Message(reply.clone().into(), None)),
         "Message unavailable"
     );
     reply.sub = Some("review".into());
     reply.kind = MessageKind::Retracted;
-    assert_eq!(render(5, Value::Message(reply.into())), "Message retracted");
+    assert_eq!(
+        render(5, Value::Message(reply.into(), None)),
+        "Message retracted"
+    );
     assert_eq!(render(6, Value::Unavailable), "Message unavailable");
 }
 
@@ -1416,7 +1422,7 @@ fn render_reference_rows() {
             ui.ctx(),
             [(
                 Key::new("test channel", "reply", false),
-                Value::Message(reply.into()),
+                Value::Message(reply.into(), None),
             )]
             .into(),
         );

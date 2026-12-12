@@ -125,8 +125,10 @@ show status and edit settings there.
 
 ### Inspect activity
 
-Choose **Settings → Connections → Daemon → Inspect activity** on a running
-daemon. Select **Daemon** above the grid to return to its controls.
+Choose **Settings → Connections → Daemon activity** or **Inspect activity**
+in the **Daemon** pane. The sidebar entry stays visible while offline.
+Connect to a daemon to see its activity. Select **Daemon** above the grid
+to return to its controls.
 The inspector refreshes [recent observations](daemon.md#daemon-activity)
 while the pane is open. Closing it leaves the journal and read positions unchanged.
 
