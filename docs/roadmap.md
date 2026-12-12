@@ -167,6 +167,14 @@ registrations to 638 and distinct matcher strings from 624 to 607.
 The inventory provides authored usage counts for later migrations.
 [Composable behaviour test steps](adr/0076-composable-behaviour-test-steps.md)
 
+### Reusable journal fixtures
+
+[Proposed ADR 0077](adr/0077-canonical-journal-fixtures.md) covers shared
+setup for tests, agents and desktop inspection. First reproduce the
+first-unread navigation case in a headless test and a window. Verify that
+the second launch reuses prepared state with the original cursor. Then
+cover the release screenshots and inventory the remaining rules.
+
 ### Integration behaviour tests
 
 Proposed ADR 0040 applies the same decision rule to MCP task exchange

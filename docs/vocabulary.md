@@ -227,6 +227,7 @@ The documents that state the rules are linked from each section.
 | Term | Meaning | In code |
 |---|---|---|
 | Features | The Gherkin features of one test target, run one scenario at a time with the runner contract of `airc-testing`. Not "suite", which is a cipher suite, and distinct from a Cargo feature such as `test-utils` | `airc_testing::Features` |
+| Journal fixture | Synthetic daemon state prepared from named scenarios for a test or inspection session | Proposed `cargo xtask journal` ([ADR 0077](adr/0077-canonical-journal-fixtures.md)) |
 | Scenario selector | The environment variable that names the one tag whose scenarios a test target runs | `AIRC_NODE_SCENARIO`, `AIRC_NODE_RELAY_SCENARIO`, `AIRC_CLI_SCENARIO` |
 | Participant list, quoted list | Step arguments: names separated by commas with an optional final "and"; and quoted texts separated by a comma and a space | `airc_testing::arguments::names`, `airc_testing::arguments::quoted` |
 
