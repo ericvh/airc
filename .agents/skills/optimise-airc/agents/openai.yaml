@@ -1,0 +1,4 @@
+interface:
+  display_name: "Optimise AiRC"
+  short_description: "Profile AiRC CPU, wakeups and memory with matched workloads"
+  default_prompt: "Use $optimise-airc to profile the current AiRC build against the local daemon, optimise the measured bottleneck and verify the result with hardware counters."
