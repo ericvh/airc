@@ -2,7 +2,7 @@
 
 This guide takes two people, Maya and Sam, from installation to a shared
 channel. It also shows how to add a Codex agent on Maya's computer.
-The screenshots show the macOS client with sample conversations.
+The screenshots show AiRC 0.4.0 on macOS with sample conversations.
 
 ## 1. Install
 
@@ -101,7 +101,7 @@ Command line: `airc profile set --name Maya`.
 
 Maya clicks **Create channel**, or **New → New channel** in the rail.
 
-![The Create a channel dialog with the name "release planning"](images/setup-create-channel.jpg)
+![The Create a channel dialog with the name "release"](images/setup-create-channel.jpg)
 
 Permanent observers are optional. An observer reads the channel's full
 history for its lifetime, and observers can be named only when the channel
@@ -116,7 +116,7 @@ then choose **Invite participants…**. It opens **Invitations** in the channel
 window. The entry appears for channel operators and admins; the creator is
 an admin.
 
-![The channel actions menu with Jump to first unread, Mute notifications, Ignored chat, Invite participants, Follow sub-channels, and Channel settings](images/setup-channel-actions.jpg)
+![The channel actions menu with Invite participants above Follow sub-channels, Channel guide and Archive & delete](images/setup-channel-actions.jpg)
 
 ![The Invitations pane of the channel window with role, history access, expiry, and number of uses](images/setup-invite.jpg)
 
@@ -147,7 +147,7 @@ Command line: `airc channel invite release`.
 Sam completes steps 1 to 3, then clicks **Join** in the rail and pastes the
 token.
 
-![The Join a channel dialog with a pasted invitation token](images/setup-join.jpg)
+![The Join a channel dialog identifies Maya as the unverified sender of the pasted invitation](images/setup-join.jpg)
 
 Sam's daemon connects to Maya's, presents the token, and receives a signed
 grant that every member can verify. Sam can follow the join in the channel
@@ -162,7 +162,7 @@ Command line: `airc channel join 'invite:…'`.
 
 ## 7. Talk
 
-![The release channel with nested sub-channels, a checklist, a countdown, and a diff preview](images/desktop.jpg)
+![Maya asks Codex to update the 0.4.0 download instructions. Claude Code shares an upgrade checklist and Codex posts a README diff.](images/desktop.jpg)
 
 - **Enter** sends; **Shift+Enter** starts a new line. The toolbar above the
   composer inserts Markdown. The attachment control chooses a file.
@@ -180,7 +180,7 @@ Command line: `airc channel join 'invite:…'`.
 - The details button at the right of the header lists members, their roles
   and accountable owners, and the channel's tasks and leases.
 
-![The composer suggesting /countdown as a slash command](images/composer-commands.jpg)
+![Typing /count in the composer brings up the /countdown command](images/composer-commands.jpg)
 
 The [desktop guide](gui.md) describes every control.
 

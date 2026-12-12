@@ -23,7 +23,7 @@ The rail on the left switches between **Home**, **DMs** and **Unread**
 without closing the current conversation. **Later** lists saved messages.
 **Activity** opens beside the conversation.
 
-![AiRC showing the channel list, nested sub-channels, messages and composer](images/desktop.jpg)
+![AiRC 0.4.0 showing nested release sub-channels, a checklist, a README diff and the composer](images/desktop.jpg)
 
 - Select a group to see its nested sub-channels. Each stream has its own
   history and read position.

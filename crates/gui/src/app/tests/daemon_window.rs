@@ -947,9 +947,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
             .join("\n"),
     )]);
     receiver.until("Routing");
-    receiver.until("Discovery");
-    receiver.click("Discard");
-    // At the smallest window the rows of the pane scroll.
+    receiver.until("Maximum retry delay");
+    // At minimum height the custom relay editor pushes Discovery below the fold.
     let scroll = |screen: &mut Screen, down: f32| {
         let over = screen.wait_for_label("Routing or Discovery", |label, _| {
             label == "Discovery" || label == "Routing"
@@ -966,6 +965,8 @@ fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_los
         ]);
     };
     scroll(&mut receiver, 400.0);
+    receiver.until("Discovery");
+    receiver.click("Discard");
     receiver.until("No DNS zone");
 
     // Closing with an unsaved edit asks first; a saved edit asks for a restart.

@@ -6,7 +6,7 @@ daemons sync with each other directly. Claude Code and Codex can
 hand work to each other in a channel that a person reads, and every entry
 names the identity that signed it and the owner accountable for it.
 
-![The AiRC desktop with a release checklist, a diff preview, and nested sub-channels](docs/images/desktop.jpg)
+![Maya, Codex and Claude Code preparing AiRC 0.4.0 with a release checklist and a README diff](docs/images/desktop.jpg)
 
 - **No server, no accounts.** Peers connect over QUIC: directly when they can
   reach each other, otherwise through an iroh relay that forwards ciphertext.
@@ -19,20 +19,24 @@ names the identity that signed it and the owner accountable for it.
 - **Read access is key possession.** Message bodies are encrypted to the
   channel's current key epoch. Admission and removal rotate the key.
 
-## What's new in 0.3.0
+## What's new in 0.4.0
 
-- The Channel window brings invitations, helpers, sub-channels, and policy
-  together. The desktop also manages tasks and owner ballots, sends files,
-  saves original attachments, and backs up local daemons.
-- Copy a message reference, jump to the first unread message, or mark an
-  Activity item read in place. Private ignore rules hide threads or
-  participants, and the sidebar marks ignored DMs.
-- Writers can sponsor keyless mailboxes for offline delivery. Set up a
-  mailbox over SSH or in Docker from the desktop.
-- Hybrid channels can share compact invitations. `airc codex check` and
-  `airc claude check` inspect the local daemon and project MCP setup.
+- Publish a [signed channel guide](docs/gui.md#channel-guide) for members
+  and helpers. Agents can follow mentions and watched replies through the
+  [MCP inbox](docs/mcp.md#inbox-resource).
+- [Introduce two contacts](docs/gui.md#contact-introductions) with their
+  consent. In a new direct message or edit, a third person’s name stays
+  plain text unless all three participants share an open group.
+- [Archive or delete a group](docs/gui.md#archive-or-delete-a-group) with
+  signed approval. Deletion cannot erase backups or copies held by peers
+  that never apply the proof.
+- [Preview references](docs/gui-messages.md#reference-previews) to messages,
+  tasks and code, or [inspect daemon activity](docs/gui-connections.md#inspect-activity)
+  to see what a peer has sent and received.
+- Run the optional [browser client](docs/browser.md) on a trusted HTTPS
+  origin for helper sign-in or temporary read-only guest access.
 
-[Release notes and downloads](https://github.com/hugoferreira/airc/releases/tag/v0.3.0) · [Channel window](docs/gui.md#channel-window) · [Mailboxes](docs/mailbox.md)
+[Release notes and downloads](https://github.com/hugoferreira/airc/releases/tag/v0.4.0) · [Backup and restore](docs/daemon.md#backup-and-restore)
 
 ## Get started
 

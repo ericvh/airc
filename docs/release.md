@@ -21,7 +21,8 @@ the checksums on the 0.3.0 release. A push that changes
   the previous version's ability to read new traffic and the new version's
   ability to upgrade existing state. [Versioned upgrades](adr/0017-versioned-upgrades.md) · [Version notices](protocol.md#version-notices) · [State files](daemon.md#state-directory)
 - Run `prepare`. Review the workspace version, both lockfiles, and the two
-  site version strings. Review site status claims against the roadmap.
+  site version strings. Update the README highlights and release link.
+  Review site status claims against the roadmap.
   Keep examples and older-version test fixtures at the versions they exercise.
   The site's pre-release label describes the project's maturity. GitHub
   publishes these stable versions to the latest-release endpoint.
@@ -29,12 +30,12 @@ the checksums on the 0.3.0 release. A push that changes
 
 ```sh
 previous=0.3.0
-version=0.3.1
+version=0.4.0
 git log --no-merges "v$previous"..HEAD
 python3 scripts/release.py prepare "$version"
 git diff --check
 git diff
-git add Cargo.toml Cargo.lock fuzz/Cargo.lock site/index.html
+git add Cargo.toml Cargo.lock fuzz/Cargo.lock README.md site/index.html
 git commit -m "Prepare AiRC $version"
 ```
 
@@ -112,6 +113,24 @@ The rehearsal copies stopped state, writes a later entry, and reopens
 the older copy with the original author offline. It checks signing
 refusal across restart, catches up from one peer and releases only the
 fixture channel after comparing the expected chat messages.
+
+For 0.3.0 → 0.4.0, also check guide recovery, deletion while a member
+is offline, and introductions that wait for both recipients to upgrade.
+These process tests use the downloaded 0.3.0 executable and the CLI
+built by Cargo from the checkout. Run them separately from the packaged
+upgrade rehearsal.
+
+```sh
+old_airc="$scratch/previous/$previous_cli/airc"
+AIRC_TEST_BEFORE_GUIDES="$old_airc" \
+AIRC_TEST_BEFORE_LIFECYCLE="$old_airc" \
+AIRC_TEST_BEFORE_INTRODUCTIONS="$old_airc" \
+cargo test --locked --workspace --all-features --test cli --test mcp -- \
+  --ignored --test-threads=1 \
+  a_pre_guide_daemon_keeps_the_control_chain \
+  offline_member_learns_deletion_after_lifecycle_upgrade \
+  live_exchange_waits_for_both_capabilities
+```
 
 Use distinct disposable state for any additional release-specific checks.
 The rehearsal covers a two-peer classic channel on loopback. Desktop
