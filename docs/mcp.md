@@ -419,6 +419,7 @@ purge under a signed deletion. [Lifecycle requests](daemon.md#channel-lifecycle-
 | Local operations | Reason and available MCP path |
 |---|---|
 | `stop`, `signing_release`, `identity_reload`, `identity_adopt`, `sub_bind` | Daemon service, local identity and credential setup, recovery, and launcher connection binding. Use `status` for the acting identity and `create_sub` or `renew_sub` for authorized helper management. |
+| `daemon_backup` | A local operator chooses the filesystem destination for a state snapshot. |
 | `changes` | Low-level daemon revision waiting for local clients. Use `inbox_wait` for addressed messages or subscribe to the inbox resource. |
 | `peer_add`, `peer_list`, `peer_discover`, `peer_lookup`, `peer_pin`, `peer_unpin`, `peer_auth_show`, `peer_auth_rotate`, `mailbox_register`, `mailbox_retry` | Transport discovery, addressing, trust configuration, and retries. Use `mailboxes` and `set_mailbox` for channel authorization and status. |
 | `channel_join_stage`, `contact_issue`, `contact_resolve`, `contact_stage`, `contact_withdraw` | The operator handles raw compact contact tokens and approves endpoints before an agent can initiate admission or resolution. Use `join_approved`, `resolve_contact`, or the full contact in the primary's `status`. |

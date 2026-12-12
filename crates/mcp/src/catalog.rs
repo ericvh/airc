@@ -318,6 +318,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
     &[
         Changes,
         Stop,
+        DaemonBackup,
         SigningRelease,
         IdentityReload,
         IdentityAdopt,
