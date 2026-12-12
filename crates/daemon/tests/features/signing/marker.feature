@@ -9,22 +9,22 @@ Feature: Checking the signing marker when opening a daemon journal
   Rule: A first startup creates a marker without holding signing
 
     Scenario: An unchanged journal remains writable after restart
-      Given the journal holds position 2 in a tracked channel
+      Given the journal holds position 2 in the first channel
       When the daemon checks the journal
       Then signing has no hold
       And the signing marker records position 2 for the first channel
       When the daemon checks the journal again
       Then signing has no hold
       And the check adds no hold record to the journal
-      When the daemon tries to send a message in the first channel
+      When the daemon sends a message in the first channel
       Then the message advances the journal to position 3 in the first channel
 
   Rule: The daemon holds signing on a rollback and both checks hold signing for a different file
 
     Scenario Outline: The <reader> opens <journal>
-      Given the journal holds position 2 in a tracked channel
+      Given the journal holds position 2 in the first channel
       And the operator saves a copy of the journal
-      And the daemon journals another message in the first channel
+      And the daemon sends a message in the first channel
       And the daemon records its current signing marker
       And the journal on disk is <journal>
       When the <reader> checks the journal
@@ -52,7 +52,7 @@ Feature: Checking the signing marker when opening a daemon journal
 
     @unix
     Scenario: Reopening a relocated journal retains the original hold without recording a second one
-      Given the journal holds position 2 in a tracked channel
+      Given the journal holds position 2 in the first channel
       And the daemon records its current signing marker
       And the journal on disk is a new copy of the marked journal
       When the offline migration authority checks the journal
@@ -63,38 +63,38 @@ Feature: Checking the signing marker when opening a daemon journal
       Then signing has a hold for a moved file
       And the check adds no hold record to the journal
       And the signing marker records position 2 for the first channel
-      When the daemon tries to send a message in the first channel
+      When the daemon sends a message in the first channel
       Then the message is refused because signing is held
 
   Rule: Releasing a hold lowers the marked positions for the affected channel
 
     Scenario: Releasing one channel leaves the other channel held
-      Given the journal holds position 2 in a tracked channel
-      And the journal also tracks a second channel
+      Given the journal holds position 2 in the first channel
+      And the journal holds position 0 in the second channel
       And the operator saves a copy of the journal
-      And the daemon journals another message in the first channel
-      And the daemon journals another message in the second channel
+      And the daemon sends a message in the first channel
+      And the daemon sends a message in the second channel
       And the daemon records its current signing marker
       And the journal on disk is the saved journal in the same file
       When the daemon checks the journal
       Then signing has a hold for an older journal
       And the signing hold records position 3 for the first channel
       And the check adds a hold record to the journal
-      When the daemon tries to send a message in the first channel
+      When the daemon sends a message in the first channel
       Then the message is refused because signing is held
       When the owner releases signing for the first channel
       Then the signing marker records position 2 for the first channel
       And the signing marker records position 1 for the second channel
       And signing has a hold for an older journal
-      When the daemon tries to send a message in the first channel
+      When the daemon sends a message in the first channel
       Then the message advances the journal to position 3 in the first channel
-      When the daemon tries to send a message in the second channel
+      When the daemon sends a message in the second channel
       Then the message is refused because signing is held
 
     Scenario: Releasing the whole hold prevents it from being placed again on restart
-      Given the journal holds position 2 in a tracked channel
+      Given the journal holds position 2 in the first channel
       And the operator saves a copy of the journal
-      And the daemon journals another message in the first channel
+      And the daemon sends a message in the first channel
       And the daemon records its current signing marker
       And the journal on disk is the saved journal in the same file
       When the daemon checks the journal
@@ -109,20 +109,21 @@ Feature: Checking the signing marker when opening a daemon journal
   Rule: Recording positions keeps current channels in the marker
 
     Scenario: The marker follows a successful write and drops an untracked channel
-      Given the journal holds position 1 in a tracked channel
+      Given the journal holds position 1 in the first channel
       And the daemon records its current signing marker
-      And the daemon records its current positions
-      When the daemon journals another message in the first channel
-      And the daemon records its current positions
+      And the daemon records positions for its tracked channels
+      When the daemon sends a message in the first channel
+      Then the message advances the journal to position 2 in the first channel
+      When the daemon records positions for its tracked channels
       Then the signing marker records position 2 for the first channel
-      When the daemon records positions without the channel
+      When the daemon records positions for no tracked channels
       Then the signing marker records no positions
 
   Rule: Startup refuses a marker written by a newer build
 
     Scenario: A newer signing marker is left unchanged
-      Given the journal holds position 0 in a tracked channel
+      Given the journal holds position 0 in the first channel
       And the signing marker was written by a newer build
       When the daemon checks the journal
-      Then the daemon refuses the newer signing marker
-      And the signing marker file stays unchanged
+      Then the daemon reports the newer file version and the highest supported version
+      And the original file stays byte for byte unchanged

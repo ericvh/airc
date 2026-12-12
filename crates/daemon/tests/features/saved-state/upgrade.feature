@@ -11,10 +11,11 @@ Feature: Daemon saved-state upgrades
       Given the unversioned saved state from an earlier daemon
       When the daemon reads the saved state
       Then it returns the original values with empty defaults
-      And the original state file remains without a backup
+      And the original file stays byte for byte unchanged
+      And no upgrade backup exists
       When the daemon upgrades the saved state
       Then it returns the original values with empty defaults
-      And the upgraded file contains the original values in the current version
+      And the current state file contains the original values
       And the version 1 backup contains the original bytes
       And the state file and backup are regular files with private modes on Unix
       When the daemon upgrades the saved state again
@@ -44,10 +45,11 @@ Feature: Daemon saved-state upgrades
         """
       When the daemon reads the saved state
       Then it returns the original values with empty defaults
-      And the original state file remains without a backup
+      And the original file stays byte for byte unchanged
+      And no upgrade backup exists
       When the daemon upgrades the saved state
       Then it returns the original values with empty defaults
-      And the upgraded file contains the original values in the current version
+      And the current state file contains the original values
       And the version <version> backup contains the original bytes
       And the state file and backup are regular files with private modes on Unix
       When the daemon upgrades the saved state again
@@ -70,7 +72,7 @@ Feature: Daemon saved-state upgrades
       And the version 1 backup already holds a private copy of that state
       When the daemon upgrades the saved state
       Then it returns the original values with empty defaults
-      And the upgraded file contains the original values in the current version
+      And the current state file contains the original values
       And the version 1 backup contains the original bytes
       And the state file and backup are regular files with private modes on Unix
       And the existing backup keeps its modification time
@@ -93,7 +95,8 @@ Feature: Daemon saved-state upgrades
       Then the daemon reports a malformed state file
       When the daemon upgrades the saved state
       Then the daemon reports a malformed state file
-      And the original state file remains without a backup
+      And the original file stays byte for byte unchanged
+      And no upgrade backup exists
 
       Examples:
         | problem                          | document                               |
@@ -106,12 +109,13 @@ Feature: Daemon saved-state upgrades
         | a truncated document             | {"version":                            |
 
     Scenario Outline: Startup refuses a malformed body at supported version <version>
-      Given state.json has version <version> and a malformed cursor map
+      Given state.json has version <version> and an unfamiliar cursor map
       When the daemon reads the saved state
       Then the daemon reports a malformed state file
       When the daemon upgrades the saved state
       Then the daemon reports a malformed state file
-      And the original state file remains without a backup
+      And the original file stays byte for byte unchanged
+      And no upgrade backup exists
 
       Examples:
         | version |
@@ -126,23 +130,26 @@ Feature: Daemon saved-state upgrades
         | 9       |
 
     Scenario: The version is checked before the daemon interprets the body
-      Given a newer saved state with an unfamiliar cursor representation
+      Given state.json has a newer version and an unfamiliar cursor map
       When the daemon reads the saved state
-      Then the daemon reports the newer version and its supported version
+      Then the daemon reports the newer file version and the highest supported version
       When the daemon upgrades the saved state
-      Then the daemon reports the newer version and its supported version
-      And the original state file remains without a backup
+      Then the daemon reports the newer file version and the highest supported version
+      And the original file stays byte for byte unchanged
+      And no upgrade backup exists
 
   Rule: A new state file is created only by the first store
 
     Scenario: Reading and preparing absent state leaves the directory absent
       Given the daemon has no state directory
       When the daemon reads the saved state
-      Then it returns empty saved state and leaves the directory absent
+      Then it returns empty saved state
+      And the daemon has no state directory
       When the daemon upgrades the saved state
-      Then it returns empty saved state and leaves the directory absent
-      When the directory is created and the daemon stores that empty state
-      Then the state file contains empty saved state in the current version
+      Then it returns empty saved state
+      And the daemon has no state directory
+      When the daemon stores the saved state
+      Then the current state file contains empty saved state
       And no upgrade backup exists
 
   Rule: New writes preserve the state restored from an earlier version
@@ -150,11 +157,14 @@ Feature: Daemon saved-state upgrades
     Scenario: A helper's positions are stored separately from the primary's positions
       Given the unversioned saved state from an earlier daemon
       When the daemon upgrades the saved state
-      Then the upgraded file contains the original values in the current version
-      When the daemon records helper "helper" at position 3 in "ch:legacy" and position 2 in sub-channel "msg:build"
-      And records seen notice "msg:notice" at position 3 in "ch:legacy" for helper "helper"
-      And stores the saved state
-      Then reopening the current state shows these values
+      Then the current state file contains the original values
+      When the daemon records these positions for helper "helper" in "ch:legacy"
+        | stream      | token      | position |
+        | main        |            | 3        |
+        | sub-channel | msg:build  | 2        |
+        | notice      | msg:notice | 3        |
+      And the daemon stores the saved state
+      Then the current state file contains these values
         """
         {
           "channels": ["ch:legacy"],
@@ -174,9 +184,13 @@ Feature: Daemon saved-state upgrades
         {"version": 3, "peers": ["peer:ab"], "activity_reads": {"id:me": ["src:1"]}}
         """
       When the daemon upgrades the saved state
-      Then the upgraded file contains the original values in the current version
-      When the daemon stores that peer "ab" was added at 1000 and last connected at 2000
-      Then reopening the current state shows these values
+      Then the current state file contains the original values
+      When the daemon records these details for peer "ab"
+        | detail    | value |
+        | added     | 1000  |
+        | connected | 2000  |
+      And the daemon stores the saved state
+      Then the current state file contains these values
         """
         {
           "peers": ["peer:ab"],
@@ -191,9 +205,12 @@ Feature: Daemon saved-state upgrades
         {"version": 4, "peers": ["peer:ab"], "peer_history": {"ab": {"added_ms": 5}}}
         """
       When the daemon upgrades the saved state
-      Then the upgraded file contains the original values in the current version
-      When the daemon stores authentication pin "0003:cd" for peer "ab"
-      Then reopening the current state shows these values
+      Then the current state file contains the original values
+      When the daemon records these details for peer "ab"
+        | detail             | value   |
+        | authentication pin | 0003:cd |
+      And the daemon stores the saved state
+      Then the current state file contains these values
         """
         {
           "peers": ["peer:ab"],

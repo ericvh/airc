@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use airc_api::{api, local};
 use airc_state::Paths;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::time;
 
@@ -16,7 +16,23 @@ pub(super) struct Socket {
     line: Vec<u8>,
 }
 
+impl std::fmt::Debug for Socket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Socket").finish_non_exhaustive()
+    }
+}
+
 impl Socket {
+    pub(super) async fn bind(&mut self, identity: &str) {
+        let response = self
+            .call(json!({"op":"sub_bind","identity":identity}))
+            .await
+            .unwrap();
+        let sub: api::Sub = serde_json::from_value(response).unwrap();
+        assert_eq!(sub.identity, identity);
+        assert!(sub.member);
+    }
+
     pub(super) async fn connect(paths: &Paths) -> Self {
         let stream = time::timeout(SOCKET_DEADLINE, local::connect(paths))
             .await

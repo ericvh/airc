@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use cucumber::{World, gherkin::Step, given, then, when};
 use serde_json::{Value, json};
 
+#[path = "../../../tests/common/files.rs"]
+mod files;
 use super::super::scratch;
 use super::{Error, Paths, PeerHistory, Saved, VERSION, replace};
 
@@ -64,10 +66,6 @@ impl Upgrade {
         self.result.as_ref().unwrap().as_ref().unwrap()
     }
 
-    fn saved_mut(&mut self) -> &mut Saved {
-        self.result.as_mut().unwrap().as_mut().unwrap()
-    }
-
     fn backup_path(&self, version: u32) -> PathBuf {
         self.paths.dir.join(format!("state.json.v{version}"))
     }
@@ -80,14 +78,12 @@ impl Upgrade {
         });
     }
 
-    fn store_change(&mut self, change: impl FnOnce(&mut Saved)) {
-        change(self.saved_mut());
-        self.saved().store(&self.paths).unwrap();
-    }
-
     // These fields are present even when they are empty in the current
     // format. Use the original JSON as data, independently of Saved's decoder.
     fn expected(&self) -> Value {
+        if self.original.is_empty() {
+            return empty_file();
+        }
         let mut expected = empty_file();
         let original: Value = serde_json::from_slice(&self.original).unwrap();
         for (key, value) in original.as_object().unwrap() {
@@ -133,24 +129,24 @@ fn original(s: &mut Upgrade, step: &Step) {
     );
 }
 
-#[given("a newer saved state with an unfamiliar cursor representation")]
-fn newer(s: &mut Upgrade) {
-    let version = VERSION + 1;
+#[given(regex = r"^state.json has (version \d+|a newer version) and an unfamiliar cursor map$")]
+fn malformed_cursors(s: &mut Upgrade, header: String) {
+    let (version, cursors) = if let Some(number) = header.strip_prefix("version ") {
+        let version = number.parse::<u32>().unwrap();
+        assert!((1..=VERSION).contains(&version));
+        (version, json!([]))
+    } else {
+        (VERSION + 1, json!(["changed representation"]))
+    };
     s.write_original(
-        format!(r#"{{"version":{version},"cursors":["changed representation"]}}"#).as_bytes(),
+        json!({"version":version,"cursors":cursors})
+            .to_string()
+            .as_bytes(),
     );
-}
-
-#[given(regex = r"^state.json has version (\d+) and a malformed cursor map$")]
-fn malformed_cursors(s: &mut Upgrade, version: u32) {
-    assert!(
-        (1..=VERSION).contains(&version),
-        "the header version is supported"
-    );
-    s.write_original(format!(r#"{{"version":{version},"cursors":[]}}"#).as_bytes());
 }
 
 #[given("the daemon has no state directory")]
+#[then("the daemon has no state directory")]
 fn absent(s: &mut Upgrade) {
     assert!(!s.paths.dir.exists());
 }
@@ -165,20 +161,18 @@ fn upgrade(s: &mut Upgrade) {
     s.result = Some(Saved::prepare(&s.paths).and_then(super::PreparedSaved::finish));
 }
 
-#[then("it returns the original values with empty defaults")]
-fn loaded(s: &mut Upgrade) {
-    assert_eq!(serde_json::to_value(s.saved()).unwrap(), s.expected());
+#[then(regex = r"^it returns (empty saved state|the original values with empty defaults)$")]
+fn loaded(s: &mut Upgrade, values: String) {
+    if values == "empty saved state" {
+        assert_eq!(s.saved(), &Saved::default());
+    } else {
+        assert_eq!(serde_json::to_value(s.saved()).unwrap(), s.expected());
+    }
 }
 
-#[then("the original state file remains without a backup")]
+#[then("the original file stays byte for byte unchanged")]
 fn unchanged_original(s: &mut Upgrade) {
     assert_eq!(fs::read(s.paths.saved()).unwrap(), s.original);
-    no_backups(s);
-}
-
-#[then("the upgraded file contains the original values in the current version")]
-fn upgraded(s: &mut Upgrade) {
-    s.assert_reopened(s.expected());
 }
 
 #[then(regex = r"^the version (\d+) backup contains the original bytes$")]
@@ -192,22 +186,7 @@ fn backed_up(s: &mut Upgrade, version: u32) {
 #[then("the state file and backup are regular files with private modes on Unix")]
 fn private_files(s: &mut Upgrade) {
     for path in [&s.paths.saved(), &s.backup.as_ref().unwrap().backup] {
-        let metadata = fs::symlink_metadata(path).unwrap();
-        assert!(
-            metadata.is_file(),
-            "expected a regular file at {}",
-            path.display()
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                metadata.permissions().mode() & 0o777,
-                0o600,
-                "{}",
-                path.display()
-            );
-        }
+        files::private(path, false);
     }
 }
 
@@ -271,39 +250,14 @@ fn malformed(s: &mut Upgrade) {
     );
 }
 
-#[then("the daemon reports the newer version and its supported version")]
+#[then("the daemon reports the newer file version and the highest supported version")]
 fn newer_version(s: &mut Upgrade) {
     let error = s.result.take().unwrap().unwrap_err();
-    assert!(
-        matches!(&error, Error::NewerVersion { path, found, supported }
-            if path == &s.paths.saved() && *found == VERSION + 1 && *supported == VERSION),
-        "{error}"
-    );
-}
-
-#[then("it returns empty saved state and leaves the directory absent")]
-fn empty_without_directory(s: &mut Upgrade) {
-    assert_eq!(s.saved(), &Saved::default());
-    assert!(!s.paths.dir.exists());
-}
-
-#[when("the directory is created and the daemon stores that empty state")]
-fn first_store(s: &mut Upgrade) {
-    fs::create_dir(&s.paths.dir).unwrap();
-    s.saved().store(&s.paths).unwrap();
-}
-
-#[then("the state file contains empty saved state in the current version")]
-fn empty_current(s: &mut Upgrade) {
-    s.assert_reopened(empty_file());
+    crate::state::assert_newer(error, s.paths.saved(), VERSION + 1, VERSION);
 }
 
 #[then("no upgrade backup exists")]
-fn no_upgrade_backup(s: &mut Upgrade) {
-    no_backups(s);
-}
-
-fn no_backups(s: &Upgrade) {
+fn no_backups(s: &mut Upgrade) {
     let backups = backup_paths(s);
     assert!(backups.is_empty(), "unexpected backups: {backups:?}");
 }
@@ -322,71 +276,71 @@ fn backup_paths(s: &Upgrade) -> Vec<PathBuf> {
         .collect()
 }
 
-#[when(
-    regex = r#"^the daemon records helper "([^"]+)" at position (\d+) in "([^"]+)" and position (\d+) in sub-channel "([^"]+)"$"#
-)]
-fn helper_positions(
-    s: &mut Upgrade,
-    helper: String,
-    main: u64,
-    channel: String,
-    sub: u64,
-    stream: String,
-) {
-    let reads = s.saved_mut().reads_mut(Some(&helper));
-    reads.cursors.insert(channel.clone(), main);
-    reads
-        .sub_cursors
-        .entry(channel)
-        .or_default()
-        .insert(stream, sub);
+#[when(regex = r#"^the daemon records these positions for helper "([^"]+)" in "([^"]+)"$"#)]
+fn helper_positions(s: &mut Upgrade, helper: String, channel: String, #[step] step: &Step) {
+    let saved = s.result.as_mut().unwrap().as_mut().unwrap();
+    let reads = saved.reads_mut(Some(&helper));
+    for [kind, token, position] in cucumber::arguments::rows(step, ["stream", "token", "position"])
+    {
+        let position = position.parse().unwrap();
+        let previous = match kind.as_str() {
+            "main" if token.is_empty() => reads.cursors.insert(channel.clone(), position),
+            "sub-channel" | "notice" if !token.is_empty() => {
+                let map = if kind == "notice" {
+                    &mut *reads.mention_reads
+                } else {
+                    &mut *reads.sub_cursors
+                };
+                map.entry(channel.clone())
+                    .or_default()
+                    .insert(token.clone(), position)
+            }
+            _ => panic!("invalid stream {kind} with token {token:?}"),
+        };
+        assert_eq!(previous, None, "duplicate position for {kind} {token}");
+    }
 }
 
-#[when(
-    regex = r#"^records seen notice "([^"]+)" at position (\d+) in "([^"]+)" for helper "([^"]+)"$"#
-)]
-fn helper_notice(s: &mut Upgrade, notice: String, position: u64, channel: String, helper: String) {
-    s.saved_mut()
-        .reads_mut(Some(&helper))
-        .mention_reads
-        .entry(channel)
-        .or_default()
-        .insert(notice, position);
+#[when(regex = r#"^the daemon records these details for peer "([^"]+)"$"#)]
+fn peer_details(s: &mut Upgrade, peer: String, #[step] step: &Step) {
+    let saved = s.result.as_mut().unwrap().as_mut().unwrap();
+    for [detail, value] in cucumber::arguments::rows(step, ["detail", "value"]) {
+        match detail.as_str() {
+            "added" | "connected" => {
+                let history: &mut PeerHistory = saved.peer_history.entry(peer.clone()).or_default();
+                let time = Some(value.parse().unwrap());
+                if detail == "added" {
+                    history.added_ms = time;
+                } else {
+                    history.connected_ms = time;
+                }
+            }
+            "authentication pin" if !value.is_empty() => {
+                saved.peer_pins.insert(peer.clone(), value.clone());
+            }
+            _ => panic!("invalid peer detail {detail} = {value:?}"),
+        }
+    }
 }
 
-#[when("stores the saved state")]
+#[when("the daemon stores the saved state")]
 fn store(s: &mut Upgrade) {
+    fs::create_dir_all(&s.paths.dir).unwrap();
     s.saved().store(&s.paths).unwrap();
 }
 
-#[when(
-    regex = r#"^the daemon stores that peer "([^"]+)" was added at (\d+) and last connected at (\d+)$"#
+#[then(
+    regex = r"^the current state file contains (the original values|empty saved state|these values)$"
 )]
-fn peer_history(s: &mut Upgrade, peer: String, added_ms: u64, connected_ms: u64) {
-    s.store_change(|saved| {
-        saved.peer_history.insert(
-            peer,
-            PeerHistory {
-                added_ms: Some(added_ms),
-                connected_ms: Some(connected_ms),
-            },
-        );
-    });
-}
-
-#[when(regex = r#"^the daemon stores authentication pin "([^"]+)" for peer "([^"]+)"$"#)]
-fn peer_pin(s: &mut Upgrade, pin: String, peer: String) {
-    s.store_change(|saved| {
-        saved.peer_pins.insert(peer, pin);
-    });
-}
-
-#[then("reopening the current state shows these values")]
-fn reopened(s: &mut Upgrade, step: &Step) {
-    let changes: Value = serde_json::from_str(step.docstring.as_deref().unwrap()).unwrap();
+fn reopened(s: &mut Upgrade, values: String, #[step] step: &Step) {
     let mut expected = s.expected();
-    for (key, value) in changes.as_object().unwrap() {
-        expected[key] = value.clone();
+    if values == "these values" {
+        let changes: Value = serde_json::from_str(step.docstring.as_deref().unwrap()).unwrap();
+        for (key, value) in changes.as_object().unwrap() {
+            expected[key] = value.clone();
+        }
+    } else {
+        assert_eq!(values == "empty saved state", s.original.is_empty());
     }
     s.assert_reopened(expected);
 }

@@ -9,9 +9,7 @@ use tokio::{sync::watch, task::JoinHandle, time};
 
 use super::Replacement;
 use crate::api::RestartNeeded;
-use crate::program::{
-    CHECK_LIMIT, FileIdentity, LIMIT, ProgramCheck, Step, Watch, follow, validate,
-};
+use crate::program::{CHECK_LIMIT, FileIdentity, LIMIT, ProgramCheck, Watch, follow, validate};
 use crate::state::Paths;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -34,7 +32,6 @@ test "$6" = check"#;
 #[derive(Debug)]
 pub(super) struct Programs {
     validation: Option<Result<String, String>>,
-    metadata_checks: Option<[Step; 2]>,
     follower: Option<JoinHandle<()>>,
     restart: Option<watch::Receiver<Option<RestartNeeded>>>,
     directory: tempfile::TempDir,
@@ -44,7 +41,6 @@ impl Programs {
     fn new() -> Self {
         Self {
             validation: None,
-            metadata_checks: None,
             follower: None,
             restart: None,
             directory: tempfile::tempdir().unwrap(),
@@ -63,14 +59,6 @@ impl Programs {
 
     fn state(&self) -> Paths {
         Paths::at(self.file("state"))
-    }
-
-    async fn validate(&mut self, check: ProgramCheck) {
-        self.validation = Some(
-            time::timeout(WAIT, validate(&check, &self.state()))
-                .await
-                .expect("the configured limit bounded the validation"),
-        );
     }
 
     async fn notice(
@@ -124,40 +112,27 @@ fn failed_compatibility_exit(w: &mut Replacement) {
     w.programs = Some(p);
 }
 
-#[then("the replacement is refused because the compatibility check exited unsuccessfully")]
-fn refused_compatibility_exit(w: &mut Replacement) {
-    let result = w.programs.as_mut().unwrap().validation.take().unwrap();
-    assert_eq!(
-        result,
-        Err("daemon check exited with exit status: 5".into())
-    );
-}
-
-#[given("a replacement that opens a journal rehearsal and waits during its compatibility check")]
-fn rehearsal(w: &mut Replacement) {
-    let programs = Programs::with_state_directory();
-    drop(crate::state::Journal::open(&programs.state()).unwrap());
-    candidate(
-        &programs.file("airc"),
-        "99.0.0",
-        "",
-        &format!(
-            "mkdir \"$2/{REHEARSAL}\"\ncp \"$2/journal.db\" \"$2/{REHEARSAL}/journal.db\"\n\
-             printf '%s\\n' \"$$\" > \"$2/{CHECK_STARTED}\"\nexec sleep 30",
-        ),
-    );
-    w.programs = Some(programs);
-}
-
-#[given("a replacement that waits during its version check")]
-fn stalled_version(w: &mut Replacement) {
+#[given(
+    regex = r"^a replacement that waits during its (version check|compatibility check after opening a journal rehearsal)$"
+)]
+fn stalled(w: &mut Replacement, phase: String) {
     let p = Programs::with_state_directory();
-    candidate(
-        &p.file("airc"),
-        "99.0.0",
-        &format!(": > \"$(dirname \"$0\")/{VERSION_PROBE_STARTED}\"\nexec sleep 30"),
-        &format!(": > \"$2/{CHECK_STARTED}\""),
-    );
+    let (version, compatibility) = if phase == "version check" {
+        (
+            format!(": > \"$(dirname \"$0\")/{VERSION_PROBE_STARTED}\"\nexec sleep 30"),
+            format!(": > \"$2/{CHECK_STARTED}\""),
+        )
+    } else {
+        drop(crate::state::Journal::open(&p.state()).unwrap());
+        (
+            String::new(),
+            format!(
+                "mkdir \"$2/{REHEARSAL}\"\ncp \"$2/journal.db\" \"$2/{REHEARSAL}/journal.db\"\n\
+             printf '%s\\n' \"$$\" > \"$2/{CHECK_STARTED}\"\nexec sleep 30",
+            ),
+        )
+    };
+    candidate(&p.file("airc"), "99.0.0", &version, &compatibility);
     w.programs = Some(p);
 }
 
@@ -179,24 +154,32 @@ async fn validate_replacement(w: &mut Replacement, phase: String) {
         }
         _ => unreachable!("phase restricted by the step pattern"),
     }
-    p.validate(check).await;
+    p.validation = Some(
+        time::timeout(WAIT, validate(&check, &p.state()))
+            .await
+            .expect("the configured limit bounded the validation"),
+    );
 }
 
-#[then(regex = r"^validation reports that the (compatibility|version) check timed out$")]
-fn check_timed_out(w: &mut Replacement, phase: String) {
-    let p = w.programs.as_mut().unwrap();
+#[then(
+    regex = r"^validation reports that the (compatibility|version) check (timed out|exited with status 5)$"
+)]
+fn validation_failure(w: &mut Replacement, phase: String, failure: String) {
     let command = if phase == "version" {
         "--version"
     } else {
         "daemon check"
     };
-    assert_eq!(
-        p.validation.take().unwrap(),
-        Err(format!(
+    let reason = if failure == "timed out" {
+        format!(
             "{command} did not finish within {} ms",
             SHORT_LIMIT.as_millis()
-        )),
-    );
+        )
+    } else {
+        format!("{command} exited with exit status: 5")
+    };
+    let result = w.programs.as_mut().unwrap().validation.take().unwrap();
+    assert_eq!(result, Err(reason));
 }
 
 #[then("the compatibility check never started")]
@@ -334,8 +317,8 @@ fn change_target_timestamp(w: &mut Replacement) {
     let original = p.file("original");
     let link = p.file("airc");
     let identity = FileIdentity::of(&original).unwrap();
-    let mut watch = Watch::new(Some(identity));
-    let before = watch.observe(FileIdentity::of(&link));
+    w.watch = Watch::new(Some(identity));
+    w.observe(FileIdentity::of(&link), "");
     let original_metadata = std::fs::metadata(&original).unwrap();
     let time_before = original_metadata.modified().unwrap();
     let earlier = time_before - Duration::from_secs(120);
@@ -343,22 +326,12 @@ fn change_target_timestamp(w: &mut Replacement) {
         .write(true)
         .open(&original)
         .unwrap()
-        .set_times(std::fs::FileTimes::new().set_modified(earlier))
+        .set_modified(earlier)
         .unwrap();
     let changed = std::fs::metadata(&original).unwrap();
     assert_ne!(changed.modified().unwrap(), time_before);
     assert_eq!(changed.dev(), original_metadata.dev());
     assert_eq!(changed.ino(), original_metadata.ino());
     assert_eq!(changed.len(), original_metadata.len());
-    let after = watch.observe(FileIdentity::of(&link));
-    p.metadata_checks = Some([before, after]);
-}
-
-#[then("the linked executable goes from unchanged to a new candidate")]
-fn linked_candidate(w: &mut Replacement) {
-    let p = w.programs.as_mut().unwrap();
-    assert_eq!(
-        p.metadata_checks.take().unwrap(),
-        [Step::Unchanged, Step::Candidate]
-    );
+    w.observe(FileIdentity::of(&link), "");
 }

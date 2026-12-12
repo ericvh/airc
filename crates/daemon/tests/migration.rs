@@ -9,10 +9,7 @@ mod owner_history;
 use std::fmt;
 use std::io::ErrorKind;
 
-use airc_api::{
-    api::{Request, SigningRelease, Status},
-    client,
-};
+use airc_api::api::{Request, SigningRelease};
 use airc_daemon::Error;
 use airc_daemon::state::{
     Error as StateError, Journal, JournalContents, Keys, MigrationAuthority, Paths,
@@ -88,6 +85,10 @@ impl Scenario {
         MigrationAuthority::open(&self.paths, self.fixture.registry.clone())
     }
 
+    fn journal(&self) -> JournalContents {
+        Journal::open(&self.paths).unwrap().1
+    }
+
     fn node(&self) -> Node {
         match &self.bootstrap {
             Some(bootstrap) => bootstrap.node(),
@@ -133,27 +134,24 @@ impl Scenario {
 
 #[given("the operator opens the offline authority")]
 #[when("the operator opens the offline authority")]
-fn open(scenario: &mut Scenario) {
-    assert!(
-        scenario.authority.is_none(),
-        "the authority is already open"
-    );
-    scenario.authority = Some(scenario.open_authority().unwrap());
+fn open(s: &mut Scenario) {
+    assert!(s.authority.is_none(), "the authority is already open");
+    s.authority = Some(s.open_authority().unwrap());
 }
 
 #[when("the operator closes the offline authority")]
-fn close(scenario: &mut Scenario) {
-    drop(scenario.authority.take().expect("the authority is open"));
+fn close(s: &mut Scenario) {
+    drop(s.authority.take().expect("the authority is open"));
 }
 
 #[when("another operator tries to open the same authority")]
-fn try_open_again(scenario: &mut Scenario) {
-    scenario.open_error = scenario.open_authority().err();
+fn try_open_again(s: &mut Scenario) {
+    s.open_error = s.open_authority().err();
 }
 
 #[then("opening is refused because the state directory is in use")]
-fn refused_open(scenario: &mut Scenario) {
-    let error = scenario.open_error.take().expect("the second open failed");
+fn refused_open(s: &mut Scenario) {
+    let error = s.open_error.take().expect("the second open failed");
     assert!(
         matches!(&error, Error::State(StateError::Io { source, .. }) if source.kind() == ErrorKind::AddrInUse),
         "unexpected refusal: {error}"
@@ -161,9 +159,6 @@ fn refused_open(scenario: &mut Scenario) {
 }
 
 #[given(
-    regex = r"^the operator pins (the authenticated original policy|an authenticated policy for a second source)$"
-)]
-#[when(
     regex = r"^the operator pins (the authenticated original policy|an authenticated policy for a second source)$"
 )]
 fn pin(s: &mut Scenario, source: String) {
@@ -205,27 +200,14 @@ fn attempt_pin(s: &mut Scenario, offer: String) {
     s.pin = Some(s.authority.as_mut().unwrap().pin_policy(expected, policy));
 }
 
-#[then(
-    regex = r"^the authority refuses the pin because (the digest differs|a different policy is pinned|the policy conflicts with the bootstrap lock)$"
-)]
-fn pin_refused(s: &mut Scenario, cause: String) {
-    let reason = match cause.as_str() {
-        "the digest differs" => "untrusted channel migration policy",
-        "a different policy is pinned" => "conflicting channel migration policy",
-        _ => "migration policy conflicts with the bootstrap lock",
-    };
-    refused(&s.pin.take().unwrap().unwrap_err(), reason);
-}
-
 #[then("the authority holds the original policy")]
-fn original_policy(scenario: &mut Scenario) {
-    if let Some(result) = scenario.pin.take() {
+fn original_policy(s: &mut Scenario) {
+    if let Some(result) = s.pin.take() {
         result.unwrap();
     }
-    let fixture = &scenario.fixture;
+    let fixture = &s.fixture;
     assert_eq!(
-        scenario
-            .authority
+        s.authority
             .as_ref()
             .unwrap()
             .policy(&fixture.proposal.source),
@@ -234,23 +216,23 @@ fn original_policy(scenario: &mut Scenario) {
 }
 
 #[given("the source replica has committed a bootstrap approval lock for the original policy")]
-fn commit_bootstrap_lock(scenario: &mut Scenario) {
-    let (fixture, bootstrap) = Bootstrap::commit(&scenario.paths);
-    scenario.fixture = fixture;
-    scenario.bootstrap = Some(bootstrap);
+fn commit_bootstrap_lock(s: &mut Scenario) {
+    let (fixture, bootstrap) = Bootstrap::commit(&s.paths);
+    s.fixture = fixture;
+    s.bootstrap = Some(bootstrap);
 }
 
 #[when("the replica reopens its journal")]
-fn reopen_replica(scenario: &mut Scenario) {
-    let (_, contents) = Journal::open(&scenario.paths).unwrap();
-    scenario.replica = Some(Box::new(restore_journal(scenario.node(), contents)));
+fn reopen_replica(s: &mut Scenario) {
+    let contents = s.journal();
+    s.replica = Some(Box::new(restore_journal(s.node(), contents)));
 }
 
 #[then("the original bootstrap policy can still be approved")]
-fn approve_original(scenario: &mut Scenario) {
-    let bootstrap = scenario.bootstrap.as_ref().unwrap();
-    let fixture = &scenario.fixture;
-    let approval = scenario
+fn approve_original(s: &mut Scenario) {
+    let bootstrap = s.bootstrap.as_ref().unwrap();
+    let fixture = &s.fixture;
+    let approval = s
         .replica
         .as_ref()
         .unwrap()
@@ -269,153 +251,149 @@ fn approve_original(scenario: &mut Scenario) {
 }
 
 #[then("the replica refuses the replacement because it locks the original bootstrap policy")]
-fn refuse_bootstrap_approval(scenario: &mut Scenario) {
-    let candidate = scenario.replacement_policy();
-    let bootstrap = scenario.bootstrap.as_ref().unwrap();
-    let error = scenario
+fn refuse_bootstrap_approval(s: &mut Scenario) {
+    let candidate = s.replacement_policy();
+    let bootstrap = s.bootstrap.as_ref().unwrap();
+    let error = s
         .replica
         .as_mut()
         .unwrap()
         .prepare_migration_approval(&candidate, &bootstrap.signer, &bootstrap.keys.identity)
         .unwrap_err();
-    refused(
-        &Error::Node(error),
-        "source already locked a different migration bootstrap",
+    assert_eq!(
+        error,
+        airc_proto::Error::Invalid("source already locked a different migration bootstrap").into()
     );
 }
 
 #[given("the voter's enrolled owner is in the authority's configuration")]
-fn enrolled_voter(scenario: &mut Scenario) {
-    let (owner, records) = enroll(&scenario.paths);
-    configure(&scenario.paths, &owner, &records[..1], &[], &[]);
-    let keys = Keys::load(&scenario.paths, None).unwrap();
-    scenario.fixture = Fixture::for_source(
+fn enrolled_voter(s: &mut Scenario) {
+    let (owner, records) = enroll(&s.paths);
+    configure(&s.paths, &owner, &records[..1], &[], &[]);
+    let keys = Keys::load(&s.paths, None).unwrap();
+    s.fixture = Fixture::for_source(
         MigrationOwner::Enrolled(owner.clone()),
         keys.identity,
         b"recovered owner's source",
     );
-    scenario.owner_history = Some((owner, records));
+    s.owner_history = Some((owner, records));
 }
 
 #[when("the operator records the owner's recovery in the configuration")]
-fn record_recovery(scenario: &mut Scenario) {
-    assert!(scenario.authority.is_none());
-    let (owner, records) = scenario.owner_history.as_ref().unwrap();
-    configure(&scenario.paths, owner, records, &[], &[]);
+fn record_recovery(s: &mut Scenario) {
+    assert!(s.authority.is_none());
+    let (owner, records) = s.owner_history.as_ref().unwrap();
+    configure(&s.paths, owner, records, &[], &[]);
 }
 
 #[when("the operator removes the owner contact configuration")]
-fn remove_configuration(scenario: &mut Scenario) {
-    assert!(scenario.authority.is_none());
-    std::fs::remove_file(scenario.paths.dir.join("owner-contacts.yaml")).unwrap();
+fn remove_configuration(s: &mut Scenario) {
+    assert!(s.authority.is_none());
+    std::fs::remove_file(s.paths.dir.join("owner-contacts.yaml")).unwrap();
 }
 
 #[when(
     regex = r"^the authority tries to endorse the (original|competing|second source's) proposal$"
 )]
-fn endorse(scenario: &mut Scenario, name: String) {
+fn endorse(s: &mut Scenario, name: String) {
     let proposal = match name.as_str() {
-        "original" => scenario.fixture.proposal.clone(),
-        "competing" => scenario.fixture.competing(),
-        "second source's" => scenario.second_source().proposal,
+        "original" => s.fixture.proposal.clone(),
+        "competing" => s.fixture.competing(),
+        "second source's" => s.second_source().proposal,
         _ => unreachable!("proposal name matched the step"),
     };
-    let vote = scenario
+    let vote = s
         .authority
         .as_mut()
         .unwrap()
-        .endorse(&proposal, &scenario.fixture.authority);
-    scenario.endorsement = Some((proposal, vote));
+        .endorse(&proposal, &s.fixture.authority);
+    s.endorsement = Some((proposal, vote));
 }
 
-#[then(
-    regex = r"^the authority refuses the vote because (the policy is not pinned|the voting key is retired|it already chose a proposal|signing is held|the proposal was abandoned|it would replace a vote during a signing hold)$"
-)]
-fn vote_refused(scenario: &mut Scenario, reason: String) {
+#[then(regex = r"^the authority refuses the (pin|vote|abandonment) because (.+)$")]
+fn refusal(s: &mut Scenario, operation: String, reason: String) {
     use airc_node::Error::{SigningHeld, UnavailableSigner};
-
-    let (_, vote) = scenario.endorsement.take().unwrap();
-    let error = vote.unwrap_err();
-    match reason.as_str() {
-        "the policy is not pinned" => {
-            refused(&error, "channel migration policy is not durably pinned")
+    let error = match operation.as_str() {
+        "pin" => s.pin.take().unwrap().unwrap_err(),
+        "vote" => s.endorsement.take().unwrap().1.unwrap_err(),
+        "abandonment" => s.abandonment.take().unwrap().unwrap_err(),
+        _ => unreachable!(),
+    };
+    let Error::Node(actual) = error else {
+        panic!("{operation}: {error}")
+    };
+    use airc_proto::Error::Invalid;
+    let conflict = Invalid("owner already locked a different channel migration");
+    let expected = match (operation.as_str(), reason.as_str()) {
+        ("pin", "the digest differs") => Invalid("untrusted channel migration policy").into(),
+        ("pin", "a different policy is pinned") => {
+            Invalid("conflicting channel migration policy").into()
         }
-        "it already chose a proposal" => {
-            refused(&error, "owner already locked a different channel migration")
+        ("pin", "the policy conflicts with the bootstrap lock") => {
+            Invalid("migration policy conflicts with the bootstrap lock").into()
         }
-        "the proposal was abandoned" => refused(&error, "the migration proposal was abandoned"),
-        "the voting key is retired" => {
-            assert!(matches!(error, Error::Node(UnavailableSigner)), "{error}")
+        ("vote" | "abandonment", "the policy is not pinned") => {
+            Invalid("channel migration policy is not durably pinned").into()
         }
-        "signing is held" => assert!(matches!(error, Error::Node(SigningHeld)), "{error}"),
-        "it would replace a vote during a signing hold" => {
-            if !matches!(error, Error::Node(SigningHeld)) {
-                refused(&error, "owner already locked a different channel migration");
-            }
+        ("vote", "it already chose a proposal") => conflict.into(),
+        ("vote", "the proposal was abandoned") => {
+            Invalid("the migration proposal was abandoned").into()
         }
-        _ => unreachable!("the reason matches the step"),
-    }
+        ("vote", "the voting key is retired") => UnavailableSigner,
+        ("vote", "signing is held") => SigningHeld,
+        ("vote", "it would replace a vote during a signing hold") => {
+            assert!(
+                actual == SigningHeld || actual == conflict.into(),
+                "{reason}: {actual}"
+            );
+            return;
+        }
+        _ => panic!("unknown {operation} refusal: {reason}"),
+    };
+    assert_eq!(actual, expected, "{operation}: {reason}");
 }
 
-fn refused(error: &Error, reason: &str) {
-    assert!(
-        matches!(error, Error::Node(airc_node::Error::Proto(airc_proto::Error::Invalid(actual))) if *actual == reason),
-        "expected {reason:?}, got {error}"
-    );
-}
-
-#[then("the authority signs its first vote")]
-fn signed(scenario: &mut Scenario) {
-    let (proposal, vote) = scenario.endorsement.take().unwrap();
+#[then(regex = r"^the authority returns (its first|the same) signed vote$")]
+fn signed(s: &mut Scenario, which: String) {
+    let (proposal, vote) = s.endorsement.take().unwrap();
     let vote = vote.unwrap();
-    let fixture = &scenario.fixture;
+    if which == "the same" {
+        assert_eq!(&(proposal, vote), s.first.as_ref().unwrap());
+        return;
+    }
+    let f = &s.fixture;
     let certificate = MigrationCertificate::new(proposal.clone(), vec![vote.clone()]).unwrap();
-    assert_eq!(
-        certificate
-            .verify(&fixture.proposal.policy, &fixture.policy, &fixture.registry)
-            .unwrap(),
-        proposal.id(&fixture.registry).unwrap()
-    );
-    assert!(scenario.first.replace((proposal, vote)).is_none());
+    let verified = certificate
+        .verify(&f.proposal.policy, &f.policy, &f.registry)
+        .unwrap();
+    assert_eq!(verified, proposal.id(&f.registry).unwrap());
+    assert!(s.first.replace((proposal, vote)).is_none());
 }
 
-#[then("the authority returns the same vote")]
-fn same_vote(scenario: &mut Scenario) {
-    let (proposal, vote) = scenario.endorsement.take().unwrap();
-    assert_eq!(&(proposal, vote.unwrap()), scenario.first.as_ref().unwrap());
-}
-
-#[then("the journal tail holds only the policy pin and first vote lock")]
-fn journal_records(scenario: &mut Scenario) {
-    let (_, contents) = Journal::open(&scenario.paths).unwrap();
-    assert_eq!(
-        contents.records,
-        [
-            Stored::MigrationPolicy {
-                policy: scenario.fixture.policy.clone(),
+#[then(regex = r"^the journal tail contains exactly these (records|vote locks) in order$")]
+fn journal_records(s: &mut Scenario, scope: String, #[step] step: &cucumber::gherkin::Step) {
+    let mut actual = s.journal().records;
+    if scope == "vote locks" {
+        actual.retain(|record| matches!(record, Stored::MigrationVoteLock { .. }));
+    }
+    let expected: Vec<_> = cucumber::arguments::rows(step, ["record"])
+        .map(|[record]| match record.as_str() {
+            "original policy pin" if scope == "records" => Stored::MigrationPolicy {
+                policy: s.fixture.policy.clone(),
             },
-            scenario.first_vote_lock(),
-        ],
-    );
-}
-
-#[then("the journal tail holds just the original vote lock")]
-fn only_first_lock(scenario: &mut Scenario) {
-    let (_, contents) = Journal::open(&scenario.paths).unwrap();
-    let locks = contents
-        .records
-        .into_iter()
-        .filter(|record| matches!(record, Stored::MigrationVoteLock { .. }))
-        .collect::<Vec<_>>();
-    assert_eq!(locks, [scenario.first_vote_lock()]);
+            "first vote lock" => s.first_vote_lock(),
+            _ => panic!("invalid {scope} entry: {record}"),
+        })
+        .collect();
+    assert_eq!(actual, expected);
 }
 
 #[when("the operator checkpoints and compacts the journal")]
-fn compact(scenario: &mut Scenario) {
-    let (mut journal, contents) = Journal::open(&scenario.paths).unwrap();
-    let mut node = restore_journal(scenario.node(), contents);
+fn compact(s: &mut Scenario) {
+    let (mut journal, contents) = Journal::open(&s.paths).unwrap();
+    let mut node = restore_journal(s.node(), contents);
     journal.checkpoint(&mut node).unwrap();
-    let wal = scenario.paths.dir.join("journal.db-wal");
+    let wal = s.paths.dir.join("journal.db-wal");
     let before = std::fs::metadata(&wal).unwrap().len();
     journal.compact().unwrap();
     // Closing the last connection can also truncate the WAL.
@@ -424,12 +402,12 @@ fn compact(scenario: &mut Scenario) {
         Err(error) if error.kind() == ErrorKind::NotFound => 0,
         Err(error) => panic!("read compacted write-ahead log size: {error}"),
     };
-    scenario.compacted_wal = Some((before, after));
+    s.compacted_wal = Some((before, after));
 }
 
 #[then("compaction truncates the write-ahead log")]
-fn wal_truncated(scenario: &mut Scenario) {
-    let (before, after) = scenario.compacted_wal.take().unwrap();
+fn wal_truncated(s: &mut Scenario) {
+    let (before, after) = s.compacted_wal.take().unwrap();
     assert!(
         before > 0,
         "the checkpoint wrote no WAL bytes before compaction"
@@ -438,84 +416,80 @@ fn wal_truncated(scenario: &mut Scenario) {
 }
 
 #[then("the journal has a checkpoint and an empty tail")]
-fn compacted(scenario: &mut Scenario) {
-    let (_, contents) = Journal::open(&scenario.paths).unwrap();
+fn compacted(s: &mut Scenario) {
+    let contents = s.journal();
     assert!(contents.checkpoint.is_some(), "journal has no checkpoint");
     assert!(contents.records.is_empty(), "{:?}", contents.records);
 }
 
 #[when("the operator replaces the journal with a copy at the same path")]
-fn copy_journal(scenario: &mut Scenario) {
+fn copy_journal(s: &mut Scenario) {
     assert!(
-        scenario.authority.is_none(),
+        s.authority.is_none(),
         "close the authority before replacing the journal"
     );
-    let copy = scenario.paths.dir.join("journal.copy");
-    std::fs::copy(scenario.paths.journal(), &copy).unwrap();
-    std::fs::rename(copy, scenario.paths.journal()).unwrap();
+    let copy = s.paths.dir.join("journal.copy");
+    std::fs::copy(s.paths.journal(), &copy).unwrap();
+    std::fs::rename(copy, s.paths.journal()).unwrap();
 }
 
 #[when("a signing hold is recorded in the journal")]
-fn journal_hold(scenario: &mut Scenario) {
-    assert!(scenario.authority.is_none());
-    let mut node = scenario.fixture.node();
+fn journal_hold(s: &mut Scenario) {
+    assert!(s.authority.is_none());
+    let mut node = s.fixture.node();
     node.hold_signing(HoldReason::OlderJournal, [], 1);
-    let (mut journal, _) = Journal::open(&scenario.paths).unwrap();
+    let (mut journal, _) = Journal::open(&s.paths).unwrap();
     journal.append(&node.take_stored()).unwrap();
 }
 
 #[when("the owner releases the whole signing hold through the daemon")]
-async fn release_signing(scenario: &mut Scenario) {
-    assert!(scenario.authority.is_none());
-    let daemon = common::Daemon::start(&scenario.paths).await;
-    let status = client::call(&scenario.paths, &Request::Status)
-        .await
-        .unwrap();
-    let status: Status = serde_json::from_value(status).unwrap();
+async fn release_signing(s: &mut Scenario) {
+    assert!(s.authority.is_none());
+    let daemon = common::Daemon::start(&s.paths).await;
     assert!(
-        status.signing_hold.is_some(),
+        daemon.status().await.signing_hold.is_some(),
         "daemon opens with the offline hold"
     );
-    let released = client::call(&scenario.paths, &Request::SigningRelease { channel: None })
-        .await
-        .unwrap();
-    scenario.signing_release = Some(serde_json::from_value(released).unwrap());
+    s.signing_release = Some(
+        daemon
+            .request(Request::SigningRelease { channel: None })
+            .await,
+    );
     daemon.stop().await;
 }
 
 #[then("the daemon reports that the whole hold ended")]
-fn signing_released(scenario: &mut Scenario) {
-    assert!(scenario.signing_release.take().unwrap().ended);
+fn signing_released(s: &mut Scenario) {
+    assert!(s.signing_release.take().unwrap().ended);
 }
 
 #[when("the authority tries to abandon both proposals")]
-fn abandon(scenario: &mut Scenario) {
-    let proposals = scenario.proposals();
-    let fixture = &scenario.fixture;
-    scenario.abandonment = Some(scenario.authority.as_mut().unwrap().abandon(
+fn abandon(s: &mut Scenario) {
+    let proposals = s.proposals();
+    let fixture = &s.fixture;
+    s.abandonment = Some(s.authority.as_mut().unwrap().abandon(
         &fixture.proposal.source,
         proposals,
         &fixture.authority,
     ));
 }
 
-#[then("the authority refuses the abandonment because the policy is not pinned")]
-fn unpinned_abandonment(scenario: &mut Scenario) {
-    refused(
-        &scenario.abandonment.take().unwrap().unwrap_err(),
-        "channel migration policy is not durably pinned",
-    );
-}
-
-#[then("the authority signs the abandonment of both proposals")]
-fn abandoned(scenario: &mut Scenario) {
-    let (abandonment, signature) = scenario.abandonment.take().unwrap().unwrap();
-    assert_eq!(abandonment.abandoned(), scenario.proposals());
-    assert_eq!(abandonment.source(), &scenario.fixture.proposal.source);
-    assert_eq!(abandonment.policy(), &scenario.fixture.proposal.policy);
-    let locked = scenario.first.as_ref().map(|(proposal, vote)| {
+#[then(
+    regex = r"^the authority returns (its first|the same) signed abandonment of both proposals$"
+)]
+fn abandoned(s: &mut Scenario, which: String) {
+    let decision = s.abandonment.take().unwrap().unwrap();
+    if which == "the same" {
+        assert_eq!(&decision, s.first_abandonment.as_ref().unwrap());
+        return;
+    }
+    let (abandonment, signature) = decision;
+    assert_eq!(abandonment.abandoned(), s.proposals());
+    assert_eq!(abandonment.source(), &s.fixture.proposal.source);
+    assert_eq!(abandonment.policy(), &s.fixture.proposal.policy);
+    let locked = s.first.as_ref().map(|(proposal, vote)| {
         assert_eq!(signature.position(), vote.position());
-        proposal.id(&scenario.fixture.registry).unwrap()
+        proposal.id(&s.fixture.registry).unwrap()
     });
     assert_eq!(
         signature.position(),
@@ -524,7 +498,7 @@ fn abandoned(scenario: &mut Scenario) {
     );
     assert_eq!(signature.locked(), locked.as_ref());
     let unlock = MigrationUnlock::new(abandonment.clone(), vec![signature.clone()]).unwrap();
-    let fixture = &scenario.fixture;
+    let fixture = &s.fixture;
     let verified = unlock.verify(&fixture.proposal.policy, &fixture.policy, &fixture.registry);
     if locked.is_some() {
         // A valid signature with a declared vote is enough to prevent a one-voter unlock.
@@ -539,35 +513,26 @@ fn abandoned(scenario: &mut Scenario) {
     }
 
     assert!(
-        scenario
-            .first_abandonment
+        s.first_abandonment
             .replace((abandonment, signature))
             .is_none()
     );
 }
 
 #[then("the journal tail holds the abandonment of both proposals")]
-fn journal_abandonment(scenario: &mut Scenario) {
-    let (_, contents) = Journal::open(&scenario.paths).unwrap();
-    let fixture = &scenario.fixture;
-    let proposals = scenario.proposals();
+fn journal_abandonment(s: &mut Scenario) {
+    let contents = s.journal();
+    let fixture = &s.fixture;
+    let record = Stored::MigrationAbandonment {
+        source: fixture.proposal.source.clone(),
+        owner: fixture.policy.voters()[0].owner.clone(),
+        abandoned: s.proposals(),
+    };
     assert!(
-        contents.records.iter().any(|record| matches!(
-            record,
-            Stored::MigrationAbandonment { source, owner, abandoned }
-                if source == &fixture.proposal.source
-                    && owner == &fixture.policy.voters()[0].owner
-                    && abandoned == &proposals
-        )),
-        "expected a journal record for both proposals, got {:?}",
+        contents.records.contains(&record),
+        "expected {record:?} in {:?}",
         contents.records
     );
-}
-
-#[then("the authority returns the same abandonment and signature")]
-fn same_abandonment(scenario: &mut Scenario) {
-    let abandonment = scenario.abandonment.take().unwrap().unwrap();
-    assert_eq!(&abandonment, scenario.first_abandonment.as_ref().unwrap());
 }
 
 #[tokio::test]

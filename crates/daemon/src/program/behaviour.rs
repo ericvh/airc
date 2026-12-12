@@ -24,10 +24,15 @@ struct Replacement {
     watch: Watch,
     observations: Vec<FileCheck>,
     running_version: String,
-    version: Option<Result<String, String>>,
-    journal: Option<Result<(), String>>,
+    report: Option<Result<Accepted, String>>,
     #[cfg(unix)]
     programs: Option<Programs>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Accepted {
+    Version(String),
+    Journal,
 }
 
 #[derive(Debug)]
@@ -42,45 +47,43 @@ fn start(w: &mut Replacement, presence: String) {
     w.watch = Watch::new((presence == "present").then_some(RUNNING_FILE));
 }
 
-fn identities<'a>(
-    inputs: impl Iterator<Item = &'a [String; 3]>,
-) -> impl Iterator<Item = (Option<FileIdentity>, &'a str)> {
-    let mut inodes = BTreeMap::from([("running", RUNNING_FILE.inode)]);
-    inputs.map(move |[file, size, verdict]| {
-        if file == "missing" {
-            assert!(size.is_empty() && verdict.is_empty());
-            return (None, verdict.as_str());
-        }
-        let next_inode = u64::try_from(inodes.len()).unwrap() + 1;
-        let inode = *inodes.entry(file.as_str()).or_insert(next_inode);
-        let identity = FileIdentity {
-            inode,
-            size: size.parse().unwrap(),
-            ..RUNNING_FILE
-        };
-        (Some(identity), verdict.as_str())
-    })
-}
-
-#[when("the daemon checks these files in order")]
-fn check_files(w: &mut Replacement, #[step] step: &GherkinStep) {
-    for (identity, verdict) in identities(rows(step, ["file", "bytes", "validation"])) {
-        let outcome = w
-            .watch
-            .observe(identity.ok_or_else(|| io::ErrorKind::NotFound.into()));
+impl Replacement {
+    fn observe(&mut self, seen: io::Result<FileIdentity>, verdict: &str) {
+        let file = seen.as_ref().ok().copied();
+        let outcome = self.watch.observe(seen);
         if let Step::Validate(candidate) = outcome {
             match verdict {
-                "accepts" => w.watch.accept(candidate),
-                "refuses" => w.watch.reject(candidate),
+                "accepts" => self.watch.accept(candidate),
+                "refuses" => self.watch.reject(candidate),
                 "" => {}
                 _ => panic!("unknown validation verdict {verdict:?}"),
             }
         }
-        w.observations.push(FileCheck {
-            file: identity,
+        self.observations.push(FileCheck {
+            file,
             outcome,
             verdict_given: !verdict.is_empty(),
         });
+    }
+}
+
+#[when("the daemon checks these files in order")]
+fn check_files(w: &mut Replacement, #[step] step: &GherkinStep) {
+    let mut inodes = BTreeMap::from([("running", RUNNING_FILE.inode)]);
+    for [file, size, verdict] in rows(step, ["file", "bytes", "validation"]) {
+        assert!(!file.is_empty());
+        let seen = if file == "missing" {
+            assert!(size.is_empty() && verdict.is_empty());
+            Err(io::ErrorKind::NotFound.into())
+        } else {
+            let next_inode = u64::try_from(inodes.len()).unwrap() + 1;
+            Ok(FileIdentity {
+                inode: *inodes.entry(file.as_str()).or_insert(next_inode),
+                size: size.parse().unwrap(),
+                ..RUNNING_FILE
+            })
+        };
+        w.observe(seen, verdict);
     }
 }
 
@@ -112,40 +115,34 @@ fn running_version(w: &mut Replacement, version: String) {
     w.running_version = version;
 }
 
-#[when(regex = r#"^the replacement prints "([^"]*)" for --version$"#)]
-fn version_output(w: &mut Replacement, stdout: String) {
-    w.version = Some(judge_version(&stdout, &w.running_version));
-}
-
-#[then(regex = r#"^the version check (accepts|refuses) "([^"]+)"$"#)]
-fn version_result(w: &mut Replacement, outcome: String, expected: String) {
-    let result = w.version.take().unwrap();
-    if outcome == "accepts" {
-        assert_eq!(result, Ok(expected));
+#[when(regex = r"^the replacement prints this output for (--version|daemon check)$")]
+fn output(w: &mut Replacement, command: String, #[step] step: &GherkinStep) {
+    let stdout = step.docstring.as_deref().expect("include the output");
+    w.report = Some(if command == "--version" {
+        judge_version(stdout, &w.running_version).map(Accepted::Version)
     } else {
-        refused(result, &expected);
+        judge_check(stdout).map(|()| Accepted::Journal)
+    });
+}
+
+#[then(regex = r#"^the check (accepts|refuses) (the journal|"[^"]+")$"#)]
+fn checked(w: &mut Replacement, outcome: String, value: String) {
+    let actual = w.report.take().unwrap();
+    if value == "the journal" {
+        assert_eq!(outcome, "accepts");
+        assert_eq!(actual, Ok(Accepted::Journal));
+    } else {
+        let expected = value.trim_matches('"');
+        if outcome == "accepts" {
+            assert_eq!(actual, Ok(Accepted::Version(expected.into())));
+        } else {
+            let reason = actual.unwrap_err();
+            assert!(
+                reason.contains(expected),
+                "expected {expected:?} in {reason:?}"
+            );
+        }
     }
-}
-
-#[when("the replacement prints this result for daemon check")]
-fn journal_output(w: &mut Replacement, #[step] step: &GherkinStep) {
-    let report = step.docstring.as_deref().expect("include the output");
-    w.journal = Some(judge_check(report));
-}
-
-#[then("the journal check accepts the journal")]
-fn journal_accepted(w: &mut Replacement) {
-    assert_eq!(w.journal.take().unwrap(), Ok(()));
-}
-
-#[then(regex = r#"^the journal check refuses "([^"]+)"$"#)]
-fn journal_refused(w: &mut Replacement, reason: String) {
-    refused(w.journal.take().unwrap(), &reason);
-}
-
-fn refused(result: Result<impl std::fmt::Debug, String>, reason: &str) {
-    let actual = result.unwrap_err();
-    assert!(actual.contains(reason), "expected {reason:?} in {actual:?}");
 }
 
 #[tokio::test]

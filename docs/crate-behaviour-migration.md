@@ -607,12 +607,19 @@ global profile access, actor overrides, and name ambiguity outside the
 helper's group.
 [Mutation patches](../crates/daemon/tests/mutations)
 
-The seven local socket wait scenarios read back each unrelated stream
+The local socket wait scenarios read back each unrelated stream
 message before checking that the waiting read remains pending. A
 matching message returns the expected ID and next position. The inbox
 cases use separate helper inboxes, compare the changed revision with a
 fresh read, check the requested timeout, and observe the bound socket
-closing on revocation.
+closing on revocation. A writer helper waits through an ordinary post
+that the primary identity has read back. A message addressed to the
+helper then completes the wait. A fresh read of the helper's
+[inbox](daemon.md#addressed-inbox) must return exactly that message,
+its channel, and the revision from the wait, with no further page.
+This example uses the same helper admission and message operations
+as the forwarding examples.
+
 At the 64-connection limit, a reserved socket can read status and gets a
 retryable refusal for an ordinary request. Disconnecting a waiting client
 lets the same request succeed while the other waits remain pending.
@@ -622,9 +629,11 @@ subscription keys receive notifications.
 [Wait feature](../crates/daemon/tests/features/local-requests/wait.feature) ·
 [Native watch test](../crates/daemon/src/server/waiting.rs)
 
-The daemon wait runner passed seven scenarios and 63 steps in 2.38
-seconds on macOS, excluding compilation. All seven mutations failed
-their wait assertions. They change the stream query or notification key,
+Before the writer helper example, the daemon wait runner passed seven
+scenarios and 63 steps in 2.38 seconds on macOS, excluding compilation.
+With the writer helper, the runner passed eight scenarios and 73 steps
+on macOS. The wait assertions caught all seven mutations. They change
+the stream query or notification key,
 the reader notification key, the reported revision change, the timeout,
 the reserved request list, and disconnect handling.
 [Mutation patches](../crates/daemon/tests/mutations) ·
