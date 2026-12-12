@@ -162,7 +162,32 @@ file fixtures. The expanded matrix passed 40 scenarios and 389 steps
 plus the concurrent upgrade test on macOS. Hybrid upgrades and rotation
 use the same steps. Current-file moves compare all four keys. The
 credential replacement check follows the directory sync guarantee.
-Non-Unix retention of the previous entry still needs a platform run.
+The [recovery scenarios](../crates/keys/tests/features/credential-store/recovery.feature)
+exercise the [key storage contract](daemon.md#keys-at-rest). Version 2
+upgrades preserve signing, KEM and endpoint keys. Rotation changes only
+the peer authentication key. Until the directory sync is confirmed,
+both the published file and the previous file must open with the same
+credential store.
+
+Review found that counting the two entries could miss unusable contents.
+The tests now reopen each file through its own reference. They replace
+only the file for rollback and compare the original peer key after
+rotation. An upgrade has no earlier peer key to compare. The Unix
+permission check stays in the backup scenarios. Each suite runs both
+operations with sync unavailable and with a reported sync error. The
+latter must reach the caller. A conflicting backup still checks removal
+of a credential that was never published.
+
+The fixture uses an in-memory store and real temporary files. It supplies
+the publication outcome after the file write. It cannot reproduce power
+loss, platform credential service failures or Windows filesystem behavior
+on macOS. Native Windows verification remains open.
+
+The seven features now contain 314 lines and the bindings 537 lines.
+The full macOS run passed 52 scenarios and 485 steps, plus the concurrent
+upgrade check. The [mutation patches](../crates/keys/tests/mutations)
+respectively exposed one orphaned entry, six unreadable replacements,
+twelve wrong retirement decisions and six unreadable prior files.
 
 
 Each crate adds a subsection here with the records from step 6.

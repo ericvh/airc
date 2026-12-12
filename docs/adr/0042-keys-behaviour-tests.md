@@ -46,8 +46,8 @@ test module.
 Secret bytes and passphrases stay in fixtures and out of feature text
 and failure output. Cucumber requires the scenario state to implement
 `Debug` and can print it for a failed step. The keys scenario state
-implements `Debug` by hand and prints public keys, storage modes, and
-error variants only.
+implements `Debug` by hand and prints only the file version, the sealed
+flag and the error discriminant.
 
 | Test | Disposition |
 |---|---|
@@ -83,8 +83,8 @@ One Rust test remains, for the concurrent upgrade. The crate gains `airc-testing
 
 ## Verification
 
-`cargo test --locked -p airc-keys` passed 40 scenarios (389 steps) and the
-two-writer test on macOS. The three production suites now exercise
+The macOS baseline on `dbc25d8a` passed 40 scenarios (389 steps) and
+the two-writer test. The three production suites now exercise
 version 2 upgrades in clear, sealed and credential storage, rotation
 through all three modes, and retries of a credential move. A move of a
 current file must preserve the original peer authentication key too.
@@ -98,9 +98,43 @@ rollback cases include a conflicting backup and deletion of the new
 entry. The upgrade cases also reuse a matching private backup.
 `cargo xtask scenario keys move` and `cargo xtask scenario keys protection`
 both passed. A deliberately incorrect expectation on the sealed legacy
-file reported `sealed` versus `clear` at `clear-backups.feature:27`.
-The uncaptured failure log contained neither the fixture passphrases nor
-the legacy secret strings.
+file reported `sealed` versus `clear` at `clear-backups.feature:29` in
+the completion run. With Cucumber verbosity 3 the failure printed the
+redacted scenario state. The log contained neither fixture passphrases
+nor legacy secret strings.
+
+### Recovery after credential replacement
+
+The [recovery feature](../../crates/keys/tests/features/credential-store/recovery.feature)
+covers upgrade and rotation for each suite with two publication outcomes.
+When directory sync is unavailable, the operation succeeds. When it fails
+after the rename, the caller receives the write error. Both files must
+remain usable. The fixture writes real files with a private in-memory
+credential store, then supplies the outcome. It restores only the prior
+file and opens it again. Version 2 retains the original identity and adds
+a peer key. After rotation the prior file must recover its original peer
+key and the new file must open a different one.
+
+Before the fix, the injected error left the published file pointing to
+a missing credential (`CredentialStore(NoEntry)`). A failed replacement
+now checks the visible reference under the key update lock. It removes
+the new entry if the file is absent or references something else. If
+the file cannot be inspected, it keeps the entry for recovery. This can
+leave an unused credential. No file format or public API changed.
+
+On 2026-12-12, `cargo xtask scenario keys recovery` passed 12 scenarios
+and 96 steps on macOS. `cargo test --locked -p airc-keys` passed all 52
+scenarios (485 steps) and the concurrent upgrade test. The four
+[mutation patches](../../crates/keys/tests/mutations) detected incorrect
+cleanup before publication, deletion of the published entry on failure,
+inversion of the sync condition and premature retirement of the prior
+entry. The latter failed all six unavailable-sync cases on rollback.
+The Windows GNU test target passed `cargo check`.
+
+The [migration record](../crate-behaviour-migration.md#keys) describes
+the fixture limits. On Windows, run the full crate tests so the ordinary
+upgrade and rotation scenarios also exercise the native retention path.
+A cross-target check cannot establish native filesystem behavior.
 
 For future changes, map each assertion to a scenario observation or the retained test.
 Select the credential migration scenario and the protection outline by

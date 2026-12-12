@@ -1,9 +1,9 @@
 --- a/crates/keys/src/lib.rs
 +++ b/crates/keys/src/lib.rs
-@@ -267,5 +267,5 @@
+@@ -282,5 +282,5 @@
              }
              (None, Some(reference)) => {
--                if self.write_credentials(paths, credentials, original)? {
-+                if !self.write_credentials(paths, credentials, original)? {
+-                if self.write_credentials(paths, credentials, original, publish)? {
++                if !self.write_credentials(paths, credentials, original, publish)? {
                      credentials.delete(reference);
                  }

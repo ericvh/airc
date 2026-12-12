@@ -9,8 +9,9 @@ their rationale, and the evidence behind them.
 Archive and deletion (0075) proceeds separately. After
 [private references and introductions](#private-references-and-introductions)
 (0078) and [MCP message delivery](#mcp-message-delivery) (0074), the
-coordinated work continues with [test coverage](#test-coverage-and-development-tools)
-in the order 0042, 0053, 0045 and 0054. Keep GitLab admission on the
+coordinated work continues on [test coverage](#test-coverage-and-development-tools)
+with [key recovery](#key-storage-recovery) (0042) verified locally.
+Next are 0053, 0045 and 0054. Keep GitLab admission on the
 feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
@@ -88,7 +89,7 @@ behaviour fails the scenario.
 
 | Priority | ADRs | Progress and next step |
 |---|---|---|
-| High | [0042 Key storage](adr/0042-keys-behaviour-tests.md#verification) | All 40 scenarios and the two-writer test passed on macOS. All three suites cover upgrades and rotation across storage modes. Verify the old credential survives replacement on systems without directory sync. |
+| High | [0042 Key storage](adr/0042-keys-behaviour-tests.md#verification) | [Recovery after replacement](#key-storage-recovery) passed for all three suites. The local tests supply directory sync outcomes. Native Windows execution remains open. |
 | High | [0053 Protocol and crypto](adr/0053-proto-and-crypto-behaviour-tests.md#verification) | 488 Protocol and 45 Crypto scenarios passed, including revisions, sealing and five independently checked fingerprints. Continue with wire compatibility, canonical encoding, migration and the remaining native Protocol cases. |
 | High | [0045 Runtime](adr/0045-runtime-behaviour-tests.md#journal-evidence) | 108 journal and five outbox scenarios passed. A failed second insert left the previous event intact. A retention change between chats checkpointed both. Power loss remains unverified. Keep the concurrent rehearsal and benchmarks in Rust. |
 | High | [0054 Mutation testing](adr/0054-mutation-testing.md#verification) | All five patch jobs passed on [master](https://github.com/hugoferreira/airc/actions/runs/48970328582) and a [pull request](https://github.com/hugoferreira/airc/actions/runs/48971084031). All 169 patches applied. Ten new patches each failed their intended scenarios locally. [Fingerprint mutants](crate-behaviour-migration.md#crypto) exposed a limit on observing cleanup after drop. Verify the scheduled generator and classify its misses. |
@@ -599,7 +600,42 @@ upgrades before enabling any host-native delivery. Use one operator
 receiver per exclusively owned session. If the latest candidate in a
 burst becomes ineligible, earlier unread messages remain available for
 active-turn catch-up. Unmanaged sessions also use active-turn catch-up.
-Continue with 0042 and keep 0075 independent.
+
+### Key storage recovery
+
+[ADR 0042](adr/0042-keys-behaviour-tests.md#recovery-after-credential-replacement)
+remains proposed. The baseline on `dbc25d8a` passed 40 scenarios and the
+concurrent upgrade test. The [12 additional scenarios](../crates/keys/tests/features/credential-store/recovery.feature)
+cover upgrades and peer authentication key rotation across all three
+suites. The tests use real temporary files, an in-memory credential store
+and injected directory sync outcomes.
+
+- A simulated sync error after rename reproduced a missing credential on
+  reopening. Cleanup now checks the published reference under the writer
+  lock. If the reference cannot be read, cleanup retains the new entry.
+  [Recovery instructions](daemon.md#peer-authentication) cover a daemon
+  that still uses the prior peer key.
+- Both the new and restored files reopened when directory sync was
+  unavailable or returned an error. Restoring only the previous file
+  verified the old credential still worked. The successful call and the
+  reopened file must agree on all four keys.
+- On 2026-12-12, all 52 Keys scenarios (485 steps), the concurrent
+  upgrade test and all 77 State scenarios passed on macOS. The four
+  [Keys mutations](../crates/keys/tests/mutations) failed their intended
+  checks. The deliberate storage-mode failure at Cucumber verbosity 3
+  printed no fixture passphrases or legacy secret markers.
+- The [loopback CLI test](../crates/cli/tests/cli/peer_auth.rs) passed
+  key display, pinning, unpinning and rotation. The move, protection,
+  upgrade, rotation and recovery tags passed independently. The step
+  inventory resolved 47 bindings. Workspace formatting and Clippy for
+  all Keys targets and features passed.
+- `cargo check --locked -p airc-keys --tests --target x86_64-pc-windows-gnu`
+  passed. This compiles the Windows code paths without running them.
+
+**Outstanding.** Run `cargo test --locked -p airc-keys` natively on
+Windows to verify the host path. The local tests cannot demonstrate
+power-loss durability or the operating system credential service.
+Continue with 0053 and keep 0075 independent.
 
 ### Open design questions
 
