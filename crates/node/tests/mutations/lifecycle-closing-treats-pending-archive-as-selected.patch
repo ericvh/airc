@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -402,3 +402,4 @@
+     fn lifecycle_action(&self, channel: &ChannelId) -> Option<&LifecycleAction> {
+-        Some(&self.lifecycle.group(channel)?.decision.as_ref()?.action)
++        let group = self.lifecycle.group(channel)?;
++        Some(&group.decision.as_ref().or(group.pending_archive.as_ref())?.action)
+     }

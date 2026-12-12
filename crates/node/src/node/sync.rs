@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{KeyFingerprint, PublicKey, Registry};
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::NameAdvertisement;
+use airc_proto::lifecycle::LifecycleExchange;
 use airc_proto::migration::MigrationExchange;
 use airc_proto::owner::OwnerExchange;
 use airc_proto::{
@@ -147,8 +148,18 @@ impl ChannelPages {
 impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
+        self.lifecycle_transfers.expire(now_ms);
         let frames = self.sync_messages(peer, false, now_ms)?;
         self.emit_frames(peer, &frames)?;
+        let retired: Vec<_> = self
+            .retired_channels
+            .keys()
+            .chain(self.purged_groups.keys())
+            .cloned()
+            .collect();
+        for channel in retired {
+            self.offer_lifecycle(peer, &channel, now_ms);
+        }
         self.sync_owner_contact(peer, now_ms)
     }
 
@@ -218,6 +229,12 @@ impl Node {
             }
             return;
         }
+        if LifecycleExchange::recognizes(&datagram.bytes) {
+            if let Ok(frame) = LifecycleExchange::from_bytes(&datagram.bytes) {
+                self.on_lifecycle_exchange(&datagram.from, frame, now_ms);
+            }
+            return;
+        }
         if NameAdvertisement::recognizes(&datagram.bytes) {
             self.received_name_frame(datagram, now_ms, known_address);
             return;
@@ -273,10 +290,11 @@ impl Node {
                 Ok(())
             }
             Wire::Join(signed) => {
-                if let Ok(opened) = signed.open(&self.registry)
+                if !self.mailbox
                     && self.joins.len() < MAX_JOIN_REQUESTS
+                    && let Ok(opened) = signed.open(&self.registry)
                 {
-                    self.joins.push(opened.value);
+                    self.joins.push((from.clone(), opened.value));
                 }
                 Ok(())
             }
@@ -329,6 +347,12 @@ impl Node {
         let received = summaries.len();
         for (index, summary) in summaries.iter().chain(&unopened).enumerate() {
             if !self.mailbox_tracks(&summary.channel) {
+                continue;
+            }
+            if index < received && summary.main && summary.window.after.is_none() {
+                self.offer_lifecycle(from, &summary.channel, now_ms);
+            }
+            if !self.archived_peer_ready(from, &summary.channel, now_ms) {
                 continue;
             }
             let seat = self.seat_access(&summary.channel, &identities);
@@ -391,7 +415,9 @@ impl Node {
                     mailbox.required_proof()
                 };
                 for (author, fork) in replica.forks() {
-                    if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
+                    if !replica.is_archived()
+                        && summary.forks.get(author).is_none_or(|seq| *seq > fork.seq)
+                    {
                         out.push((
                             Wire::Fork {
                                 first: fork.first.clone(),
@@ -444,12 +470,16 @@ impl Node {
         let Some(replica) = self.channels.get_mut(&x.channel) else {
             return;
         };
-        if !replica.concerns(&x.author) {
+        if !replica.archived_position(&x.author, x.seq) || !replica.concerns(&x.author) {
             return;
         }
         if replica.record_fork(x.author.clone(), x.seq, first, second) {
             if source.is_some() {
-                self.addressing_pending.insert(x.channel.clone());
+                if replica.is_archived() {
+                    self.invalidate_archive_streams(&x.channel);
+                } else {
+                    self.addressing_pending.insert(x.channel.clone());
+                }
             }
             self.announce_fork(&x.channel, &x.author, source);
         }
@@ -467,6 +497,17 @@ impl Node {
         if !self.mailbox_tracks(channel) {
             return;
         }
+        if !ids.is_empty() {
+            self.recheck_archive_after_history(channel);
+        }
+        let archive = self
+            .channels
+            .get(channel)
+            .filter(|replica| replica.is_archived())
+            .and_then(|_| {
+                self.offered_lifecycle_proof(channel)
+                    .map(|(proof, _)| proof.clone())
+            });
         let Some(replica) = self.channels.get_mut(channel) else {
             return;
         };
@@ -494,7 +535,12 @@ impl Node {
         }
         let mut out = Vec::new();
         for (peer, identities) in &self.peers {
-            if Some(peer) == source {
+            if Some(peer) == source
+                || (replica.is_archived()
+                    && archive.as_ref().is_none_or(|proof| {
+                        !self.lifecycle_transfers.peer_knows(peer, proof, now_ms)
+                    }))
+            {
                 continue;
             }
             let mailbox = replica.authenticated_mailbox_access(
@@ -535,14 +581,14 @@ impl Node {
                     || removes_mailbox
                     || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)));
                 if (ordinary || mailbox.is_active())
-                    && let Some(signed) = replica.entry(id).and_then(|entry| entry.signed.as_ref())
+                    && let Some(signed) = replica.archive_transfer(id)
                 {
                     let proof = if ordinary {
                         None
                     } else {
                         mailbox.required_proof()
                     };
-                    readable.push((signed.clone(), proof));
+                    readable.push((signed, proof));
                 }
             }
             out.extend(
@@ -574,6 +620,9 @@ impl Node {
         };
         self.stored
             .push(Stored::Fork(fork.first.clone(), fork.second.clone()));
+        if replica.is_archived() {
+            return;
+        }
         if self.mailbox
             && !replica.allows_authenticated_mailbox(
                 self.transport,
@@ -769,6 +818,7 @@ impl Node {
                 bytes,
             },
             required_proof,
+            permit: self.outbound_permit.clone(),
         });
     }
 }

@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle.rs
++++ b/crates/proto/src/lifecycle.rs
+@@ -103,5 +103,5 @@
+         if let LifecycleAction::Archive { boundary } = &self.action
+             && evidence.source() == &self.channel
+-            && &evidence.commitment(registry)? == boundary
++            && evidence.commitment(registry)?.suite == boundary.suite
+         {
+             return Ok(());

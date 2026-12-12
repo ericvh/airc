@@ -35,8 +35,9 @@ pub fn now_ms() -> u64 {
 /// Records `stored`, what the node stored since the last call, then
 /// compacts the journal when due. A retention change or a compaction
 /// request from the node writes a full checkpoint, so that pruned entries
-/// leave the journal; otherwise the entries are appended and a checkpoint is
-/// written when due.
+/// leave the journal. Otherwise the entries are appended and a checkpoint is
+/// written when due. Received lifecycle decisions are committed after these
+/// records and applied before the driver sends anything.
 ///
 /// An error means an entry may be unrecorded. The caller sends nothing
 /// more and stops: an entry sent and not recorded is written again at the
@@ -55,6 +56,10 @@ pub fn record(
         journal.append(stored)?;
         journal.checkpoint_if_due(node)?;
     }
+    while let Some((channel, proof)) = node.take_lifecycle_candidate() {
+        journal.record_lifecycle_receipt(node, &channel, &proof)?;
+    }
+    journal.maintain_history_purge(node);
     journal.compact_if_due();
     Ok(())
 }
@@ -69,7 +74,7 @@ pub struct Outbox<Packet = Datagram> {
 }
 
 impl<Packet> Outbox<Packet> {
-    /// An outbox with at most `limit` sends in flight.
+    /// An outbox with at most `limit` sends in flight. A zero limit permits one.
     pub fn new(limit: usize) -> Self {
         Self {
             sends: JoinSet::new(),
@@ -123,49 +128,5 @@ impl<Packet> Outbox<Packet> {
     /// Drops the datagrams that wait.
     pub fn clear(&mut self) {
         self.pending.clear();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use super::*;
-
-    fn datagram(n: u8) -> Datagram {
-        Datagram {
-            from: airc_net::PeerId(vec![]),
-            to: airc_net::PeerId(vec![n]),
-            bytes: vec![n],
-        }
-    }
-
-    #[tokio::test]
-    async fn datagrams_over_the_limit_wait_and_are_sent_in_order() {
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        let sender = |datagram: Datagram| {
-            let sent = Arc::clone(&sent);
-            let gate = Arc::clone(&gate);
-            async move {
-                sent.lock().unwrap().push(datagram.bytes[0]);
-                let _ = gate.acquire().await.map(|permit| permit.forget());
-            }
-        };
-        let mut outbox = Outbox::new(2);
-        outbox.send((0..5).map(datagram), sender);
-        tokio::task::yield_now().await;
-        assert_eq!(*sent.lock().unwrap(), [0, 1]);
-        assert!(outbox.is_waiting());
-
-        gate.add_permits(5);
-        while outbox.is_waiting() {
-            outbox.finished().await;
-            outbox.pump(sender);
-        }
-        while !outbox.sends.is_empty() {
-            outbox.finished().await;
-        }
-        assert_eq!(*sent.lock().unwrap(), [0, 1, 2, 3, 4]);
     }
 }

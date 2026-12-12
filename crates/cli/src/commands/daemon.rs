@@ -211,10 +211,20 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
             })
         }
         DaemonCommand::Backup { to } => {
-            let made = airc_daemon::backup(paths, &to)
-                .map_err(|error| failure(error.code(), error.to_string()))?;
-            let dir = made.dir.display().to_string();
-            let journal = made.journal_version.map_or_else(
+            let (files, journal_version) = match airc_daemon::backup(paths, &to) {
+                Ok(made) => (made.files, made.journal_version),
+                Err(airc_daemon::BackupError::Running) => {
+                    let destination = std::path::absolute(&to).map_err(api::Error::internal)?;
+                    let value = session.call(Request::DaemonBackup {
+                        to: api::BackupPath::from_path(&destination),
+                    })?;
+                    let made: api::Backup = typed(&value)?;
+                    (made.files, made.journal_version)
+                }
+                Err(error) => return Err(error.api().into()),
+            };
+            let dir = to.display().to_string();
+            let journal = journal_version.map_or_else(
                 || "none yet".to_owned(),
                 |found| format!("format version {found}"),
             );
@@ -223,12 +233,12 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 text: format!(
                     "Backed up {} to {dir}\nFiles:   {}\nJournal: {journal}",
                     paths.dir.display(),
-                    made.files.len()
+                    files.len()
                 ),
                 value: json!({
                     "dir": dir,
-                    "files": made.files,
-                    "journal_version": made.journal_version,
+                    "files": files,
+                    "journal_version": journal_version,
                 }),
             })
         }

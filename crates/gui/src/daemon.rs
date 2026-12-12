@@ -34,6 +34,7 @@ impl Stream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PageKey {
     pub stream: Stream,
+    pub archive_proof: Option<String>,
     pub anchor: Anchor,
     pub include_ignored: bool,
 }
@@ -170,6 +171,10 @@ pub(crate) enum Query {
     Visible(bool),
     Write(Request),
     WriteChannelGuide(Request, String),
+    ChannelLifecycle(
+        crate::channel_window::lifecycle::Target,
+        crate::channel_window::lifecycle::Job,
+    ),
     ChangeMutes {
         serial: u64,
         target: crate::settings::MuteTarget,
@@ -194,7 +199,7 @@ pub(crate) enum Query {
     /// Reads the message of a countdown that ended: channel and message.
     Countdown(String, String),
     /// Reads the revisions of a chat message: channel and message.
-    Revisions(String, String),
+    Revisions(PageKey, String),
     /// Fetches the avatar with this token from an identity's card.
     Avatar(AvatarRequest),
     /// Reads the cards of the other members of these direct channels, by
@@ -229,6 +234,7 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     ChannelGuide(u64, Result<api::ChannelGuide, Error>),
+    ChannelLifecycle(u64, Result<crate::channel_window::lifecycle::Reply, String>),
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
@@ -250,7 +256,9 @@ pub(crate) enum Event {
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
     /// The current local view of a countdown's message, if readable.
     Countdown(String, String, Option<Box<api::Message>>),
-    Revisions(Result<api::Revisions, Error>),
+    /// The daemon has retired the countdown's channel.
+    CountdownDeleted(String),
+    Revisions(PageKey, Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
     Preview(
@@ -631,6 +639,10 @@ fn serve(
                     query,
                     Query::Write(_)
                         | Query::WriteChannelGuide(..)
+                        | Query::ChannelLifecycle(
+                            _,
+                            crate::channel_window::lifecycle::Job::Apply { .. }
+                        )
                         | Query::ChangeMutes { .. }
                         | Query::Upload(_)
                         | Query::Ack(..)
@@ -672,12 +684,16 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
         Query::WriteChannelGuide(request, identity) => Event::Write(connection.call(|client| {
-            check_guide_identity(client, &identity)?;
+            check_primary_identity(client, &identity)?;
             write(client, &request)
         })),
+        Query::ChannelLifecycle(target, job) => {
+            let result = job.run(&target, connection);
+            Event::ChannelLifecycle(target.serial, result)
+        }
         Query::ChannelGuide(serial, channel, identity) => {
             let result = connection.call(|client| {
-                check_guide_identity(client, &identity)?;
+                check_primary_identity(client, &identity)?;
                 client.call_as(&Request::ChannelGuide {
                     channel,
                     known_revision: None,
@@ -760,8 +776,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::Countdown(channel, message) => {
             // A stream read projects effective edits and retracted placeholders.
-            let read = connection
-                .call(|client| context(client, &channel, &message, Some(0), true))
+            let result =
+                connection.call(|client| context(client, &channel, &message, Some(0), true));
+            if matches!(&result, Err(Error::Api(error)) if error.code == "deleted_channel") {
+                return Event::CountdownDeleted(channel);
+            }
+            let read = result
                 .ok()
                 .and_then(|context| {
                     context
@@ -781,9 +801,13 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::MembershipRevocationPlan(identity, result)
         }
-        Query::Revisions(channel, message) => Event::Revisions(
-            connection.call(|c| c.call_as(&Request::MessageRevisions { channel, message })),
-        ),
+        Query::Revisions(key, message) => {
+            let request = Request::MessageRevisions {
+                channel: key.stream.channel.clone(),
+                message,
+            };
+            Event::Revisions(key, connection.call(|client| client.call_as(&request)))
+        }
         Query::ActivityRead(event) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::ActivityRead {
@@ -859,11 +883,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
     }
 }
 
-fn check_guide_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
-    if client.check_version()?.identity != identity {
+pub(crate) fn check_primary_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
+    let status = client.check_version()?;
+    if status.identity != identity || status.sub.is_some() {
         return Err(api::Error::new(
             "unknown_identity",
-            "The daemon changed identities. Reconnect to use the channel guide.",
+            "The daemon changed identities. Reconnect before continuing.",
         )
         .into());
     }

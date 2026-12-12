@@ -25,6 +25,12 @@ pub enum Error {
     /// The channel replica refused the entry.
     #[error("rejected: {0}")]
     Rejected(#[from] Reject),
+    /// A durable archive closed the group to new entries.
+    #[error("the group channel is archived")]
+    ArchivedChannel,
+    /// A durable tombstone retired the group channel.
+    #[error("the group channel is deleted")]
+    DeletedChannel,
     /// A certified cutover closed the channel; new entries go to the
     /// successor it names.
     #[error("the channel was succeeded by another channel")]

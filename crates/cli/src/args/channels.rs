@@ -77,8 +77,108 @@ pub(crate) enum HistoryCommand {
     },
 }
 
+#[derive(Args)]
+pub(crate) struct LifecycleFiles {
+    /// Write the preview or unsigned statement and its evidence as JSON to a new file.
+    #[arg(long, value_name = "FILE", conflicts_with = "proof")]
+    pub out: Option<PathBuf>,
+    /// Apply a signed binary proof from FILE, or from stdin with '-'.
+    #[arg(long, value_name = "FILE", requires = "confirm")]
+    pub proof: Option<PathBuf>,
+    /// Confirm the exact ch:… group token named in the proof.
+    #[arg(long, value_name = "CHANNEL_TOKEN", requires = "proof")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct LifecycleDraftFiles {
+    /// JSON draft written by channel archive or channel delete.
+    #[arg(long, value_name = "FILE")]
+    pub draft: PathBuf,
+    /// Creating owner's signed record. Supply the whole current path from
+    /// enrollment, in order, when authority follows an owner history.
+    #[arg(long = "owner-record", value_name = "FILE")]
+    pub owner_records: Vec<PathBuf>,
+    /// Detached evidence of a permanent seat transfer. Repeat as needed.
+    #[arg(long = "seat-transfer", value_name = "FILE")]
+    pub seat_transfers: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum LifecycleActionArg {
+    Archive,
+    Delete,
+}
+
+#[derive(Args)]
+pub(crate) struct LifecycleApproveArgs {
+    /// Decision to sign. The draft must match it.
+    #[arg(value_enum)]
+    pub action: LifecycleActionArg,
+    #[command(flatten)]
+    pub draft: LifecycleDraftFiles,
+    /// Confirm the exact ch:… group token from the draft.
+    #[arg(long, value_name = "CHANNEL_TOKEN")]
+    pub confirm: String,
+    /// Sign for this original observer seat. The default prefers the
+    /// creating-owner approval if the key can fill both roles.
+    #[arg(long, value_name = "IDENTITY")]
+    pub observer: Option<String>,
+    /// Write the complete proof instead of a detached approval. This works
+    /// when the new approval and every supplied approval cover all seats.
+    #[arg(long)]
+    pub complete: bool,
+    /// Other detached approvals to combine with this signature.
+    #[arg(long = "approval", value_name = "FILE", requires = "complete")]
+    pub approvals: Vec<PathBuf>,
+    /// New file for the detached approval or complete binary proof.
+    #[arg(long, value_name = "FILE")]
+    pub to: PathBuf,
+}
+
+#[derive(Args)]
+pub(crate) struct LifecycleCertifyArgs {
+    #[command(flatten)]
+    pub draft: LifecycleDraftFiles,
+    /// One detached approval per required authority. Repeat for each seat.
+    #[arg(long = "approval", value_name = "FILE", required = true)]
+    pub approvals: Vec<PathBuf>,
+    /// New file for the complete binary proof.
+    #[arg(long, value_name = "FILE")]
+    pub to: PathBuf,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum ChannelCommand {
+    /// Sign an exact archive or deletion draft with the stopped authority.
+    LifecycleApprove(LifecycleApproveArgs),
+    /// Verify detached approvals and assemble a signed proof without a daemon.
+    LifecycleCertify(LifecycleCertifyArgs),
+    /// Preview an archive or apply a signed archive proof.
+    Archive {
+        /// Group name or channel token.
+        channel: String,
+        /// Allow a statement for a partial boundary after the catch-up window.
+        #[arg(long, conflicts_with = "proof")]
+        accept_partial: bool,
+        /// Milliseconds to give peers to fill a partial boundary.
+        #[arg(long, value_name = "MS", conflicts_with = "proof")]
+        wait_ms: Option<u64>,
+        #[command(flatten)]
+        input: LifecycleFiles,
+    },
+    /// Prepare a deletion statement or apply a signed deletion proof.
+    Delete {
+        /// Group name or channel token.
+        channel: String,
+        #[command(flatten)]
+        input: LifecycleFiles,
+    },
+    /// Show the local archive or deletion decision and purge progress.
+    Lifecycle {
+        /// Group name or channel token. Use the token after deletion.
+        channel: String,
+    },
     /// Give the membership of this identity to a replacement identity.
     ///
     /// This applies to a group channel. The replacement must agree first

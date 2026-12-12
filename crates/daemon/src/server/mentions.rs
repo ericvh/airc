@@ -13,7 +13,7 @@ impl Shared {
         channel_token: &str,
         item: &Item,
     ) -> bool {
-        if self.activity_seen(core, &text::message(&item.id)) {
+        if self.activity_seen(core, channel_token, &text::message(&item.id)) {
             return false;
         }
         let acting = self.sub_token();

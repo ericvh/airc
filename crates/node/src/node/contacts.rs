@@ -32,6 +32,12 @@ fn contact_resolution(paths: &ContactPaths) -> OwnerResolution<'_> {
     resolve_histories(paths.values().map(|path| &path.history))
 }
 
+fn has_signing_key(paths: &ContactPaths, key: &PublicKey) -> bool {
+    paths
+        .values()
+        .any(|path| path.history.signing_keys().any(|known| known == key))
+}
+
 fn path_prefix<'a>(paths: &'a ContactPaths, tip: &OwnerRecordId) -> Option<&'a [Vec<u8>]> {
     paths
         .get(tip)
@@ -102,25 +108,20 @@ impl Contacts {
         !self.unavailable.contains(key)
     }
 
-    /// Maps an original channel anchor to one trusted active owner history.
-    /// An alias from a losing or disputed path has no signing authority.
-    pub(super) fn migration_owner<'a>(
-        &'a self,
-        anchor: &'a PublicKey,
-    ) -> crate::Result<(airc_proto::migration::MigrationOwner, &'a PublicKey)> {
-        use airc_proto::migration::MigrationOwner;
-
-        let mut owners = self.paths.iter().filter(|(_, paths)| {
-            paths
-                .values()
-                .any(|path| path.history.signing_keys().any(|key| key == anchor))
-        });
-        let (owner, signer) = if let Some((owner, paths)) = owners.next() {
+    /// Trusted active history that carries the original anchor. An alias
+    /// from a losing or disputed path has no signing authority.
+    pub(super) fn history_for_anchor(
+        &self,
+        anchor: &PublicKey,
+        conflict: &'static str,
+    ) -> crate::Result<Option<&VerifiedOwnerHistory>> {
+        let mut owners = self
+            .paths
+            .values()
+            .filter(|paths| has_signing_key(paths, anchor));
+        let history = if let Some(paths) = owners.next() {
             if owners.next().is_some() {
-                return Err(airc_proto::Error::Invalid(
-                    "migration anchor has conflicting owner pins",
-                )
-                .into());
+                return Err(airc_proto::Error::Invalid(conflict).into());
             }
             let OwnerResolution::Active(history) = contact_resolution(paths) else {
                 return Err(crate::Error::UnavailableSigner);
@@ -128,20 +129,175 @@ impl Contacts {
             if !history.signing_keys().any(|key| key == anchor) {
                 return Err(crate::Error::UnavailableSigner);
             }
-            (
-                MigrationOwner::Enrolled(owner.clone()),
-                &history.keys().signing,
-            )
+            Some(history)
         } else {
-            (MigrationOwner::Legacy(anchor.clone()), anchor)
+            None
         };
+        let signer = history.map_or(anchor, |history| &history.keys().signing);
         if !self.accepts_signing_key(signer) {
             return Err(crate::Error::UnavailableSigner);
         }
-        Ok((owner, signer))
+        Ok(history)
     }
 
-    fn refresh_unavailable(&mut self) {
+    fn lifecycle_pins<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+    ) -> impl Iterator<Item = (&'a OwnerId, &'a ContactPaths)> + Clone {
+        self.paths
+            .iter()
+            .chain(scoped.into_iter().flat_map(|scope| &scope.paths))
+    }
+
+    fn carries_lifecycle_pin<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+        anchor: &PublicKey,
+        supplied: Option<&'a OwnerId>,
+    ) -> crate::Result<Option<&'a OwnerId>> {
+        let mut pin = supplied;
+        for (known, paths) in self.lifecycle_pins(scoped) {
+            if !has_signing_key(paths, anchor) {
+                continue;
+            }
+            if pin.is_some_and(|expected| expected != known) {
+                return Err(airc_proto::Error::Invalid(
+                    "lifecycle anchor has conflicting owner pins",
+                )
+                .into());
+            }
+            pin = Some(known);
+        }
+        Ok(pin)
+    }
+
+    fn lifecycle_paths<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+        pin: &'a OwnerId,
+    ) -> impl Iterator<Item = &'a VerifiedOwnerHistory> + Clone {
+        self.lifecycle_pins(scoped)
+            .filter(move |(known, _)| *known == pin)
+            .flat_map(|(_, paths)| paths.values().map(|path| &path.history))
+    }
+
+    /// Resolve the carried history with the local pin, scoped evidence,
+    /// and all their known branches.
+    pub(super) fn lifecycle_owner_history<'a>(
+        &'a self,
+        scoped: Option<&'a Self>,
+        anchor: &PublicKey,
+        supplied: Option<&'a VerifiedOwnerHistory>,
+    ) -> crate::Result<Option<&'a VerifiedOwnerHistory>> {
+        let Some(pin) =
+            self.carries_lifecycle_pin(scoped, anchor, supplied.map(VerifiedOwnerHistory::owner))?
+        else {
+            if !self.accepts_signing_key(anchor) {
+                return Err(crate::Error::UnavailableSigner);
+            }
+            return Ok(None);
+        };
+        let candidates = self.lifecycle_paths(scoped, pin).chain(supplied);
+        match resolve_histories(candidates) {
+            OwnerResolution::Active(latest)
+                if latest.signing_keys().any(|key| key == anchor)
+                    && supplied.is_none_or(|sent| latest.records() == sent.records()) =>
+            {
+                Ok(Some(latest))
+            }
+            _ => Err(crate::Error::UnavailableSigner),
+        }
+    }
+
+    /// An additional path worth recording even when its proof was refused.
+    /// Two incompatible tips in one authority epoch establish the dispute.
+    pub(super) fn new_lifecycle_conflict(
+        &self,
+        scoped: Option<&Self>,
+        anchor: &PublicKey,
+        candidate: &VerifiedOwnerHistory,
+    ) -> bool {
+        let pin = candidate.owner();
+        if self
+            .carries_lifecycle_pin(scoped, anchor, Some(pin))
+            .is_err()
+        {
+            return false;
+        }
+        let known = self.lifecycle_paths(scoped, pin);
+        let resolution = resolve_histories(known.clone());
+        if known
+            .clone()
+            .any(|path| path.records().starts_with(candidate.records()))
+        {
+            return false;
+        }
+        match resolve_histories(known.chain(std::iter::once(candidate))) {
+            OwnerResolution::Disputed(OwnerConflict::Recovery) => {
+                resolution != OwnerResolution::Disputed(OwnerConflict::Recovery)
+            }
+            OwnerResolution::Disputed(OwnerConflict::Rotation) => {
+                !matches!(resolution, OwnerResolution::Disputed(_))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn knows_lifecycle_path(&self, candidate: &VerifiedOwnerHistory) -> bool {
+        self.holds_tip(
+            candidate.owner(),
+            candidate.records().last().expect("verified enrollment"),
+        )
+    }
+
+    pub(super) fn remember_lifecycle_path(
+        &mut self,
+        path: VerifiedOwnerHistory,
+        records: Vec<Vec<u8>>,
+    ) {
+        if self.accept(path, records) {
+            self.refresh_unavailable();
+        }
+    }
+
+    pub(super) fn accepts_lifecycle_signer(
+        &self,
+        signer: &PublicKey,
+        selected: Option<&VerifiedOwnerHistory>,
+    ) -> bool {
+        let Some(selected) =
+            selected.filter(|history| history.signing_keys().any(|key| key == signer))
+        else {
+            return self.accepts_signing_key(signer);
+        };
+        &selected.keys().signing == signer
+            && (self.accepts_signing_key(signer)
+                || self.paths.iter().all(|(owner, paths)| {
+                    owner == selected.owner()
+                        || !has_signing_key(paths, signer)
+                        || matches!(contact_resolution(paths), OwnerResolution::Active(history) if &history.keys().signing == signer)
+                }))
+    }
+
+    /// Maps an original channel anchor to one trusted active owner history.
+    pub(super) fn migration_owner<'a>(
+        &'a self,
+        anchor: &'a PublicKey,
+    ) -> crate::Result<(airc_proto::migration::MigrationOwner, &'a PublicKey)> {
+        use airc_proto::migration::MigrationOwner;
+
+        Ok(
+            match self.history_for_anchor(anchor, "migration anchor has conflicting owner pins")? {
+                Some(history) => (
+                    MigrationOwner::Enrolled(history.owner().clone()),
+                    &history.keys().signing,
+                ),
+                None => (MigrationOwner::Legacy(anchor.clone()), anchor),
+            },
+        )
+    }
+
+    pub(super) fn refresh_unavailable(&mut self) {
         self.unavailable.clear();
         for paths in self.paths.values() {
             let active = match contact_resolution(paths) {
@@ -271,6 +427,7 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<()> {
         let local = self.locals.get(me).ok_or(crate::Error::UnknownIdentity)?;
+        self.require_lifecycle_writable(channel)?;
         self.verify_current_delegation(&local.chain, me, Some(channel), now_ms)?;
         Ok(())
     }

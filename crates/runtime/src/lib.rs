@@ -8,7 +8,7 @@ pub mod driver;
 pub mod fixtures;
 mod journal;
 
-pub use journal::{Journal, JournalContents, Rehearsal};
+pub use journal::{Journal, JournalContents, LifecycleReceiptOutcome, Rehearsal};
 
 /// Registers process shutdown handlers. Await the result for an interrupt,
 /// or for termination on a Unix host.

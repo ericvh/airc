@@ -1,0 +1,28 @@
+--- a/crates/node/src/node/succession.rs
++++ b/crates/node/src/node/succession.rs
+@@ -278,15 +278,6 @@
+     ) -> crate::Result<Vec<Stored>> {
+         self.require_migration_authority()?;
+         let proposal = certificate.proposal();
+-        if let Err(deleted) = self.require_not_deleted(&proposal.source) {
+-            if self
+-                .verify_migration_certificate(certificate)
+-                .is_ok_and(|id| self.cutovers.knows(&proposal.source, &id))
+-            {
+-                return Ok(Vec::new());
+-            }
+-            return Err(deleted);
+-        }
+         let pinned = self.migrations.policy(&proposal.source).cloned();
+         let mut records = Vec::new();
+         if let Some(bootstrap) = bootstrap {
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -1009,7 +1009,6 @@
+         history: &MigrationHistory,
+         stage: MigrationStage,
+     ) -> crate::Result<()> {
+-        self.require_not_deleted(&proposal.source)?;
+         let previous = self
+             .cutovers
+             .predecessor(&proposal.source)

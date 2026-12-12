@@ -22,14 +22,14 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 32 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 34 in `user_version`) of stored envelopes, signed mailbox registrations, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). Version 32 adds private local state for [compact capabilities](#compact-key-sharing). Version 33 adds lifecycle receipts and channel-scoped authority evidence. Version 34 retains tombstone routing in checkpoint version 16 after removing the retired replica. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 7. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
+| `state.json` | Format version 9. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, saved messages and reminders, [ignores](#ignored-chat), and [notification mutes](#notification-mutes). Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
-| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui.md#versions-of-guiyaml), format version 11. In the settings directory, which on Linux is apart from the state directory |
+| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui-settings.md#version-checks), format version 13. In the settings directory, which on Linux is apart from the state directory |
 | `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported, named by its hash: a single file (format version 1) or the manifest of a [multi-part archive](succession.md#multi-part-archives) (format version 2) as `HASH.archive`, and each part imported as `HASH.part`. The daemon imports the archives and manifests again on start, after replaying the journal, then the parts; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
@@ -78,9 +78,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–6 `state.json` to version 7. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v6`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity.
+- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–8 `state.json` to version 9. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v8`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity. Version 8 stores new Activity reads by identity and channel. When a deletion is reclaimed, the daemon scopes previous Activity marks to the live channels still holding their source entries or certified quorum decisions, and discards unresolved marks. An unresolved mark from a live channel can appear unread if its entry returns later. Version 9 replaces usable full invitations for archived or deleted groups with proof-only verifiers. It drops closed invitations when their original expiry passes.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades a valid version 1 file and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades a valid version 1 file and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory, `.journal-check-*`, whose lock file the check holds; `.journal-check.lock` orders making these directories with removing them. Both lock files have mode 0600. The copy is upgraded, read, and removed. A directory left by a check that was killed is removed by the next check and when the daemon starts. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -160,23 +160,29 @@ committed transactions that are still in `journal.db-wal`, and can be
 inconsistent. A pre-upgrade copy, `journal.db.vN`, stops at the upgrade.
 Two procedures give a consistent copy:
 
-- `airc daemon backup --to DIR`, with or without a running daemon. It
-  writes DIR, which must not exist or be empty, with mode 0700, and each
-  file with mode 0600. The files of the table above are copied whole (their
-  writers replace them atomically), then the journal with SQLite's
-  `VACUUM INTO` in one read transaction: the copy holds every transaction
-  committed when it starts, including those in the write-ahead log. Saved
-  state is copied before the journal, so the journal copy is no older than
-  the saved state. `history/` holds the `*.archive` files. Upgrade copies (`*.vN`),
-  the socket, the lock, the log, and `service.plist` are left out. The
-  JSON result has `dir`, `files` (relative paths in the order written), and
-  `journal_version` (null without a journal); `--plain` prints the
-  directory. A destination that holds anything gives `invalid_argument`; a
-  state directory without keys gives `not_initialized`. A failure can leave
-  a partial copy in DIR.
+- `airc daemon backup --to DIR` accepts an absent or empty destination.
+  The directory has mode 0700 and each file has mode 0600 on Unix. A
+  running daemon admits and copies the snapshot while holding its state
+  lock. A stopped backup takes the state directory lock directly. SQLite's
+  `VACUUM INTO` includes committed transactions in the write-ahead log.
+  The snapshot includes `history/*.archive` and `history/*.part`. It omits
+  upgrade copies (`*.vN`), the socket, the lock, the log, and service files.
+  The JSON result has `dir`, `files` (relative paths in the order written),
+  and `journal_version` (null without a journal). `--plain` prints the
+  directory. The command returns `history_purge_pending` while a deletion
+  still has journal or managed-file reclamation due, or a closed group's
+  full or compact invitation still awaits reclamation. A running snapshot
+  can return `backup_pending` while a local update awaits journal commit.
+  The desktop settings are checked before the destination is created. The
+  copy uses the exact bytes checked at admission.
+  Both errors are retryable and leave the destination untouched. A
+  nonempty destination gives `invalid_argument`, and a state directory
+  without keys gives `not_initialized`. An I/O failure during copying can
+  leave a partial copy in DIR.
 - With the daemon stopped (`airc daemon stop`, or `service stop`), copy the
   whole state directory, including `journal.db-wal` if it is present, and
-  the settings directory if it is apart.
+  the settings directory if it is apart. Use `daemon backup` for a
+  snapshot that checks deletion reclamation before copying.
 
 To restore, stop any daemon of the identity and start one with
 `--state-dir DIR`, or move the copy into the platform's state directory.
@@ -200,7 +206,7 @@ version 1 is upgraded on start. A version 1 file that specifies
 `advertise_name` is refused before upgrade.
 An absent or newer version or an unknown key gives `invalid_settings`.
 An absent file or omitted setting uses the defaults below. Edit the file
-directly or use the desktop client's [settings window](gui.md#settings-window).
+directly or use the desktop client's [Network pane](gui-connections.md#network).
 
 ```yaml
 version: 2
@@ -218,7 +224,7 @@ advertise_name: false     # send the profile name to connected endpoints
   The daemon validates the file and the settings after applying command-line options.
 - A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above. `airc mailbox run` takes the same relay options over the defaults; it reads no `daemon.yaml`.
 
-`gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
+The desktop client reads and writes [`gui.yaml`](gui-settings.md). It upgrades older versions at launch and refuses to open or overwrite newer versions.
 
 ### Owner contacts
 
@@ -797,6 +803,10 @@ daemon retries an unanswered compact invitation until its expiry.
 `airc channel join-cancel CHANNEL` discards the local pending token and
 stops further retries. Its JSON result reports whether a token was
 removed. A request already sent can still result in admission.
+If the issuer supplies a closure proof, the join reports `archived_channel`
+or `deleted_channel`. An invitee that lacks the archive history can keep
+polling the issuer with the pending token until expiry or until a deletion
+supersedes the archive. This exchange creates no membership or replica.
 Pass the compact token through stdin so it stays out of process
 arguments. CLI and API error diagnostics redact compact bearer
 tokens. The existing full export remains available without `--compact`.
@@ -888,6 +898,12 @@ shapes used by JSON clients.
 | `channel revoke-all IDENTITY [--apply]` | Preview membership revocation in tracked groups where the acting identity holds the creator seat. Apply with `--apply`. The result reports each group separately, and a skip or failure gives exit status 1 |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `channel forge CHANNEL [--sub SUBCHANNEL] (--github REPO \| --gitlab REPO [--url URL] \| --clear)` | As an admin, set or clear the forge whose references the channel's messages link. See [forge.md](forge.md) |
+| `channel archive CHANNEL [--accept-partial] [--wait-ms MS] [--out FILE]` | Preview an archive and prepare its exact boundary for signing |
+| `channel delete CHANNEL [--out FILE]` | Prepare the exact group deletion statement for approval |
+| `channel lifecycle-approve archive\|delete --draft FILE --confirm CHANNEL_TOKEN --to FILE [--complete]` | Sign an approval with a stopped identity. With `--complete`, write the assembled proof |
+| `channel lifecycle-certify --draft FILE --approval FILE... --to FILE` | Assemble and verify a proof from existing approvals |
+| `channel archive\|delete CHANNEL --proof FILE --confirm CHANNEL_TOKEN` | Submit a matching signed proof. Use `--proof -` to read its binary bytes from stdin |
+| `channel lifecycle CHANNEL` | Report the selected archive or deletion and local purge state |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
 | `channel history export CHANNEL --to FILE [--recipient CONTACT] [--part-size BYTES]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An archive over 4 MiB, or any with `--part-size` (1,024 to 4,194,304 bytes), is [written in parts](succession.md#multi-part-archives): the manifest to FILE and the parts to `FILE.part0`, `FILE.part1`, … An existing file is not replaced |
 | `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. For a manifest, the parts the daemon lacks are read from `FILE.partN` beside it; parts already imported are skipped, and the parts still missing are reported, so running the command again continues an interrupted import. The daemon keeps the archive, manifest, and parts and imports them again on start |
@@ -1270,6 +1286,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel direct` | channel |
 | `channel migrate` | successor, or `-` while cutovers dispute it |
+| `channel archive`, `channel delete`, `channel lifecycle` | exact channel token |
+| `channel lifecycle-approve`, `channel lifecycle-certify` | output file path |
 | `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery` | owner ID |
 | `owner endorse` | signer |
 | `owner submit` | owner ID |
@@ -1318,7 +1336,10 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
+| `archived_channel` | A durable archive has ended waits for new entries and closed the group to new writes and admissions | No |
+| `deleted_channel` | A durable deletion has retired the group | No |
 | `guide_revision_changed` | The guide differs from the supplied expected revision. Read the current guide before retrying | No |
+| `unsupported_daemon` | The client detected a daemon that does not implement the requested guide operation | No |
 | `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |
@@ -1344,6 +1365,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `compact_version` | This daemon does not support the compact token version | Update the receiving daemon |
 | `compact_exchange` | The peer did not complete the compact exchange | Check reachability and peer version |
 | `journal_failed` | A compact capability update could not be recorded and the daemon stopped | Restore journal access before restarting |
+| `lifecycle_upload_limit` | The daemon has two staged lifecycle proof uploads | Yes, after one finishes or expires |
+| `history_purge_pending` | Backup admission found pending channel or invitation reclamation | Yes, after reclamation |
+| `backup_pending` | A running backup found a local update awaiting journal commit | Yes |
 | `peer_pin_conflict` | The full invitation's peer authentication key conflicts with the inviter's pinned key | Verify the inviter's key through a trusted route before changing the pin |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `ignored` | The acting identity's private filter hides the requested message | Use `message fetch --include-ignored` to read it, or remove the ignore |
@@ -1409,11 +1433,16 @@ does not count, so a client that reads no answer holds back no datagram
 
 `airc schema` prints the operation names, request fields, and result shapes
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
+`daemon_backup` copies the running daemon's state to an absolute path on
+its machine. It requires the primary identity. The `to` field accepts a
+Unicode path or lossless platform-specific path encoding as specified in
+the schema. [Backup and restore](#backup-and-restore)
+
 `channel_change_member_role` changes the role of a current member. For
 demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.
-`changes`, `message_read`, `message_wait`, `message_fetch`, and
-`attachment_get` cap waits at 300,000 ms.
+`changes`, `message_read`, `message_wait`, `message_fetch`,
+`attachment_get`, and `channel_archive_preview` cap waits at 300,000 ms.
 `history_export` returns a [history archive](succession.md#history-archive)
 of the source epoch keys the acting identity holds, in hexadecimal, sealed
 to the KEM key of the `recipient` contact token or, without one, to the
@@ -1432,6 +1461,7 @@ installed, those no held envelope can check yet, `missing_history` as
 `missing_parts`. An archive sealed to another key, a part that matches no
 imported manifest, or a file that does not decode is refused with
 `invalid_argument`.
+
 Every result that returns a `Message` (`message_read`, `message_history`,
 `message_context`, `message_at`, `message_timeline`, `message_thread`,
 `message_wait`, tasks, and saved messages) carries `edited` on an edited
@@ -1510,6 +1540,93 @@ The Unix state directory protects access to the socket. The Windows pipe
 grants access to its owner and the system account. The local API trusts
 its callers to select an identity. See [local daemon access](trust.md#local-daemon-access)
 for the host's responsibility when giving a helper access.
+
+### Channel lifecycle requests
+
+`airc channel archive` previews the held history and `airc channel delete`
+prepares an unsigned statement. Both can write a JSON file with
+`--out FILE`. A partial preview also needs `--accept-partial` to include
+the statement for the signing authorities. Submit
+the assembled binary proof with `--proof FILE` and the exact `ch:…` token
+with `--confirm`. The command checks the action and group before submitting
+the proof through one daemon connection. `--plain` prints the group token.
+`airc channel lifecycle` reports the durable decision and local purge.
+`channel_list` includes the selected `archive_proof` digest for archived groups. A stream read waiting for new entries
+returns `archived_channel` once it has no more entries to return from
+the selected boundary. A read of a deleted group returns
+`deleted_channel`. These results also end `airc message read --follow`.
+Read retained archive history without waiting.
+
+These requests require the daemon's primary identity. The group argument
+accepts a tracked name or a channel token. Use the exact token to inspect
+a purged tombstone. Requesting a draft or submitting proof bytes conveys
+no signing authority. The daemon checks the latest verified creating
+owner and permanent observer evidence before selecting a decision.
+
+For an archive, prepare the draft on a replica. Give it to the creating
+owner, who runs the approval command with their daemon stopped. Take the
+proof back to the replica to apply it. An owner who tracks the group
+must have the history included in the draft. If their replica lacks
+that history, catch up or prepare a new draft from the owner's held
+history before signing. An offline owner with no replica can sign the
+boundary prepared by a trusted replica. In the examples, `"$group"` is
+the exact `ch:…` token.
+
+```sh
+airc channel archive "$group" --out archive.json
+airc channel lifecycle-approve archive --draft archive.json --confirm "$group" --complete --to archive.proof
+airc channel archive "$group" --proof archive.proof --confirm "$group"
+```
+
+For deletion, give the same draft to the creating owner and every permanent
+observer. Each signs with their daemon stopped and returns an approval file.
+Repeat `--approval` for every signature when assembling the proof. Any
+holder of the draft and approvals can assemble it without private keys.
+
+```sh
+airc channel delete "$group" --out delete.json
+airc channel lifecycle-approve delete --draft delete.json --confirm "$group" --to owner.approval
+airc channel lifecycle-approve delete --draft delete.json --confirm "$group" --to observer.approval
+airc channel lifecycle-certify --draft delete.json --approval owner.approval --approval observer.approval --to delete.proof
+airc channel delete "$group" --proof delete.proof --confirm "$group"
+```
+
+For a group with no permanent observers, the owner can use `--complete`
+as in the archive example. An authority can also combine their signature
+with other approval files by using `--complete` and repeating `--approval`.
+Pass `--observer` with the original identity to select a specific observer
+seat. If authority has changed, pass the creating owner's authenticated
+history through repeatable `--owner-record FILE` in chain order and any
+detached seat transfers through repeatable `--seat-transfer FILE` for both
+approval and assembly. Detached seat transfers must already have been
+prepared and signed by the two keys in the transfer. Approval and proof outputs require new files.
+`--plain` prints the output file path for approval and assembly.
+
+| Operation | Result |
+|---|---|
+| `channel_archive_preview` | Exact held author heads, gaps, missing dependencies, excluded ranges and count, and the portable archive boundary. The daemon requests ordinary peer catch-up when the cut is partial and recalculates it after `wait_ms` when supplied. Set `accept_partial` to receive the statement when the cut still has gaps or exclusions. |
+| `channel_delete_prepare` | The deletion statement and the public genesis for the exact group ID. The creating owner and all permanent observer seats approve the same deletion statement. |
+| `channel_lifecycle_submit` | Progress while receiving a signed proof. The final part checks authority and returns how the submission relates to the durable local decision. |
+| `channel_lifecycle_status` | `open`, `archived`, or `deleted`, the selected proof digest, any separate archive awaiting history, and local deletion reclamation. |
+
+The draft fields `genesis`, `statement`, and `boundary` contain the
+canonical protocol files in hexadecimal. Assemble the signed proof with
+the required approvals and authority evidence. Submit `digest` from
+`LifecycleProofRef::new`, `total_bytes`, a zero-based byte `offset`, and
+one hexadecimal `part` of at most 1 MiB before encoding. The result gives
+the next `received` offset. The daemon accepts two staged uploads at a
+time and expires an idle upload after one minute. An overlapping part
+must match the staged bytes and may extend the upload with a new suffix.
+The CLI can continue an upload started through MCP. After a restart or expiry, resume an
+uncommitted upload from offset zero.
+
+The final response has `status` and a `disposition` of `selected`,
+`awaiting_history`, or `superseded`. The last value means a valid
+submission lost the local selection order. A final part may be retried
+against a retained proof or a recent completion. Local reclamation
+reports `pending` until the managed state for the group and journal
+reclamation finish. Journal reclamation can include work for another
+group. The status describes this daemon's copy. [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md)
 
 ### Request latency
 

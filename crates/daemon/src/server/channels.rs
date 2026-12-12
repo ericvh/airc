@@ -202,6 +202,9 @@ impl Shared {
         id: &ChannelId,
         history: api::History,
     ) -> Result<(), api::Error> {
+        core.node
+            .require_lifecycle_writable(id)
+            .map_err(super::node_error)?;
         let actor = core
             .node
             .members(id)
@@ -244,11 +247,12 @@ impl Shared {
         let at = now();
         self.import_full_invitation(&mut core, &token, &invite, at)?;
         core.node
-            .request_join(
+            .request_join_until(
                 &self.me,
                 &invite.addr.peer,
                 &invite.channel,
                 invite.secret,
+                invite.expires_ms,
                 at,
             )
             .map_err(super::node_error)?;
@@ -313,6 +317,9 @@ impl Shared {
         }
         let id = channel(&token)?;
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         core.node.join(&id);
         if !core.saved.channels.contains(&token) {
             core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
@@ -482,6 +489,12 @@ impl Shared {
         let node = &mut core.node;
         let peer = node.direct_peer(&self.me, id);
         let cursor = node.cursor(&self.me, id);
+        let archive_proof = node
+            .lifecycle_status(id)
+            .ok()
+            .and_then(|status| status.selected)
+            .filter(|(action, _)| **action != airc_proto::lifecycle::LifecycleAction::Delete)
+            .map(|(_, proof)| text::hex(&proof.digest.bytes));
         let succession = node.succession(id);
         let predecessor = node.predecessor(id).cloned();
         let missing_history = predecessor
@@ -515,6 +528,7 @@ impl Shared {
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,
+            archive_proof,
             successor: succession
                 .as_ref()
                 .filter(|succession| !succession.disputed)
@@ -590,6 +604,9 @@ impl Shared {
             ));
         }
         let mut core = self.core();
+        core.node
+            .require_not_deleted(&id)
+            .map_err(super::node_error)?;
         let kem = match recipient {
             Some(token) => contact(token)?.kem,
             None => core.node.history_recipient(&self.me, &id).ok_or_else(|| {
@@ -615,6 +632,8 @@ impl Shared {
             (manifest, export.parts.len())
         });
         core.history_export = multi.as_ref().map(|(manifest, _)| super::HeldExport {
+            source: id.clone(),
+            archive_revision: core.node.archive_revision(&id),
             id: manifest.clone(),
             parts: export.parts,
             at_ms: super::now(),
@@ -652,6 +671,10 @@ impl Shared {
                     "export: not a multi-part archive this daemon still holds; export it again",
                 )
             })?;
+        if let Err(error) = held.authorize(&core.node) {
+            core.history_export = None;
+            return Err(super::node_error(error));
+        }
         let part = held
             .parts
             .get(index)
@@ -683,7 +706,8 @@ impl Shared {
                 ),
                 error => super::node_error(error),
             })?;
-        keep_history_file(&self.paths, &bytes, ARCHIVE_EXTENSION)?;
+        crate::history_files::keep(&self.paths, &bytes, crate::history_files::ARCHIVE)
+            .map_err(api::Error::internal)?;
         self.history_imported(&mut core, imported)
     }
 
@@ -696,7 +720,8 @@ impl Shared {
             .node
             .history_import_part(&bytes)
             .map_err(super::node_error)?;
-        keep_history_file(&self.paths, &bytes, PART_EXTENSION)?;
+        crate::history_files::keep(&self.paths, &bytes, crate::history_files::PART)
+            .map_err(api::Error::internal)?;
         self.history_imported(&mut core, imported)
     }
 
@@ -730,67 +755,6 @@ impl Shared {
             parts: imported.manifest.map(|(_, count)| count),
             missing_parts: imported.missing_parts,
         })
-    }
-}
-
-/// The extension of a kept archive or manifest.
-const ARCHIVE_EXTENSION: &str = "archive";
-/// The extension of a kept part of a multi-part archive.
-const PART_EXTENSION: &str = "part";
-
-/// The name a kept history file has: the hexadecimal classic hash of its
-/// bytes.
-fn archive_name(bytes: &[u8]) -> String {
-    let suite = airc_crypto::Registry::default();
-    let classic = suite
-        .get(airc_crypto::suites::Classic::ID)
-        .expect("the classic suite is built in");
-    text::hex(&classic.hash(&[bytes]).bytes)
-}
-
-/// Writes an imported archive, manifest, or part to the state directory's
-/// `history`, named by its hash. The same file imported again replaces its
-/// own copy.
-fn keep_history_file(
-    paths: &airc_state::Paths,
-    bytes: &[u8],
-    extension: &str,
-) -> Result<(), api::Error> {
-    let dir = paths.history_archives();
-    std::fs::create_dir_all(&dir).map_err(api::Error::internal)?;
-    let name = archive_name(bytes);
-    airc_state::replace(&dir.join(format!("{name}.{extension}")), bytes)
-        .map_err(api::Error::internal)
-}
-
-/// Imports again the archives and manifests kept in the state directory,
-/// after the journal is replayed, then the parts kept beside them. One that
-/// no longer imports is reported and left.
-pub(crate) fn restore_history_archives(paths: &airc_state::Paths, node: &mut airc_node::Node) {
-    let Ok(entries) = std::fs::read_dir(paths.history_archives()) else {
-        return;
-    };
-    let mut files: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    files.sort();
-    for extension in [ARCHIVE_EXTENSION, PART_EXTENSION] {
-        for path in files
-            .iter()
-            .filter(|path| path.extension().is_some_and(|found| found == extension))
-        {
-            let imported = std::fs::read(path)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    if extension == PART_EXTENSION {
-                        node.history_import_part(&bytes)
-                    } else {
-                        node.history_import(&bytes)
-                    }
-                    .map_err(|error| error.to_string())
-                });
-            if let Err(error) = imported {
-                tracing::warn!(path = %path.display(), %error, "history archive not imported");
-            }
-        }
     }
 }
 

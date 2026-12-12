@@ -1,0 +1,14 @@
+--- a/crates/node/src/channel/migration.rs
++++ b/crates/node/src/channel/migration.rs
+@@ -341,6 +341,9 @@
+             Self::Migration => (None, None),
+         };
+-        envelope
+-            .parents
++        let parents = match self {
++            Self::Archive => &[][..],
++            Self::Migration => envelope.parents.as_slice(),
++        };
++        parents
+             .iter()
+             .chain(&envelope.auth)

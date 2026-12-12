@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use egui::{
     Color32 as Color, Context, FontId, Frame, Margin, RichText, Stroke, TextStyle,
@@ -67,8 +67,17 @@ pub(crate) struct Palette {
 /// vivid choice becomes a pastel that stays legible on the dark surfaces.
 const SATURATION_GAIN: f32 = 1.6;
 
+impl Default for Palette {
+    fn default() -> Self {
+        let [r, g, b] = crate::preferences::Accent::default()
+            .colour()
+            .expect("the default accent has a fixed colour");
+        Self::from_accent(Color::from_rgb(r, g, b))
+    }
+}
+
 impl Palette {
-    /// The palette of the default accent.
+    /// The original mint palette, also the basis for retinting.
     pub(crate) const MINT: Self = Self {
         source: Color::from_rgb(151, 219, 195),
         accent: Color::from_rgb(151, 219, 195),
@@ -141,7 +150,7 @@ pub(crate) enum Tone {
     /// [`SURFACE`]; [`TEXT`] on it keeps more than 9:1.
     Wash,
     /// The fill of a control that is on or chosen (a switch, the chosen
-    /// segment, the primary button) and the details of a two-tone glyph. The
+    /// segment, the primary button) and the fill of an outlined glyph. The
     /// lightest tone white keeps [`SURFACE_CONTRAST`] on; it keeps 3:1
     /// with every panel, as WCAG asks of a control.
     Surface,
@@ -251,7 +260,7 @@ pub(crate) fn retint(mint: Color, source: Color) -> Color {
     Color::from_rgba_unmultiplied(r, g, b, a)
 }
 
-static PALETTE: RwLock<Palette> = RwLock::new(Palette::MINT);
+static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(RwLock::default);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// The palette in use.

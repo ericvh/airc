@@ -39,13 +39,16 @@ impl Scope {
 pub(crate) struct Sidebar {
     pub(super) rows: Vec<NavRow>,
     channels_end: usize,
+    direct_end: usize,
     pub(super) channels_collapsed: bool,
+    pub(super) direct_collapsed: bool,
     pub(super) filtering: bool,
     unread: usize,
 }
 
 pub(super) enum NavRow {
     Channels,
+    Direct,
     Label(&'static str),
     Stream {
         target: Stream,
@@ -106,9 +109,10 @@ impl Sidebar {
             })
             .collect();
         channels.sort_unstable_by(|(a, at), (b, bt)| at.cmp(bt).then(a.channel.cmp(&b.channel)));
-        for (direct, heading) in [
-            (false, NavRow::Channels),
-            (true, NavRow::Label("DIRECT MESSAGES")),
+        for (direct, archived, heading) in [
+            (false, false, NavRow::Channels),
+            (true, false, NavRow::Direct),
+            (false, true, NavRow::Label("Archives")),
         ] {
             let start = self.rows.len();
             self.rows.push(heading);
@@ -116,7 +120,9 @@ impl Sidebar {
                 if !scope.includes(channel) {
                     continue;
                 }
-                if (channel.kind == api::ChannelKind::Direct) != direct {
+                if channel.archive_proof.is_some() != archived
+                    || (channel.kind == api::ChannelKind::Direct) != direct
+                {
                     continue;
                 }
                 let subs = selected
@@ -137,7 +143,7 @@ impl Sidebar {
                     depth: 0,
                     direct,
                     direct_peer: channel.peer.clone().filter(|_| direct),
-                    archived: false,
+                    archived,
                     muted: false,
                     listed: false,
                 });
@@ -150,10 +156,12 @@ impl Sidebar {
                 }
                 self.add_children(&channel.channel, &children, None, 1, &query);
             }
-            if self.rows.len() == start + 1 && (direct || scope != Scope::Home) {
+            if self.rows.len() == start + 1 && (direct || archived || scope != Scope::Home) {
                 self.rows.pop();
             }
-            if !direct {
+            if direct {
+                self.direct_end = self.rows.len();
+            } else if !archived {
                 self.channels_end = self.rows.len();
             }
         }
@@ -191,12 +199,31 @@ impl Sidebar {
         self.unread
     }
 
-    pub(super) fn hidden_channels(&self) -> usize {
-        if self.channels_collapsed && !self.filtering {
-            self.channels_end.saturating_sub(1)
-        } else {
-            0
-        }
+    /// Both scrolling and keyboard navigation use the same visible rows.
+    /// A collapsed section keeps its heading. An empty list keeps its hint.
+    pub(super) fn visible_indices(&self) -> impl ExactSizeIterator<Item = usize> + use<> {
+        let visible = |len: usize, collapsed: bool| {
+            if collapsed && !self.filtering {
+                len.min(1)
+            } else {
+                len
+            }
+        };
+        let channels = visible(self.channels_end, self.channels_collapsed);
+        let direct_rows = self.direct_end - self.channels_end;
+        let direct = visible(direct_rows, self.direct_collapsed);
+        let archives = self.rows.len() - self.direct_end;
+        let hidden_channels = self.channels_end - channels;
+        let hidden_direct = direct_rows - direct;
+        (0..channels + direct + archives).map(move |index| {
+            if index < channels {
+                index
+            } else if index < channels + direct {
+                index + hidden_channels
+            } else {
+                index + hidden_channels + hidden_direct
+            }
+        })
     }
 
     pub(crate) fn nearby(
@@ -205,12 +232,9 @@ impl Sidebar {
         earlier: bool,
         unread: bool,
     ) -> Option<Stream> {
-        let hidden = self.hidden_channels();
         let entries: Vec<_> = self
-            .rows
-            .iter()
-            .skip(hidden + usize::from(hidden != 0))
-            .filter_map(|row| match row {
+            .visible_indices()
+            .filter_map(|index| match &self.rows[index] {
                 NavRow::Stream { target, unread, .. } => Some((target, *unread)),
                 _ => None,
             })

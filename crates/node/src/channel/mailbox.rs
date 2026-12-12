@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Digest, KeyFingerprint, PublicKey};
 use airc_proto::{
-    MailboxRegistration, MailboxStatistics, MailboxStatisticsFrame, Opened, Signed, TransportKind,
-    limits,
+    MailboxAddress, MailboxRegistration, MailboxStatistics, MailboxStatisticsFrame, Opened, Signed,
+    TransportKind, limits,
 };
 
 use super::{Channel, MailboxAccess};
@@ -112,9 +112,17 @@ impl Channel {
             .is_some_and(|record| &record.id == id)
     }
 
+    pub(crate) fn archive_allows_registration(&self, value: &MailboxRegistration) -> bool {
+        self.archive.as_ref().is_none_or(|archive| {
+            current(&archive.access, value)
+                && !blocked(&archive.access, value.transport, &value.endpoint)
+        })
+    }
+
     pub(crate) fn registration_active(&mut self, value: &MailboxRegistration) -> bool {
         let state = self.acl.current();
         value.address.is_some()
+            && self.archive_allows_registration(value)
             && current(&state, value)
             && !blocked(&state, value.transport, &value.endpoint)
     }
@@ -229,6 +237,43 @@ impl Channel {
             .is_active()
     }
 
+    /// Recognizes held sponsorship or a verified former mailbox for proof
+    /// delivery alone. A sponsored route still requires its authentication key.
+    pub(crate) fn lifecycle_mailbox_access(
+        &mut self,
+        transport: TransportKind,
+        endpoint: &[u8],
+        key: Option<&PublicKey>,
+    ) -> MailboxAccess {
+        let current = self.acl.current();
+        let legacy = current
+            .known_mailboxes
+            .get(&transport)
+            .is_some_and(|peers| peers.contains(endpoint));
+        let addresses = self.lifecycle_mailbox_registrations().filter_map(|value| {
+            if value.transport == transport && value.endpoint == endpoint {
+                value.address.as_ref()
+            } else {
+                None
+            }
+        });
+        proof_mailbox_access(legacy, transport, key, addresses)
+    }
+
+    pub(crate) fn lifecycle_mailbox_registrations(
+        &mut self,
+    ) -> impl Iterator<Item = &MailboxRegistration> {
+        let current = self.acl.current();
+        self.mailbox_registrations
+            .values()
+            .map(|record| &record.value)
+            .filter(move |value| {
+                value.address.is_some()
+                    && current.valid.contains(&value.authority)
+                    && current.valid.contains(&value.admission)
+            })
+    }
+
     pub(crate) fn authenticated_mailbox_access(
         &mut self,
         transport: TransportKind,
@@ -245,6 +290,9 @@ impl Channel {
             registration.value.transport == transport && registration.value.endpoint == endpoint
         }) {
             let value = &registration.value;
+            if !self.archive_allows_registration(value) {
+                continue;
+            }
             if !blocked(&state, transport, endpoint)
                 && current(&state, value)
                 && value.address.as_ref().is_some_and(|address| {
@@ -260,5 +308,30 @@ impl Channel {
             access = MailboxAccess::Revoked;
         }
         access
+    }
+}
+
+/// Sponsored routes require the held key, even where the endpoint was also
+/// authorized with a legacy ACL operation.
+pub(crate) fn proof_mailbox_access<'a>(
+    legacy: bool,
+    transport: TransportKind,
+    key: Option<&PublicKey>,
+    addresses: impl Iterator<Item = &'a MailboxAddress>,
+) -> MailboxAccess {
+    let mut sponsored = false;
+    for address in addresses {
+        sponsored = true;
+        if transport == TransportKind::InMemory {
+            return MailboxAccess::Active;
+        }
+        if key == Some(&address.peer_auth_key) {
+            return MailboxAccess::Sponsored(KeyFingerprint::peer_auth(&address.peer_auth_key));
+        }
+    }
+    if !sponsored && legacy {
+        MailboxAccess::Active
+    } else {
+        MailboxAccess::None
     }
 }

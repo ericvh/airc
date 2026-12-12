@@ -1,0 +1,7 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -268,3 +268,3 @@
+         }
+-        let Some(pending) = &self.pending_archive else {
++        let Some(pending) = self.pending_archive.as_ref().filter(|_| !self.is_archived()) else {
+             return false;

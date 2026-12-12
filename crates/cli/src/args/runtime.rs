@@ -57,9 +57,9 @@ pub(crate) enum DaemonCommand {
     /// (saved messages, reminders, watches, cursors, peers), the
     /// sub-identities, the profile, the owner contacts, the settings, the
     /// imported history archives, and the journal with every committed
-    /// write. The command can run while the daemon uses the directory. The
-    /// directory must not exist or be empty; it is created readable by you
-    /// only. The copy holds the secret keys as keys.json stores them: in
+    /// write. The command can run while the daemon uses the directory.
+    /// Pending deletion cleanup returns a retryable error. The destination
+    /// must be absent or empty and is created readable by you only. The copy holds the secret keys as keys.json stores them: in
     /// clear unless the keys are protected. To restore, stop the daemon and
     /// start it with --state-dir set to the copy, or move the copy into
     /// place.

@@ -152,12 +152,15 @@ fn settings_inspector() {
             i64::from(index / COLUMNS * height),
         );
     }
-    let path = std::env::var_os("AIRC_SETTINGS").map_or_else(
-        || std::env::temp_dir().join("airc-settings.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_SETTINGS",
+        "airc-settings.png",
+        11,
+        "Settings window",
+        "Current panes    /    Layout, labels and control spacing",
+        "LAVENDER",
     );
-    sheet.save(&path).expect("write the settings sheet");
-    println!("settings sheet: {}", path.display());
 }
 
 /// Mailbox registrations of three channels: connected with a fresh report,
@@ -209,7 +212,7 @@ fn sample_mailboxes() -> Vec<airc_api::api::MailboxRegistration> {
     ]
 }
 
-/// Renders the tones of every named accent to a PNG: each tone as a swatch
+/// Renders the tones of every accent swatch to a PNG: each tone as a swatch
 /// with its CIE lightness, then the uses of the tones on the sidebar and on
 /// a surface.
 ///
@@ -226,8 +229,10 @@ fn accent_tones_board() {
     use crate::theme::{Palette, Tone};
     const LINE: f32 = 52.0;
     const SWATCH: egui::Vec2 = vec2(92.0, 34.0);
-    let accents = Accent::NAMED;
-    let size = vec2(960.0, LINE * (accents.len() as f32 + 1.0) + 12.0);
+    let size = vec2(
+        960.0,
+        LINE * (Accent::swatches().count() as f32 + 1.0) + 12.0,
+    );
     let sheet = crate::icons::inspector::render(size, None, |ui| {
         let painter = ui.painter();
         let text = |at: Pos2, align: Align2, what: &str, points: f32, colour| {
@@ -251,7 +256,7 @@ fn accent_tones_board() {
         for (x, head) in heads {
             text(pos2(x, LINE / 2.0), Align2::LEFT_CENTER, head, 12.0, MUTED);
         }
-        for (index, accent) in accents.into_iter().enumerate() {
+        for (index, accent) in Accent::swatches().enumerate() {
             let [r, g, b] = accent.colour().expect("a named accent has a colour");
             let palette = Palette::from_accent(egui::Color32::from_rgb(r, g, b));
             let middle = LINE * (index as f32 + 1.5);
@@ -341,10 +346,13 @@ fn accent_tones_board() {
             );
         }
     });
-    let path = std::env::var_os("AIRC_TONES").map_or_else(
-        || std::env::temp_dir().join("airc-tones.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_TONES",
+        "airc-tones.png",
+        10,
+        "Accent tones",
+        "Accent swatches    /    Colour roles on dark surfaces",
+        "MULTI",
     );
-    sheet.save(&path).expect("write the tones board");
-    println!("tones board: {}", path.display());
 }

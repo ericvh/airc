@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use airc_proto::ChannelId;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{OwnedSemaphorePermit, watch};
@@ -10,11 +11,11 @@ use tokio::task::JoinSet;
 use tokio_util::codec::FramedRead;
 
 use super::requests::waits_for_change;
-use super::{Answer, Request, Shared, api, local, now, result};
+use super::{Answer, Request, Shared, api, local, node_error, now, result};
 use api::{Call, Response};
 
-/// How long to try replying before shutting down for a local stop request.
-const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
+/// How long to try writing the last reply before closing a connection.
+const FINAL_REPLY_WAIT: Duration = Duration::from_secs(1);
 
 /// Local connections served at once, trusted and bound alike. A connection
 /// accepted beyond them takes a place in the reserve.
@@ -107,6 +108,7 @@ struct Connection {
 
 struct Bound {
     actor: Arc<Shared>,
+    channel: ChannelId,
     expires: watch::Receiver<u64>,
     sub: Value,
     _place: BoundPlace,
@@ -132,6 +134,18 @@ impl Drop for BoundPlace {
 }
 
 impl Connection {
+    async fn write_bound(
+        &mut self,
+        admission: &watch::Receiver<u64>,
+        outcome: Result<Answer, api::Error>,
+    ) -> bool {
+        tokio::select! {
+            biased;
+            () = admission_ended(admission.clone()) => false,
+            written = self.write(outcome) => written.is_ok(),
+        }
+    }
+
     fn new(stream: local::Stream) -> Self {
         Self {
             stream: FramedRead::new(
@@ -264,7 +278,9 @@ impl Shared {
     fn bind(self: &Arc<Self>, identity: &str) -> Result<Bound, api::Error> {
         let actor = self.as_identity(Some(identity))?;
         let mut core = actor.core();
-        let expires = actor.active_helper(&mut core)?.admission.subscribe();
+        let held = actor.active_helper(&mut core)?;
+        let channel = held.channel.clone();
+        let expires = held.admission.subscribe();
         let sub = result(actor.sub_out(&mut core, &actor.me).expect("active helper"))?;
         drop(core);
         let mut bound = self.bound.lock().expect("bound connections");
@@ -286,6 +302,7 @@ impl Shared {
         };
         Ok(Bound {
             actor,
+            channel,
             expires,
             sub,
             _place: place,
@@ -300,7 +317,7 @@ impl Shared {
     ) -> bool {
         let outcome = self.flush_outcome(outcome);
         if stop {
-            let _ = tokio::time::timeout(STOP_REPLY_WAIT, connection.write(outcome)).await;
+            let _ = tokio::time::timeout(FINAL_REPLY_WAIT, connection.write(outcome)).await;
             self.stop.notify_one();
             return false;
         }
@@ -331,13 +348,20 @@ impl Shared {
         self: Arc<Self>,
         connection: &mut Connection,
         admission: &watch::Receiver<u64>,
+        channel: &ChannelId,
         sub: Value,
     ) {
         let outcome = self.flush_outcome(Ok(sub.into()));
-        if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
+        if !self.binding_active(admission) || !connection.write_bound(admission, outcome).await {
             return;
         }
-        while let Some(call) = connection.read().await {
+        loop {
+            let call = tokio::select! {
+                biased;
+                () = admission_ended(admission.clone()) => return,
+                call = connection.read() => call,
+            };
+            let Some(call) = call else { return };
             let Some(admitted) = self.admitted() else {
                 return;
             };
@@ -363,10 +387,21 @@ impl Shared {
                     ..
                 }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
                 Ok(call) => {
+                    let group_wait = matches!(call.request,
+                        Request::MessageRead { wait_ms, .. } if wait_ms > 0);
                     let dispatching = self.dispatching(&call.request, admitted);
                     let outcome = tokio::select! {
                         biased;
                         outcome = self.dispatch(call.request) => outcome,
+                        () = admission_ended(admission.clone()) => {
+                            if !group_wait {
+                                return;
+                            }
+                            match self.core().node.require_lifecycle_writable(channel) {
+                                Err(error) => Err(node_error(error)),
+                                Ok(()) => return,
+                            }
+                        }
                         // A bound request and response are sequential. EOF or
                         // an unsolicited request during a wait ends the
                         // connection.
@@ -378,7 +413,17 @@ impl Shared {
                 Err(error) => Err(error),
             };
             let outcome = self.flush_outcome(outcome);
-            if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
+            let active = self.binding_active(admission);
+            let terminal = outcome.as_ref().is_err_and(|error| {
+                matches!(error.code.as_str(), "archived_channel" | "deleted_channel")
+            });
+            // An already authorized request may receive the decision that
+            // ended the binding. Returning data requires current admission.
+            if terminal && !active {
+                let _ = tokio::time::timeout(FINAL_REPLY_WAIT, connection.write(outcome)).await;
+                return;
+            }
+            if !active || !connection.write_bound(admission, outcome).await {
                 return;
             }
             drop(busy);
@@ -467,6 +512,7 @@ impl Shared {
                 } {
                     Ok(Bound {
                         actor,
+                        channel,
                         expires,
                         sub,
                         _place,
@@ -474,11 +520,9 @@ impl Shared {
                         // A bound connection is not a request in progress.
                         drop(admitted);
                         connection.bound = true;
-                        tokio::select! {
-                            biased;
-                            () = admission_ended(expires.clone()) => {},
-                            () = actor.serve_bound(&mut connection, &expires, sub) => {},
-                        }
+                        actor
+                            .serve_bound(&mut connection, &expires, &channel, sub)
+                            .await;
                         return;
                     }
                     Err(error) => {
@@ -490,11 +534,13 @@ impl Shared {
                     Ok(actor) => {
                         let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
-                        let inbox_wait = matches!(call.request, Request::InboxWait { wait_ms, .. } if wait_ms > 0);
+                        let cancel_on_input = matches!(call.request,
+                            Request::InboxWait { wait_ms, .. } | Request::ChannelArchivePreview { wait_ms, .. }
+                            if wait_ms > 0);
                         let outcome = tokio::select! {
                             biased;
                             outcome = actor.dispatch(call.request) => outcome,
-                            () = connection.input_arrives(), if inbox_wait => return,
+                            () = connection.input_arrives(), if cancel_on_input => return,
                         };
                         busy = Some(self.answering(dispatching));
                         stop = stopping && outcome.is_ok();

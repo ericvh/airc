@@ -79,6 +79,15 @@ pub(super) struct KeyRecovery {
     requested_at: BTreeMap<(ChannelId, PublicKey), u64>,
 }
 
+impl KeyRecovery {
+    pub(super) fn discard_channel(&mut self, channel: &ChannelId) {
+        self.keyless_since.remove(channel);
+        self.requested_since.retain(|(id, _), _| id != channel);
+        self.answered_at.retain(|(id, _), _| id != channel);
+        self.requested_at.retain(|(id, _), _| id != channel);
+    }
+}
+
 impl Node {
     /// Creates the key of a direct channel unless `me` holds one. Without
     /// `to_kem` the key of `to` is read from a group channel both are in.
@@ -200,7 +209,7 @@ impl Node {
     /// that an absent first admin does not block the channel.
     pub(super) fn maintain(&mut self, now_ms: u64) {
         self.settle_signing_hold();
-        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        let channels: Vec<ChannelId> = self.lifecycle_open_channels().cloned().collect();
         for channel in &channels {
             self.request_failed(channel, now_ms);
             self.answer_requests(channel, now_ms);

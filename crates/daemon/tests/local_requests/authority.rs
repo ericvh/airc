@@ -1,67 +1,30 @@
 //! Helper identity and channel scope on a persistent, bound socket.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use airc_api::{
-    api::{self, Channel, Member, MessageKind, Messages, Status, Sub, Written},
+    api::{self, Channel, Member, MessageKind, Messages, Status, Written},
     client,
 };
-use airc_state::Paths;
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
 
-use super::{Daemon, call, create, directory};
+use super::{Local, wire::Socket};
 
-use super::wire::Socket;
-
-#[derive(World)]
-#[world(init = Self::new)]
+#[derive(Debug, Default, World)]
 struct Authority {
-    paths: Paths,
-    daemon: Option<Daemon>,
     primary: String,
     helper: String,
+    name: String,
     allowed: String,
     groups: BTreeMap<String, String>,
     socket: Option<Socket>,
     written: Option<Written>,
     answer: Option<Result<Value, api::Error>>,
-    _directory: tempfile::TempDir,
-}
-
-impl fmt::Debug for Authority {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Authority")
-            .field("directory", &self.paths.dir)
-            .field("groups", &self.groups.keys())
-            .field("bound", &self.socket.is_some())
-            .finish_non_exhaustive()
-    }
+    local: Local,
 }
 
 impl Authority {
-    fn new() -> Self {
-        let directory = directory("airc-authority-");
-        let paths = Paths::at(directory.path().join("daemon"));
-        Self {
-            paths,
-            daemon: None,
-            primary: String::new(),
-            helper: String::new(),
-            allowed: String::new(),
-            groups: BTreeMap::new(),
-            socket: None,
-            written: None,
-            answer: None,
-            _directory: directory,
-        }
-    }
-
-    async fn primary(&self, request: Value) -> Value {
-        call(self.daemon.as_ref().unwrap(), request).await.unwrap()
-    }
-
     async fn bound(&mut self, request: Value) {
         self.answer = Some(self.socket.as_mut().unwrap().call(request).await);
     }
@@ -73,42 +36,26 @@ impl Authority {
 
 #[given(regex = r"^the primary identity belongs to the groups (\w+) and (\w+)$")]
 async fn groups(s: &mut Authority, first: String, second: String) {
-    assert_ne!(first, second);
-    let daemon = create(s.paths.clone()).await;
-    for name in [first, second] {
-        let channel = daemon.create_group(&name).await;
-        s.groups.insert(name, channel.channel);
-    }
-    s.daemon = Some(daemon);
-    let status: Status = serde_json::from_value(s.primary(json!({"op": "status"})).await).unwrap();
+    s.groups = s.local.two_groups(first, second).await;
+    let status = s.local.running().status().await;
     assert_eq!(status.channels, s.groups.len());
     s.primary = status.identity;
 }
 
-#[given(regex = r"^the daemon admits a helper to (\w+)$")]
-async fn admit(s: &mut Authority, group: String) {
-    let token = &s.groups[&group];
-    let sub: Sub = serde_json::from_value(
-        s.primary(json!({"op": "sub_create", "channel": token, "role": "writer"}))
-            .await,
-    )
-    .unwrap();
-    assert!(sub.member);
-    assert_eq!(sub.channel, *token);
+#[given(regex = r"^(\w+) is a (reader|writer) helper in (\w+)$")]
+async fn admit(s: &mut Authority, name: String, role: String, group: String) {
+    let sub = s.local.admit(&s.groups[&group], &role).await;
+    s.name = name;
     assert_eq!(sub.issuer, s.primary);
     s.allowed = group;
     s.helper = sub.identity;
 }
 
-#[given("the launcher binds the local connection to that helper")]
-async fn bind(s: &mut Authority) {
-    let mut socket = Socket::connect(&s.paths).await;
-    let reply = socket
-        .call(json!({"op": "sub_bind", "identity": s.helper}))
-        .await;
-    let sub: Sub = serde_json::from_value(reply.unwrap()).unwrap();
-    assert_eq!(sub.identity, s.helper);
-    assert!(sub.member);
+#[given(regex = r"^the launcher binds the local connection to (\w+)$")]
+async fn bind(s: &mut Authority, name: String) {
+    assert_eq!(name, s.name);
+    let mut socket = Socket::connect(&s.local.running().paths).await;
+    socket.bind(&s.helper).await;
     s.socket = Some(socket);
 }
 
@@ -129,7 +76,7 @@ fn listed(s: &mut Authority, name: String) {
 
 #[given(regex = r"^the primary identity creates another group named (\w+)$")]
 async fn duplicate_name(s: &mut Authority, name: String) {
-    let duplicate = s.daemon.as_ref().unwrap().create_group(&name).await;
+    let duplicate = s.local.running().create_group(&name).await;
     assert_eq!(duplicate.name.as_deref(), Some(name.as_str()));
     assert_ne!(duplicate.channel, s.groups[&name]);
 }
@@ -146,7 +93,7 @@ async fn members(s: &mut Authority, actor: String, group: String, address: Strin
     if actor == "bound client" {
         s.bound(request).await;
     } else {
-        let response = call(s.daemon.as_ref().unwrap(), request).await;
+        let response = s.local.running().try_call(request).await;
         s.answer = Some(match response {
             Ok(value) => Ok(value),
             Err(client::Error::Api(error)) => Err(error),
@@ -162,16 +109,9 @@ fn member(s: &mut Authority) {
     assert!(members.iter().any(|member| member.identity == s.helper));
 }
 
-#[given(regex = r"^the primary identity writes a message in (\w+)$")]
-async fn write_message(s: &mut Authority, group: String) {
-    let channel = &s.groups[&group];
-    let written: Written = serde_json::from_value(
-        s.primary(json!({"op": "message_send", "channel": channel, "text": "A note"}))
-            .await,
-    )
-    .unwrap();
-    assert_eq!(written.channel, *channel);
-    s.written = Some(written);
+#[given(regex = r#"^the primary identity writes "([^"]+)" in (\w+)$"#)]
+async fn write_message(s: &mut Authority, text: String, group: String) {
+    s.written = Some(s.local.send(&s.groups[&group], None, &text, &[]).await);
 }
 
 #[when(regex = r"^the bound client forwards that message from (\w+) to (\w+)$")]
@@ -187,15 +127,24 @@ async fn forward(s: &mut Authority, source: String, destination: String) {
     .await;
 }
 
-#[then(regex = r"^the daemon writes a forward in (\w+)$")]
-async fn forwarded(s: &mut Authority, group: String) {
-    let written: Written = serde_json::from_value(s.take_answer().unwrap()).unwrap();
-    assert_eq!(written.channel, s.groups[&group]);
-    let page: Messages = serde_json::from_value(
-        s.primary(json!({"op": "message_read", "channel": written.channel}))
-            .await,
-    )
-    .unwrap();
+#[then(regex = r"^(\w+) contains (the helper's forward|no forward)$")]
+async fn forwarded(s: &mut Authority, group: String, expected: String) {
+    let channel = &s.groups[&group];
+    let page: Messages = s
+        .local
+        .primary(json!({"op":"message_read","channel":channel}))
+        .await;
+    if expected == "no forward" {
+        assert!(
+            page.items
+                .iter()
+                .all(|item| item.kind != MessageKind::Forward),
+            "a rejected request wrote a forward in {group}"
+        );
+        return;
+    }
+    let written: Written = serde_json::from_value(s.answer.take().unwrap().unwrap()).unwrap();
+    assert_eq!(written.channel, *channel);
     let forward = page
         .items
         .iter()
@@ -203,23 +152,6 @@ async fn forwarded(s: &mut Authority, group: String) {
         .unwrap();
     assert_eq!(forward.kind, MessageKind::Forward);
     assert_eq!(forward.author, s.helper);
-}
-
-#[then("neither group contains a forward")]
-async fn no_forward(s: &mut Authority) {
-    for (group, channel) in &s.groups {
-        let page: Messages = serde_json::from_value(
-            s.primary(json!({"op": "message_read", "channel": channel}))
-                .await,
-        )
-        .unwrap();
-        assert!(
-            page.items
-                .iter()
-                .all(|item| item.kind != MessageKind::Forward),
-            "a rejected request wrote a forward in {group}",
-        );
-    }
 }
 
 #[when(
@@ -240,14 +172,13 @@ fn refused(s: &mut Authority, code: String) {
     assert_eq!(s.take_answer().unwrap_err().code, code);
 }
 
-#[when("the bound client selects the primary identity in a status request")]
-async fn override_identity(s: &mut Authority) {
-    s.bound(json!({"op": "status", "as": s.primary})).await;
-}
-
-#[when("the bound client asks for its status")]
-async fn status(s: &mut Authority) {
-    s.bound(json!({"op": "status"})).await;
+#[when(regex = r"^the bound client asks for its status( as the primary identity)?$")]
+async fn status(s: &mut Authority, identity: String) {
+    let mut request = json!({"op": "status"});
+    if !identity.is_empty() {
+        request["as"] = json!(s.primary);
+    }
+    s.bound(request).await;
 }
 
 #[then("the status names the helper")]
@@ -263,9 +194,7 @@ async fn scenarios() {
         .after(|state, passed| {
             Box::pin(async move {
                 drop(state.socket.take());
-                if passed && let Some(daemon) = state.daemon.take() {
-                    daemon.stop().await;
-                }
+                state.local.finish(passed).await;
             })
         })
         .run()

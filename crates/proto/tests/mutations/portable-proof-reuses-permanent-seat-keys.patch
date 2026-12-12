@@ -1,0 +1,8 @@
+--- a/crates/proto/src/lifecycle/proof/authority.rs
++++ b/crates/proto/src/lifecycle/proof/authority.rs
+@@ -158,5 +158,4 @@
+             let next = transfer.statement();
+             if &next.former != current
+-                || !self.used_keys.insert(&next.successor)
+                 || !self.used_rotations.insert(&next.rotation)
+             {

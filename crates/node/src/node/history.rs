@@ -23,7 +23,9 @@ impl Node {
         message: &MsgId,
         now_ms: u64,
     ) -> crate::Result<()> {
-        self.replica(channel)?;
+        if !self.replica(channel)?.archive_allows(message) {
+            return Err(Error::UnknownMessage);
+        }
         if self.mailbox || message.0.suite != channel.suite() {
             return Err(airc_proto::Error::Invalid("invalid history request").into());
         }
@@ -76,6 +78,7 @@ impl Node {
         message: &MsgId,
         now_ms: u64,
     ) -> crate::Result<Option<crate::Item>> {
+        self.require_not_deleted(channel)?;
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
         let replica = self
             .channels
@@ -107,6 +110,12 @@ impl Node {
         if !self.mailbox_tracks(channel) {
             return Ok(());
         }
+        if self.require_not_deleted(channel).is_err()
+            || !self.archived_peer_ready(from, channel, now_ms)
+        {
+            self.offer_lifecycle(from, channel, now_ms);
+            return Ok(());
+        }
         let Some(replica) = self.channels.get_mut(channel) else {
             return Ok(());
         };
@@ -135,6 +144,13 @@ impl Node {
             return;
         };
         let key = (verified.envelope.channel.clone(), verified.id.clone());
+        if self
+            .channels
+            .get(&key.0)
+            .is_some_and(|replica| !replica.archive_allows(&key.1))
+        {
+            return;
+        }
         if let Some(fetch) = self.history.get_mut(&key)
             && fetch.until > now_ms
         {

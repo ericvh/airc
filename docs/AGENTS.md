@@ -6,6 +6,7 @@
 | Design decisions, rationale, and verification evidence | [ADR index and template](adr/README.md) |
 | Crates, their boundaries, and module responsibilities | [architecture.md](architecture.md) |
 | Rust design, refactoring, profiling, and test commands | [rust-development.md](rust-development.md) |
+| Proposed journal fixtures for tests, agents and desktop inspection | [ADR 0077](adr/0077-canonical-journal-fixtures.md) |
 | Envelope, bodies, sync, limits, versions | [protocol.md](protocol.md) |
 | Suites, key epochs, what is and is not encrypted | [crypto.md](crypto.md) |
 | Owners, delegation, observers, what a peer can and cannot do | [trust.md](trust.md) |
@@ -18,7 +19,11 @@
 | Mailbox, checkpoints, and per-peer retention | [mailbox.md](mailbox.md) |
 | Sub-channels | [subchannels.md](subchannels.md) |
 | Setup tutorial for the desktop client, with screenshots in `images/` | [setup.md](setup.md) |
-| Desktop client, `gui.yaml`, and rendering profile | [gui.md](gui.md) |
+| Desktop workspace, composer commands, channels, notifications and preferences | [gui.md](gui.md) |
+| Message actions, formatting, files and patch review | [gui-messages.md](gui-messages.md) |
+| Local and SSH daemons, peers, mailboxes, network and service controls | [gui-connections.md](gui-connections.md) |
+| `gui.yaml` fields, typography and format upgrades | [gui-settings.md](gui-settings.md) |
+| Visual studies, desktop inspectors, rendering, performance measurements and macOS packaging | [gui-development.md](gui-development.md) |
 | Preparing, publishing, and verifying a release | [release.md](release.md) |
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |

@@ -6,26 +6,78 @@ their rationale, and the evidence behind them.
 
 ## Recommended next work
 
-Verify upgrade and restore first because these paths can leave a user
-without access to protected keys or unable to sign.
+**Release verification comes first.** A failed upgrade or restore can leave
+a user unable to open protected keys or sign. Exercise the Homebrew
+formula and cask upgrades and restore an older copy on another machine.
+Check that `launchd` restarts the installed daemon, the keys open and
+identity and history survive. Verify that signing stays on hold until
+peer evidence or an operator release resolves it.
+[ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) ·
+[ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification)
 
-| Order | Work | Completion evidence |
+### ADR priorities
+
+The [ADR index](adr/README.md) lists 29 proposals on `master`. The plan
+also includes accepted ADR 0078 because the DM privacy change is still
+missing. Participant impact determines feature priority. For gaps of
+similar impact, finish the work closest to verified completion first.
+
+#### Missing capabilities
+
+| Order | ADR | Impact | Progress | Next milestone |
+|---|---|---|---|---|
+| 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Deleted content can remain in managed files. | Signed closure and local purge work across clients. | Invalidate cached originals of forwarded messages, clean SSH client caches and remove abandoned staging files. Show peer acknowledgements separately from local purge. |
+| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. A DM can disclose a third participant's public identity key. | Accepted, implementation pending. | Send only the name as text when the sender lacks evidence that the recipient knows the participant. Check sends and edits across three daemons before building [introductions](#private-references-and-introductions). |
+| 3 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md) | **High**. Agents need to complete assigned work with MCP alone. | Inbox, mutes, approved joins and [guides](adr/0073-channel-guides.md) work. | Complete primary and helper workflows in Codex and Claude Code. Verify subscription delivery and idle wake-up separately, including busy and disconnected sessions. |
+| 4 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | Revised workflow implemented in [PR #6](https://github.com/hugoferreira/airc/pull/6). | Integrate the revision and rehearse it on the destination GitLab instance. The earlier live trial covered a different revision. |
+
+Before releasing archive and deletion, test interrupted purge, backup
+and restore, network partitions and older peers. A successful local purge
+cannot establish erasure elsewhere.
+[Release checks](adr/0075-owner-channel-archive-and-deletion.md#verification)
+
+#### Implemented proposals awaiting review
+
+Run these checks alongside feature work, starting with the shortest
+path to a decision. The six proposals remain open until reviewed.
+Combine the last three checks in one packaged desktop session.
+
+| Order | ADR | Evidence so far | Remaining check |
+|---|---|---|---|
+| 1 | [0058 Checklist progress](adr/0058-checklist-progress.md#verification) | Parser and renderer checks recorded. | Review the evidence for acceptance. No further check is listed. |
+| 2 | [0055 Cargo tasks](adr/0055-cargo-aliases-and-xtask.md#verification) | CLI and Node selectors exercised. | Run `cargo xtask scenario relay relay_messages` to verify the relay selector. |
+| 3 | [0070 Docker mailboxes](adr/0070-docker-mailboxes.md#verification) | SSH provisioning and offline delivery passed. | Exercise local Docker Desktop setup. Confirm partial registration shows both successes and failures and retry reuses the container. |
+| 4 | [0072 Quality of life](adr/0072-quality-of-life-improvements.md#verification) | Automated workflow checks passed. | Check native menus and file choosers for attachments and backups. Cancel and switch daemons to verify the original target stays unchanged. |
+| 5 | [0065 Slash commands](adr/0065-composer-slash-commands.md#verification) | Parsing, command selection and two commands tested. | Check both composers, exercise the remaining commands and confirm that refused status text stays unsent. |
+| 6 | [0066 Countdowns](adr/0066-countdown-messages.md#verification) | Automated two-client delivery checks passed. | Verify notification delivery and clicks, expiry while closed, clock changes, edits, threads and DMs. |
+
+#### Test coverage and development tools
+
+Cover missing behaviour on changed paths before converting passing
+tests. Preserve the original observations and check that removing the
+behaviour fails the scenario.
+
+| Priority | ADRs | Progress and next step |
 |---|---|---|
-| 1 | **Packaged upgrade and restore.** Run the Homebrew formula and cask upgrade checks and rehearse a restore from an older copy onto another machine. [ADR 0032](adr/0032-daemon-follows-installed-program.md#verification) · [ADR 0037](adr/0037-resume-signing-after-restoring-state.md#verification) | `launchd` restarts the installed daemon, protected keys open, and the daemon keeps its identity and history. The restored daemon holds signing until it has peer evidence of its latest position or the operator releases the hold. |
-| 2 | **Behaviour tests for changed paths.** Prioritize the step vocabulary in [ADR 0076](adr/0076-composable-behaviour-test-steps.md) before resuming the [runtime migration](adr/0045-runtime-behaviour-tests.md). The [daemon](adr/0043-daemon-behaviour-tests.md) and [state-directory](adr/0044-state-behaviour-tests.md) migrations are complete. Review when to run [ADR 0054](adr/0054-mutation-testing.md) using the existing Store and Protocol results. | Cases preserve the existing observations and fail when the behaviour they state is removed. Record the scope and cadence of mutation runs before broadening them. |
+| High | [0054 Mutation testing](adr/0054-mutation-testing.md) | Use the measured Store and Protocol runs to decide which changes trigger mutation testing and how often to run generated mutants. |
+| High | [0045 Runtime](adr/0045-runtime-behaviour-tests.md) · [0042 Keys](adr/0042-keys-behaviour-tests.md) · [0053 Protocol and crypto](adr/0053-proto-and-crypto-behaviour-tests.md) | Continue from the Runtime outbox to recording, upgrades and rehearsal. Extend Protocol coverage beyond body and lifecycle checks. Start Keys and Crypto with upgrade and suite compatibility cases. |
+| Medium | [0040 Integration](adr/0040-integration-behaviour-tests.md) · [0048 MCP](adr/0048-mcp-behaviour-tests.md) · [0046 Desktop](adr/0046-gui-behaviour-tests.md) | Native integration baselines passed. Start MCP task exchange independently. For the desktop pilot, first migrate notification tests or record why they stay in Rust. |
+| Medium | [0050 CLI](adr/0050-cli-behaviour-tests.md) · [0049 Mailbox](adr/0049-mailbox-behaviour-tests.md) · [0051 Local API](adr/0051-api-behaviour-tests.md) · [0052 Network](adr/0052-net-behaviour-tests.md) | The CLI already runs watch, ignore and compact-sharing scenarios. Start the migration with membership. Migrate the other suites as their paths change. |
+| Medium | [0077 Journal fixtures](adr/0077-canonical-journal-fixtures.md) | Pilot [first-unread navigation](#reusable-journal-fixtures) in a test and a window alongside the migrations. Existing suites can continue using their own fixtures. |
 
-The quality-of-life improvements in [ADR 0072](adr/0072-quality-of-life-improvements.md)
-include the completed checklist renderer in [ADR 0058](adr/0058-checklist-progress.md).
+#### Deferred desktop enhancements
 
-[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) proposes owner-controlled
-group archives and deletion, including proof delivery to offline replicas and
-purge recovery after restart.
+These eight proposals are unimplemented. They improve how existing
+messages are displayed. Schedule them after the critical feature gaps
+and verification work.
 
-Close out the implemented proposals during this work. Review
-[ADR 0055](adr/0055-cargo-aliases-and-xtask.md) for acceptance and exercise
-its Node, relay, and CLI scenario selectors. In a packaged desktop session,
-check the command list and dispatch for [ADR 0065](adr/0065-composer-slash-commands.md#verification)
-and notification delivery and activation for [ADR 0066](adr/0066-countdown-messages.md#verification).
+| Order | ADRs | First step |
+|---|---|---|
+| 1 | [0057 File paths](adr/0057-file-path-tokens.md) · [0059 Quantities](adr/0059-quantity-annotations.md) · [0060 Numeric columns](adr/0060-numeric-table-columns.md) | Start with path recognition and numeric alignment. Preserve copied text and explicit alignment when adding annotations. |
+| 2 | [0056 Structured data](adr/0056-structured-data-inspectors.md) · [0064 Delimited tables](adr/0064-delimited-text-tables.md) · [0063 Calendar cards](adr/0063-calendar-event-cards.md) | Bound parser work and preserve the original text on fallback. CSV and TSV can reuse numeric column alignment. |
+| 3 | [0061 TeX](adr/0061-tex-math.md) · [0062 Diagrams](adr/0062-diagramma-diagrams.md) | Trial the math engine and fonts first. Diagramma also needs a Rust port. |
+
+### Mailbox storage
 
 **Candidate for a new stability decision.** Rehearse a mailbox on a volume
 that fills below its configured journal ceiling. A failed write currently
@@ -130,7 +182,7 @@ the workspace assessment records dispositions for the other test families.
 
 `airc-testing` owns the `cucumber` dependency, the scenario runner, and
 the shared step-argument parsing. The CLI, Daemon, Node, Protocol,
-State, and Store features use it.
+Runtime, State and Store features use it.
 [Shared test crate](adr/0047-shared-behaviour-test-crate.md)
 
 Accepted ADR 0041 moved the Store tests to features: 97 scenarios, with
@@ -138,31 +190,40 @@ two tests retained in Rust. Accepted ADR 0043 covers the Daemon migration
 and records the checks retained in Rust. Accepted ADR 0044 covers the
 State migration. Proposed ADRs 0042, 0045–0046, and 0048–0053 cover
 Keys, Runtime, Desktop, MCP, Mailbox, the command line,
-the local API, the network, and protocol and cryptography. ADR 0053 has a
-protocol runner and body scenarios. The existing Protocol and Crypto test
-migration is pending. Amended ADR 0039 classifies the retained Node tests
-again. Executable Gherkin is the default. Each ADR classifies every test in
-its crate and names the reason for each test that stays in Rust. The shared
+the local API, the network, and protocol and cryptography. Runtime has
+migrated the outbox. Protocol has body and lifecycle scenarios. The
+existing Protocol and Crypto test migration is pending.
+
+Amended ADR 0039 reclassifies the retained Node tests. Executable
+Gherkin is the default. Each migration record identifies the tests
+that stay in Rust and gives the reason for retaining each one. The shared
 procedure records the decision rule, native baselines, test location,
 dependencies, and the scope of common test helpers.
 [Crate-local migration](crate-behaviour-migration.md)
 
 ### Behaviour test vocabulary
 
-The first ADR 0076 pass reduced the original scope from 659 step
-registrations to 651 and distinct matcher strings from 624 to 620.
-The next pass ranks Daemon and Node families by authored usage and
-repeated operations.
+The two ADR 0076 passes reduced the original scope from 659 step
+registrations to 638 and distinct matcher strings from 624 to 607.
+The inventory provides authored usage counts for later migrations.
 [Composable behaviour test steps](adr/0076-composable-behaviour-test-steps.md)
+
+### Reusable journal fixtures
+
+[Proposed ADR 0077](adr/0077-canonical-journal-fixtures.md) covers shared
+setup for tests, agents and desktop inspection. First reproduce the
+first-unread navigation case in a headless test and a window. Verify that
+the second launch reuses prepared state with the original cursor. Then
+cover the release screenshots and inventory the remaining rules.
 
 ### Integration behaviour tests
 
 Proposed ADR 0040 applies the same decision rule to MCP task exchange
-and desktop notifications. The initial native baselines pass. The current
-proposal allows MCP migration immediately and puts desktop integration after
-the notification families of ADR 0046. The roadmap sequence puts both
-integration pilots after the crate-local work in ADRs 0041–0046. Reconcile
-the prerequisite in ADR 0040 when reviewing it for acceptance.
+and desktop notifications. The initial native baselines passed.
+MCP task exchange has no crate-local prerequisite. Desktop integration
+follows the notification eligibility and lifecycle families of
+[ADR 0046](adr/0046-gui-behaviour-tests.md). Record their migration or
+the reasons to retain those checks in Rust before starting that pilot.
 [Proposed extension](adr/0040-integration-behaviour-tests.md) ·
 [Study](integration-behaviour-study.md)
 
@@ -299,9 +360,7 @@ the command that installs it. Self-installation is deferred.
    `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by a
    start of the desktop client; each restarts the service into the new
    version with protected keys in the credential store.
-2. Observe a restart by launchd itself, and the desktop client's launch
-   copy against a real service.
-3. Run the desktop client's update check against GitHub, check the notice
+2. Run the desktop client's update check against GitHub, check the notice
    for a cask install, and check on Linux and Windows.
 
 ### Message edits and retraction
@@ -326,10 +385,15 @@ name signed by the identity.
 The two-build loopback test in [row 30](#architecture-decision-review)
 verified sync in both directions with a build that predates the name frame.
 
+### Private references and introductions
+
+After the [DM privacy change](#missing-capabilities), define the
+exchange protocol, durable consent and private identities for the
+two-party introduction flow. [ADR 0078](adr/0078-private-references-and-introductions.md)
+records the agreed behaviour and pending design work.
+
 ### Open design questions
 
-- The desktop exposes helper creation, renewal, and removal.
-  [Helper lifecycle](adr/0014-channel-scoped-sub-identities.md)
 - Revisit the bundled grammar set and composer highlighting. Decide whether
   to add side-by-side diffs or coloured CLI diff previews.
   [Current preview design](adr/0022-bounded-code-and-patch-previews.md)

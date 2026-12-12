@@ -80,18 +80,14 @@ fn held(s: &mut Removal, helpers: String) {
                 &encapsulation,
             )
             .unwrap();
+        let helper = Helper {
+            identity,
+            signing,
+            encapsulation,
+        };
         assert!(
-            s.helpers
-                .insert(
-                    name.into(),
-                    Helper {
-                        identity,
-                        signing,
-                        encapsulation,
-                    },
-                )
-                .is_none(),
-            "duplicate helper {name}",
+            s.helpers.insert(name.into(), helper).is_none(),
+            "duplicate helper {name}"
         );
     }
 }
@@ -110,9 +106,13 @@ fn remove(s: &mut Removal, name: String) {
     s.operation = Some(s.live.remove(&s.paths, |token| token == identity));
 }
 
-#[then("the removal reports a file replacement failure")]
-fn replacement_failed(s: &mut Removal) {
-    let error = s.operation.take().unwrap().unwrap_err();
+#[then(regex = r"^the key store reports (success|a file replacement failure)$")]
+fn result(s: &mut Removal, expected: String) {
+    let result = s.operation.take().unwrap();
+    if expected == "success" {
+        return result.unwrap();
+    }
+    let error = result.unwrap_err();
     assert!(
         matches!(&error, Error::Io { path, .. } if path == &s.paths.subs()),
         "{error}"
@@ -164,11 +164,6 @@ fn restore_file(s: &mut Removal) {
 #[when("the live key store retries its pending removals")]
 fn retry(s: &mut Removal) {
     s.operation = Some(s.live.retry_removals(&s.paths));
-}
-
-#[then("the retry succeeds")]
-fn retry_succeeds(s: &mut Removal) {
-    s.operation.take().unwrap().unwrap();
 }
 
 #[test]

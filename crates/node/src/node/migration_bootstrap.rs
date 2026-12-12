@@ -171,6 +171,7 @@ impl Node {
         anchor: &PublicKey,
         secret: &SecretKey,
     ) -> crate::Result<MigrationPolicyId> {
+        self.require_lifecycle_writable(policy.source())?;
         let approvers = self.migration_approvers(policy)?;
         let signer = self.registry.get(secret.suite)?.sig_public(secret)?;
         if approvers.get(anchor).copied() != Some(&signer) {

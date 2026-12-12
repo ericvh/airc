@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 34;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -98,6 +98,7 @@ pub enum Error {
 
 /// A checkpoint and the records appended after it.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Contents {
     /// The latest checkpoint, if one has been written.
     pub checkpoint: Option<Vec<u8>>,
@@ -326,6 +327,12 @@ fn step(
         30 => Ok(()),
         // 32 adds local state that can be committed with node records.
         31 => transaction.execute_batch(PRIVATE_TABLE).map_err(sqlite),
+        // 33 adds lifecycle receipt records and checkpoint version 15.
+        // The database layout and all records of version 32 stay readable.
+        32 => Ok(()),
+        // 34 checkpoints can retain tombstone routing without retired rows.
+        // Version 33 remains readable and its next checkpoint writes version 16.
+        33 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -343,16 +350,63 @@ pub struct StateAndTail {
 /// that store owner histories (21 and later) share this table layout.
 /// The per-entry checkpoint rows are not loaded.
 pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
+    read_state_and_private(path, None).map(|(state, _)| state)
+}
+
+/// Reads the checkpoint and tail with one private value, in the same
+/// read-only transaction. Private values are supported from version 32.
+pub fn read_state_and_tail_with_private(
+    path: &Path,
+    key: &[u8],
+) -> Result<(StateAndTail, Option<Vec<u8>>), Error> {
+    read_state_and_private(path, Some(key))
+}
+
+fn read_state_and_private(
+    path: &Path,
+    key: Option<&[u8]>,
+) -> Result<(StateAndTail, Option<Vec<u8>>), Error> {
     let sqlite = sqlite_at(path);
     let mut connection = connect(path, false).map_err(sqlite)?;
     let transaction = connection.transaction().map_err(sqlite)?;
     let found = format_version(&transaction)
         .map_err(sqlite)?
         .unwrap_or_default();
-    check_version(path, found, STATE_AND_TAIL_SINCE..=VERSION)?;
+    let oldest = if key.is_some() {
+        32
+    } else {
+        STATE_AND_TAIL_SINCE
+    };
+    check_version(path, found, oldest..=VERSION)?;
     let head = read_head(&transaction, path)?;
+    let private = key
+        .map(|key| private_value(&transaction, key))
+        .transpose()
+        .map_err(sqlite)?
+        .flatten();
     transaction.commit().map_err(sqlite)?;
-    Ok(head)
+    Ok((head, private))
+}
+
+/// Reads one private value from a journal without upgrading it or reading replica state.
+pub fn read_private(path: &Path, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    let sqlite = sqlite_at(path);
+    let connection = connect(path, false).map_err(sqlite)?;
+    let found = format_version(&connection)
+        .map_err(sqlite)?
+        .unwrap_or_default();
+    check_version(path, found, 32..=VERSION)?;
+    private_value(&connection, key).map_err(sqlite)
+}
+
+fn private_value(connection: &Connection, key: &[u8]) -> rusqlite::Result<Option<Vec<u8>>> {
+    connection
+        .query_row(
+            "SELECT value FROM private_state WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()
 }
 
 fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {
@@ -540,14 +594,7 @@ impl Log {
 
     /// Reads one opaque local value, which remains separate from replica checkpoints.
     pub fn private(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        self.connection
-            .query_row(
-                "SELECT value FROM private_state WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sqlite_at(&self.path))
+        private_value(&self.connection, key).map_err(sqlite_at(&self.path))
     }
 
     /// Replaces the checkpoint value, applies `changes` to its rows in

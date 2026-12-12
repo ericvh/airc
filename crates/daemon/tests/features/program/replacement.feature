@@ -121,14 +121,20 @@ Feature: Checking a replacement daemon executable
     Scenario: A modification time change at the link target starts a candidate
       Given the executable path is a symbolic link to the running file
       When only the executable target's modification time changes
-      Then the linked executable goes from unchanged to a new candidate
+      Then the program checks report these outcomes in order
+        | outcome   |
+        | unchanged |
+        | candidate |
 
   Rule: The replacement must report an AiRC version at least as recent as the running version
 
     Scenario Outline: <case>
       Given the running version is "<running>"
-      When the replacement prints "<stdout>" for --version
-      Then the version check <outcome>
+      When the replacement prints this output for --version
+        """
+        <stdout>
+        """
+      Then the check <outcome>
 
       Examples:
         | case                                | running                   | stdout                   | outcome                       |
@@ -143,11 +149,11 @@ Feature: Checking a replacement daemon executable
   Rule: The replacement must report that it can read the journal
 
     Scenario Outline: <case>
-      When the replacement prints this result for daemon check
+      When the replacement prints this output for daemon check
         """
         <stdout>
         """
-      Then the journal check <outcome>
+      Then the check <outcome>
 
       Examples:
         | case                   | stdout                                                                                                  | outcome                               |
@@ -164,13 +170,13 @@ Feature: Checking a replacement daemon executable
     Scenario: Successful output cannot override a failed compatibility process
       Given a replacement whose compatibility check prints success and exits with status 5
       When the daemon validates the replacement
-      Then the replacement is refused because the compatibility check exited unsuccessfully
+      Then validation reports that the compatibility check exited with status 5
 
   Rule: A check that times out is refused and its journal rehearsal is removed
 
     @unix
     Scenario: The compatibility check creates a rehearsal and exceeds its limit
-      Given a replacement that opens a journal rehearsal and waits during its compatibility check
+      Given a replacement that waits during its compatibility check after opening a journal rehearsal
       When the daemon validates the replacement with a short compatibility limit
       Then validation reports that the compatibility check timed out
       And the compatibility process has exited

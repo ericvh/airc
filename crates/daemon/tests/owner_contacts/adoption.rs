@@ -1,43 +1,22 @@
 //! Delegation adoption through the socket and from stopped state.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use airc_api::{api::Request, client, text};
-use airc_crypto::{Registry, SeededEntropy};
 use airc_daemon::{
     identity::{self, Terms},
     state::{Journal, Keys},
 };
-use airc_net::PeerId;
-use airc_node::Node;
-use airc_proto::{Delegation, ParticipantKind, Signed, TransportKind};
+use airc_proto::{Delegation, ParticipantKind, Signed};
 use airc_state::{Error, Paths};
 use cucumber::{World, given, then, when};
 
 use super::{Daemon, configure, directory, enroll, history_records};
 
 type Chain = Vec<Signed<Delegation>>;
-
-#[derive(Clone, Copy)]
-enum Signer {
-    Former,
-    Active,
-}
-
-impl FromStr for Signer {
-    type Err = &'static str;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "former" => Ok(Self::Former),
-            "active" => Ok(Self::Active),
-            _ => Err("name the former or active owner"),
-        }
-    }
-}
 
 #[derive(Debug)]
 enum Refusal {
@@ -53,11 +32,9 @@ struct ActiveDelegation {
 #[derive(World)]
 #[world(init = Self::new)]
 struct Adoption {
-    former: Paths,
-    active: Paths,
+    owners: BTreeMap<&'static str, Paths>,
     agent: Paths,
-    former_chain: Option<Chain>,
-    active_chain: Option<Chain>,
+    chains: BTreeMap<String, Chain>,
     daemon: Option<Daemon>,
     accepted: Option<ActiveDelegation>,
     adoption: Option<Result<(), Refusal>>,
@@ -79,11 +56,11 @@ impl Adoption {
     fn new() -> Self {
         let root = directory();
         Self {
-            former: Paths::at(root.path().join("former")),
-            active: Paths::at(root.path().join("active")),
-            agent: Paths::at(root.path().join("agent")),
-            former_chain: None,
-            active_chain: None,
+            owners: ["former", "active"]
+                .map(|name| (name, super::identity(&root, name)))
+                .into(),
+            agent: super::identity(&root, "agent"),
+            chains: BTreeMap::new(),
             daemon: None,
             accepted: None,
             adoption: None,
@@ -93,11 +70,8 @@ impl Adoption {
         }
     }
 
-    fn issue(&self, signer: Signer) -> Result<Chain, Error> {
-        let issuer = match signer {
-            Signer::Former => &self.former,
-            Signer::Active => &self.active,
-        };
+    fn issue(&self, signer: &str) -> Result<Chain, Error> {
+        let issuer = &self.owners[signer];
         identity::delegate(
             issuer,
             None,
@@ -110,15 +84,6 @@ impl Adoption {
             },
             1,
         )
-    }
-
-    fn chain(&self, signer: Signer) -> &[Signed<Delegation>] {
-        match signer {
-            Signer::Former => &self.former_chain,
-            Signer::Active => &self.active_chain,
-        }
-        .as_deref()
-        .unwrap()
     }
 
     fn journal_files(&self) -> [PathBuf; 2] {
@@ -144,56 +109,38 @@ impl Adoption {
     }
 }
 
-#[given("a former owner, an active owner, and an agent with separate identities")]
-fn identities(s: &mut Adoption) {
-    for paths in [&s.former, &s.active, &s.agent] {
-        Keys::create(paths, None).unwrap();
-    }
-}
-
 #[given(regex = r"^the (former|active) owner issues a delegation to the agent$")]
-fn delegation(s: &mut Adoption, signer: Signer) {
-    let chain = s.issue(signer).unwrap();
-    match signer {
-        Signer::Former => s.former_chain = Some(chain),
-        Signer::Active => s.active_chain = Some(chain),
-    }
-}
-
-#[given("the former owner records the signed recovery in its configuration")]
-fn issuer_evidence(s: &mut Adoption) {
-    let (owner, records) = enroll(&s.former);
-    configure(&s.former, &owner, &records, &[], &[]);
+fn delegation(s: &mut Adoption, signer: String) {
+    let chain = s.issue(&signer).unwrap();
+    s.chains.insert(signer, chain);
 }
 
 #[given(
-    regex = r"^the agent knows the former owner's recovery from (its configuration|its journal tail|its checkpoint)$"
+    regex = r"^the (agent|former owner) has the signed recovery in (its configuration|its journal tail|its checkpoint)$"
 )]
-async fn agent_evidence(s: &mut Adoption, source: String) {
-    let (owner, records) = enroll(&s.former);
-    configure(&s.agent, &owner, &records, &[], &[]);
+async fn agent_evidence(s: &mut Adoption, actor: String, source: String) {
+    let (owner, records) = enroll(&s.owners["former"]);
+    let paths = if actor == "agent" {
+        &s.agent
+    } else {
+        &s.owners["former"]
+    };
+    configure(paths, &owner, &records, &[], &[]);
     if source == "its configuration" {
-        assert!(!s.agent.journal().exists());
+        assert!(!paths.journal().exists());
         return;
     }
 
+    assert_eq!(actor, "agent");
     s.start().await;
     s.stop().await;
     std::fs::remove_file(s.agent.dir.join("owner-contacts.yaml")).unwrap();
-    let expected = records
-        .iter()
-        .map(|record| record.to_bytes().unwrap())
-        .collect::<Vec<_>>();
+    let expected = super::encoded(&records);
     assert_eq!(history_records(&s.agent, &owner), [expected]);
     let (mut journal, contents) = Journal::open(&s.agent).unwrap();
     assert!(contents.checkpoint.is_none());
     if source == "its checkpoint" {
-        let mut node = Node::new(
-            Registry::default(),
-            PeerId(Vec::new()),
-            TransportKind::InMemory,
-            Box::new(SeededEntropy::new(b"offline owner check")),
-        );
+        let mut node = super::owner_replica(b"offline owner check");
         for stored in contents.records {
             node.restore(stored).unwrap();
         }
@@ -206,6 +153,7 @@ async fn agent_evidence(s: &mut Adoption, source: String) {
 }
 
 #[given("the agent starts")]
+#[when("the agent starts")]
 async fn start(s: &mut Adoption) {
     s.start().await;
 }
@@ -215,25 +163,19 @@ async fn stop(s: &mut Adoption) {
     s.stop().await;
 }
 
-#[when("the agent restarts")]
-async fn restart(s: &mut Adoption) {
-    s.stop().await;
-    s.start().await;
-}
-
 #[when(
     regex = r"^the agent asks to adopt the (former|active) owner's delegation (over the local socket|while stopped)$"
 )]
-async fn adopt(s: &mut Adoption, signer: Signer, method: String) {
+async fn adopt(s: &mut Adoption, signer: String, method: String) {
     s.adoption = Some(if method == "while stopped" {
         assert!(s.daemon.is_none());
         s.journal_before = Some(s.journal_data());
-        identity::adopt(&s.agent, s.chain(signer), 1)
+        identity::adopt(&s.agent, &s.chains[&signer], 1)
             .map(drop)
             .map_err(Refusal::Offline)
     } else {
         assert!(s.daemon.is_some());
-        let delegation = text::delegation(s.chain(signer));
+        let delegation = text::delegation(&s.chains[&signer]);
         client::call(&s.agent, &Request::IdentityAdopt { delegation })
             .await
             .map(drop)
@@ -247,19 +189,23 @@ async fn active_delegation(s: &mut Adoption) {
     let status = s.daemon.as_ref().unwrap().status().await;
     assert_eq!(
         status.owner,
-        text::identity(&Keys::public(&s.active).unwrap().identity),
+        text::identity(&Keys::public(&s.owners["active"]).unwrap().identity),
     );
     let file = std::fs::read(s.agent.delegation()).unwrap();
-    assert_eq!(file, text::delegation(s.chain(Signer::Active)).as_bytes());
+    assert_eq!(file, text::delegation(&s.chains["active"]).as_bytes());
     s.accepted = Some(ActiveDelegation {
         file,
         contact: status.contact,
     });
 }
 
-#[then("adoption is refused because the signer is retired")]
-fn adoption_refused(s: &mut Adoption) {
-    let refusal = s.adoption.take().unwrap().unwrap_err();
+#[then(regex = r"^(adoption|issuance) is refused because the signer is retired$")]
+fn retired(s: &mut Adoption, operation: String) {
+    let refusal = if operation == "issuance" {
+        Refusal::Offline(s.issuance.take().unwrap().unwrap_err())
+    } else {
+        s.adoption.take().unwrap().unwrap_err()
+    };
     assert!(
         match &refusal {
             Refusal::Live(client::Error::Api(error)) =>
@@ -304,16 +250,7 @@ fn read_if_present(path: &Path) -> Option<Vec<u8>> {
 
 #[when("the former owner tries to issue a new delegation to the agent")]
 fn issue_after_recovery(s: &mut Adoption) {
-    s.issuance = Some(s.issue(Signer::Former));
-}
-
-#[then("issuance is refused because the signer is retired")]
-fn issuance_refused(s: &mut Adoption) {
-    let error = s.issuance.take().unwrap().unwrap_err();
-    assert!(
-        matches!(&error, Error::Delegation(reason) if reason.contains("retired")),
-        "{error}"
-    );
+    s.issuance = Some(s.issue("former"));
 }
 
 #[tokio::test]

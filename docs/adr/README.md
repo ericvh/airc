@@ -3,7 +3,9 @@
 Read the relevant record's status and decision before changing an interface,
 trust boundary, storage format, or protocol rule. Each record links to the
 owning reference and the evidence or checks for the decision.
-The [roadmap](../roadmap.md) tracks sequencing and pending work.
+The [roadmap](../roadmap.md#adr-priorities) ranks remaining work by
+impact and progress. Status records agreement. A proposed decision can
+already be implemented, and an accepted decision can still need work.
 
 Copy the [template](template.md) for a new decision. Use the next unused
 four-digit ID and a descriptive filename. Record one decision per file.
@@ -88,7 +90,9 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0070](0070-docker-mailboxes.md) | Run keyless mailboxes in Docker | Proposed |
 | [0071](0071-company-gitlab-channel-admission.md) | Use a channel's GitLab forge as an optional admission identity provider | Accepted |
 | [0072](0072-quality-of-life-improvements.md) | Prioritise quality-of-life improvements to existing workflows | Proposed |
-| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Proposed |
+| [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Accepted |
 | [0074](0074-mcp-message-delivery.md) | Complete agent workflows over MCP | Proposed |
 | [0075](0075-owner-channel-archive-and-deletion.md) | Let the creating owner archive or delete a group channel | Proposed |
-| [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Proposed |
+| [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Accepted |
+| [0077](0077-canonical-journal-fixtures.md) | Reuse canonical journal fixtures across tests and desktop sessions | Proposed |
+| [0078](0078-private-references-and-introductions.md) | Keep DM references private and require consent for introductions | Accepted |

@@ -311,6 +311,17 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
             "ask the operator to run airc channel join-stage, then call join_approved with the reference",
         ));
     }
+    if tool.op == api::Operation::ChannelLifecycleSubmit
+        && fields
+            .get("channel")
+            .and_then(Value::as_str)
+            .and_then(airc_api::text::parse_channel)
+            .is_none_or(|id| id.is_direct())
+    {
+        return Err(refuse(
+            "channel lifecycle submission requires the exact group channel token",
+        ));
+    }
     fields.insert("op".into(), tool.op.as_str().into());
     serde_json::from_value(Value::Object(fields)).map_err(|error| refuse(&error.to_string()))
 }

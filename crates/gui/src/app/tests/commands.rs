@@ -149,6 +149,55 @@ fn channel_header_reveals_actions_and_collapses_the_group_list() {
 }
 
 #[test]
+fn direct_messages_collapse_independently_and_reappear_while_filtering() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("direct-header");
+    let peer = fixture.state("peer");
+    let api = fixture.start(&owner);
+    let peer_api = fixture.start(&peer);
+    let group = peer_api.create("Design");
+    peer_api.send(&group, "Welcome to Design", &[]);
+    peer_api.share(&api, &group);
+    let mut screen = Screen::new(&owner);
+    screen.until("Welcome to Design");
+    screen.chat.direct(
+        Keys::public(&peer).unwrap().identity.to_string(),
+        Some("Alex".into()),
+    );
+    screen.until("Direct messages");
+    screen.chat.select(Stream::main(group));
+    screen.until("Message #Design");
+    let listed = |screen: &Screen, name: &str| {
+        screen
+            .labels
+            .iter()
+            .any(|(label, at)| label == name && (65.0..300.0).contains(&at.x))
+    };
+    assert!(listed(&screen, "Alex"));
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+    screen.click("Direct messages");
+    assert!(!listed(&screen, "Alex"));
+    assert!(listed(&screen, "Design"));
+    assert!(!screen.chat.command_enabled(Command::NextConversation));
+
+    let channels = Id::unique(panels::CHANNEL_SECTION);
+    screen.click_control(channels.with("filter"));
+    screen.input("alex");
+    screen.until("Alex");
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+    screen.click_control(Id::unique("clear-filter"));
+    assert!(!listed(&screen, "Alex"));
+
+    screen.click_control(channels);
+    assert!(!listed(&screen, "Design"));
+    assert!(!listed(&screen, "Alex"));
+    screen.click("Direct messages");
+    assert!(listed(&screen, "Alex"));
+    assert!(!listed(&screen, "Design"));
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+}
+
+#[test]
 fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     let fixture = Fixture::new(2);
     let author = fixture.state("watch-author");
@@ -375,4 +424,303 @@ fn a_draft_that_starts_with_a_slash_runs_a_command_and_is_not_sent() {
     screen.wait_for("sent message", |screen| {
         (last(screen).as_deref() == Some("/nope")).then_some(())
     });
+}
+
+fn sign_lifecycle(
+    paths: &airc_state::Paths,
+    proposal: &api::LifecycleStatement,
+    boundary: Option<&str>,
+) -> Vec<u8> {
+    use airc_api::text;
+    use airc_crypto::Registry;
+    use airc_proto::lifecycle::{
+        ArchiveBoundary, LifecycleApprover, LifecycleAuthorityHead, LifecycleDraft,
+        LifecycleStatement,
+    };
+
+    let registry = Registry::default();
+    let statement =
+        LifecycleStatement::from_bytes(&text::unhex(&proposal.statement).unwrap(), &registry)
+            .unwrap();
+    let boundary = boundary.map(|boundary| {
+        ArchiveBoundary::from_bytes(
+            &text::unhex(boundary).unwrap(),
+            statement.action(),
+            &registry,
+        )
+        .unwrap()
+    });
+    let genesis = airc_proto::decode_strict(&text::unhex(&proposal.genesis).unwrap()).unwrap();
+    let draft =
+        LifecycleDraft::new(statement, genesis, boundary, vec![], vec![], &registry).unwrap();
+    let secret = Keys::load(paths, None).unwrap().identity;
+    let approval = draft
+        .statement()
+        .endorse(
+            LifecycleApprover::CreatingOwner,
+            LifecycleAuthorityHead::Genesis,
+            &secret,
+            &registry,
+        )
+        .unwrap();
+    draft
+        .certify(vec![approval], &registry)
+        .unwrap()
+        .to_bytes(&registry)
+        .unwrap()
+}
+
+fn submit_lifecycle(
+    daemon: &super::fixture::FixtureApi<'_>,
+    paths: &airc_state::Paths,
+    proposal: api::LifecycleStatement,
+    boundary: Option<&str>,
+) {
+    use airc_api::text;
+    use airc_crypto::Registry;
+    use airc_proto::lifecycle::LifecycleProofRef;
+
+    let registry = Registry::default();
+    let bytes = sign_lifecycle(paths, &proposal, boundary);
+    let reference = LifecycleProofRef::new(
+        text::parse_channel(&proposal.channel).unwrap(),
+        &bytes,
+        &registry,
+    )
+    .unwrap();
+    let submitted: api::LifecycleSubmission = daemon
+        .call_as(&Request::ChannelLifecycleSubmit {
+            channel: proposal.channel,
+            digest: text::hex(&reference.digest.bytes),
+            offset: 0,
+            total_bytes: bytes.len().try_into().unwrap(),
+            part: text::hex(&bytes),
+        })
+        .unwrap();
+    assert_eq!(
+        submitted.disposition,
+        Some(api::LifecycleDisposition::Selected)
+    );
+}
+
+#[test]
+fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("archive-view");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Release record");
+    daemon.send(&channel, "Retained after closure", &[]);
+    let preview: api::ChannelArchivePreview = daemon
+        .call_as(&Request::ChannelArchivePreview {
+            channel: channel.clone(),
+            accept_partial: false,
+            wait_ms: 0,
+        })
+        .unwrap();
+    let late: api::Written = daemon
+        .call_as(&Request::SubchannelCreate {
+            channel: channel.clone(),
+            parent: None,
+            name: "late".into(),
+            description: String::new(),
+            idem: None,
+        })
+        .unwrap();
+    daemon
+        .call(&Request::MessageSend {
+            channel: channel.clone(),
+            sub: Some(late.id.clone()),
+            text: "Excluded after closure".into(),
+            mentions: vec![],
+            reply_to: None,
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Retained after closure");
+    screen.chat.select(Stream {
+        channel: channel.clone(),
+        sub: Some(late.id),
+    });
+    screen.until("Excluded after closure");
+    screen.wait_for("a writable group", |screen| {
+        screen.chat.app.can_write().then_some(())
+    });
+
+    submit_lifecycle(
+        &daemon,
+        &paths,
+        preview.proposal.unwrap(),
+        Some(&preview.boundary),
+    );
+    screen.until("This channel is archived. Its history is read-only.");
+    screen.until("Archives");
+    screen.wait_for("the archived main stream", |screen| {
+        (screen.chat.app.stream.as_ref() == Some(&Stream::main(channel.clone()))).then_some(())
+    });
+    assert!(!screen.chat.app.can_write());
+    screen.until("Retained after closure");
+    screen.click_control(Id::unique(panels::CHANNEL_SECTION));
+    screen.paint(Vec::new());
+    assert!(screen.labels.iter().any(|(label, _)| label == "Archives"));
+    assert!(
+        screen
+            .labels
+            .iter()
+            .any(|(label, at)| { label == "Release record" && (65.0..300.0).contains(&at.x) })
+    );
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Excluded after closure"))
+    );
+
+    let proposal = daemon
+        .call_as(&Request::ChannelDeletePrepare {
+            channel: channel.clone(),
+        })
+        .unwrap();
+    submit_lifecycle(&daemon, &paths, proposal, None);
+    screen.wait_for("the deleted stream to close", |screen| {
+        screen.chat.app.stream.is_none().then_some(())
+    });
+    assert!(screen.chat.app.timeline.page.is_none());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Retained after closure"))
+    );
+}
+
+#[test]
+fn the_channel_window_prepares_drafts_and_confirms_signed_closure_for_the_exact_group() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("desktop-lifecycle");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Release review");
+    let other = daemon.create("Other review");
+    daemon.send(&channel, "A release note", &[]);
+    let mut screen = Screen::new(&paths);
+    screen.until("Release review");
+    screen.chat.select(Stream::main(channel.clone()));
+    screen.until("A release note");
+    screen.wait_for("membership in the release group", |screen| {
+        screen.chat.app.can_write().then_some(())
+    });
+    screen.click_control(Id::unique("conversation-options"));
+    screen.click("Archive & delete…");
+
+    let root = fixture.root.path();
+    let open_proof = |screen: &mut Screen, path| {
+        crate::picker::Pending::choose_next(&screen.ctx, path);
+        screen.click("Open signed proof…");
+    };
+    let save_draft = |screen: &mut Screen, path| {
+        crate::picker::Pending::choose_next(&screen.ctx, path);
+        screen.click("Save draft…");
+        screen.until("Draft saved.");
+    };
+    screen.click("Preview archive");
+    screen.until("Archive preview");
+    let draft_path = root.join("archive.json");
+    save_draft(&mut screen, draft_path.clone());
+    let archive: api::ChannelArchivePreview =
+        serde_json::from_slice(&std::fs::read(&draft_path).unwrap()).unwrap();
+    assert_eq!(archive.channel, channel);
+    let archive_path = root.join("release.archive.proof");
+    std::fs::write(
+        &archive_path,
+        sign_lifecycle(&paths, &archive.proposal.unwrap(), Some(&archive.boundary)),
+    )
+    .unwrap();
+    // A worker aiming at another primary must refuse before uploading.
+    use crate::channel_window::lifecycle::{Job, Reply, Target};
+    let target = Target {
+        serial: 1,
+        channel: channel.clone(),
+        identity: "id:another-primary".into(),
+    };
+    let mut connection = airc_api::connection::Connection::new(
+        airc_api::connection::Target::local(paths.clone()),
+        std::time::Duration::from_secs(3),
+    );
+    let Reply::Proof(proof) = Job::LoadProof(archive_path.clone())
+        .run(&target, &mut connection)
+        .unwrap()
+    else {
+        panic!("Expected the signed proof");
+    };
+    assert!(matches!(
+        (Job::Apply { proof, confirmation: channel.clone() }).run(&target, &mut connection),
+        Err(ref error) if error.contains("daemon changed identities")
+    ));
+    let status = |id: &str| {
+        daemon
+            .call_as::<api::ChannelLifecycle>(&Request::ChannelLifecycleStatus {
+                channel: id.into(),
+            })
+            .unwrap()
+    };
+    assert_eq!(status(&channel).state, api::ChannelLifecycleState::Open);
+
+    open_proof(&mut screen, archive_path);
+    screen.until("make the group read-only at its signed history boundary");
+    let confirm = Id::unique("lifecycle-confirm");
+    screen
+        .ctx
+        .memory_mut(|memory| memory.request_focus(confirm));
+    screen.paint(Vec::new());
+    screen.input(&channel);
+    screen.click("Apply archive");
+    screen.until("The daemon selected this proof.");
+    assert_eq!(status(&channel).state, api::ChannelLifecycleState::Archived);
+
+    screen.click("Prepare deletion");
+    screen.until("Deletion requires the creating owner and every permanent observer.");
+    let draft_path = root.join("delete.json");
+    save_draft(&mut screen, draft_path.clone());
+    let deletion: api::LifecycleStatement =
+        serde_json::from_slice(&std::fs::read(&draft_path).unwrap()).unwrap();
+    assert_eq!(deletion.channel, channel);
+    let unrelated: api::LifecycleStatement = daemon
+        .call_as(&Request::ChannelDeletePrepare {
+            channel: other.clone(),
+        })
+        .unwrap();
+    let wrong_path = root.join("other.delete.proof");
+    std::fs::write(&wrong_path, sign_lifecycle(&paths, &unrelated, None)).unwrap();
+    open_proof(&mut screen, wrong_path);
+    screen.until("lifecycle proof names another group");
+
+    let deletion_path = root.join("release.delete.proof");
+    std::fs::write(&deletion_path, sign_lifecycle(&paths, &deletion, None)).unwrap();
+    open_proof(&mut screen, deletion_path);
+    screen.until("purge their managed history");
+    screen
+        .ctx
+        .memory_mut(|memory| memory.request_focus(confirm));
+    screen.paint(Vec::new());
+    screen.input(&other);
+    screen.click("Apply deletion");
+    assert_eq!(status(&channel).state, api::ChannelLifecycleState::Archived);
+    assert_eq!(status(&other).state, api::ChannelLifecycleState::Open);
+    screen
+        .ctx
+        .memory_mut(|memory| memory.request_focus(confirm));
+    screen.paint(Vec::new());
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input(&channel);
+    screen.click("Apply deletion");
+    screen.until("Local purge");
+    assert_eq!(status(&channel).state, api::ChannelLifecycleState::Deleted);
+    assert_eq!(status(&other).state, api::ChannelLifecycleState::Open);
+    daemon.until(
+        &Request::ChannelLifecycleStatus { channel },
+        "the local purge to finish",
+        |status| status["purge"] == "complete",
+    );
+    screen.click("Refresh status");
+    screen.until("Local purge complete");
 }

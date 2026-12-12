@@ -2,7 +2,7 @@ Feature: Copies before an upgrade
 
   The store keeps a log in one SQLite database. The caller is the program that uses the store.
   The log gives its checkpoint, rows, and records when the caller opens it.
-  The version is the version of the database layout and of the records in it. The current version is 32; the oldest version that an upgrade accepts is 17.
+  The version is the version of the database layout and of the records in it. The current version is 34; the oldest version that an upgrade accepts is 17.
   Before the first step, the upgrade copies the database beside itself, under its name and the suffix ".v" and the version, for example "journal.db.v17".
   The store never removes the copy.
   A matching copy is a regular file, readable by the user only, that is not the database itself and has its version, checkpoint, rows, and records.
@@ -44,8 +44,10 @@ Feature: Copies before an upgrade
         | 29      |
         | 30      |
         | 31      |
+        | 32      |
+        | 33      |
 
-    Scenario: The upgrade of a database of version 32 has no step and makes no copy
+    Scenario: The upgrade of a database of version 34 has no step and makes no copy
       Given the caller opens a new log
       When the caller upgrades the log
       Then the store makes no copy
@@ -96,6 +98,15 @@ Feature: Copies before an upgrade
       And the log gives the record "one"
       And the database at "journal.db.v17" is unchanged
 
+    Scenario: The upgrade stops when the copy belongs to another database
+      Given a database of version 17 at "other.db" with the checkpoint "kept" and the record "other"
+      And a matching copy of "other.db" is at "journal.db.v17"
+      When the caller upgrades the log at "journal.db"
+      Then the store refuses the upgrade from version 17 because "journal.db.v17" is a conflicting copy
+      And the caller's upgrade did not run
+      And the database at "journal.db" is unchanged
+      And the database at "journal.db.v17" is unchanged
+
     Scenario Outline: The upgrade stops when <copy> is at the copy path
       Given <copy> is at "journal.db.v17"
       When the caller upgrades the log at "journal.db"
@@ -106,12 +117,11 @@ Feature: Copies before an upgrade
 
       Examples:
         | copy                                                   |
-        | a copy of another database of version 17               |
         | a hard link to "journal.db"                            |
-        | a copy of "journal.db" with another version            |
+        | a copy with another version of "journal.db"            |
 
       @unix
       Examples:
         | copy                                                   |
-        | a copy of "journal.db" that others can read            |
+        | a publicly readable copy of "journal.db"               |
         | a symbolic link to a matching copy of "journal.db"     |

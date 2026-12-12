@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/lifecycle/receipt.rs
++++ b/crates/node/src/node/lifecycle/receipt.rs
+@@ -124,5 +124,5 @@
+             .approvals()
+             .iter()
+-            .any(|approval| !signers.accepts(approval.signer()))
++            .any(|approval| matches!(approval.approver(), LifecycleApprover::CreatingOwner) && !signers.accepts(approval.signer()))
+         {
+             return Err(Error::UnavailableSigner);

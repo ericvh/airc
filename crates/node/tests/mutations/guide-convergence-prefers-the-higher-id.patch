@@ -1,0 +1,9 @@
+--- a/crates/node/src/subchannel.rs
++++ b/crates/node/src/subchannel.rs
+@@ -114,5 +114,5 @@
+             let depth = depth + 1;
+             if best.is_none_or(|(best_depth, best_id, _)| {
+-                depth > best_depth || (depth == best_depth && id < best_id)
++                depth > best_depth || (depth == best_depth && id > best_id)
+             }) {
+                 best = Some((depth, id, change));

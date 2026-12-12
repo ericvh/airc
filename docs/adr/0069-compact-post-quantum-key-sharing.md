@@ -89,13 +89,15 @@ offer full-format export as an explicit choice.
 
 1. The daemon parses the token locally, checks expiry and pin policy,
    and opens a connection to the named endpoint. Both peers require
-   a completed `airc/compact/1` handshake with `X25519MLKEM768` and valid
+   a completed compact ALPN handshake with `X25519MLKEM768` and valid
    `airc/2`-format peer proofs bound to that connection's TLS exporter, endpoint IDs, and
    roles. The holder checks the issuer's proven key against the token
    fingerprint. The issuer verifies the holder's proof even in
    compatibility mode, and requires a holder pin when configured to
    require one.
-2. The ALPN selects the compact exchange version. The issuer acknowledges
+2. The ALPN selects `airc/compact/1` or `airc/compact/2`. Version 2 adds
+   [proof-only closure replies](0075-owner-channel-archive-and-deletion.md#proof-only-invitations).
+   The issuer acknowledges
    support over the authenticated connection before the holder sends any secret.
    Supporting `airc/2` alone is insufficient.
 3. The transport sends and accepts compact requests and replies only on

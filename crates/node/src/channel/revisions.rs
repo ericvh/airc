@@ -703,6 +703,9 @@ impl Channel {
         registry: &Registry,
     ) -> Option<Retraction> {
         let (id, kind) = self.retracted_by(target, registry)?;
+        if !self.archive_allows(&id) {
+            return None;
+        }
         let by = self.entries[&id].envelope.author.clone();
         let (visibility, reason) = match self.body_for(reader, &id, registry) {
             Some(Body::Retract {
@@ -752,7 +755,7 @@ impl Channel {
             .cloned()
             .collect();
         candidates.into_iter().find_map(|id| {
-            if !self.is_valid(&id) {
+            if !self.valid_before_archive(&id) {
                 return None;
             }
             let (author, auth) = self.author_and_auth(&id)?;

@@ -91,15 +91,16 @@ impl Shared {
                     ));
                 }
                 let identity = text::identity(&self.me);
-                let seen = core.saved.activity_reads.get(&identity);
-                // Sources seen by this request and not before.
-                let mut fresh = BTreeSet::new();
-                let mut mark = |event: &airc_proto::MsgId| {
-                    let token = text::message(event);
-                    !seen.is_some_and(|seen| seen.contains(&token)) && fresh.insert(token)
-                };
+                // Sources seen by this request and not before, by channel.
+                let mut fresh: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
                 let mut marked = 0;
                 for entry in entries {
+                    let channel = text::channel(&entry.channel);
+                    let mut mark = |event: &airc_proto::MsgId| {
+                        let token = text::message(event);
+                        !core.saved.activity_seen(&identity, &channel, &token)
+                            && fresh.entry(channel.clone()).or_default().insert(token)
+                    };
                     let wrote =
                         if let Some(reaction) = &entry.reaction {
                             let boundary = through.as_ref().or_else(|| {
@@ -126,11 +127,7 @@ impl Shared {
                 }
                 if !fresh.is_empty() {
                     core.update_saved(&self.paths, |saved| {
-                        saved
-                            .activity_reads
-                            .entry(identity)
-                            .or_default()
-                            .extend(fresh);
+                        saved.mark_activity_reads(identity, fresh);
                     })?;
                 }
                 result(api::ActivityRead { marked })
@@ -213,7 +210,8 @@ impl Shared {
 
     fn unread_activity(&self, core: &Core, entry: &ActivityEntry) -> bool {
         let source = text::message(&entry.order.event);
-        if self.activity_seen(core, &source) {
+        let channel = text::channel(&entry.channel);
+        if self.activity_seen(core, &channel, &source) {
             return false;
         }
         if entry.individually_unread {
@@ -222,7 +220,6 @@ impl Shared {
         if entry.author == self.me {
             return false;
         }
-        let channel = text::channel(&entry.channel);
         if core
             .saved
             .reads(self.sub_token().as_deref())
@@ -242,11 +239,9 @@ impl Shared {
             })
     }
 
-    pub(super) fn activity_seen(&self, core: &Core, event: &str) -> bool {
+    pub(super) fn activity_seen(&self, core: &Core, channel: &str, event: &str) -> bool {
         core.saved
-            .activity_reads
-            .get(&text::identity(&self.me))
-            .is_some_and(|seen| seen.contains(event))
+            .activity_seen(&text::identity(&self.me), channel, event)
     }
 
     fn activity_row(

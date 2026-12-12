@@ -1,0 +1,9 @@
+--- a/crates/proto/src/delegation.rs
++++ b/crates/proto/src/delegation.rs
+@@ -172,5 +172,5 @@
+                 end = Some(end.map_or(link_end, |known: u64| known.min(link_end)));
+             }
+-            if end.is_some_and(|end| start >= end) {
++            if end.is_some_and(|end| start == u64::MAX && start >= end) {
+                 return Err(Error::Chain(
+                     "delegation links have no shared validity window",

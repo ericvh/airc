@@ -15,6 +15,13 @@ pub struct Attachment {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttachmentAccess {
+    Stream,
+    Resend,
+    ArchiveRecovery,
+}
+
 impl Channel {
     pub(crate) fn attachment(
         &mut self,
@@ -43,7 +50,13 @@ impl Channel {
         let (_, kind) = self.principal_for(&envelope, message);
         self.visible_hops(&reader, &envelope, &body, kind, registry)
             .ok_or(Error::UnknownAttachment)?;
-        let bytes = self.assemble(reader.identity, &envelope, &reference, true, registry)?;
+        let bytes = self.assemble(
+            reader.identity,
+            &envelope,
+            &reference,
+            AttachmentAccess::Stream,
+            registry,
+        )?;
         Ok(Attachment { reference, bytes })
     }
 
@@ -68,17 +81,48 @@ impl Channel {
         if envelope.author != *author {
             return Err(Error::UnknownAttachment);
         }
-        self.assemble(author, &envelope, reference, false, registry)
+        self.assemble(
+            author,
+            &envelope,
+            reference,
+            AttachmentAccess::Resend,
+            registry,
+        )
     }
 
-    /// Reads and verifies the pieces of `reference`, which `envelope`
-    /// refers to, as `reader`. With `valid`, every piece must be valid.
+    pub(crate) fn excluded_attachment(
+        &mut self,
+        author: &PublicKey,
+        message: &MsgId,
+        hash: &Digest,
+        registry: &Registry,
+    ) -> crate::Result<Attachment> {
+        let (envelope, body) = self
+            .own_excluded_body(author, message, registry)
+            .ok_or(Error::UnknownAttachment)?;
+        let reference = body
+            .content()
+            .and_then(|content| content.attachments.iter().find(|item| &item.hash == hash))
+            .ok_or(Error::UnknownAttachment)?
+            .clone();
+        let bytes = self.assemble(
+            author,
+            &envelope,
+            &reference,
+            AttachmentAccess::ArchiveRecovery,
+            registry,
+        )?;
+        Ok(Attachment { reference, bytes })
+    }
+
+    /// Reads and verifies the pieces of `reference`. Ordinary reads require
+    /// valid pieces. Recovery reads have already verified the local author.
     fn assemble(
         &mut self,
         reader: &PublicKey,
         envelope: &Envelope,
         reference: &BlobRef,
-        valid: bool,
+        access: AttachmentAccess,
         registry: &Registry,
     ) -> crate::Result<Vec<u8>> {
         let hash = &reference.hash;
@@ -97,11 +141,16 @@ impl Channel {
                 || piece.seq >= envelope.seq
                 || piece.sub != envelope.sub
                 || piece.body.sealed().is_none_or(|s| s.epoch != sealed.epoch)
-                || (valid && !self.is_valid(id))
+                || (access == AttachmentAccess::Stream && !self.is_valid(id))
             {
                 return Err(Error::UnknownAttachment);
             }
-            let Some(Body::BlobChunk(chunk)) = self.body_for(reader, id, registry) else {
+            let body = if access == AttachmentAccess::ArchiveRecovery {
+                self.held_body(reader, id, registry)
+            } else {
+                self.body_for(reader, id, registry)
+            };
+            let Some(Body::BlobChunk(chunk)) = body else {
                 return Err(Error::UnknownAttachment);
             };
             let remaining = size - bytes.len();

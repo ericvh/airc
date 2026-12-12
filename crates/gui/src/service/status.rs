@@ -223,6 +223,10 @@ impl DaemonPane {
             .as_ref()
             .is_some_and(|service| service.registered);
         let stale = self.service.as_ref().is_some_and(Service::stale);
+        let recorded = self
+            .service
+            .as_ref()
+            .is_some_and(|service| service.plist.is_some());
         let health = if status.is_some() {
             Health::Good
         } else {
@@ -257,7 +261,7 @@ impl DaemonPane {
                 .to_owned()
         } else if managed && registered {
             format!("Service · starts at login{}", process.unwrap_or_default())
-        } else if managed {
+        } else if managed || (recorded && !registered && process.is_none()) {
             format!("Service until logout{}", process.unwrap_or_default())
         } else if let Some(process) = process {
             format!("Started outside the service; does not start at login{process}")
@@ -272,7 +276,7 @@ impl DaemonPane {
             None
         } else if registered {
             Some("Yes")
-        } else if managed {
+        } else if recorded && !stale {
             Some("Until logout")
         } else {
             Some("No")
@@ -300,7 +304,7 @@ impl DaemonPane {
                             }
                         }
                     } else if SERVICE && ui.add(theme::primary("Start")).clicked() {
-                        job = Some(if stale { Job::Reinstall } else { Job::Start });
+                        job = Some(Job::Start);
                     }
                 });
                 if self.busy.is_some() {
@@ -313,7 +317,11 @@ impl DaemonPane {
                 row(
                     ui,
                     "Starts at login",
-                    "Start registers the service. Stop offers to remove it.",
+                    if recorded && !stale {
+                        "Start keeps the saved service options."
+                    } else {
+                        "Start registers the service. Stop offers to remove it."
+                    },
                     |ui| value(ui, login),
                 );
             }

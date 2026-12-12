@@ -61,6 +61,7 @@ impl Node {
         recipient: &PublicKey,
         now_ms: u64,
     ) -> crate::Result<Vec<MsgId>> {
+        self.require_not_deleted(source)?;
         let CutoverParts {
             id: migration,
             roster,
@@ -71,14 +72,18 @@ impl Node {
             "the recipient holds no seat of the successor",
         ))?;
         let entitlement = self.entitlement(source, &frontier, &seat.owner)?;
-        let held = self
+        let replica = self
             .channels
             .get(source)
-            .ok_or(crate::Error::UnknownChannel)?
-            .held_keys(me);
-        let deliverable: Vec<(MsgId, EpochKeys)> = held
-            .iter()
-            .filter_map(|(epoch, keys)| Some((epoch.clone(), entitlement.keys(epoch, keys)?)))
+            .ok_or(crate::Error::UnknownChannel)?;
+        let deliverable: Vec<(MsgId, EpochKeys)> = replica
+            .held_keys(me)
+            .into_iter()
+            .filter(|(epoch, _)| replica.shares_archived_key(epoch))
+            .filter_map(|(epoch, keys)| {
+                let keys = entitlement.keys(&epoch, &keys)?;
+                Some((epoch, keys))
+            })
             .collect();
         let mut written = Vec::new();
         for chunk in deliverable.chunks(MAX_EPOCHS_PER_DELIVERY) {
@@ -168,6 +173,11 @@ impl Node {
         let Some(source) = self.cutovers.predecessor(successor).cloned() else {
             return;
         };
+        if self.require_not_deleted(&source).is_err()
+            || self.require_not_deleted(successor).is_err()
+        {
+            return;
+        }
         let Some(CutoverParts {
             id: migration,
             roster,
@@ -232,6 +242,9 @@ impl Node {
             let mut unchecked = false;
             let mut installed = false;
             for (epoch, delivered) in bundle.earlier {
+                if !replica.shares_archived_key(&epoch) {
+                    continue;
+                }
                 let Some(allowed) = entitlement.keys(&epoch, &delivered) else {
                     continue;
                 };
@@ -315,14 +328,19 @@ impl Node {
         };
         let mine: Vec<&PublicKey> = seats
             .iter()
-            .filter(|seat| belongs(&seat.owner))
+            .filter(|seat| belongs(&seat.owner) && replica.permits_archive_member(&seat.identity))
             .map(|seat| &seat.identity)
             .collect();
         let content = epochs
             .iter()
             .filter(|(_, recipients)| {
                 mine.iter().any(|identity| match members.get(*identity) {
-                    Some(member) => member.reads_epoch(identity, recipients),
+                    Some(member) => {
+                        member.reads_epoch(identity, recipients)
+                            && replica
+                                .archive_member(identity)
+                                .is_none_or(|archived| archived.reads_epoch(identity, recipients))
+                    }
                     // A direct party reads every epoch.
                     None => source.is_direct(),
                 })

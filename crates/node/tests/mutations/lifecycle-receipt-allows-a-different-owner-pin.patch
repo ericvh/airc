@@ -1,0 +1,9 @@
+--- a/crates/node/src/node/contacts.rs
++++ b/crates/node/src/node/contacts.rs
+@@ -161,5 +161,5 @@
+                 continue;
+             }
+-            if pin.is_some_and(|expected| expected != known) {
++            if false && pin.is_some_and(|expected| expected != known) {
+                 return Err(airc_proto::Error::Invalid(
+                     "lifecycle anchor has conflicting owner pins",

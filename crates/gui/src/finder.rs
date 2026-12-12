@@ -7,7 +7,7 @@ use egui::{
 };
 
 use crate::daemon::Target;
-use crate::icons::Icon;
+use crate::icons::{Duotone, Icon};
 use crate::{panels, theme};
 use theme::{BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, selected_fill, short};
 
@@ -368,11 +368,11 @@ pub(crate) fn search_button(ui: &mut Ui, bar: Rect) -> bool {
         Stroke::new(1.0_f32, BORDER),
         StrokeKind::Inside,
     );
-    Icon::Search.paint(
+    Icon::Search.paint_duotone(
         ui.painter(),
         button.left_center() + vec2(17.0, 0.0),
         15.0,
-        MUTED,
+        Duotone::on(MUTED, fill),
     );
     ui.painter().with_clip_rect(button).text(
         button.left_center() + vec2(32.0, 0.0),

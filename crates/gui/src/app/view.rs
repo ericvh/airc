@@ -9,16 +9,14 @@ use crate::composer;
 use crate::daemon::{Anchor, Detail, Stream};
 use crate::dialog::Content;
 use crate::icons::Icon;
-use crate::identifiers;
 use crate::message;
 use crate::panels::{self, NavAction};
 use crate::participant;
 use crate::previews;
 use crate::service::{Choices, PaneAction};
 use crate::settings_window::{Shown, WindowAction};
-use crate::theme::{
-    self, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, accent, caption, literal,
-};
+use crate::theme::{self, BACKGROUND, RAIL, SIDEBAR, TOOLBAR, WARNING, accent, caption, literal};
+use crate::widgets::{ConversationHeader, HeaderAction};
 use airc_api::connection::Target;
 
 use super::{Chat, JumpSource, actions::Action};
@@ -113,6 +111,7 @@ impl Chat {
         let pending = self.app.pending_write.is_some();
         let forge = self.forge_in_effect();
         let can_read_guide = self.guide_identity().is_some();
+        let archived = self.app.archived();
         if let Some(window) = &mut self.app.channel_window {
             let stream = window.stream().clone();
             let shown = crate::channel_window::Shown {
@@ -123,7 +122,8 @@ impl Chat {
                 forge: forge.as_ref(),
                 muted: self.app.muted.mutes(&stream),
                 mute_listed: self.app.muted.lists(&stream),
-                pending,
+                pending: pending || window.lifecycle_pending(),
+                archived: archived && self.app.stream.as_ref() == Some(&stream),
             };
             for action in window.show(ctx, &shown) {
                 actions.push(Action::Channel(action));
@@ -625,6 +625,7 @@ impl Chat {
 
         let sub = self.app.subchannel();
         let archived = sub.is_some_and(|sub| sub.archived);
+        let group_archived = self.app.archived();
         let people = self.app.people();
         let member = self
             .app
@@ -661,6 +662,8 @@ impl Chat {
             .show(ui, |ui| {
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
+                } else if group_archived {
+                    "This channel is archived."
                 } else if archived {
                     "This sub-channel is archived."
                 } else if role == Some(Role::Reader) {
@@ -845,6 +848,7 @@ impl Chat {
             .filter(|(_, items)| !items.is_empty());
         let can_resend = self.app.online
             && self.app.pending_write.is_none()
+            && !self.app.archived()
             && !matches!(boundary, crate::succession::Boundary::Disputed);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(19, 6))
@@ -892,170 +896,44 @@ impl Chat {
     ) {
         let is_group = self.app.is_group();
         let sub = self.app.subchannel();
-        let online = self.app.online;
-        let ignored = online
-            .then(|| {
-                self.app
-                    .timeline
-                    .ignored_chat_control(self.app.include_ignored)
-            })
-            .flatten();
-        theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
-            let width = ui.available_width();
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, 36.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    let icon = if sub.is_some() {
-                        Icon::Branch
-                    } else if is_group {
-                        Icon::Channel
-                    } else {
-                        Icon::Direct
-                    };
-                    let (bounds, _) =
-                        ui.allocate_exact_size(egui::vec2(24.0, 30.0), egui::Sense::hover());
-                    icon.paint(ui.painter(), bounds.center(), 20.0, theme::MUTED);
-                    let controls =
-                        u8::from(is_group) + u8::from(online) + u8::from(ignored.is_some());
-                    let controls_width = f32::from(controls) * (30.0 + ui.spacing().item_spacing.x);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2((ui.available_width() - controls_width).max(40.0), 30.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(identifiers::styled(
-                                    heading,
-                                    egui::FontId::new(20.0, theme::bold_family()),
-                                    theme::TEXT,
-                                ))
-                                .truncate(),
-                            )
-                            .on_hover_ui(|ui| {
-                                ui.label(identifiers::label(heading, 12.0, theme::TEXT));
-                            })
-                        },
-                    );
-                    if controls != 0 {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let label = if self.app.details_open {
-                                "Hide channel details"
-                            } else {
-                                "Show channel details"
-                            };
-                            if is_group
-                                && Icon::Details
-                                    .button(
-                                        ui,
-                                        Id::unique("conversation-details"),
-                                        label,
-                                        true,
-                                        self.app.details_open,
-                                    )
-                                    .clicked()
-                            {
-                                actions.push(Action::Details);
-                            }
-                            if online {
-                                Icon::More.menu(
-                                    ui,
-                                    Id::unique("conversation-options"),
-                                    if is_group {
-                                        "Channel actions"
-                                    } else {
-                                        "Conversation actions"
-                                    },
-                                    // Always shown: a control that waits
-                                    // for the pointer takes no press from
-                                    // an accessibility client.
-                                    true,
-                                    |ui| {
-                                        // What this identity reads, then who
-                                        // takes part, then the sub-channels,
-                                        // then the channel's own settings.
-                                        let channel = is_group && role.is_some();
-                                        if Icon::Unread
-                                            .menu_item(ui, "Jump to first unread")
-                                            .clicked()
-                                        {
-                                            actions.push(Action::FirstUnread);
-                                            ui.close();
-                                        }
-                                        let muted = self.muted(stream);
-                                        if channel
-                                            && panels::mute_notifications_item(
-                                                ui,
-                                                muted,
-                                                self.app.muted.lists(stream),
-                                            )
-                                        {
-                                            actions.push(Action::Navigation(NavAction::Mute(
-                                                stream.clone(),
-                                                !muted,
-                                            )));
-                                            ui.close();
-                                        }
-                                        if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
-                                            actions.push(Action::OpenIgnores);
-                                            ui.close();
-                                        }
-                                        if !channel {
-                                            return;
-                                        }
-                                        ui.separator();
-                                        if role.is_some_and(|role| role.manages_channel())
-                                            && Icon::PersonAdd
-                                                .menu_item(ui, "Invite participants…")
-                                                .clicked()
-                                        {
-                                            actions.push(Action::OpenChannel(
-                                                ChannelPane::Invitations,
-                                            ));
-                                            ui.close();
-                                        }
-                                        if Icon::Feed
-                                            .menu_item(ui, "Follow sub-channels…")
-                                            .clicked()
-                                        {
-                                            actions
-                                                .push(Action::OpenChannel(ChannelPane::Following));
-                                            ui.close();
-                                        }
-                                        if Icon::Info.menu_item(ui, "Channel guide…").clicked() {
-                                            actions.push(Action::OpenChannel(ChannelPane::Guide));
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if Icon::Gear.menu_item(ui, "Channel settings…").clicked()
-                                        {
-                                            actions.push(Action::OpenChannel(
-                                                ChannelPane::Notifications,
-                                            ));
-                                            ui.close();
-                                        }
-                                    },
-                                );
-                            }
-                            if let Some((icon, label)) = &ignored
-                                && icon
-                                    .button(
-                                        ui,
-                                        Id::unique("conversation-ignored"),
-                                        label,
-                                        true,
-                                        self.app.include_ignored,
-                                    )
-                                    .clicked()
-                            {
-                                actions.push(Action::ShowIgnored);
-                            }
-                        });
-                    }
-                },
-            );
-            if let Some(sub) = sub
-                && (sub.archived || !sub.description.is_empty())
-            {
+        let icon = if sub.is_some() {
+            Icon::Branch
+        } else if is_group {
+            Icon::Channel
+        } else {
+            Icon::Direct
+        };
+        let showing = self.app.include_ignored;
+        let header = ConversationHeader {
+            title: heading,
+            icon,
+            details_open: is_group.then_some(self.app.details_open),
+            online: self.app.online,
+            ignored: self
+                .app
+                .timeline
+                .ignored_chat_control(showing)
+                .map(|(icon, label)| (icon, label, showing)),
+        };
+        match header.show(ui, |ui| self.conversation_menu(ui, stream, role, actions)) {
+            Some(HeaderAction::Details) => actions.push(Action::Details),
+            Some(HeaderAction::ShowIgnored) => actions.push(Action::ShowIgnored),
+            None => {}
+        }
+
+        let info = sub.filter(|sub| sub.archived || !sub.description.is_empty());
+        let older = self
+            .app
+            .timeline
+            .page
+            .as_ref()
+            .is_some_and(|page| page.older);
+        let history = older || self.app.anchor != Anchor::Latest;
+        if info.is_none() && !history {
+            return;
+        }
+        theme::panel(BACKGROUND, 19, 3).show(ui, |ui| {
+            if let Some(sub) = info {
                 ui.horizontal(|ui| {
                     if sub.archived {
                         ui.label(caption("Archived"));
@@ -1068,13 +946,7 @@ impl Chat {
                     }
                 });
             }
-            let older = self
-                .app
-                .timeline
-                .page
-                .as_ref()
-                .is_some_and(|page| page.older);
-            if older || self.app.anchor != Anchor::Latest {
+            if history {
                 ui.horizontal(|ui| {
                     if older && ui.button("Load earlier messages").clicked() {
                         actions.push(Action::Earlier);
@@ -1090,9 +962,62 @@ impl Chat {
                 });
             }
         });
-        let (line, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-        ui.painter().rect_filled(line, 0.0, BORDER);
+    }
+
+    fn conversation_menu(
+        &self,
+        ui: &mut Ui,
+        stream: &Stream,
+        role: Option<Role>,
+        actions: &mut Vec<Action>,
+    ) {
+        // What this identity reads, then who
+        // takes part, then the sub-channels,
+        // then the channel's own settings.
+        let channel = self.app.is_group() && role.is_some();
+        if Icon::Unread.menu_item(ui, "Jump to first unread").clicked() {
+            actions.push(Action::FirstUnread);
+            ui.close();
+        }
+        let muted = self.muted(stream);
+        if channel && panels::mute_notifications_item(ui, muted, self.app.muted.lists(stream)) {
+            actions.push(Action::Navigation(NavAction::Mute(stream.clone(), !muted)));
+            ui.close();
+        }
+        if Icon::EyeOff.menu_item(ui, "Ignored chat…").clicked() {
+            actions.push(Action::OpenIgnores);
+            ui.close();
+        }
+        if !channel {
+            return;
+        }
+        ui.separator();
+        if !self.app.archived()
+            && role.is_some_and(|role| role.manages_channel())
+            && Icon::PersonAdd
+                .menu_item(ui, "Invite participants…")
+                .clicked()
+        {
+            actions.push(Action::OpenChannel(ChannelPane::Invitations));
+            ui.close();
+        }
+        if Icon::Feed.menu_item(ui, "Follow sub-channels…").clicked() {
+            actions.push(Action::OpenChannel(ChannelPane::Following));
+            ui.close();
+        }
+        if Icon::Info.menu_item(ui, "Channel guide…").clicked() {
+            actions.push(Action::OpenChannel(ChannelPane::Guide));
+            ui.close();
+        }
+        ui.separator();
+        if Icon::Archive.menu_item(ui, "Archive & delete…").clicked() {
+            actions.push(Action::OpenChannel(ChannelPane::Lifecycle));
+            ui.close();
+        }
+        if Icon::Gear.menu_item(ui, "Channel settings…").clicked() {
+            actions.push(Action::OpenChannel(ChannelPane::Notifications));
+            ui.close();
+        }
     }
 }
 

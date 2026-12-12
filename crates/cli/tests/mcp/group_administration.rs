@@ -4,11 +4,12 @@ use airc_crypto::suites::Hybrid;
 use super::{Mcp, Party, json, text};
 
 const OPT_IN: &str = "--allow-group-administration";
-const ADMIN_TOOLS: [&str; 4] = [
+const ADMIN_TOOLS: [&str; 5] = [
     "create_channel",
     "invite",
     "invite_compact",
     "set_channel_policy",
+    "channel_lifecycle_submit",
 ];
 
 fn administration(party: &Party) -> Mcp {
@@ -177,4 +178,305 @@ fn enabled_tools_still_enforce_channel_administration_roles() {
     );
     assert_eq!(holder_mcp.close(), 0);
     assert_eq!(creator_mcp.close(), 0);
+}
+
+#[test]
+fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
+    use airc_crypto::Registry;
+    use airc_daemon::state::{Paths, Saved};
+    use airc_proto::lifecycle::LifecycleProofRef;
+
+    let mut party = Party::new("channel-lifecycle");
+    let observer = Party::new("lifecycle-observer");
+    let observer_identity = observer.json(&["identity", "show", "--no-name"]);
+    let contact = text(&observer_identity, "contact");
+    let observer_id = text(&observer_identity, "identity");
+    party.start();
+    let mut admin = administration(&party);
+    let group_token = text(
+        &admin.call(
+            "create_channel",
+            json!({"name":"Lifecycle", "observers":[contact]}),
+        ),
+        "channel",
+    );
+    let group = group_token.as_str();
+    let retained = party.json(&["message", "send", group, "Retained in the archive"]);
+    let draft_file = party.dir.join("archive-draft.json");
+    let preview = party.json(&[
+        "channel",
+        "archive",
+        group,
+        "--out",
+        draft_file.to_str().unwrap(),
+    ]);
+    let mcp_preview = admin.call("channel_archive_preview", json!({"channel":group}));
+    assert_eq!(preview["boundary"], mcp_preview["boundary"]);
+    assert_eq!(preview["proposal"], mcp_preview["proposal"]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&draft_file).unwrap()).unwrap();
+    assert_eq!(saved["proposal"], preview["proposal"]);
+    party
+        .assert(&["channel", "archive", group], None)
+        .success()
+        .stdout(predicates::str::contains("Archive preview for Lifecycle"))
+        .stderr("");
+    let archive_file = party.dir.join("archive.proof");
+    let path = archive_file.to_str().unwrap();
+    let approve_archive = [
+        "channel",
+        "lifecycle-approve",
+        "archive",
+        "--draft",
+        draft_file.to_str().unwrap(),
+        "--confirm",
+        group,
+        "--complete",
+        "--to",
+        path,
+    ];
+    assert_eq!(
+        party.error(&approve_archive),
+        ("daemon_already_running".into(), 1)
+    );
+    assert!(!archive_file.exists());
+    observer.assert(&approve_archive, None).code(1).stdout("");
+    assert!(!archive_file.exists());
+    assert_eq!(admin.close(), 0);
+    party.stop();
+    assert_eq!(party.json(&approve_archive)["file"], path);
+    let archive = std::fs::read(&archive_file).unwrap();
+    party.start();
+    let mut admin = administration(&party);
+    let id = airc_api::text::parse_channel(group).unwrap();
+    let reference = LifecycleProofRef::new(id, &archive, &Registry::default()).unwrap();
+    let prefix = archive.len() / 2;
+    let held = admin.call(
+        "channel_lifecycle_submit",
+        json!({"channel":group,
+        "digest":airc_api::text::hex(&reference.digest.bytes), "total_bytes":archive.len(),
+        "offset":0, "part":airc_api::text::hex(&archive[..prefix])}),
+    );
+    assert_eq!(held["received"], prefix);
+    party
+        .assert(&["channel", "archive", group, "--proof", path], None)
+        .code(2)
+        .stdout("")
+        .stderr(predicates::str::contains("--confirm"));
+    let arguments = [
+        "channel",
+        "archive",
+        group,
+        "--proof",
+        path,
+        "--confirm",
+        group,
+    ];
+    let applied = party.json(&arguments);
+    assert_eq!(applied["disposition"], "selected");
+    assert_eq!(applied["status"]["state"], "archived");
+    let mut plain = arguments.to_vec();
+    plain.push("--plain");
+    party
+        .assert(&plain, None)
+        .success()
+        .stdout(format!("{group}\n"))
+        .stderr("");
+    assert_eq!(
+        admin.call("channel_lifecycle_status", json!({"channel":group}))["state"],
+        "archived"
+    );
+
+    let listed = admin.call("channels", json!({}));
+    assert_eq!(
+        listed["channels"][0]["archive_proof"],
+        applied["status"]["proof"]
+    );
+    party
+        .assert(&["channel", "list"], None)
+        .success()
+        .stdout(predicates::str::contains(format!("{group}  archived")))
+        .stderr("");
+    let page = party.json(&["message", "read", group, "--ack"]);
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == retained["id"])
+    );
+    assert_eq!(
+        party.error(&["message", "read", group, "--wait", "60"]),
+        ("archived_channel".into(), 1)
+    );
+    assert_eq!(
+        admin.fails("read", json!({"channel":group, "wait_ms":60_000})),
+        "archived_channel"
+    );
+    party
+        .assert(
+            &["message", "read", group, "--follow", "--after", "0"],
+            None,
+        )
+        .code(1)
+        .stdout(predicates::str::contains("Retained in the archive"))
+        .stderr(predicates::str::contains("archived"));
+
+    let draft = admin.call("channel_delete_prepare", json!({"channel":group}));
+    let wrong_group = party.json(&["channel", "create", "Other lifecycle group"]);
+    let wrong_group = wrong_group["channel"].as_str().unwrap();
+    let delete_draft = party.dir.join("delete-draft.json");
+    std::fs::write(&delete_draft, serde_json::to_vec(&draft).unwrap()).unwrap();
+    let delete_draft = delete_draft.to_str().unwrap();
+    let owner_file = party.dir.join("owner.approval");
+    let observer_file = observer.dir.join("observer.approval");
+    let deleted_file = party.dir.join("delete.proof");
+    let proof = deleted_file.to_str().unwrap();
+    let owner_approval = owner_file.to_str().unwrap();
+    let observer_approval = observer_file.to_str().unwrap();
+    assert_eq!(admin.close(), 0);
+    party.stop();
+    let approve_delete = [
+        "channel",
+        "lifecycle-approve",
+        "delete",
+        "--draft",
+        delete_draft,
+        "--confirm",
+    ];
+    let mut wrong_action = approve_delete;
+    wrong_action[2] = "archive";
+    party
+        .assert(
+            &[wrong_action.as_slice(), &[group, "--to", owner_approval]].concat(),
+            None,
+        )
+        .code(2)
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "the selected action must match the draft",
+        ));
+    assert!(!owner_file.exists());
+    assert_eq!(
+        party.json(&[approve_delete.as_slice(), &[group, "--to", owner_approval]].concat())["file"],
+        owner_approval
+    );
+    let mut approve_observer = approve_delete.to_vec();
+    approve_observer.extend([group, "--observer", &observer_id, "--to"]);
+    assert_eq!(
+        observer.json(&[approve_observer.as_slice(), &[observer_approval]].concat())["file"],
+        observer_approval
+    );
+
+    // Rehearse a restored observer whose earlier journal has no entries
+    // for a group still recorded in its saved state and signing marker.
+    let paths = Paths::at(&observer.dir);
+    let mut saved = Saved::load(&paths).unwrap();
+    saved.channels.push(group.to_owned());
+    saved.store(&paths).unwrap();
+    let mut marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.signing()).unwrap()).unwrap();
+    let heads = json!([{"channel": group, "identity": observer_id, "seq": 1}]);
+    marker["heads"] = heads.clone();
+    std::fs::write(paths.signing(), serde_json::to_vec(&marker).unwrap()).unwrap();
+    let refused = observer.dir.join("withheld.approval");
+    assert_eq!(
+        observer.error(&[approve_observer.as_slice(), &[refused.to_str().unwrap()]].concat()),
+        ("signing_held".into(), 1)
+    );
+    assert!(!refused.exists());
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(paths.signing()).unwrap()).unwrap();
+    assert_eq!(marker["heads"], heads);
+
+    let certify = [
+        "channel",
+        "lifecycle-certify",
+        "--draft",
+        delete_draft,
+        "--to",
+        proof,
+        "--approval",
+        owner_approval,
+    ];
+    party.assert(&certify, None).code(1).stdout("");
+    assert!(!deleted_file.exists());
+    assert_eq!(
+        party.json(&[certify.as_slice(), &["--approval", observer_approval]].concat())["file"],
+        proof
+    );
+    let delete = std::fs::read(&deleted_file).unwrap();
+    party.start();
+    let mut admin = administration(&party);
+    party
+        .assert(
+            &[
+                "channel",
+                "delete",
+                group,
+                "--proof",
+                deleted_file.to_str().unwrap(),
+                "--confirm",
+                wrong_group,
+            ],
+            None,
+        )
+        .code(1)
+        .stdout("")
+        .stderr(predicates::str::contains(
+            "lifecycle proof names another group",
+        ));
+    assert_eq!(
+        party.json(&["channel", "lifecycle", group])["state"],
+        "archived"
+    );
+    assert_eq!(
+        party.json(&["channel", "lifecycle", wrong_group])["state"],
+        "open"
+    );
+    let id = airc_api::text::parse_channel(group).unwrap();
+    let reference = LifecycleProofRef::new(id, &delete, &Registry::default()).unwrap();
+    let digest = airc_api::text::hex(&reference.digest.bytes);
+    let middle = delete.len() / 2;
+    let first = json!({"channel":group, "digest":digest, "total_bytes":delete.len(),
+        "offset":0, "part":airc_api::text::hex(&delete[..middle])});
+    assert_eq!(
+        admin.call("channel_lifecycle_submit", first)["received"],
+        middle
+    );
+    let last = json!({"channel":group, "digest":digest, "total_bytes":delete.len(),
+        "offset":middle, "part":airc_api::text::hex(&delete[middle..])});
+    for _ in 0..2 {
+        let applied = admin.call("channel_lifecycle_submit", last.clone());
+        assert_eq!(applied["disposition"], "selected");
+        assert_eq!(applied["status"]["state"], "deleted");
+    }
+    assert_eq!(
+        admin.fails("read", json!({"channel":group, "wait_ms":60_000})),
+        "deleted_channel"
+    );
+    assert_eq!(admin.close(), 0);
+    party.stop();
+    party.start();
+    let status = party.json(&["channel", "lifecycle", group]);
+    assert_eq!(status["state"], "deleted");
+    assert_eq!(status["proof"], digest);
+    party
+        .assert(
+            &[
+                "channel",
+                "delete",
+                group,
+                "--proof",
+                deleted_file.to_str().unwrap(),
+                "--confirm",
+                group,
+                "--quiet",
+            ],
+            None,
+        )
+        .success()
+        .stdout("")
+        .stderr("");
+    party.stop();
 }

@@ -1061,23 +1061,35 @@ mod tests {
             body.show(ui, Id::unique("checklist"), origin, "message");
         });
         output.textures_delta.clear();
-        // The disc of each finished item, and the dashes in the accent of the
-        // one in progress.
-        let discs = output
+        // Two complete discs and the right half of the active item's disc.
+        let fills: Vec<_> = output
             .shapes
             .iter()
-            .filter(|shape| matches!(&shape.shape, Shape::Path(path) if path.fill == MUTED))
-            .count();
-        assert_eq!(discs, 2);
-        let accent_dashes = output
-            .shapes
-            .iter()
-            .filter(|shape| {
-                matches!(&shape.shape, Shape::Path(path)
-                    if path.stroke.color == egui::epaint::ColorMode::Solid(theme::accent()))
+            .filter_map(|shape| match &shape.shape {
+                Shape::Path(path) if path.fill == theme::accent_surface() => {
+                    Some(Rect::from_points(&path.points))
+                }
+                _ => None,
             })
-            .count();
-        assert_eq!(accent_dashes, checklist::DONE_DASHES);
+            .collect();
+        assert_eq!(fills.len(), 3);
+        for disc in &fills[..2] {
+            assert!((disc.width() - disc.height()).abs() < 0.25);
+        }
+        assert!((fills[2].width() * 2.0 - fills[2].height()).abs() < 0.25);
+        let marks = |closed| {
+            output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(&shape.shape, Shape::Path(path)
+                        if path.closed == closed
+                        && path.stroke.color == egui::epaint::ColorMode::Solid(MUTED))
+                })
+                .count()
+        };
+        assert_eq!(marks(true), 5, "each task has a ring");
+        assert_eq!(marks(false), 3, "two check marks and the progress divider");
         let bar_width = |fill| {
             output
                 .shapes
@@ -1179,12 +1191,15 @@ mod tests {
             );
             body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
         });
-        let path = std::env::var_os("AIRC_DIFF").map_or_else(
-            || std::env::temp_dir().join("airc-diff.png"),
-            std::path::PathBuf::from,
+        crate::visual_study::reference(
+            &sheet,
+            "AIRC_DIFF",
+            "airc-diff.png",
+            14,
+            "Diff preview",
+            "Message body    /    File headings, additions and deletions",
+            "LAVENDER",
         );
-        sheet.save(&path).expect("write the sample");
-        println!("diff sample: {}", path.display());
     }
 
     /// Writes a message with a checklist to a PNG: `AIRC_CHECKLIST` names
@@ -1196,7 +1211,7 @@ mod tests {
     #[test]
     #[ignore = "writes a PNG for visual inspection"]
     fn checklist_sample() {
-        let size = vec2(420.0, 210.0);
+        let size = vec2(420.0, 246.0);
         let sheet = crate::icons::inspector::render(size, None, |ui| {
             ui.painter().rect_filled(
                 Rect::from_min_size(Pos2::ZERO, size),
@@ -1206,12 +1221,15 @@ mod tests {
             let body = checklist(ui, size.x - 32.0);
             body.show(ui, Id::unique("sample"), pos2(16.0, 14.0), "message");
         });
-        let path = std::env::var_os("AIRC_CHECKLIST").map_or_else(
-            || std::env::temp_dir().join("airc-checklist.png"),
-            std::path::PathBuf::from,
+        crate::visual_study::reference(
+            &sheet,
+            "AIRC_CHECKLIST",
+            "airc-checklist.png",
+            13,
+            "Checklist progress",
+            "Inline progress    /    The checklist mark alongside its label",
+            "LAVENDER",
         );
-        sheet.save(&path).expect("write the sample");
-        println!("checklist sample: {}", path.display());
     }
 
     #[test]

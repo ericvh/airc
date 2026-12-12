@@ -4,14 +4,30 @@ use airc_api::api::{self, Request};
 use airc_api::text;
 use serde_json::Value;
 
-use super::Session;
+use super::{Passphrases, Session};
 use crate::args::{ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
 
-pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
+pub(super) fn execute(
+    command: ChannelCommand,
+    session: &Session,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
     match command {
+        ChannelCommand::LifecycleApprove(args) => super::lifecycle::approve(session, input, args),
+        ChannelCommand::LifecycleCertify(args) => super::lifecycle::certify(args),
+        ChannelCommand::Archive {
+            channel,
+            accept_partial,
+            wait_ms,
+            input,
+        } => super::lifecycle::archive(session, channel, accept_partial, wait_ms, input),
+        ChannelCommand::Delete { channel, input } => {
+            super::lifecycle::delete(session, channel, input)
+        }
+        ChannelCommand::Lifecycle { channel } => super::lifecycle::status(session, channel),
         ChannelCommand::Guide { command } => guide(command, session),
         ChannelCommand::Rotate {
             channel,
@@ -719,21 +735,24 @@ fn channel_line(channel: &api::Channel) -> String {
         (None, _) => "(not synced)".to_owned(),
     };
     let member = if channel.member { "" } else { "  not a member" };
-    let mut succession = String::new();
+    let mut state = String::new();
+    if channel.archive_proof.is_some() {
+        state.push_str("  archived");
+    }
     if let Some(successor) = &channel.successor {
-        succession.push_str(&format!("  succeeded by {successor}"));
+        state.push_str(&format!("  succeeded by {successor}"));
     }
     if channel.succession_disputed {
-        succession.push_str("  closed by disputed cutovers");
+        state.push_str("  closed by disputed cutovers");
     }
     if let Some(predecessor) = &channel.predecessor {
-        succession.push_str(&format!("  succeeds {predecessor}"));
+        state.push_str(&format!("  succeeds {predecessor}"));
     }
     if let Some(missing) = channel.missing_history {
-        succession.push_str(&format!("  {missing} history epochs to deliver"));
+        state.push_str(&format!("  {missing} history epochs to deliver"));
     }
     let mut line = format!(
-        "{name}  {} unread{member}  {}{succession}",
+        "{name}  {} unread{member}  {}{state}",
         channel.unread, channel.channel
     );
     if let Some(stage) = channel.join_stage {

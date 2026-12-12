@@ -81,6 +81,10 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, idem)? {
             return Ok(existing);
         }
+        self.require_lifecycle_writable(channel)?;
+        if let Body::HistoryKeys { source, .. } = &body {
+            self.require_lifecycle_writable(source)?;
+        }
         if let Body::Acl(operation) = &body {
             self.authorize_acl_op(operation, channel, now_ms)?;
         }
@@ -204,6 +208,7 @@ impl Node {
         if !self.locals.contains_key(me) {
             return Err(Error::UnknownIdentity);
         }
+        self.require_not_deleted(channel)?;
         let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         Ok(idem.and_then(|key| replica.by_idem(me, &key)).cloned())
     }
@@ -218,6 +223,7 @@ impl Node {
         if !self.locals.contains_key(me) {
             return Err(Error::UnknownIdentity);
         }
+        self.require_lifecycle_writable(channel)?;
         let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         if replica.is_closed() {
             return Err(self.closed_channel(channel));
@@ -280,6 +286,9 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<Incoming> {
+        if let Body::HistoryKeys { source, .. } = &body {
+            self.require_not_deleted(source)?;
+        }
         let version = body.version();
         let body = self.seal_body(me, channel, draft.seq, body)?;
         self.own_key(me, channel, &draft.auth)?;

@@ -253,6 +253,12 @@ impl Party {
         }
     }
 
+    /// Restart the loopback daemon with the same state directory.
+    pub fn restart(&mut self) {
+        self.stop();
+        self.start();
+    }
+
     pub fn stop(&mut self) {
         self.json(&["daemon", "stop"]);
         let deadline = Instant::now() + WAIT;

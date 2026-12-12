@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
@@ -37,6 +37,7 @@ mod inbox;
 mod join;
 mod later;
 mod leases;
+mod lifecycle;
 mod mailboxes;
 mod mentions;
 mod messages;
@@ -60,6 +61,13 @@ mod subchannels;
 mod subs;
 mod tasks;
 mod waiting;
+
+pub(crate) fn stopped_compact_reclamation_pending(
+    paths: &Paths,
+    closed: &BTreeSet<ChannelId>,
+) -> Result<bool, state::Error> {
+    compact::stopped_reclamation_pending(paths, closed)
+}
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -202,6 +210,7 @@ struct Core {
     /// The profile name as last signed for tokens.
     token_name: Option<airc_proto::SignedName>,
     journal: Journal,
+    lifecycle_uploads: lifecycle::Uploads,
     join_observations: join::State,
     compact: compact::State,
     contact_references: compact::ContactReferences,
@@ -221,9 +230,68 @@ struct Core {
     /// The latest multi-part history archive exported, for
     /// `history_export_part`, until its last part is fetched or it expires.
     history_export: Option<HeldExport>,
+    /// Tombstones whose managed files and channel indexes have been swept.
+    reclaimed_history: BTreeSet<ChannelId>,
+    /// Earliest retry after a managed history cleanup failure.
+    history_cleanup_retry: Option<Instant>,
 }
 
 impl Core {
+    /// Retries filesystem reclamation for tombstones after they are journaled.
+    fn reclaim_history(&mut self, paths: &Paths) -> bool {
+        if self
+            .history_cleanup_retry
+            .is_some_and(|when| Instant::now() < when)
+        {
+            return false;
+        }
+        let deleted: BTreeSet<_> = self
+            .node
+            .deleted_channels()
+            .filter(|channel| !self.reclaimed_history.contains(*channel))
+            .cloned()
+            .collect();
+        let closed: BTreeSet<_> = self.node.closed_channels().cloned().collect();
+        let at = now();
+        if deleted.is_empty()
+            && !self.saved.has_raw_invitation_in(&closed)
+            && !self.saved.closed_invitation_expired(at)
+        {
+            return false;
+        }
+        let mut saved = self.saved.clone();
+        saved.retire_invitations(&closed, at);
+        if deleted.is_empty() {
+            return match self.replace_saved(paths, saved) {
+                Ok(()) => {
+                    self.history_cleanup_retry = None;
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "invitation verifiers are pending reclamation");
+                    self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+                    false
+                }
+            };
+        }
+        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
+        saved.scope_legacy_activity_reads(&mut self.node);
+        saved.forget_channels(&deleted);
+        let saved = self.replace_saved(paths, saved);
+        let helpers = self.store.retry_removals(paths);
+        let signing = state::signing::record(paths, &self.node, &mut self.signing_recorded);
+        let desktop = crate::backup::reclaim_desktop(paths, &deleted);
+        if let Err(error) = files.and(saved).and(helpers).and(signing).and(desktop) {
+            tracing::warn!(%error, "deleted channel files are pending reclamation");
+            self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+            false
+        } else {
+            self.reclaimed_history.extend(deleted);
+            self.history_cleanup_retry = None;
+            true
+        }
+    }
+
     /// Applies `edit` to a copy of the saved state and writes the copy.
     /// The state in memory changes only once the write succeeded, so a
     /// failed write leaves memory and `state.json` alike.
@@ -234,8 +302,7 @@ impl Core {
     ) -> Result<R, state::Error> {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
-        saved.store(paths)?;
-        self.saved = saved;
+        self.replace_saved(paths, saved)?;
         Ok(result)
     }
 
@@ -249,14 +316,20 @@ impl Core {
         let mut saved = self.saved.clone();
         let result = edit(&mut saved);
         if saved != self.saved {
-            saved.store(paths)?;
-            self.saved = saved;
+            self.replace_saved(paths, saved)?;
         }
         Ok(result)
     }
 
-    /// Writes the saved state from a background task, where a failure can
-    /// only be logged: the state in memory is already in effect.
+    /// Stores the saved state before making it visible to local requests.
+    fn replace_saved(&mut self, paths: &Paths, saved: Saved) -> Result<(), state::Error> {
+        saved.store(paths)?;
+        self.saved = saved;
+        Ok(())
+    }
+
+    /// Writes the saved state from a background task. The state in memory
+    /// is already in effect, so a write failure is logged.
     fn store_saved_or_warn(&self, paths: &Paths, what: &str) {
         if let Err(error) = self.saved.store(paths) {
             tracing::warn!(%error, "{what} not saved");
@@ -266,6 +339,8 @@ impl Core {
 
 /// What every request and the daemon's own loop share.
 struct Inner {
+    /// Keeps the state directory claimed through shutdown and active snapshots.
+    _state_lock: Arc<std::fs::File>,
     core: Mutex<Core>,
     /// The requests the daemon's loop lets go before the next datagram.
     precedence: precedence::Precedence,
@@ -320,6 +395,9 @@ impl std::ops::Deref for Shared {
 /// The parts of a multi-part history archive, held for
 /// `history_export_part`.
 struct HeldExport {
+    /// The source channel.
+    source: ChannelId,
+    archive_revision: Option<u64>,
     /// The manifest ID.
     id: String,
     /// The encoded parts, in order.
@@ -333,6 +411,14 @@ struct HeldExport {
 const HELD_EXPORT_MS: u64 = 10 * 60 * 1000;
 
 impl HeldExport {
+    fn authorize(&self, node: &Node) -> airc_node::Result<()> {
+        node.require_not_deleted(&self.source)?;
+        if self.archive_revision != node.archive_revision(&self.source) {
+            return Err(airc_node::Error::ArchivedChannel);
+        }
+        Ok(())
+    }
+
     fn expired(&self, now_ms: u64) -> bool {
         now_ms.saturating_sub(self.at_ms) > HELD_EXPORT_MS
     }
@@ -368,6 +454,8 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::NotEditable(_) => ("not_editable", false),
         E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        E::ArchivedChannel => ("archived_channel", false),
+        E::DeletedChannel => ("deleted_channel", false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),
@@ -574,10 +662,6 @@ impl Shared {
         let outbox = {
             let mut core = self.core();
             let stored = core.node.take_stored();
-            let streams = core.node.take_readable_streams();
-            let addresses = core.node.take_addressed_changes();
-            let sub_addresses = core.node.take_subchannel_addressed_changes();
-            let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
                 core.node.take_outbound();
@@ -591,7 +675,14 @@ impl Shared {
                 self.fail_journal(&mut core);
                 return false;
             }
-            if !stored.is_empty() {
+            if self.reclaim_compact(&mut core).is_err() {
+                return false;
+            }
+            let streams = core.node.take_readable_streams();
+            let addresses = core.node.take_addressed_changes();
+            let sub_addresses = core.node.take_subchannel_addressed_changes();
+            let invalidated = core.node.take_stream_invalidations();
+            if !stored.is_empty() || !invalidated.is_empty() {
                 self.touch();
             }
             self.invalidate_inboxes(
@@ -618,6 +709,16 @@ impl Shared {
             if !addresses.is_empty() {
                 self.publish_addresses(addresses);
             }
+            if core
+                .history_export
+                .as_ref()
+                .is_some_and(|held| held.authorize(&core.node).is_err())
+            {
+                core.history_export = None;
+            }
+            if core.reclaim_history(&self.paths) {
+                self.touch();
+            }
             core.node.take_outbound()
         };
         self.outbox
@@ -626,13 +727,14 @@ impl Shared {
             .send(outbox, |outbound| {
                 let shared = Arc::clone(self);
                 async move {
-                    let datagram = outbound.datagram;
+                    let datagram = &outbound.datagram;
                     let _ = shared
                         .transport
-                        .send_with_peer_proof(
+                        .send_with_peer_proof_if(
                             &datagram.to,
                             &datagram.bytes,
                             outbound.required_proof,
+                            Some(outbound.permit()),
                         )
                         .await;
                 }
@@ -775,6 +877,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
+            _state_lock: listener.state_lock(),
             core: Mutex::new(core),
             precedence: precedence::Precedence::default(),
             bound: Mutex::default(),

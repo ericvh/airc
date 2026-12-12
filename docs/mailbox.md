@@ -273,6 +273,9 @@ compaction, so that pruned entries leave the journal. One driver,
 - At startup the node unwraps local keys from the checkpoint's ACL
   deliveries and replays the later tail.
 - A checkpoint contains ciphertext and no secret or decrypted content key.
+  Version 15 also keeps group lifecycle receipts, authority evidence and
+  the pending archive that still needs history. Earlier checkpoints remain
+  readable.
 
 After each checkpoint the journal attempts compaction: it reclaims free
 SQLite pages and truncates the write-ahead log. The attempt runs on a thread

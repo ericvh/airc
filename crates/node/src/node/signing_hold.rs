@@ -124,7 +124,9 @@ impl Node {
             .flat_map(|identity| {
                 self.channels
                     .iter()
-                    .filter(|(_, replica)| !replica.is_closed())
+                    .filter(|(channel, replica)| {
+                        !replica.is_closed() && self.require_lifecycle_writable(channel).is_ok()
+                    })
                     .map(move |(channel, _)| (identity.clone(), channel.clone()))
             })
             .filter(|(identity, channel)| hold.covers(identity, channel))

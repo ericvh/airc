@@ -6,6 +6,14 @@ use airc_node::{Policy, RetractionKind};
 use airc_proto::Visibility;
 use revisions::{edit, item, retract, set_policy};
 
+impl World {
+    fn fresh_request(&mut self, peer: &PeerId) -> (&mut Node, IdemKey, u64) {
+        let retry = self.fresh();
+        let now = self.now_ms;
+        (self.node(peer), retry, now)
+    }
+}
+
 struct Channel {
     world: World,
     id: ChannelId,
@@ -149,9 +157,8 @@ impl Channel {
             });
         }
         let parent = reply_to.map(|name| self.messages[name].clone());
-        let retry = self.world.fresh();
-        let now_ms = self.world.now_ms;
-        let id = self.world.node(peer).author_in(
+        let (node, retry, now_ms) = self.world.fresh_request(peer);
+        let id = node.author_in(
             key,
             channel.unwrap_or(&self.id),
             sub,

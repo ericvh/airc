@@ -1,7 +1,7 @@
 //! Key update validation, local keyrings, usable epochs, key requests,
 //! key entitlement, and KEM key confirmation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
@@ -10,6 +10,15 @@ use airc_proto::{
 
 use super::{Channel, Locals, Reject};
 use crate::acl::Member;
+
+// A second wrap can supply content for an epoch already held in control-only form.
+fn complete_epoch_key(held: &mut EpochKeys, delivered: EpochKeys) -> bool {
+    if held.content.is_some() || held.control != delivered.control {
+        return false;
+    }
+    held.content = delivered.content;
+    held.content.is_some()
+}
 
 impl Channel {
     /// Only the presence of a wrap can be checked here. Whether it decrypts
@@ -116,24 +125,18 @@ impl Channel {
                 self.failed.push((wrap.recipient.clone(), id.clone()));
                 continue;
             };
-            let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
             let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
             for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
-                if !self.epochs.contains_key(&epoch) {
+                if !self.epochs.contains_key(&epoch) || !self.shares_archived_key(&epoch) {
                     continue;
                 }
+                let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
                 match ring.get_mut(&epoch) {
                     None => {
                         opens_more |= epoch != *id;
                         ring.insert(epoch, delivered);
                     }
-                    // Keys already held are never replaced, only completed.
-                    Some(held) => {
-                        if held.content.is_none() && held.control == delivered.control {
-                            opens_more |= delivered.content.is_some();
-                            held.content = delivered.content;
-                        }
-                    }
+                    Some(held) => opens_more |= complete_epoch_key(held, delivered),
                 }
             }
         }
@@ -244,7 +247,10 @@ impl Channel {
             let (Some(signed), Some(sealed)) = (&entry.signed, entry.envelope.body.sealed()) else {
                 continue;
             };
-            if !entry.envelope.has_body() {
+            if !entry.envelope.has_body()
+                || self.outside_boundary(&entry.envelope.author, entry.envelope.seq)
+                || !self.archive_allows(id)
+            {
                 continue;
             }
             if held
@@ -273,7 +279,7 @@ impl Channel {
                 !self.outside_boundary(&envelope.author, envelope.seq)
                     && (matches!(envelope.body, Body::Acl(_)) || chosen.contains(id))
             })
-            .filter_map(|(_, entry)| entry.signed.clone())
+            .filter_map(|(id, _)| self.archive_transfer(id))
             .collect()
     }
 
@@ -282,7 +288,12 @@ impl Channel {
     fn sealed_entries(&self) -> impl Iterator<Item = (&MsgId, &Envelope, &Sealed)> {
         self.entries
             .iter()
-            .filter(|(_, entry)| entry.holds_body())
+            .filter(|(id, entry)| {
+                entry.holds_body()
+                    && self.archive_allows(id)
+                    && (!self.is_archived()
+                        || !self.outside_boundary(&entry.envelope.author, entry.envelope.seq))
+            })
             .filter_map(|(id, entry)| match &entry.envelope.body {
                 body if let Some(sealed) = body.sealed() => Some((id, &*entry.envelope, sealed)),
                 _ => None,
@@ -293,7 +304,7 @@ impl Channel {
     /// under the rule of key updates: keys held are completed, never
     /// replaced. True when something was added.
     pub(crate) fn install_keys(&mut self, me: &PublicKey, epoch: &MsgId, keys: EpochKeys) -> bool {
-        if !self.epochs.contains_key(epoch) {
+        if !self.epochs.contains_key(epoch) || !self.shares_archived_key(epoch) {
             return false;
         }
         let ring = self.keyring.entry(me.clone()).or_default();
@@ -302,11 +313,7 @@ impl Channel {
                 ring.insert(epoch.clone(), keys);
                 true
             }
-            Some(held) if held.content.is_none() && held.control == keys.control => {
-                held.content = keys.content;
-                held.content.is_some()
-            }
-            Some(_) => false,
+            Some(held) => complete_epoch_key(held, keys),
         };
         if added {
             self.dirty.insert(me.clone());
@@ -331,11 +338,72 @@ impl Channel {
                 }
             })
             .collect();
+        let recovery: BTreeMap<_, BTreeSet<_>> = if self.is_archived() {
+            locals
+                .keys()
+                .filter_map(|author| {
+                    let epochs: BTreeSet<_> = self
+                        .archive_exclusions(author)
+                        .iter()
+                        .filter_map(|id| {
+                            let epoch = &self.entries[id].envelope.body.sealed()?.epoch;
+                            (!self.shares_archived_key(epoch)).then(|| epoch.clone())
+                        })
+                        .collect();
+                    (!epochs.is_empty()).then_some((author.clone(), epochs))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         for (id, envelope) in deliveries {
             if let Body::Acl(op) = &envelope.body
                 && let Some(keys) = op.keys()
             {
-                self.absorb(&id, &envelope, keys, locals, registry);
+                if self.archive_allows(&id) {
+                    self.absorb(&id, &envelope, keys, locals, registry);
+                }
+                if !recovery.is_empty() {
+                    self.restore_excluded_keys(&id, &envelope, keys, locals, registry, &recovery);
+                }
+            }
+        }
+    }
+
+    /// Restores only the out-of-bound epochs of an author's retained
+    /// excluded entries, for explicit recovery by that local author.
+    fn restore_excluded_keys(
+        &mut self,
+        id: &MsgId,
+        envelope: &Envelope,
+        keys: &KeyUpdate,
+        locals: &Locals,
+        registry: &Registry,
+        recovery: &BTreeMap<PublicKey, BTreeSet<MsgId>>,
+    ) {
+        for wrap in &keys.wraps {
+            let Some(epochs) = recovery.get(&wrap.recipient) else {
+                continue;
+            };
+            let Ok(bundle) = wrap.open(envelope.slot(), &locals[&wrap.recipient], registry) else {
+                continue;
+            };
+            let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
+            let fresh = bundle
+                .fresh
+                .filter(|_| keys.fresh)
+                .map(|key| (id.clone(), key));
+            for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
+                if epochs.contains(&epoch) {
+                    match ring.entry(epoch) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(delivered);
+                        }
+                        Entry::Occupied(mut entry) => {
+                            complete_epoch_key(entry.get_mut(), delivered);
+                        }
+                    }
+                }
             }
         }
     }

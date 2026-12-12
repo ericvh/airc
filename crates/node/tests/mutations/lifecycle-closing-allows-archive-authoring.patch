@@ -1,0 +1,7 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -414,3 +414,3 @@
+                 | LifecycleAction::ArchiveWithStructuralRanges { .. },
+-            ) => Err(crate::Error::ArchivedChannel),
++            ) => Ok(()),
+             Some(LifecycleAction::Delete) => Err(crate::Error::DeletedChannel),

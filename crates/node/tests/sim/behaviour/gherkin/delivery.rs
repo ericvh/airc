@@ -39,16 +39,6 @@ fn send_direct(s: &mut Scenario, author: String, text: String, recipient: String
     s.direct = Some(channel);
 }
 
-#[then(regex = r"^(.+) reads? these direct messages:$")]
-fn read_direct(s: &mut Scenario, readers: String, #[step] step: &cucumber::gherkin::Step) {
-    let channel = s.direct.clone().expect("send a direct message first");
-    let expected = expected_messages(step, "");
-    for reader in names(&readers) {
-        s.channel()
-            .check_history(reader, Some(&channel), None, 0, &expected, true);
-    }
-}
-
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]
 fn no_direct_copy(s: &mut Scenario, actor: String) {
     let channel = s.direct.clone().unwrap();
@@ -80,11 +70,13 @@ fn online(s: &mut Scenario, actor: String) {
     );
 }
 
-#[when(regex = r"^(\w+) restarts from the journal$")]
-fn restart(s: &mut Scenario, actor: String) {
+#[when(regex = r"^(\w+) restarts from the (journal|checkpoint)$")]
+fn restart(s: &mut Scenario, actor: String, source: String) {
     let c = s.channel();
     let (peer, identity) = &c.participants[&actor];
-    let journal = c.world.node(peer).take_stored();
+    let previous = c.world.node(peer);
+    let checkpoint = (source == "checkpoint").then(|| previous.checkpoint().unwrap());
+    let journal = previous.take_stored();
     let keys = Identity::named(&c.world.registry, c.world.suite, &actor);
     let mut node = common::node(c.world.registry.clone(), &peer.0, actor.as_bytes());
     assert_eq!(
@@ -92,8 +84,12 @@ fn restart(s: &mut Scenario, actor: String) {
             .unwrap(),
         *identity
     );
-    for entry in journal {
-        node.restore(entry).unwrap();
+    if let Some(checkpoint) = checkpoint {
+        node.restore_checkpoint(&checkpoint).unwrap();
+    } else {
+        for entry in journal {
+            node.restore(entry).unwrap();
+        }
     }
     node.restored();
     c.world.nodes.insert(peer.clone(), node);
@@ -104,13 +100,8 @@ fn restart(s: &mut Scenario, actor: String) {
 fn private_channel(s: &mut Scenario, actor: String, name: String) {
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
-        .create_channel(key, &name, &[], retry, now)
-        .unwrap();
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node.create_channel(key, &name, &[], retry, now).unwrap();
     assert!(s.channels.insert(name, id).is_none());
 }
 
@@ -121,11 +112,8 @@ fn forward(s: &mut Scenario, actor: String, text: String, source: String, commen
     let source = (!source.is_empty()).then(|| s.channels[&source].clone());
     let c = s.channel();
     let (peer, key) = &c.participants[&actor];
-    let now = c.world.now_ms;
-    let retry = c.world.fresh();
-    let id = c
-        .world
-        .node(peer)
+    let (node, retry, now) = c.world.fresh_request(peer);
+    let id = node
         .forward(
             key,
             &c.id,

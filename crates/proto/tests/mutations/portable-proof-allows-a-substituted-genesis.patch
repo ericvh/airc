@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle/proof.rs
++++ b/crates/proto/src/lifecycle/proof.rs
+@@ -231,5 +231,5 @@
+     let channel = statement.channel();
+     genesis.check(channel.suite())?;
+-    if &genesis.channel_id(registry)? != channel {
++    if genesis.channel_id(registry)?.suite() != channel.suite() {
+         return Err(Error::Invalid("lifecycle genesis does not match the group"));
+     }

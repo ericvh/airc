@@ -1,4 +1,4 @@
-use super::Channel;
+use super::{Channel, Destination, Party};
 use cucumber::arguments::quoted;
 use cucumber::{given, then, when};
 use serde_json::Value;
@@ -24,6 +24,15 @@ impl std::fmt::Debug for Scenario {
 }
 
 impl Scenario {
+    fn party_mut(&mut self, name: &str) -> &mut Party {
+        let channel = self.channel.as_mut().and_then(|c| c.parties.get_mut(name));
+        match (channel, self.compact.parties.get_mut(name)) {
+            (Some(party), None) | (None, Some(party)) => party,
+            (None, None) => panic!("unknown participant {name}"),
+            (Some(_), Some(_)) => panic!("ambiguous participant {name}"),
+        }
+    }
+
     fn channel(&mut self) -> &mut Channel {
         self.channel.as_mut().expect("create a channel first")
     }
@@ -35,20 +44,34 @@ fn share_channel(s: &mut Scenario, owner: String, writer: String) {
     s.channel = Some(Channel::new(&owner, &writer));
 }
 
-#[given(regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?$"#)]
-#[when(regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?$"#)]
-fn send(s: &mut Scenario, sender: String, body: String, parent: String) {
+fn destination(second: &str) -> Destination {
+    if second.is_empty() {
+        Destination::First
+    } else {
+        Destination::Second
+    }
+}
+
+#[given(
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?( in their second channel)?$"#
+)]
+#[when(
+    regex = r#"^(\w+) sends "([^"]+)"(?: as a reply to "([^"]+)")?( in their second channel)?$"#
+)]
+fn send(s: &mut Scenario, sender: String, body: String, parent: String, second: String) {
     s.channel().send(
+        destination(&second),
         &sender,
         &body,
         (!parent.is_empty()).then_some(parent.as_str()),
     );
 }
 
-#[given(regex = r#"^(\w+) receives "([^"]+)"$"#)]
-#[then(regex = r#"^(\w+) receives "([^"]+)"$"#)]
-fn receive(s: &mut Scenario, participant: String, body: String) {
-    s.channel().receive(&participant, &body);
+#[given(regex = r#"^(\w+) receives "([^"]+)"( in their second channel)?$"#)]
+#[then(regex = r#"^(\w+) receives "([^"]+)"( in their second channel)?$"#)]
+fn receive(s: &mut Scenario, participant: String, body: String, second: String) {
+    s.channel()
+        .receive(destination(&second), &participant, &body);
 }
 
 #[then(
@@ -110,18 +133,12 @@ fn watch_result(
 
 #[when(regex = r"^(\w+) restarts the daemon$")]
 fn restart(s: &mut Scenario, participant: String) {
-    let channel = s
-        .channel
-        .as_mut()
-        .and_then(|channel| channel.parties.get_mut(&participant));
-    let compact = s.compact.parties.get_mut(&participant);
-    let party = match (channel, compact) {
-        (Some(party), None) | (None, Some(party)) => party,
-        (Some(_), Some(_)) => panic!("more than one daemon for {participant}"),
-        (None, None) => panic!("no daemon for {participant}"),
-    };
-    party.stop();
-    party.start();
+    s.party_mut(&participant).restart();
+}
+
+#[when(regex = r"^(\w+) goes offline$")]
+fn offline(s: &mut Scenario, participant: String) {
+    s.party_mut(&participant).stop();
 }
 
 #[test]

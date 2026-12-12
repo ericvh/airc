@@ -268,6 +268,7 @@ impl Node {
 
     /// Writes a pending notice in the direct channel with its recipient.
     fn send_notice(&mut self, notice: &PendingNotice, now_ms: u64) -> crate::Result<MsgId> {
+        self.require_lifecycle_writable(&notice.channel)?;
         let idem = derived_idem(
             &self.registry,
             notice.channel.suite(),
@@ -380,11 +381,17 @@ impl Node {
         (notice.moderator == sealed.moderator).then_some(notice)
     }
 
+    pub(super) fn discard_channel_notices(&mut self, channel: &ChannelId) {
+        self.notices
+            .retain(|queued| &queued.notice.channel != channel);
+    }
+
     /// Restores a sealed notice the journal or a checkpoint kept. A notice
     /// whose moderator is no longer local is dropped, as
     /// [`Node::send_pending_notices`] would drop it.
     pub(super) fn restore_sealed_notice(&mut self, sealed: SealedNotice) {
         if let Some(notice) = self.open_notice(&sealed)
+            && self.require_not_deleted(&notice.channel).is_ok()
             && !self.notices.iter().any(|q| q.notice == notice)
         {
             self.notices.push(QueuedNotice { notice, sealed });
@@ -396,7 +403,9 @@ impl Node {
     /// replaces the clear record: see [`Node::holds_clear_notices`].
     pub(super) fn restore_clear_notice(&mut self, notice: PendingNotice) -> crate::Result<()> {
         self.clear_notices = true;
-        if self.notices.iter().any(|q| q.notice == notice) {
+        if self.require_not_deleted(&notice.channel).is_err()
+            || self.notices.iter().any(|q| q.notice == notice)
+        {
             return Ok(());
         }
         match self.seal_notice(&notice) {

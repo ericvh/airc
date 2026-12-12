@@ -770,6 +770,99 @@ family during channel sync. Frame contents, limits, and pacing are in
 [Succession](succession.md#distribution).
 [Frame codec](../crates/proto/src/migration/exchange.rs)
 
+### Channel lifecycle statements
+
+A detached channel lifecycle statement begins with version 1 followed
+by canonical postcard fields for the group ID and the transition.
+The action tags are the original heads-only archive, deletion, and
+archive with structural ranges, in that order. Both archive actions
+commit to the exact ordered author heads used by cutover history. An
+archive with structural ranges also commits to the positions whose
+headers can establish ancestry without sharing their bodies or applying
+their ACL operations. The group suite hashes the versioned statement under
+`airc/channel-lifecycle-statement/v1`. A signed approval under
+`airc/channel-lifecycle-approval/v1` binds that digest, the claimed
+approver and authority head, and the signer. The statement is at most
+1 KiB and each signed approval payload is at most 8 KiB.
+
+A genesis observer approval must be signed by the original seat key
+and name a deletion. A successor observer key uses the same suite and
+cites a seat transfer.
+
+A detached seat transfer is bounded to 32 KiB. The former and successor
+keys sign the versioned group ID, original seat, rotation ID, preceding
+transfer commitment, and both keys under
+`airc/channel-lifecycle-seat-transfer/v1`. The first transfer starts at
+the seat in the genesis. Each continuation follows the preceding
+commitment and names its successor as the former key. The transfer's
+commitment hashes the signed statement in the group's suite.
+
+### Portable channel lifecycle proofs
+
+A portable proof begins with version 1. In order it carries the detached
+statement, the canonical group genesis, optional detached archive boundary,
+signed approvals, detached seat transfers, and detached owner records.
+The genesis contains public group terms and keys. The epoch wraps from
+the original Create envelope stay in the channel log. The total proof
+limit is 34 MiB. The decoder also bounds the genesis and each evidence
+list before decoding its entries.
+
+The boundary field for a heads-only archive holds the unchanged cutover
+history encoding. An archive with structural ranges carries a version-1
+boundary with that history as a byte string followed by up to 65,536
+inclusive ranges. Each range gives a zero-based `u16` author index into
+the canonical heads and two `u64` sequence positions. Ranges are ordered
+by author and position. Ranges for one author cannot overlap or touch,
+and each lies within its head. The creator's genesis cannot be structural.
+The group's suite hashes the versioned boundary under
+`airc/channel-archive-boundary/v1`. The boundary has an 18 MiB limit within
+the proof's total limit. Readers distinguish an empty signed range list
+from a heads-only proof, which carries no signed range information.
+
+The expected group ID authenticates the genesis by its hash. Creator
+delegation links must verify and share a historical validity window.
+The proof includes one approval from the creating owner and, for
+deletion, one from every genesis observer seat. Approvals are ordered by
+authority with the owner first. Seat transfers are ordered by seat and
+preceding digest, starting with the genesis position. Each successor
+key and accepted rotation ID occurs at most once across these paths.
+Owner records follow predecessor order from enrollment and include the
+creating owner's genesis key on the verified path.
+
+The node compares a received proof for a tracked group with its pinned
+owner paths and held seat evidence. It can check authority before the
+genesis envelope arrives. For archive history it verifies the committed
+heads against the held author logs before durably selecting it. A selected
+archive enforces its signed structural ranges even if the recipient lacks
+the source replica's evidence. Purge remains open.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Proof codec](../crates/proto/src/lifecycle/proof.rs)
+
+### Lifecycle exchange frames
+
+`00 41 49 52 43 08 01` precedes a canonical postcard payload with `Offer`,
+`Read`, `Page`, and `Known`, in that order. The group ID and a digest of the
+encoded proof under `airc/channel-lifecycle-proof/v1` identify one proof
+including its approvals. Renewal can change this digest while keeping the
+same statement. The new frame family leaves existing sync and envelope
+versions unchanged.
+
+`Read` and `Page` start at offsets aligned to the 1 MiB page size. The last
+page carries the remaining bytes. A complete proof is at most 34 MiB. One
+endpoint answers at most eight page requests a second. A node pulls one
+proof per endpoint and keeps at most two transfers across endpoints. An
+idle pull expires at one minute, a pull still in progress at two minutes.
+
+Only authenticated group routes carry offers, reads, pages, or receipt
+acknowledgements. A signed current or former member binding authorizes
+proof exchange. Sponsored mailbox routes require their transport key.
+A recipient sends `Known` only for a selected or pending durable receipt
+matching the offered digest. The acknowledgement permits ordinary archive
+backfill under the sender's existing history authorization. The exchange
+carries deletions and archives with signed structural ranges.
+[ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) ·
+[Frame codec](../crates/proto/src/lifecycle/exchange.rs)
+
 ### Name advertisement frames
 
 A daemon with `advertise_name` sends its primary identity's
@@ -938,14 +1031,22 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 - The issuer admits only while its node runs.
 - The invitation carries its expiry. The holder's node refuses an expired one and stops asking when it expires.
 - An identity the channel removed is not admitted by an invitation. Bringing it back takes a grant.
+- After a group archives or is deleted, the full invitation's issuer
+  replaces each usable bearer secret with proof-only verifiers bound to
+  the channel and original expiry. The same authenticated `Join` route can
+  fetch the portable [lifecycle proof](adr/0075-owner-channel-archive-and-deletion.md#deliver-the-decision-after-a-peer-reconnects).
+  It grants no membership or history transfer. If the invitee can verify
+  the archive's authority but lacks its underlying history, it can keep
+  polling the issuing peer for a later proof until expiry.
 
 ### Compact key sharing
 
 Compact invitations and contacts use `invite:v4.` and `contact:v3.` with
 canonical unpadded base64url. They contain an endpoint and a full SHA-384
 fingerprint of its peer authentication key. The daemon opens a dedicated
-`airc/compact/1` QUIC connection with `X25519MLKEM768` and exchanges the
-same exporter-bound peer proofs as `airc/2`. It checks the proof and
+QUIC connection with `X25519MLKEM768` and offers `airc/compact/2` and
+`airc/compact/1` in that order. Either version exchanges the same
+exporter-bound peer proofs as `airc/2`. It checks the proof and
 receives a readiness byte before sending the bearer secret. The protocol
 uses one bidirectional stream for the proof and a second for the compact
 request and its reply. The ordinary datagram queue carries the resulting
@@ -956,7 +1057,19 @@ KEM key, delegation chain, and the 32-byte invitation secret under
 `airc/join/v2`. The issuer commits the grant and its use in one
 transaction. Contact resolution returns the bundle committed to in the
 token. The holder verifies that fingerprint before using the bundle.
-Full invitations and contacts retain their existing format.
+For an archived or deleted group, an otherwise usable compact invitation
+can retrieve the selected portable lifecycle proof from its issuer. The
+issuer retains the invitation verifier, channel, original expiry and peer
+key fingerprint. It discards admission metadata and exhausted verifiers.
+The `airc/compact/2` reply carries the proof reference on the request
+stream and the bounded proof on one unidirectional stream. The invitee
+reads at most two such proofs at once per endpoint process. The issuer
+checks pins and expiry throughout the transfer and revokes the transfer
+if the proof is superseded. The invitee checks the reference and records
+the proof after verifying its authority. The proof exchange adds no
+membership, history access, or ordinary sync route. Version 1 returns
+its existing refusal for a closed group. Invitation and contact token
+formats are unchanged.
 [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) ·
 [Compact messages](../crates/proto/src/compact.rs)
 

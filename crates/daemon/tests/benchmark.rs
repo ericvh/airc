@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airc_api::{api::Request, client, text};
-use airc_daemon::{Options, state::Keys};
 use airc_net::{PeerAddr, PeerId};
 use airc_state::Paths;
 use common::{Daemon, directory};
@@ -30,27 +29,6 @@ fn count(name: &str, default: usize) -> usize {
 /// Whether the switch `name` is on: unset or anything but `0`.
 fn switch(name: &str) -> bool {
     std::env::var(name).map_or(true, |value| value != "0")
-}
-
-impl Daemon {
-    /// Creates keys at `paths` and starts a daemon there.
-    async fn create(paths: &Paths, advertise_name: bool) -> Self {
-        Keys::create(paths, None).unwrap();
-        Self::start_with(Options {
-            advertise_name,
-            ..common::options(paths)
-        })
-        .await
-    }
-
-    async fn try_call(&self, request: Value) -> Result<Value, client::Error> {
-        let request: Request = serde_json::from_value(request).unwrap();
-        client::call(&self.paths, &request).await
-    }
-
-    async fn call(&self, request: Value) -> Value {
-        self.try_call(request).await.unwrap()
-    }
 }
 
 /// Runs `request` `samples` times and prints its latency.
@@ -83,12 +61,7 @@ async fn benchmark_reads() {
     let samples = count("AIRC_BENCH_SAMPLES", 300);
     let root = directory("airc-bench-");
     let daemon = Daemon::create(&Paths::at(root.path().join("reader")), false).await;
-    let channel = daemon
-        .call(json!({ "op": "channel_create", "name": "reads" }))
-        .await["channel"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let channel = daemon.create_group("reads").await.channel;
     let mut ids = Vec::with_capacity(messages);
     for number in 0..messages {
         let written = daemon
@@ -180,13 +153,7 @@ async fn benchmark_peer_list() {
         .await;
     let mut tokens = Vec::with_capacity(channels);
     for number in 0..channels {
-        let channel = hub
-            .call(json!({ "op": "channel_create", "name": format!("channel {number}") }))
-            .await["channel"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        tokens.push(channel);
+        tokens.push(hub.create_group(&format!("channel {number}")).await.channel);
     }
     let mut peers = Vec::with_capacity(named);
     for number in 0..named {
@@ -201,20 +168,7 @@ async fn benchmark_peer_list() {
         // Each named peer joins two channels and writes in them, so its
         // card is found among the hub's messages.
         for channel in [&tokens[number % channels], &tokens[(number + 1) % channels]] {
-            let invitation = hub
-                .call(json!({
-                    "op": "channel_invite",
-                    "channel": channel,
-                    "role": "writer",
-                    "history": "full",
-                    "ttl_ms": 3_600_000,
-                    "uses": 1,
-                }))
-                .await;
-            let token = invitation["invite"].as_str().unwrap().to_owned();
-            daemon
-                .call(json!({ "op": "channel_join", "channel": token }))
-                .await;
+            daemon.join_writer(&hub, channel).await;
         }
         peers.push(daemon);
     }
@@ -403,29 +357,7 @@ async fn sync_and_requests(
     for number in 0..messages {
         let text = format!("{phase} probe {number}");
         let start = Instant::now();
-        member
-            .call(json!({ "op": "message_send", "channel": channel, "text": text }))
-            .await;
-        time::timeout(DEADLINE, async {
-            loop {
-                let page = hub
-                    .call(json!({
-                        "op": "message_read",
-                        "channel": channel,
-                        "after": after,
-                        "wait_ms": 10_000,
-                    }))
-                    .await;
-                for item in page["items"].as_array().unwrap() {
-                    after = after.max(item["position"].as_u64().unwrap());
-                    if item["text"] == text.as_str() {
-                        return;
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("{phase}: message {number} did not arrive"));
+        member.deliver(hub, channel, &text, &mut after).await;
         delivery.push(start.elapsed());
     }
     let status: Request = serde_json::from_value(json!({ "op": "status" })).unwrap();
@@ -461,41 +393,14 @@ async fn benchmark_busy_ingress() {
     let root = directory("airc-bench-");
     let hub = Daemon::create(&Paths::at(root.path().join("hub")), false).await;
     let member = Daemon::create(&Paths::at(root.path().join("member")), false).await;
-    let channel = hub
-        .call(json!({ "op": "channel_create", "name": "busy" }))
-        .await["channel"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invitation = hub
-        .call(json!({
-            "op": "channel_invite",
-            "channel": channel,
-            "role": "writer",
-            "history": "full",
-            "ttl_ms": 3_600_000,
-            "uses": 1,
-        }))
-        .await;
-    member
-        .call(json!({ "op": "channel_join", "channel": invitation["invite"] }))
-        .await;
+    let channel = hub.create_group("busy").await.channel;
+    member.join_writer(&hub, &channel).await;
     if switch("AIRC_BENCH_ADD_MEMBER") {
         let member_addr = member.call(json!({ "op": "status" })).await["addr"].clone();
         hub.call(json!({ "op": "peer_add", "addr": member_addr }))
             .await;
     }
-    time::timeout(DEADLINE, async {
-        while member
-            .try_call(json!({ "op": "message_send", "channel": channel, "text": "admitted" }))
-            .await
-            .is_err()
-        {
-            time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the member was not admitted");
+    member.wait_for_admission(&channel).await;
     sync_and_requests("idle", &hub, &member, &channel, messages, samples).await;
 
     let hub_addr = hub.call(json!({ "op": "status" })).await["addr"]

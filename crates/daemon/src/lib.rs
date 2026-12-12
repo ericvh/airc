@@ -9,6 +9,7 @@
 pub(crate) use airc_api::{api, discovery, local, text};
 mod backup;
 mod check;
+mod history_files;
 pub mod identity;
 mod owner_contacts;
 pub mod owner_history;

@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -72,3 +72,4 @@
+         let held = self.order();
+-        proposed < held || (proposed == held && self.approvals != approvals)
++        proposed.0 < held.0 || (proposed.0 == held.0 && proposed.1 > held.1)
++            || (proposed == held && self.approvals != approvals)
+     }

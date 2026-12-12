@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::bytes::Bytes;
 use tokio_util::codec::FramedRead;
 
-use crate::api::{self, Request, Response};
+use crate::api::{self, Operation, Request, Response};
 use crate::local::{self, BlockingStream};
 use airc_state::Paths;
 
@@ -62,6 +62,21 @@ impl Error {
     }
 }
 
+/// Checks the portable proof and returns the action signed for this exact group.
+/// The daemon still checks the proof against its latest local authority evidence.
+pub fn lifecycle_proof_action(
+    channel: &airc_proto::ChannelId,
+    bytes: &[u8],
+) -> Result<airc_proto::lifecycle::LifecycleAction, api::Error> {
+    let proof = airc_proto::lifecycle::LifecycleProof::from_bytes(
+        bytes,
+        channel,
+        &airc_crypto::Registry::default(),
+    )
+    .map_err(|error| api::Error::invalid(error.to_string()))?;
+    Ok(proof.statement().action().clone())
+}
+
 /// A connection to a daemon.
 pub struct Client {
     stream: BufReader<BlockingStream>,
@@ -70,6 +85,55 @@ pub struct Client {
 }
 
 impl Client {
+    /// Submits a signed lifecycle proof in bounded local API requests.
+    /// The final response reports the selected decision and local purge state.
+    pub fn submit_lifecycle_proof(
+        &mut self,
+        channel: airc_proto::ChannelId,
+        proof: &[u8],
+    ) -> Result<serde_json::Value, Error> {
+        use airc_proto::lifecycle::LifecycleProofRef;
+        use airc_proto::limits::LIFECYCLE_PAGE_BYTES;
+
+        if proof.is_empty() {
+            return Err(api::Error::argument("lifecycle proof").into());
+        }
+        let reference = LifecycleProofRef::new(channel, proof, &airc_crypto::Registry::default())
+            .map_err(|error| api::Error::invalid(error.to_string()))?;
+        let channel = crate::text::channel(&reference.channel);
+        let digest = crate::text::hex(&reference.digest.bytes);
+        let total_bytes = u32::try_from(proof.len()).expect("protocol proof limit fits u32");
+        let mut offset = 0;
+        while offset < total_bytes {
+            let start = offset as usize;
+            let end = (start + LIFECYCLE_PAGE_BYTES).min(proof.len());
+            let part = &proof[start..end];
+            let value = self.call(&Request::ChannelLifecycleSubmit {
+                channel: channel.clone(),
+                digest: digest.clone(),
+                total_bytes,
+                offset,
+                part: crate::text::hex(part),
+            })?;
+            let response: api::LifecycleSubmission =
+                serde_json::from_value(value.clone()).map_err(|_| Error::Protocol)?;
+            if (response.received as usize) < end || response.received > total_bytes {
+                return Err(Error::Protocol);
+            }
+            if let Some(status) = response.status {
+                if response.disposition.is_none()
+                    || response.received != total_bytes
+                    || status.channel != channel
+                {
+                    return Err(Error::Protocol);
+                }
+                return Ok(value);
+            }
+            offset = response.received;
+        }
+        Err(Error::Protocol)
+    }
+
     /// Connects to the daemon of a state directory.
     pub fn connect(paths: &Paths) -> Result<Self, Error> {
         let stream =
@@ -110,7 +174,7 @@ impl Client {
                 "the daemon's response exceeds the local API line limit",
             )));
         }
-        response_value(&answer)
+        response_value(&answer, request.operation())
     }
 
     /// Sends a request and decodes its result.
@@ -142,7 +206,7 @@ pub async fn call_as(
 ) -> Result<serde_json::Value, Error> {
     let mut stream = async_connection(paths).await?;
     let answer = exchange(&mut stream, request, identity).await?;
-    async_response(answer)
+    async_response(answer, request.operation())
 }
 
 /// Binds a connection to a currently admitted helper and sends one request
@@ -153,7 +217,10 @@ pub async fn call_helper(
     request: &Request,
 ) -> Result<serde_json::Value, Error> {
     let mut stream = bind_helper(paths, identity).await?;
-    async_response(exchange(&mut stream, request, None).await?)
+    async_response(
+        exchange(&mut stream, request, None).await?,
+        request.operation(),
+    )
 }
 
 /// An asynchronous connection. The buffered reader lets a relay watch for
@@ -182,14 +249,14 @@ async fn exchange(
     Ok(local::next_line(stream).await?)
 }
 
-fn async_response(answer: Option<Bytes>) -> Result<serde_json::Value, Error> {
+fn async_response(answer: Option<Bytes>, operation: Operation) -> Result<serde_json::Value, Error> {
     let Some(answer) = answer else {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
             "the daemon closed the connection before replying",
         )));
     };
-    response_value(&answer)
+    response_value(&answer, operation)
 }
 
 async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error> {
@@ -197,9 +264,11 @@ async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error>
     let bind = Request::SubBind {
         identity: identity.to_owned(),
     };
-    let bound: api::Sub =
-        serde_json::from_value(async_response(exchange(&mut stream, &bind, None).await?)?)
-            .map_err(|_| Error::Protocol)?;
+    let bound: api::Sub = serde_json::from_value(async_response(
+        exchange(&mut stream, &bind, None).await?,
+        bind.operation(),
+    )?)
+    .map_err(|_| Error::Protocol)?;
     let canonical = crate::text::parse_identity(identity).map(|key| crate::text::identity(&key));
     if canonical.as_deref() != Some(&bound.identity) || !bound.member {
         return Err(Error::Protocol);
@@ -268,9 +337,27 @@ fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Erro
     Ok(line)
 }
 
-fn response_value(answer: &[u8]) -> Result<serde_json::Value, Error> {
+fn response_value(answer: &[u8], operation: Operation) -> Result<serde_json::Value, Error> {
     let response: Response = serde_json::from_slice(answer).map_err(|_| Error::Protocol)?;
-    Ok(response.into_result().ok_or(Error::Protocol)??)
+    match response
+        .into_result()
+        .ok_or(Error::Protocol)?
+        .map_err(Error::Api)
+    {
+        Err(error)
+            if matches!(
+                operation,
+                Operation::ChannelGuide | Operation::ChannelGuideSet
+            ) && error.unknown_operation(operation.as_str()) =>
+        {
+            Err(Error::Api(api::Error {
+                code: "unsupported_daemon".into(),
+                message: "this daemon does not support channel guides".into(),
+                retryable: false,
+            }))
+        }
+        answer => answer,
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +389,29 @@ mod tests {
         let error = check_version(&status(api::API_VERSION + 1)).unwrap_err();
         assert!(matches!(error, Error::Version { daemon } if daemon == api::API_VERSION + 1));
         assert!(error.to_string().contains("version 2"), "{error}");
+    }
+
+    #[test]
+    fn pre_guide_daemons_report_the_missing_operation_as_unsupported() {
+        for guide in [Operation::ChannelGuide, Operation::ChannelGuideSet] {
+            let response = serde_json::json!({
+                "ok": false,
+                "error": {
+                    "code": "invalid_request",
+                    "message": format!("unknown variant `{}`, expected `status`", guide.as_str()),
+                    "retryable": false,
+                }
+            })
+            .to_string();
+            let error = response_value(response.as_bytes(), guide).unwrap_err();
+            assert!(
+                matches!(error, Error::Api(error) if error.code == "unsupported_daemon"
+                    && error.message == "this daemon does not support channel guides"
+                    && !error.retryable)
+            );
+            let unrelated = response_value(response.as_bytes(), Operation::Status).unwrap_err();
+            assert!(unrelated.unknown_operation(guide.as_str()));
+        }
     }
 
     #[tokio::test]

@@ -80,6 +80,7 @@ impl Shared {
             }
             self.rejoin(&mut core);
             self.forget_join_observations(&mut core);
+            core.lifecycle_uploads.expire(Instant::now());
         }
         if ticks.is_multiple_of(SYNC_EVERY * 3) {
             for peer in self.transport.connected() {
@@ -136,7 +137,12 @@ impl Shared {
     pub(super) fn tend_successions(&self, core: &mut Core) {
         let at = now();
         for (source, succession) in core.node.successions() {
-            if succession.disputed {
+            if succession.disputed
+                || core
+                    .node
+                    .require_lifecycle_writable(&succession.successor)
+                    .is_err()
+            {
                 continue;
             }
             core.node.join(&succession.successor);
@@ -168,20 +174,20 @@ impl Shared {
         }
         let at = now();
         let mut changed = false;
-        for request in requests {
+        for (peer, request) in requests {
             let channel = text::channel(&request.channel);
-            let secret = text::hex(&request.secret);
-            let Some(index) = core.saved.invites.iter().position(|i| {
-                // The comparison takes the same time wherever the secrets differ.
-                let differing = i
-                    .secret
-                    .bytes()
-                    .zip(secret.bytes())
-                    .fold(i.secret.len() ^ secret.len(), |d, (a, b)| {
-                        d | usize::from(a ^ b)
-                    });
-                differing == 0 && i.channel == channel && i.expires_ms > at && i.uses > 0
-            }) else {
+            if core
+                .node
+                .require_lifecycle_writable(&request.channel)
+                .is_err()
+            {
+                if let Some(expires) = core.saved.closed_invitation(&channel, &request.secret, at) {
+                    core.node
+                        .offer_lifecycle_to_invitee(&peer, &request.channel, expires, at);
+                }
+                continue;
+            }
+            let Some(index) = core.saved.live_invitation(&channel, &request.secret, at) else {
                 continue;
             };
             let Ok(members) = core.node.members(&request.channel) else {
@@ -238,6 +244,7 @@ impl Shared {
     /// Repeats the join requests not yet answered and forgets the answered
     /// ones.
     pub(super) fn rejoin(&self, core: &mut Core) {
+        core.node.reset_invitation_lifecycle_expectations();
         if core.saved.joins.is_empty() {
             return;
         }
@@ -252,14 +259,21 @@ impl Shared {
                 .node
                 .members(&invite.channel)
                 .is_ok_and(|members| members.contains_key(&me));
-            if member || invite.expires_ms <= now() {
+            if member
+                || invite.expires_ms <= now()
+                || core
+                    .node
+                    .require_lifecycle_writable(&invite.channel)
+                    .is_err()
+            {
                 continue;
             }
-            let _ = core.node.request_join(
+            let _ = core.node.request_join_until(
                 &me,
                 &invite.addr.peer,
                 &invite.channel,
                 invite.secret,
+                invite.expires_ms,
                 now(),
             );
             pending.push(token);

@@ -1,0 +1,9 @@
+--- a/crates/proto/src/lifecycle/proof.rs
++++ b/crates/proto/src/lifecycle/proof.rs
+@@ -74,5 +74,5 @@
+         let (statement_bytes, rest) = take::<&[u8]>(payload)?;
+         let statement = LifecycleStatement::from_bytes(statement_bytes, registry)?;
+-        if statement.channel() != expected {
++        if statement.channel().is_direct() && statement.channel() != expected {
+             return Err(Error::Invalid("lifecycle proof names another group"));
+         }

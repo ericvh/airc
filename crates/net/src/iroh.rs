@@ -28,9 +28,11 @@
 //! Local address advertisements and DNS lookups are configurable.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
@@ -38,7 +40,7 @@ use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey}
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{KeyFingerprint, OsEntropy, PublicKey, Registry, Suite};
 
-use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
+use crate::{Config, Contact, Datagram, DatagramPermit, Limits, PeerAddr, PeerId, Relays};
 
 mod addresses;
 mod admission;
@@ -254,6 +256,7 @@ struct Shared {
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
     compact: Mutex<compact::State>,
+    compact_proof_reads: tokio::sync::Semaphore,
 }
 
 /// A signing key of suite `0x0003` and its verification key.
@@ -584,11 +587,74 @@ impl Shared {
         });
     }
 
-    async fn send_on(connection: &Connection, bytes: &[u8]) -> Result<(), Error> {
+    async fn send_on(
+        connection: &Connection,
+        bytes: &[u8],
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
+        let Some(permit) = permit else {
+            return Self::send_frame(connection, bytes, None).await;
+        };
+        tokio::select! {
+            biased;
+            () = permit.revoked() => Ok(()),
+            sent = Self::send_frame(connection, bytes, Some(permit)) => sent,
+        }
+    }
+
+    async fn send_frame(
+        connection: &Connection,
+        bytes: &[u8],
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
         let failed = |e: &dyn std::fmt::Display| Error::Send(e.to_string());
-        let mut stream = connection.open_uni().await.map_err(|e| failed(&e))?;
-        stream.write_all(bytes).await.map_err(|e| failed(&e))?;
-        stream.finish().map_err(|e| failed(&e))
+        let stream = connection.open_uni().await.map_err(|e| failed(&e))?;
+        let mut pending = PendingDatagram(Some(stream));
+        if permit.is_some_and(|permit| !permit.is_valid()) {
+            return Ok(());
+        }
+        let stream = pending.0.as_mut().expect("open stream");
+        if let Some(permit) = permit {
+            let mut write = pin!(stream.write_all(bytes));
+            // Each poll may admit bytes to QUIC. Serialize every admission
+            // and the final completion with revocation.
+            let written = poll_fn(|cx| {
+                permit
+                    .while_valid(|| write.as_mut().poll(cx))
+                    .map_or(Poll::Ready(None), |poll| poll.map(Some))
+            })
+            .await;
+            let Some(written) = written else {
+                return Ok(());
+            };
+            written.map_err(|e| failed(&e))?;
+        } else {
+            stream.write_all(bytes).await.map_err(|e| failed(&e))?;
+        }
+        let mut finish = || {
+            pending
+                .0
+                .take()
+                .expect("open stream")
+                .finish()
+                .map_err(|e| failed(&e))
+        };
+        match permit {
+            Some(permit) => permit.while_valid(finish).unwrap_or(Ok(())),
+            None => finish(),
+        }
+    }
+}
+
+/// Resets an unfinished frame even if its send future is canceled. Iroh
+/// otherwise finishes the stream when the send half is dropped.
+struct PendingDatagram(Option<SendStream>);
+
+impl Drop for PendingDatagram {
+    fn drop(&mut self) {
+        if let Some(stream) = self.0.as_mut() {
+            let _ = stream.reset(0u8.into());
+        }
     }
 }
 
@@ -642,7 +708,12 @@ impl Transport {
         let alpns = if v1_only {
             vec![ALPN_V1.to_vec()]
         } else {
-            vec![ALPN.to_vec(), ALPN_V1.to_vec(), compact::ALPN.to_vec()]
+            vec![
+                ALPN.to_vec(),
+                ALPN_V1.to_vec(),
+                compact::ALPN_LIFECYCLE.to_vec(),
+                compact::ALPN.to_vec(),
+            ]
         };
         let relay_map = relay_mode.relay_map();
         let mut builder = Endpoint::builder(presets::Empty)
@@ -701,6 +772,7 @@ impl Transport {
             live: Mutex::default(),
             contacts: Mutex::default(),
             compact: Mutex::default(),
+            compact_proof_reads: tokio::sync::Semaphore::new(compact::MAX_PROOF_READS),
         });
         tokio::spawn(Arc::clone(&shared).accept());
         Ok(Self {
@@ -972,17 +1044,32 @@ impl Transport {
     /// Sends `bytes` to `to`, connecting first if needed. One further
     /// attempt is made on a new connection if the held one has failed.
     pub async fn send(&self, to: &PeerId, bytes: &[u8]) -> Result<(), Error> {
+        self.send_if(to, bytes, None).await
+    }
+
+    async fn send_if(
+        &self,
+        to: &PeerId,
+        bytes: &[u8],
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
+        if permit.is_some_and(|permit| !permit.is_valid()) {
+            return Ok(());
+        }
         if bytes.len() > MAX_DATAGRAM_BYTES {
             return Err(Error::TooLarge);
         }
         let remote = endpoint_id(to)?;
         let connection = self.shared.connection(remote).await?;
-        if Shared::send_on(&connection, bytes).await.is_ok() {
+        if Shared::send_on(&connection, bytes, permit).await.is_ok() {
+            return Ok(());
+        }
+        if permit.is_some_and(|permit| !permit.is_valid()) {
             return Ok(());
         }
         self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
-        Shared::send_on(&connection, bytes).await
+        Shared::send_on(&connection, bytes, permit).await
     }
 
     /// Sends a datagram requiring a peer authentication proof on an already
@@ -994,9 +1081,26 @@ impl Transport {
         bytes: &[u8],
         required_proof: Option<KeyFingerprint>,
     ) -> Result<(), Error> {
+        self.send_with_peer_proof_if(to, bytes, required_proof, None)
+            .await
+    }
+
+    /// Sends while the caller's queued datagram remains authorized. Checks
+    /// again as bytes enter the stream and before completing the frame.
+    /// A revoked send returns success without finishing the datagram.
+    pub async fn send_with_peer_proof_if(
+        &self,
+        to: &PeerId,
+        bytes: &[u8],
+        required_proof: Option<KeyFingerprint>,
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
         let Some(required_proof) = required_proof else {
-            return self.send(to, bytes).await;
+            return self.send_if(to, bytes, permit).await;
         };
+        if permit.is_some_and(|permit| !permit.is_valid()) {
+            return Ok(());
+        }
         if bytes.len() > MAX_DATAGRAM_BYTES {
             return Err(Error::TooLarge);
         }
@@ -1035,7 +1139,7 @@ impl Transport {
                     .map(|held| held.connection.clone())
             })
             .ok_or(Error::PeerAuthUnpinned)?;
-        Shared::send_on(&connection, bytes).await
+        Shared::send_on(&connection, bytes, permit).await
     }
 
     /// The next received datagram. `None` after [`Transport::close`].

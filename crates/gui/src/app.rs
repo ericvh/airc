@@ -1,6 +1,6 @@
 //! Desktop workspace state and frame lifecycle.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
 use airc_state::Paths;
@@ -28,6 +28,7 @@ mod compose;
 mod connections;
 mod drop;
 mod events;
+mod lifecycle;
 mod menu;
 mod mutes;
 mod notify;
@@ -57,6 +58,8 @@ pub struct Chat {
     mutes: mutes::DesktopMutes,
     /// The countdowns whose end this client notifies its user of.
     countdowns: crate::countdown::Watch,
+    /// Tombstones learned for the selected daemon.
+    deleted_channels: BTreeSet<String>,
     worker: Option<Worker>,
     now: Instant,
     workspace_poll: Poll,
@@ -84,6 +87,11 @@ enum Picked {
         channel: String,
         message: String,
         attachment: airc_api::api::AttachmentRef,
+    },
+    /// A lifecycle file belonging to one channel window.
+    Lifecycle {
+        target: crate::channel_window::lifecycle::Target,
+        pick: crate::channel_window::lifecycle::Pick,
     },
     /// The profile picture.
     Picture,
@@ -236,9 +244,15 @@ impl Chat {
             settings.update_checked_ms,
             remote.is_none(),
         );
-        let countdowns = crate::countdown::Watch::kept(
+        let mut countdowns = crate::countdown::Watch::kept(
             settings.countdowns_for(remote.as_ref().map(|tunnel| &tunnel.profile)),
         );
+        let deleted_channels = if remote.is_none() {
+            countdowns.forget_channels(|channel| settings.local_channel_deleted(channel));
+            settings.deleted_local_channels.clone()
+        } else {
+            BTreeSet::new()
+        };
         Self {
             app,
             ctx: ctx.clone(),
@@ -252,6 +266,7 @@ impl Chat {
             alerts_poll: Poll::default(),
             mutes: mutes::DesktopMutes::from_settings(settings),
             countdowns,
+            deleted_channels,
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),

@@ -1,4 +1,4 @@
-"""Tests for release retries using local Git and Pages responses."""
+"""Tests for release packaging, Homebrew updates, and Pages retries."""
 
 from argparse import Namespace
 from collections import Counter
@@ -105,7 +105,7 @@ class PagesTests(unittest.TestCase):
                                  read=Mock(return_value=""),
                                  check_macos=Mock(),
                                  run=Mock()),
-                  patch.object(release.sys, "platform", "darwin")):
+                  patch.object(release, "require_apple_silicon")):
                 release.publish(args)
                 release.read.assert_called_once_with("git", "tag", "--list", "v0.2.5")
                 release.check_macos.assert_called_once_with(output, "0.2.5", REVISION)
@@ -128,6 +128,35 @@ class GitHubReleaseTests(unittest.TestCase):
               patch.object(release, "release_info", return_value=live)):
             with self.assertRaisesRegex(release.ReleaseError, r"is missing assets: cli\.zip"):
                 release.verify_github_release(tag, expected)
+
+
+class MacOSPackageTests(unittest.TestCase):
+    def test_rejects_universal_programs(self):
+        with patch.object(release, "read", return_value="arm64 x86_64") as read:
+            with self.assertRaisesRegex(release.ReleaseError, "must contain only arm64"):
+                release.check_program(Path("airc"), "airc", "0.3.1")
+        read.assert_called_once_with("lipo", "-archs", Path("airc"))
+
+
+class HomebrewTests(unittest.TestCase):
+    def test_upgrades_the_cask_to_arm64_and_accepts_a_published_retry(self):
+        pattern = rf'  version "({release.VERSION})"$'
+        original = ('cask "airc" do\n'
+                    '  version "0.3.0"\n'
+                    f'  sha256 "{"a" * 64}"\n'
+                    f'{release.LEGACY_CASK_URL}\n'
+                    '\n  depends_on :macos\n'
+                    'end\n')
+        updated = release.tap_update("Casks/airc.rb", original, "0.3.1", pattern, "b" * 64)
+        self.assertIn('  version "0.3.1"\n', updated)
+        self.assertIn(f'  sha256 "{"b" * 64}"\n', updated)
+        self.assertIn(release.CASK_URL, updated.splitlines())
+        self.assertIn(f"{release.CASK_ARCH}\n  depends_on :macos\n", updated)
+        self.assertNotIn(release.LEGACY_CASK_URL, updated)
+        self.assertEqual(release.tap_update("Casks/airc.rb", updated, "0.3.1", pattern, "b" * 64),
+                         updated)
+        with self.assertRaisesRegex(release.ReleaseError, "already serves 0.3.0"):
+            release.tap_update("Casks/airc.rb", original, "0.3.0", pattern, "a" * 64)
 
 
 if __name__ == "__main__":

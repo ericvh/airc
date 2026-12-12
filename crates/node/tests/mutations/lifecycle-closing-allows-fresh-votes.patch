@@ -1,0 +1,10 @@
+--- a/crates/node/src/node/migration.rs
++++ b/crates/node/src/node/migration.rs
+@@ -1040,7 +1040,6 @@
+         proposal: &MigrationProposal,
+         secret: &SecretKey,
+     ) -> crate::Result<(&MigrationPolicy, VoteSlot, MigrationId)> {
+-        self.require_lifecycle_writable(&proposal.source)?;
+         let policy = self.migrations.policy(&proposal.source)?;
+         let authority = self.registry.get(secret.suite)?.sig_public(secret)?;
+         self.require_current_signer(&authority)?;

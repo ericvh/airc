@@ -8,9 +8,10 @@ service daemon with status 75, `restart_needed` in `daemon status`, and the
 desktop client's copy of its bundled command at launch and before a start
 or restart, in both cases only when the bundled build is not older than
 the installed one. The desktop client shows `restart_needed` in its
-[daemon window](../gui.md#daemon-window). The manual checks with Homebrew
-and a restart by launchd itself have not been run; see
-[Verification](#verification).
+[Daemon pane](../gui-connections.md#manage-the-macos-service). On 2026-12-12
+the same update path was extended to matching source builds. The
+[verification](#verification) covers a real launchd restart. The Homebrew
+checks remain open.
 
 ## Context
 
@@ -28,7 +29,7 @@ from, then names another build.
 - A service started by the desktop client names `~/.local/bin/airc`. The
   desktop client replaces that file with its bundled command, by one
   rename, only before it starts or restarts the daemon. A running daemon is left alone.
-  [Daemon window](../gui.md#daemon-window)
+  [Bundled command installation](../gui-connections.md#how-the-macos-bundle-installs-the-command)
 - launchd starts the daemon again when it exits with a failure status, at
   most once in 10 s. A service daemon cannot prompt: protected keys need a
   passphrase file or the credential store, so a restart needs no user.
@@ -83,6 +84,13 @@ The desktop client's part is to install its bundled command.
   an older application never puts back a build that refuses the upgraded
   journal. The daemon's program check then restarts it. The desktop client reconnects as it does after any daemon
   restart.
+- **Source builds on macOS.** At launch and before Start or Restart,
+  a client outside a bundle can update an existing service that names
+  `~/.local/bin/airc`. The adjacent command must report the client's full
+  build version, pass the version comparison and pass `daemon check`.
+  A symbolic link at the installation path is left alone. Start reloads
+  an existing service with `service restart` to preserve the recorded
+  command, launch options and login setting.
 - **Invariants.**
   - The daemon never exits for a file that its state directory cannot be
     read with, or that is older than itself. An earlier build would
@@ -171,6 +179,15 @@ Implemented and tested:
   and of the time limit on `--version`. A display-free test in
   `crates/gui/src/app/tests/revisions.rs` shows a `restart_needed` value
   set in the test's status in the daemon window.
+- On macOS on 2026-12-12, both a source build and a temporary
+  `AiRC.app` containing the same binaries updated a running 0.2.5
+  service to a local 0.3.0 build at launch. Each run used a separate
+  temporary home and a real launchd agent with `--no-relay`. The daemon
+  answered with a new PID and version and kept `journal.db.v32`. After
+  `daemon stop`, the previous Start command returned `service_loaded`.
+  The new command sequence restarted the daemon with the original
+  property list byte for byte. Unit tests cover the desktop command
+  selection and refusal of an incompatible journal or mismatched build.
 
 Not run:
 
@@ -178,9 +195,5 @@ Not run:
   from `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by
   starting the desktop client, each restarting the service into the new
   version with protected keys in the credential store.
-- A restart by launchd itself: the process test sets `XPC_SERVICE_NAME`
-  and observes exit status 75; it does not load a launchd job.
-- The launch copy from `AiRC.app` against a real service: tests run no
-  command, so neither `airc service info` nor `--version` of a real build
-  is called from the desktop tests, and no foreground daemon reports
-  `restart_needed` to the desktop.
+- A foreground daemon reporting `restart_needed` to the desktop in a
+  live session.

@@ -23,9 +23,12 @@ tempfile = "3"
 tracing = "0.1"
 
 [dev-dependencies]
+airc-runtime = { path = ".", features = ["test-utils"] }
+cucumber = { package = "airc-testing", path = "../testing" }
 airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "test-util"] }
 
 [lints]
 workspace = true

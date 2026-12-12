@@ -6,6 +6,86 @@ use serde::{Deserialize, Serialize};
 /// Version of this API, reported by [`Request::Status`](super::Request::Status).
 pub const API_VERSION: u32 = 1;
 
+/// A path on the daemon's machine. Unicode paths use a JSON string.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum BackupPath {
+    /// A Unicode path.
+    Text(String),
+    /// A Unix path containing non-Unicode bytes.
+    Unix {
+        /// The path bytes in hexadecimal.
+        unix_bytes: String,
+    },
+    /// A Windows path containing unpaired code units.
+    Windows {
+        /// The Windows path as UTF-16 code units.
+        windows_units: Vec<u16>,
+    },
+}
+
+impl BackupPath {
+    /// Encodes the local path without losing its native spelling.
+    pub fn from_path(path: &std::path::Path) -> Self {
+        if let Some(path) = path.to_str() {
+            return Self::Text(path.to_owned());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Self::Unix {
+                unix_bytes: crate::text::hex(path.as_os_str().as_bytes()),
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            Self::Windows {
+                windows_units: path.as_os_str().encode_wide().collect(),
+            }
+        }
+    }
+
+    /// Resolves a path in the daemon's native encoding and requires it to be absolute.
+    pub fn into_absolute_path(self) -> Result<std::path::PathBuf, super::Error> {
+        use std::path::PathBuf;
+        let path = match self {
+            Self::Text(path) => PathBuf::from(path),
+            #[cfg(unix)]
+            Self::Unix { unix_bytes } => {
+                use std::os::unix::ffi::OsStringExt;
+                let bytes = crate::text::unhex(&unix_bytes)
+                    .ok_or_else(|| super::Error::argument("backup destination"))?;
+                PathBuf::from(std::ffi::OsString::from_vec(bytes))
+            }
+            #[cfg(windows)]
+            Self::Windows { windows_units } => {
+                use std::os::windows::ffi::OsStringExt;
+                PathBuf::from(std::ffi::OsString::from_wide(&windows_units))
+            }
+            _ => return Err(super::Error::argument("backup destination encoding")),
+        };
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            Err(super::Error::invalid(
+                "backup destination must be an absolute path",
+            ))
+        }
+    }
+}
+
+/// A state directory snapshot written by the daemon.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Backup {
+    /// The destination directory, for display.
+    pub dir: String,
+    /// Files written, relative to the destination, in the order written.
+    pub files: Vec<String>,
+    /// Format version of the copied journal, if present.
+    pub journal_version: Option<u32>,
+}
+
 /// The daemon and its identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
@@ -440,6 +520,16 @@ pub struct Changes {
 #[cfg(test)]
 mod tests {
     use super::PeerState;
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_paths_preserve_non_unicode_destination_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/backup-\xff"));
+        let encoded = serde_json::to_string(&super::BackupPath::from_path(path)).unwrap();
+        let decoded: super::BackupPath = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.into_absolute_path().unwrap(), path);
+    }
 
     #[test]
     fn a_peer_is_unreachable_only_after_failing_for_the_threshold() {

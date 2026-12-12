@@ -1,0 +1,11 @@
+--- a/crates/daemon/src/backup.rs
++++ b/crates/daemon/src/backup.rs
+@@ -33,7 +33,7 @@
+
+ /// The extensions of the history files the daemon keeps: archives and
+ /// manifests, and the parts of multi-part archives.
+-const ARCHIVE_EXTENSIONS: [&str; 2] = ["archive", "part"];
++const ARCHIVE_EXTENSIONS: [&str; 2] = ["archive", "archive"];
+
+ /// What [`backup`] wrote.
+ #[derive(Debug, Clone, PartialEq, Eq)]

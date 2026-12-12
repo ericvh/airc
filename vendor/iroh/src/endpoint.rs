@@ -1139,9 +1139,26 @@ impl Endpoint {
         path: TransportAddr,
         alpn: &[u8],
     ) -> Result<Connection, ConnectError> {
+        self.connect_fixed_path_with_alpns(peer, path, &[alpn]).await
+    }
+
+    /// Connects to one explicit path and lets the remote select among the
+    /// offered application protocols.
+    pub async fn connect_fixed_path_with_alpns(
+        &self,
+        peer: EndpointId,
+        path: TransportAddr,
+        alpns: &[&[u8]],
+    ) -> Result<Connection, ConnectError> {
         ensure!(!self.is_closed(), ConnectWithOptsError::EndpointClosed);
         ensure!(peer != self.id(), ConnectWithOptsError::SelfConnect);
-        ensure!(!alpn.is_empty(), ConnectWithOptsError::InvalidAlpn);
+        let Some(&alpn) = alpns.first() else {
+            return Err(e!(ConnectWithOptsError::InvalidAlpn).into());
+        };
+        ensure!(
+            alpns.iter().all(|protocol| !protocol.is_empty()),
+            ConnectWithOptsError::InvalidAlpn
+        );
         let endpoint_addr = EndpointAddr::from_parts(peer, [path.clone()]);
         if let BeforeConnectOutcome::Reject =
             self.inner.hooks.before_connect(&endpoint_addr, alpn).await
@@ -1160,7 +1177,7 @@ impl Endpoint {
         let client = self
             .inner
             .static_config
-            .create_client_config(vec![alpn.to_vec()], transport);
+            .create_client_config(alpns.iter().map(|protocol| protocol.to_vec()).collect(), transport);
         let server_name = tls::name::encode(peer);
         let connecting = self
             .inner

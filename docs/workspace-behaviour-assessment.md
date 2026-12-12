@@ -18,7 +18,7 @@ checks the exact root ID, the effective watch, and the optional choice.
 The native validation test checks `invalid_argument` and exit status 1
 when a channel ID is supplied as the message ID.
 [Feature](../crates/cli/tests/features/threads/watching.feature) ·
-[Fixture and commands](../crates/cli/tests/cli/thread_watch.rs) ·
+[Fixture and commands](../crates/cli/tests/cli/behaviour.rs) ·
 [Validation](../crates/cli/tests/cli/conversations.rs)
 
 The second scenario explicitly starts a watch before Bob replies. It adds
@@ -77,10 +77,12 @@ cargo xtask scenario cli watch_explicitly
 | Network | Retain deterministic simulator, pacing, ingress and real iroh transport tests. Transport tests assert negotiated groups, actual addresses and datagrams. Keep the performance target and its measurements in Rust. [Network integration](../crates/net/tests) |
 | Protocol and crypto | Retain wire and historical fixtures, exact digests and signatures, format validation, hybrid vectors, generated checks and microbenchmarks. Keep fuzz targets at the decoder boundary. [Protocol targets](../crates/proto/tests) · [Crypto targets](../crates/crypto/tests) · [Fuzz targets](../fuzz/AGENTS.md) |
 
-Proposed ADRs 0040–0053 replace these dispositions, except the Node
-row, which amended ADR 0039 covers. They make
-executable Gherkin the default and retain a Rust test only for generated
-cases, non-linear control, an internal calculation with no reader and
+The table records the original assessment. Amended ADR 0039 covers
+Node. ADRs 0041, 0043 and 0044 replaced the Store, Daemon and State
+dispositions. ADRs 0040, 0042, 0045–0046 and 0048–0053 propose the
+remaining changes. These records make executable Gherkin the default
+and retain a Rust test only for generated cases, non-linear control,
+an internal calculation with no reader and
 no variants, measurement, or an extreme size ratio. Exact bytes, on-disk
 contents, historical fixtures, and staged replay, the basis of several
 rows above, are not reasons under that rule. Each ADR classifies every

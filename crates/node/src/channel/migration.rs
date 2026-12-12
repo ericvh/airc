@@ -87,16 +87,40 @@ impl Channel {
         ))
     }
 
-    /// The cut a proposal takes of what this replica holds now: each
-    /// author's longest contiguous prefix before any fork, shortened until
-    /// every causal parent, ACL reference, and key epoch an included entry
-    /// uses is inside the cut. Returns the heads and the ACL frontier, the
-    /// maximal ACL operations inside the cut.
+    /// The cut a proposal takes of what this replica holds now, together
+    /// with the maximal ACL operations inside the cut.
     pub(crate) fn current_cut(&self) -> Result<(Vec<MigrationHead>, Vec<MsgId>)> {
+        let heads = self.current_history_heads(HistoryCut::Migration);
+        let mut ops = BTreeSet::new();
+        let mut acl_parents = BTreeSet::new();
+        if self.direct.is_none() {
+            for head in &heads {
+                for (_, id) in self
+                    .slots
+                    .range((head.author.clone(), 0)..=(head.author.clone(), head.seq))
+                {
+                    let envelope = &self.entries[id].envelope;
+                    if is_acl(envelope) {
+                        ops.insert(id);
+                        acl_parents.extend(&envelope.auth);
+                    }
+                }
+            }
+        }
+        let frontier = ops.difference(&acl_parents).copied().cloned().collect();
+        Ok((heads, frontier))
+    }
+
+    /// Each author's longest contiguous held prefix before a fork and
+    /// within any applied cutover, shortened to include only positions
+    /// whose causal parents, ACL references, and key epochs are also held.
+    pub(super) fn current_history_heads(&self, cut: HistoryCut) -> Vec<MigrationHead> {
         let mut heads: BTreeMap<PublicKey, u64> = BTreeMap::new();
         for ((author, seq), id) in &self.slots {
-            let next = heads.get(author).map_or(0, |head| head + 1);
-            if *seq != next
+            let next = heads
+                .get(author)
+                .map_or(Some(0), |head| head.checked_add(1));
+            if Some(*seq) != next
                 || !self.entries.contains_key(id)
                 || self.fork(author).is_some_and(|fork| fork.seq <= *seq)
                 || self.outside_boundary(author, *seq)
@@ -115,7 +139,7 @@ impl Channel {
                 };
                 let outside = (0..=head).find(|seq| {
                     let envelope = &self.entries[&self.slots[&(author.clone(), *seq)]].envelope;
-                    self.references_outside(envelope, &heads)
+                    self.references_outside(cut, envelope, &heads)
                 });
                 if let Some(seq) = outside {
                     match seq.checked_sub(1) {
@@ -129,47 +153,33 @@ impl Channel {
                 break;
             }
         }
-        let mut ops = BTreeSet::new();
-        let mut acl_parents = BTreeSet::new();
-        let heads: Vec<MigrationHead> = heads
+        heads
             .into_iter()
             .map(|(author, seq)| {
-                for position in 0..=seq {
-                    let id = &self.slots[&(author.clone(), position)];
-                    let envelope = &self.entries[id].envelope;
-                    if self.direct.is_none() && is_acl(envelope) {
-                        ops.insert(id.clone());
-                        acl_parents.extend(envelope.auth.iter().cloned());
-                    }
-                }
                 let id = self.slots[&(author.clone(), seq)].clone();
                 MigrationHead { author, seq, id }
             })
-            .collect();
-        let frontier = ops.difference(&acl_parents).cloned().collect();
-        Ok((heads, frontier))
+            .collect()
     }
 
     /// Whether an entry depends on one outside `heads`.
-    fn references_outside(&self, envelope: &Envelope, heads: &BTreeMap<PublicKey, u64>) -> bool {
-        let epoch = envelope.body.sealed().map(|body| &body.epoch);
-        envelope
-            .parents
-            .iter()
-            .chain(&envelope.auth)
-            .chain(epoch)
-            .any(|reference| {
-                let Some(entry) = self.entries.get(reference) else {
-                    return true;
-                };
-                let dependency = &entry.envelope;
-                dependency.channel != self.id
-                    || heads
-                        .get(&dependency.author)
-                        .is_none_or(|head| dependency.seq > *head)
-                    || self.slots.get(&(dependency.author.clone(), dependency.seq))
-                        != Some(reference)
-            })
+    fn references_outside(
+        &self,
+        cut: HistoryCut,
+        envelope: &Envelope,
+        heads: &BTreeMap<PublicKey, u64>,
+    ) -> bool {
+        cut.references(envelope).any(|reference| {
+            let Some(entry) = self.entries.get(reference) else {
+                return true;
+            };
+            let dependency = &entry.envelope;
+            dependency.channel != self.id
+                || heads
+                    .get(&dependency.author)
+                    .is_none_or(|head| dependency.seq > *head)
+                || self.slots.get(&(dependency.author.clone(), dependency.seq)) != Some(reference)
+        })
     }
 
     /// The entries of `author` this replica holds outside an applied
@@ -194,25 +204,54 @@ impl Channel {
         frontier: &[MsgId],
         stage: MigrationStage,
     ) -> Result<()> {
-        let heads = history.heads();
         let group = self.direct.is_none();
         let mut has_genesis = false;
         let mut ops = BTreeSet::new();
         let mut acl_parents = BTreeSet::new();
+        self.verify_history_cut(HistoryCut::Migration, history, stage, |id, envelope| {
+            if group && is_acl(envelope) {
+                ops.insert(id);
+                acl_parents.extend(&envelope.auth);
+                has_genesis |= matches!(envelope.body, Body::Acl(AclOp::Create(..)));
+            }
+        })
+        .map_err(|failure| match failure {
+            HistoryError::Missing(reason) | HistoryError::Invalid(reason) => Error::Invalid(reason),
+        })?;
+        if (group && !has_genesis) || !ops.difference(&acl_parents).copied().eq(frontier) {
+            return Err(Error::Invalid(
+                "migration history does not match the source ACL frontier",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Walks the exact held branches committed by the heads and checks their
+    /// dependencies. The caller checks the metadata specific to its decision.
+    pub(super) fn verify_history_cut<'a>(
+        &'a self,
+        cut: HistoryCut,
+        history: &MigrationHistory,
+        stage: MigrationStage,
+        mut visit: impl FnMut(&'a MsgId, &'a Envelope),
+    ) -> std::result::Result<(), HistoryError> {
+        let heads = history.heads();
         for head in heads {
             if stage == MigrationStage::Voting
                 && self
                     .fork(&head.author)
                     .is_some_and(|fork| fork.seq <= head.seq)
             {
-                return Err(Error::Invalid("migration history includes a forked log"));
+                return Err(HistoryError::Invalid(
+                    "migration history includes a forked log",
+                ));
             }
             if self
                 .direct
                 .as_ref()
                 .is_some_and(|(a, b)| head.author != *a && head.author != *b)
             {
-                return Err(Error::Invalid(
+                return Err(HistoryError::Invalid(
                     "migration history names a stranger to the direct channel",
                 ));
             }
@@ -224,61 +263,52 @@ impl Channel {
                 .rev()
             {
                 if position != Some(*seq) {
-                    return Err(Error::Invalid(
+                    return Err(HistoryError::Missing(
                         "migration history has a missing log position",
                     ));
                 }
                 if expected != Some(id) {
-                    return Err(Error::Invalid(
+                    return Err(HistoryError::Invalid(
                         "migration history does not match the author log",
                     ));
                 }
-                let entry = self
-                    .entries
-                    .get(id)
-                    .ok_or(Error::Invalid("migration history has a missing entry"))?;
+                let entry = self.entries.get(id).ok_or(HistoryError::Missing(
+                    "migration history has a missing entry",
+                ))?;
                 let envelope = &entry.envelope;
                 if envelope.channel != self.id
                     || envelope.author != head.author
                     || envelope.seq != *seq
                 {
-                    return Err(Error::Invalid(
+                    return Err(HistoryError::Invalid(
                         "migration history entry has the wrong log position",
                     ));
                 }
 
-                self.verify_migration_references(heads, envelope)?;
-                if group && is_acl(envelope) {
-                    ops.insert(id);
-                    acl_parents.extend(&envelope.auth);
-                    has_genesis |= matches!(envelope.body, Body::Acl(AclOp::Create(..)));
-                }
+                self.verify_history_references(cut, heads, envelope)?;
+                visit(id, envelope);
                 position = seq.checked_sub(1);
                 expected = envelope.prev.as_ref();
             }
             if position.is_some() || expected.is_some() {
-                return Err(Error::Invalid("migration history has a missing log prefix"));
+                return Err(HistoryError::Missing(
+                    "migration history has a missing log prefix",
+                ));
             }
-        }
-        if (group && !has_genesis) || !ops.difference(&acl_parents).copied().eq(frontier) {
-            return Err(Error::Invalid(
-                "migration history does not match the source ACL frontier",
-            ));
         }
         Ok(())
     }
 
-    fn verify_migration_references(
+    fn verify_history_references(
         &self,
+        cut: HistoryCut,
         heads: &[MigrationHead],
         envelope: &Envelope,
-    ) -> Result<()> {
-        let epoch = envelope.body.sealed().map(|body| &body.epoch);
-        for reference in envelope.parents.iter().chain(&envelope.auth).chain(epoch) {
-            let entry = self
-                .entries
-                .get(reference)
-                .ok_or(Error::Invalid("migration history dependency is missing"))?;
+    ) -> std::result::Result<(), HistoryError> {
+        for reference in cut.references(envelope) {
+            let entry = self.entries.get(reference).ok_or(HistoryError::Missing(
+                "migration history dependency is missing",
+            ))?;
             let dependency = &entry.envelope;
             let within = heads
                 .binary_search_by(|head| head.author.cmp(&dependency.author))
@@ -287,11 +317,41 @@ impl Channel {
                 || !within
                 || self.slots.get(&(dependency.author.clone(), dependency.seq)) != Some(reference)
             {
-                return Err(Error::Invalid(
+                return Err(HistoryError::Invalid(
                     "migration history dependency is outside the cut",
                 ));
             }
         }
         Ok(())
     }
+}
+
+/// The dependencies that must be inside a history boundary.
+#[derive(Clone, Copy)]
+pub(super) enum HistoryCut {
+    Migration,
+    Archive,
+}
+
+impl HistoryCut {
+    pub(super) fn references(self, envelope: &Envelope) -> impl Iterator<Item = &MsgId> {
+        let epoch = envelope.body.sealed().map(|body| &body.epoch);
+        let (sub, control_prev) = match self {
+            Self::Archive => (envelope.sub.as_ref(), envelope.control_prev.as_ref()),
+            Self::Migration => (None, None),
+        };
+        envelope
+            .parents
+            .iter()
+            .chain(&envelope.auth)
+            .chain(epoch)
+            .chain(sub)
+            .chain(control_prev)
+    }
+}
+
+/// Distinguishes a recoverable gap from a mismatch with held history.
+pub(super) enum HistoryError {
+    Missing(&'static str),
+    Invalid(&'static str),
 }

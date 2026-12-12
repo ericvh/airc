@@ -185,6 +185,9 @@ impl Node {
 
     /// Sets whether the node renews the lease of `request` by itself.
     pub fn set_renewing(&mut self, me: &PublicKey, channel: &ChannelId, request: &MsgId, on: bool) {
+        if on && self.require_lifecycle_writable(channel).is_err() {
+            return;
+        }
         let key = (me.clone(), channel.clone(), request.clone());
         let changed = if on {
             self.renewing.insert(key)
@@ -204,14 +207,16 @@ impl Node {
     /// Requests whose lease the node renews by itself: identity, channel,
     /// request.
     pub fn renewing(&self) -> impl Iterator<Item = &(PublicKey, ChannelId, MsgId)> {
-        self.renewing.iter()
+        self.renewing
+            .iter()
+            .filter(|(_, channel, _)| self.require_lifecycle_writable(channel).is_ok())
     }
 
     /// Plans and writes automatic lease transitions for each local identity.
     pub(super) fn coordinate(&mut self, now_ms: u64) {
         let registry = self.registry.clone();
         let locals: Vec<_> = self.locals.keys().cloned().collect();
-        let channels: Vec<_> = self.channels.keys().cloned().collect();
+        let channels: Vec<_> = self.lifecycle_open_channels().cloned().collect();
         for channel in &channels {
             for me in &locals {
                 let replica = self.channels.get_mut(channel).expect("listed");

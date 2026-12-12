@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use airc_crypto::{Entropy, KemPublicKey, KeyFingerprint, PublicKey, Registry};
-use airc_net::{Datagram, PeerId};
+use airc_net::{Datagram, DatagramPermit, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
     ParticipantKind, Signed, TransportKind, Wire, limits,
@@ -28,7 +28,7 @@ mod continuity;
 mod cutover_exchange;
 mod exchange;
 
-pub use checkpoint::Checkpoint;
+pub use checkpoint::{Checkpoint, JournalClosures};
 pub use quota::Quota;
 mod epochs;
 mod history;
@@ -37,6 +37,8 @@ mod history_keys;
 mod identities;
 mod ingest;
 mod leases;
+mod lifecycle;
+mod lifecycle_exchange;
 mod mailboxes;
 mod membership;
 mod migration;
@@ -62,6 +64,7 @@ pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
+pub use lifecycle::{LifecycleStatus, PreparedLifecycleReceipt};
 pub use mailboxes::{MailboxReport, MailboxStatus};
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
@@ -162,6 +165,14 @@ pub struct Node {
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
+    lifecycle: lifecycle::LifecycleReceipts,
+    lifecycle_transfers: lifecycle_exchange::Transfers,
+    /// Deleted replicas awaiting purge, with their opened history discarded.
+    /// Their signed evidence supports checkpointing and proof-only routing.
+    retired_channels: BTreeMap<ChannelId, Channel>,
+    purged_groups: lifecycle::PurgedGroups,
+    /// Sources with a committed tombstone later in the journal tail.
+    replay_deletions: BTreeSet<ChannelId>,
     /// Imports of multi-part history archives, by manifest ID.
     archive_imports: history_archive::ArchiveImports,
     /// Moderation notices that wait for their direct channel.
@@ -200,6 +211,7 @@ pub struct Node {
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<OutboundDatagram>,
+    outbound_permit: DatagramPermit,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
     readable_streams: BTreeSet<ReadableStream>,
@@ -208,7 +220,7 @@ pub struct Node {
     sub_addressed_changes: BTreeSet<PublicKey>,
     addressing_pending: BTreeSet<ChannelId>,
     /// Join requests received since the last [`Node::take_join_requests`].
-    joins: Vec<JoinRequest>,
+    joins: Vec<(PeerId, JoinRequest)>,
     quota: Option<Quota>,
     buckets: BTreeMap<(ChannelId, PublicKey), Bucket>,
     throttled: u64,
@@ -247,6 +259,11 @@ impl Node {
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
+            lifecycle: lifecycle::LifecycleReceipts::default(),
+            lifecycle_transfers: lifecycle_exchange::Transfers::default(),
+            retired_channels: BTreeMap::new(),
+            purged_groups: lifecycle::PurgedGroups::new(),
+            replay_deletions: BTreeSet::new(),
             archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),
             clear_notices: false,
@@ -271,6 +288,7 @@ impl Node {
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
+            outbound_permit: DatagramPermit::default(),
             stored: Vec::new(),
             readable_streams: BTreeSet::new(),
             invalidated_streams: BTreeSet::new(),
@@ -354,6 +372,25 @@ impl Node {
         self.emit(peer, &Wire::Join(signed))
     }
 
+    /// Sends a full invitation join and accepts lifecycle proof replies
+    /// from this issuer until the invitation expires.
+    pub fn request_join_until(
+        &mut self,
+        me: &PublicKey,
+        peer: &PeerId,
+        channel: &ChannelId,
+        secret: [u8; 16],
+        expires_ms: u64,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        if now_ms >= expires_ms {
+            return Err(airc_proto::Error::Invalid("the invitation has expired").into());
+        }
+        self.request_join(me, peer, channel, secret, now_ms)?;
+        self.expect_invitation_lifecycle(peer, channel, expires_ms, now_ms);
+        Ok(())
+    }
+
     /// Signs admission to a hybrid channel for an authenticated compact exchange.
     /// The driver transports this request and starts tracking after redemption.
     pub fn compact_join(
@@ -380,10 +417,10 @@ impl Node {
         Ok(Signed::seal(&request, &local.secret, &self.registry)?)
     }
 
-    /// Join requests received since the last call, with valid signatures.
-    /// Whether a request names a valid invitation is for the driver to
-    /// decide; it admits the requester with [`Node::grant`].
-    pub fn take_join_requests(&mut self) -> Vec<JoinRequest> {
+    /// Takes the signed join requests and their authenticated sending endpoints.
+    /// The driver decides whether an invitation admits the requester or
+    /// permits only an offer of lifecycle evidence.
+    pub fn take_join_requests(&mut self) -> Vec<(PeerId, JoinRequest)> {
         std::mem::take(&mut self.joins)
     }
 
@@ -411,7 +448,15 @@ impl Node {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Channels this node holds a replica of.
+    /// Revokes queued frames, including any the transport has taken.
+    /// The next sync round regenerates frames from the live replicas.
+    pub fn invalidate_outbound(&mut self) {
+        self.outbound_permit.revoke();
+        self.outbound_permit = DatagramPermit::default();
+        self.outbox.clear();
+    }
+
+    /// Channels this node holds a live replica of.
     pub fn channels(&self) -> impl Iterator<Item = &ChannelId> {
         self.channels.keys()
     }
@@ -454,6 +499,7 @@ impl Node {
                 .is_some_and(|entry| matches!(entry.envelope.body, Body::Acl(AclOp::Create(..))))
         });
         if let Some((id, _)) = made {
+            self.require_not_deleted(id)?;
             return Ok(id.clone());
         }
         let mut observers = observers.to_vec();
@@ -478,6 +524,7 @@ impl Node {
             max_subs: terms.max_subs,
         };
         let id = genesis.channel_id(&self.registry)?;
+        self.require_lifecycle_writable(&id)?;
         self.authorize_new_genesis(&genesis, &id, now_ms)?;
         if !self.channels.contains_key(&id) {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
@@ -523,6 +570,11 @@ impl Node {
             self.require_current_signer(&observer.identity)?;
         }
         Ok(())
+    }
+
+    /// Records queued for the driver, in the order they must be journaled.
+    pub fn pending_records(&self) -> &[Stored] {
+        &self.stored
     }
 
     /// Records applied since the last call: envelopes, fork proofs, owner
@@ -628,14 +680,15 @@ impl Node {
     /// with its first key operation: that names both parties, whose keys
     /// derive the channel.
     pub fn join(&mut self, channel: &ChannelId) {
-        if self.channels.contains_key(channel) {
+        if self.channels.contains_key(channel) || self.require_not_deleted(channel).is_err() {
             return;
         }
         if channel.is_direct() {
             self.awaited_direct.insert(channel.clone());
         } else {
-            self.channels
-                .insert(channel.clone(), Channel::group(channel.clone()));
+            let mut replica = Channel::group(channel.clone());
+            replica.set_pending_archive(self.lifecycle.pending_boundary(channel));
+            self.channels.insert(channel.clone(), replica);
         }
     }
 
@@ -647,6 +700,7 @@ impl Node {
         since_ms: Option<u64>,
         idem: IdemKey,
     ) -> crate::Result<Retention> {
+        self.require_not_deleted(channel)?;
         if let Some(existing) = self.retention_retries.get(&(channel.clone(), idem)) {
             return Ok(*existing);
         }
@@ -765,6 +819,7 @@ impl Node {
     }
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
+        self.require_not_deleted(channel)?;
         self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
     }
 
@@ -775,6 +830,7 @@ impl Node {
         me: &'a PublicKey,
         channel: &ChannelId,
     ) -> crate::Result<(Reader<'a>, &'a mut Channel, &'a Registry)> {
+        self.require_not_deleted(channel)?;
         let reader = self
             .locals
             .get(me)
@@ -789,14 +845,26 @@ impl Node {
 
     /// Current members of a group channel.
     pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
-        Ok(self.replica(channel)?.members())
+        let replica = self.replica(channel)?;
+        let mut members = replica.members();
+        members.retain(|identity, member| {
+            if !replica.permits_archive_member(identity) {
+                return false;
+            }
+            if let Some(archived) = replica.archive_member(identity) {
+                member.role = member.role.min(archived.role);
+                member.history = member.history.min(archived.history);
+            }
+            true
+        });
+        Ok(members)
     }
 
     /// Whether this replica currently admits `identity` in `channel`.
     pub fn has_member(&mut self, channel: &ChannelId, identity: &PublicKey) -> bool {
-        self.channels
-            .get_mut(channel)
-            .is_some_and(|replica| replica.has_member(identity))
+        self.channels.get_mut(channel).is_some_and(|replica| {
+            replica.has_member(identity) && replica.permits_archive_member(identity)
+        })
     }
 
     /// Grant ID and end of this helper's current admission under `issuer`.
@@ -816,9 +884,16 @@ impl Node {
         Ok(self.replica(channel)?.valid_ids())
     }
 
+    /// The live channel holding this message ID, without opening its body.
+    pub fn channel_holding(&self, id: &MsgId) -> Option<&ChannelId> {
+        self.channels
+            .iter()
+            .find_map(|(channel, replica)| replica.entry(id).map(|_| channel))
+    }
+
     /// A held entry as signed, sealed body included.
     pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
-        self.channels.get(channel)?.entry(id)?.signed.clone()
+        self.channels.get(channel)?.archive_transfer(id)
     }
 
     /// Number of entries held for `channel`, valid or not.
@@ -828,7 +903,11 @@ impl Node {
 
     /// Number of entries held in every channel, valid or not.
     pub fn held_entries(&self) -> usize {
-        self.channels.values().map(Channel::len).sum()
+        self.channels
+            .values()
+            .chain(self.retired_channels.values())
+            .map(Channel::len)
+            .sum()
     }
 
     /// Authors whose log in `channel` is proven forked.
@@ -848,6 +927,7 @@ impl Node {
         self.expire_names(now_ms);
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
+        self.lifecycle_transfers.expire(now_ms);
         self.maintain(now_ms);
         self.expire_subs(now_ms);
         self.coordinate(now_ms);
@@ -862,4 +942,12 @@ pub struct OutboundDatagram {
     pub datagram: Datagram,
     /// Fingerprint that the sending connection must have proven.
     pub required_proof: Option<KeyFingerprint>,
+    permit: DatagramPermit,
+}
+
+impl OutboundDatagram {
+    /// Permission to send the queued frame, which the node can revoke.
+    pub fn permit(&self) -> &DatagramPermit {
+        &self.permit
+    }
 }

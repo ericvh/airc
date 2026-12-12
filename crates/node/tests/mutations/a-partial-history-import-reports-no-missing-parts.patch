@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/history_archive.rs
++++ b/crates/node/src/node/history_archive.rs
+@@ -317,4 +317,5 @@
+         let mut report = progress.expect("a matching import was found above");
+         (report.stored, report.installed, report.unchecked) = (stored, installed, unchecked);
++        report.missing_parts.clear();
+         Ok(report)
+     }

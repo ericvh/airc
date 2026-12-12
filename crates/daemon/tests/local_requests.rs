@@ -3,6 +3,8 @@
 #[path = "local_requests/authority.rs"]
 mod authority;
 mod common;
+#[path = "local_requests/lifecycle.rs"]
+mod lifecycle;
 #[path = "local_requests/profile.rs"]
 mod profile;
 #[path = "local_requests/wait.rs"]
@@ -12,25 +14,89 @@ mod wire;
 
 use std::time::{Duration, Instant};
 
-use airc_api::{api::Request, client};
-use airc_daemon::state::Keys;
+use airc_api::api::{Sub, Written};
 use airc_state::Paths;
 use common::{Daemon, directory};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time;
 
-const DEADLINE: Duration = Duration::from_secs(60);
 const MESSAGES: usize = 30;
 
-async fn call(daemon: &Daemon, request: Value) -> Result<Value, client::Error> {
-    let request: Request = serde_json::from_value(request).unwrap();
-    client::call(&daemon.paths, &request).await
+#[derive(Debug)]
+struct Local {
+    daemon: Option<Daemon>,
+    directory: tempfile::TempDir,
 }
 
-async fn create(paths: Paths) -> Daemon {
-    Keys::create(&paths, None).unwrap();
-    Daemon::start(&paths).await
+impl Default for Local {
+    fn default() -> Self {
+        Self {
+            daemon: None,
+            directory: directory("airc-local-"),
+        }
+    }
+}
+
+impl Local {
+    async fn start(&mut self) {
+        assert!(self.daemon.is_none());
+        let paths = Paths::at(self.directory.path().join("daemon"));
+        self.daemon = Some(Daemon::create(&paths, false).await);
+    }
+
+    fn running(&self) -> &Daemon {
+        self.daemon.as_ref().expect("start the local daemon")
+    }
+
+    async fn finish(&mut self, passed: bool) {
+        if passed && let Some(daemon) = self.daemon.take() {
+            daemon.stop().await;
+        }
+    }
+
+    async fn two_groups(
+        &mut self,
+        first: String,
+        second: String,
+    ) -> std::collections::BTreeMap<String, String> {
+        assert_ne!(first, second);
+        self.start().await;
+        let one = self.running().create_group(&first).await.channel;
+        let two = self.running().create_group(&second).await.channel;
+        assert_ne!(one, two);
+        [(first, one), (second, two)].into()
+    }
+
+    async fn primary<T: DeserializeOwned>(&self, request: Value) -> T {
+        serde_json::from_value(self.running().call(request).await).unwrap()
+    }
+
+    async fn admit(&self, channel: &str, role: &str) -> Sub {
+        let helper: Sub = self
+            .primary(json!({"op":"sub_create","channel":channel,"role":role}))
+            .await;
+        assert!(helper.member);
+        assert_eq!(helper.channel, channel);
+        helper
+    }
+
+    async fn send(
+        &self,
+        channel: &str,
+        sub: Option<&str>,
+        text: &str,
+        mentions: &[String],
+    ) -> Written {
+        let written: Written = self
+            .primary(json!({
+                "op":"message_send", "channel":channel, "sub":sub, "text":text, "mentions":mentions
+            }))
+            .await;
+        assert_eq!(written.channel, channel);
+        written
+    }
 }
 
 /// How long `messages` messages sent one at a time by `member` take to be
@@ -40,30 +106,7 @@ async fn delivery(hub: &Daemon, member: &Daemon, channel: &str, phase: &str) -> 
     let start = Instant::now();
     for number in 0..MESSAGES {
         let text = format!("{phase} {number}");
-        call(
-            member,
-            json!({ "op": "message_send", "channel": channel, "text": text }),
-        )
-        .await
-        .unwrap();
-        time::timeout(DEADLINE, async {
-            loop {
-                let page = call(
-                    hub,
-                    json!({ "op": "message_read", "channel": channel, "after": after, "wait_ms": 10_000 }),
-                )
-                .await
-                .unwrap();
-                for item in page["items"].as_array().unwrap() {
-                    after = after.max(item["position"].as_u64().unwrap());
-                    if item["text"] == text.as_str() {
-                        return;
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("{phase}: message {number} did not arrive"));
+        member.deliver(hub, channel, &text, &mut after).await;
     }
     start.elapsed()
 }
@@ -71,46 +114,11 @@ async fn delivery(hub: &Daemon, member: &Daemon, channel: &str, phase: &str) -> 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_client_that_reads_no_answer_holds_back_no_datagram() {
     let root = directory("airc-requests-");
-    let hub = create(Paths::at(root.path().join("hub"))).await;
-    let member = create(Paths::at(root.path().join("member"))).await;
-    let channel = call(&hub, json!({ "op": "channel_create", "name": "reads" }))
-        .await
-        .unwrap()["channel"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invitation = call(
-        &hub,
-        json!({
-            "op": "channel_invite",
-            "channel": channel,
-            "role": "writer",
-            "history": "full",
-            "ttl_ms": 3_600_000,
-            "uses": 1,
-        }),
-    )
-    .await
-    .unwrap();
-    call(
-        &member,
-        json!({ "op": "channel_join", "channel": invitation["invite"] }),
-    )
-    .await
-    .unwrap();
-    time::timeout(DEADLINE, async {
-        while call(
-            &member,
-            json!({ "op": "message_send", "channel": channel, "text": "admitted" }),
-        )
-        .await
-        .is_err()
-        {
-            time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the member was not admitted");
+    let hub = Daemon::create(&Paths::at(root.path().join("hub")), false).await;
+    let member = Daemon::create(&Paths::at(root.path().join("member")), false).await;
+    let channel = hub.create_group("reads").await.channel;
+    member.join_writer(&hub, &channel).await;
+    member.wait_for_admission(&channel).await;
     let baseline = delivery(&hub, &member, &channel, "baseline").await;
 
     // A client sends requests whose answers fill its socket and never

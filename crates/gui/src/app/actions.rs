@@ -164,9 +164,6 @@ impl Chat {
                 self.select(stream);
             }
             Action::Navigation(NavAction::Mute(stream, muted)) => self.set_muted(&stream, muted),
-            Action::Navigation(NavAction::Ignore(scope)) => {
-                self.act(Action::SetIgnore(scope, true))
-            }
             Action::Resend(channel, message) => self.begin_write(
                 Request::MessageResend { channel, message },
                 PendingWrite::Resend,
@@ -451,26 +448,6 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
-            Action::Message(message::Action::Ignore {
-                id,
-                identity,
-                everywhere,
-            }) => {
-                if let Some(stream) = &self.app.stream {
-                    let channel = stream.channel.clone();
-                    let scope = match identity {
-                        Some(identity) => airc_api::api::IgnoreScope::Identity {
-                            identity,
-                            channel: (!everywhere).then_some(channel),
-                        },
-                        None => airc_api::api::IgnoreScope::Message {
-                            channel,
-                            message: id,
-                        },
-                    };
-                    self.act(Action::SetIgnore(scope, true));
-                }
-            }
             Action::OpenIgnores => self.open_settings(Pane::IgnoredChat),
             Action::ReadIgnores => {
                 self.app.ignore_owners = None;
@@ -495,7 +472,9 @@ impl Chat {
                 self.page_poll.invalidate();
                 self.thread_poll.invalidate();
             }
-            Action::SetIgnore(scope, active) => self.begin_write(
+            Action::Navigation(NavAction::SetIgnore(scope, active))
+            | Action::Message(message::Action::SetIgnore(scope, active))
+            | Action::SetIgnore(scope, active) => self.begin_write(
                 Request::IgnoreSet { scope, active },
                 PendingWrite::Ignore(None),
             ),
@@ -520,8 +499,8 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Revisions(id)) => {
-                if let Some(stream) = &self.app.stream {
-                    self.lookup(Query::Revisions(stream.channel.clone(), id));
+                if let Some(key) = self.app.page_key() {
+                    self.lookup(Query::Revisions(key, id));
                 }
             }
             Action::Message(message::Action::Watch { id, watch }) => {
@@ -778,6 +757,8 @@ impl Chat {
         use crate::channel_window::ChannelAction;
         match action {
             ChannelAction::Close => self.app.channel_window = None,
+            ChannelAction::Lifecycle(job) => self.run_lifecycle(job),
+            ChannelAction::PickLifecycle(pick) => self.choose_lifecycle_file(pick),
             ChannelAction::ReloadGuide => {
                 if let Some(window) = &mut self.app.channel_window {
                     window.reset_guide();

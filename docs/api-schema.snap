@@ -13,8 +13,10 @@ source: crates/cli/tests/cli/output.rs
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
     "changes": "Changes",
+    "channel_archive_preview": "ChannelArchivePreview",
     "channel_change_member_role": "Written",
     "channel_create": "Channel",
+    "channel_delete_prepare": "LifecycleStatement",
     "channel_direct": "Channel",
     "channel_forge": "Written",
     "channel_grant": "Written",
@@ -28,6 +30,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_join_resume": "Channel",
     "channel_join_stage": "InvitationApproval",
     "channel_leave": "Written",
+    "channel_lifecycle_status": "ChannelLifecycle",
+    "channel_lifecycle_submit": "LifecycleSubmission",
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
     "channel_migrate": "Channel",
@@ -47,6 +51,7 @@ source: crates/cli/tests/cli/output.rs
     "contact_withdraw": "{}",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
+    "daemon_backup": "Backup",
     "history_export": "HistoryExport",
     "history_export_part": "HistoryArchivePart",
     "history_import": "HistoryImport",
@@ -206,6 +211,47 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           }
         ]
+      },
+      "BackupPath": {
+        "anyOf": [
+          {
+            "description": "A Unicode path.",
+            "type": "string"
+          },
+          {
+            "description": "A Unix path containing non-Unicode bytes.",
+            "properties": {
+              "unix_bytes": {
+                "description": "The path bytes in hexadecimal.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "unix_bytes"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A Windows path containing unpaired code units.",
+            "properties": {
+              "windows_units": {
+                "description": "The Windows path as UTF-16 code units.",
+                "items": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "windows_units"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A path on the daemon's machine. Unicode paths use a JSON string."
       },
       "Forge": {
         "description": "The forge that issue, change request and commit references in a\nconversation point to. Clients build each link locally.",
@@ -535,6 +581,24 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Copies a consistent state snapshot. Primary identity only. Result: [`Backup`].",
+        "properties": {
+          "op": {
+            "const": "daemon_backup",
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/$defs/BackupPath",
+            "description": "Absolute destination in the daemon's filesystem, absent or empty."
+          }
+        },
+        "required": [
+          "op",
+          "to"
         ],
         "type": "object"
       },
@@ -1350,6 +1414,113 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Previews an archive of the exact group. Primary identity only.\nResult: [`ChannelArchivePreview`].",
+        "properties": {
+          "accept_partial": {
+            "description": "Permit returning a statement for a partial history boundary.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_archive_preview",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "How long to try history catch-up when the preview is partial, in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Prepares the statement to take to the creator and permanent observer\nauthorities for approval. Primary identity only. Result: [`LifecycleStatement`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_delete_prepare",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Queries a known group's durable decision, including a purged tombstone.\nPrimary identity only. Result: [`ChannelLifecycle`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_lifecycle_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Submits successive parts of a signed proof for a known group. The\nfinal part triggers authority verification and journal commit.\nPrimary identity only. Result: [`LifecycleSubmission`].",
+        "properties": {
+          "channel": {
+            "description": "The group channel.",
+            "type": "string"
+          },
+          "digest": {
+            "description": "Proof digest in hexadecimal, as in [`ChannelLifecycle::proof`].",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Offset of the supplied bytes, starting at zero.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "op": {
+            "const": "channel_lifecycle_submit",
+            "type": "string"
+          },
+          "part": {
+            "description": "Next contiguous proof bytes in hexadecimal.",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "Total size of the proof in bytes.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "digest",
+          "total_bytes",
+          "offset",
+          "part"
         ],
         "type": "object"
       },
@@ -6082,6 +6253,38 @@ source: crates/cli/tests/cli/output.rs
       "title": "AvatarData",
       "type": "object"
     },
+    "Backup": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A state directory snapshot written by the daemon.",
+      "properties": {
+        "dir": {
+          "description": "The destination directory, for display.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Files written, relative to the destination, in the order written.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "journal_version": {
+          "description": "Format version of the copied journal, if present.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir",
+        "files"
+      ],
+      "title": "Backup",
+      "type": "object"
+    },
     "Card": {
       "$defs": {
         "AvatarFormat": {
@@ -6350,6 +6553,13 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A tracked channel.",
       "properties": {
+        "archive_proof": {
+          "description": "Digest of the selected signed archive proof. Its presence makes the\ngroup read-only, and a different digest selects a new archive boundary.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "can_cancel_join": {
           "description": "Whether this identity can cancel a saved compact invitation for this channel.",
           "type": "boolean"
@@ -6452,6 +6662,168 @@ source: crates/cli/tests/cli/output.rs
       "title": "Channel",
       "type": "object"
     },
+    "ChannelArchivePreview": {
+      "$defs": {
+        "ArchiveHead": {
+          "description": "The last retained position of an author's prefix.",
+          "properties": {
+            "author": {
+              "description": "Author identity token.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message ID at this exact position.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Last position included in the prefix.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "author",
+            "position",
+            "message"
+          ],
+          "type": "object"
+        },
+        "ArchiveRange": {
+          "description": "An author position range in the archive preview, including both ends.",
+          "properties": {
+            "author": {
+              "description": "Author identity token.",
+              "type": "string"
+            },
+            "first": {
+              "description": "First position in the range.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last": {
+              "description": "Last position in the range.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "author",
+            "first",
+            "last"
+          ],
+          "type": "object"
+        },
+        "LifecycleStatement": {
+          "description": "An unsigned lifecycle statement prepared against a known group.",
+          "properties": {
+            "channel": {
+              "description": "Exact group channel token, independent of its name.",
+              "type": "string"
+            },
+            "genesis": {
+              "description": "Canonical public genesis in hexadecimal, including the original authority seats.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name signed in this group's genesis.",
+              "type": "string"
+            },
+            "statement": {
+              "description": "Detached lifecycle statement in hexadecimal.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "name",
+            "genesis",
+            "statement"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The exact archive cut and the history known to this replica outside it.",
+      "properties": {
+        "boundary": {
+          "description": "The portable signed-boundary format in hexadecimal.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Exact group channel token.",
+          "type": "string"
+        },
+        "excluded": {
+          "description": "Held valid positions outside this boundary.",
+          "items": {
+            "$ref": "#/$defs/ArchiveRange"
+          },
+          "type": "array"
+        },
+        "excluded_entries": {
+          "description": "Number of held valid entries excluded by the cut.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gaps": {
+          "description": "Known missing positions.",
+          "items": {
+            "$ref": "#/$defs/ArchiveRange"
+          },
+          "type": "array"
+        },
+        "heads": {
+          "description": "Exact author prefixes committed to in this boundary.",
+          "items": {
+            "$ref": "#/$defs/ArchiveHead"
+          },
+          "type": "array"
+        },
+        "missing_dependencies": {
+          "description": "IDs of missing dependencies of held entries outside the boundary.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The name signed in this group's genesis.",
+          "type": "string"
+        },
+        "partial": {
+          "description": "Whether this boundary is partial for this replica.",
+          "type": "boolean"
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LifecycleStatement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Statement and genesis to take to the creating owner. A partial cut\nrequires `accept_partial` before the daemon returns a statement."
+        }
+      },
+      "required": [
+        "channel",
+        "name",
+        "boundary",
+        "heads",
+        "gaps",
+        "missing_dependencies",
+        "excluded",
+        "excluded_entries",
+        "partial"
+      ],
+      "title": "ChannelArchivePreview",
+      "type": "object"
+    },
     "ChannelGuide": {
       "$defs": {
         "ChannelGuideStatus": {
@@ -6520,6 +6892,87 @@ source: crates/cli/tests/cli/output.rs
         "status"
       ],
       "title": "ChannelGuide",
+      "type": "object"
+    },
+    "ChannelLifecycle": {
+      "$defs": {
+        "ChannelLifecycleState": {
+          "description": "Selected state of a group on this replica.",
+          "oneOf": [
+            {
+              "const": "open",
+              "description": "No archive or deletion is selected.",
+              "type": "string"
+            },
+            {
+              "const": "archived",
+              "description": "History is read-only at the selected signed boundary.",
+              "type": "string"
+            },
+            {
+              "const": "deleted",
+              "description": "A durable tombstone permanently closes this channel ID.",
+              "type": "string"
+            }
+          ]
+        },
+        "LifecyclePurge": {
+          "description": "State of deletion reclamation on this daemon.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "The group has no selected deletion.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "Journal or managed state is still being reclaimed locally.",
+              "type": "string"
+            },
+            {
+              "const": "complete",
+              "description": "Journal and managed state reclamation have completed locally.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The selected lifecycle decision and pending work on this daemon.",
+      "properties": {
+        "awaiting_history": {
+          "description": "Digest of a separate archive proof waiting for enough history to select it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "description": "Exact group channel token.",
+          "type": "string"
+        },
+        "proof": {
+          "description": "Digest of the selected proof in hexadecimal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purge": {
+          "$ref": "#/$defs/LifecyclePurge",
+          "description": "Local deletion reclamation state."
+        },
+        "state": {
+          "$ref": "#/$defs/ChannelLifecycleState",
+          "description": "Selected state, independent of any archive still awaiting history."
+        }
+      },
+      "required": [
+        "channel",
+        "state",
+        "purge"
+      ],
+      "title": "ChannelLifecycle",
       "type": "object"
     },
     "ChannelPolicy": {
@@ -8766,6 +9219,174 @@ source: crates/cli/tests/cli/output.rs
         "saved"
       ],
       "title": "LaterState",
+      "type": "object"
+    },
+    "LifecycleStatement": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An unsigned lifecycle statement prepared against a known group.",
+      "properties": {
+        "channel": {
+          "description": "Exact group channel token, independent of its name.",
+          "type": "string"
+        },
+        "genesis": {
+          "description": "Canonical public genesis in hexadecimal, including the original authority seats.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name signed in this group's genesis.",
+          "type": "string"
+        },
+        "statement": {
+          "description": "Detached lifecycle statement in hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "name",
+        "genesis",
+        "statement"
+      ],
+      "title": "LifecycleStatement",
+      "type": "object"
+    },
+    "LifecycleSubmission": {
+      "$defs": {
+        "ChannelLifecycle": {
+          "description": "The selected lifecycle decision and pending work on this daemon.",
+          "properties": {
+            "awaiting_history": {
+              "description": "Digest of a separate archive proof waiting for enough history to select it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "channel": {
+              "description": "Exact group channel token.",
+              "type": "string"
+            },
+            "proof": {
+              "description": "Digest of the selected proof in hexadecimal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "purge": {
+              "$ref": "#/$defs/LifecyclePurge",
+              "description": "Local deletion reclamation state."
+            },
+            "state": {
+              "$ref": "#/$defs/ChannelLifecycleState",
+              "description": "Selected state, independent of any archive still awaiting history."
+            }
+          },
+          "required": [
+            "channel",
+            "state",
+            "purge"
+          ],
+          "type": "object"
+        },
+        "ChannelLifecycleState": {
+          "description": "Selected state of a group on this replica.",
+          "oneOf": [
+            {
+              "const": "open",
+              "description": "No archive or deletion is selected.",
+              "type": "string"
+            },
+            {
+              "const": "archived",
+              "description": "History is read-only at the selected signed boundary.",
+              "type": "string"
+            },
+            {
+              "const": "deleted",
+              "description": "A durable tombstone permanently closes this channel ID.",
+              "type": "string"
+            }
+          ]
+        },
+        "LifecycleDisposition": {
+          "description": "Result of checking the submitted proof against the local decision.",
+          "oneOf": [
+            {
+              "const": "selected",
+              "description": "This proof is the selected durable decision.",
+              "type": "string"
+            },
+            {
+              "const": "awaiting_history",
+              "description": "This valid archive proof still needs local history to be checked.",
+              "type": "string"
+            },
+            {
+              "const": "superseded",
+              "description": "A valid proof was submitted and a different decision took precedence.",
+              "type": "string"
+            }
+          ]
+        },
+        "LifecyclePurge": {
+          "description": "State of deletion reclamation on this daemon.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "The group has no selected deletion.",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "Journal or managed state is still being reclaimed locally.",
+              "type": "string"
+            },
+            {
+              "const": "complete",
+              "description": "Journal and managed state reclamation have completed locally.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Progress of submitting a signed proof to the daemon.",
+      "properties": {
+        "disposition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LifecycleDisposition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the completed proof relates to the selected or pending one."
+        },
+        "received": {
+          "description": "Number of consecutive proof bytes accepted, which is the next offset.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChannelLifecycle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Local status once the complete proof has been checked against the durable decision."
+        }
+      },
+      "required": [
+        "received"
+      ],
+      "title": "LifecycleSubmission",
       "type": "object"
     },
     "MailboxRegistrations": {

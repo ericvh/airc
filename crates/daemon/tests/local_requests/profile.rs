@@ -1,42 +1,23 @@
 //! Profile status and channel projections through the daemon's local socket.
 
-use std::fmt;
 use std::time::Duration;
 
-use airc_api::{
-    api::{MemberStatus, ProfileState, Request, Status, StatusText},
-    client,
-};
+use airc_api::api::{MemberStatus, ProfileState, Request, StatusText};
 use airc_runtime::driver::now_ms;
-use airc_state::Paths;
 use cucumber::{World, given, then, when};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use tokio::time;
 
-use super::{Daemon, create, directory};
+use super::{Daemon, Local};
 
 const EXPIRY_MS: u64 = 3000;
 
-#[derive(World)]
-#[world(init = Self::new)]
+#[derive(Debug, Default, World)]
 struct ProfileSocket {
-    paths: Paths,
-    daemon: Option<Daemon>,
     author: String,
     channels: Vec<String>,
     status: Option<StatusText>,
-    _directory: tempfile::TempDir,
-}
-
-impl fmt::Debug for ProfileSocket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProfileSocket")
-            .field("directory", &self.paths.dir)
-            .field("channels", &self.channels)
-            .field("status", &self.status)
-            .finish_non_exhaustive()
-    }
+    local: Local,
 }
 
 #[derive(Deserialize)]
@@ -45,31 +26,16 @@ struct ChannelStatuses {
 }
 
 impl ProfileSocket {
-    fn new() -> Self {
-        let directory = directory("airc-profile-");
-        let paths = Paths::at(directory.path().join("daemon"));
-        Self {
-            paths,
-            daemon: None,
-            author: String::new(),
-            channels: Vec::new(),
-            status: None,
-            _directory: directory,
-        }
-    }
-
-    async fn call<T: DeserializeOwned>(&self, request: Request) -> T {
-        serde_json::from_value(client::call(&self.paths, &request).await.unwrap()).unwrap()
-    }
-
     async fn assert_status(&self, expected: Option<&StatusText>) {
-        let profile: ProfileState = self.call(Request::ProfileGet).await;
+        let profile: ProfileState = self.local.running().request(Request::ProfileGet).await;
         assert_eq!(profile.status.as_ref(), expected, "profile status");
         assert_eq!(profile.published, self.channels.len());
         assert_eq!(profile.pending, 0);
         for channel in &self.channels {
             let snapshot: ChannelStatuses = self
-                .call(Request::StatusList {
+                .local
+                .running()
+                .request(Request::StatusList {
                     channel: channel.clone(),
                 })
                 .await;
@@ -92,20 +58,19 @@ impl ProfileSocket {
     }
 }
 
-#[given("the daemon belongs to two channels")]
-async fn channels(s: &mut ProfileSocket) {
-    s.daemon = Some(create(s.paths.clone()).await);
-    let status: Status = s.call(Request::Status).await;
-    s.author = status.identity;
-    for name in ["First channel", "Second channel"] {
-        let channel = s.daemon.as_ref().unwrap().create_group(name).await;
-        s.channels.push(channel.channel);
-    }
-    assert_ne!(s.channels[0], s.channels[1]);
+#[given(regex = r"^the primary identity belongs to the groups (\w+) and (\w+)$")]
+async fn channels(s: &mut ProfileSocket, first: String, second: String) {
+    s.channels = s
+        .local
+        .two_groups(first, second)
+        .await
+        .into_values()
+        .collect();
+    s.author = s.local.running().status().await.identity;
 }
 
 #[when(
-    regex = r#"^the participant sets the profile status to "([^"]+)" (without an expiry|with an expiry)$"#
+    regex = r#"^the participant sets the profile status to "([^"]*)" (without an expiry|with an expiry)$"#
 )]
 async fn publish(s: &mut ProfileSocket, text: String, expiry: String) {
     let status = StatusText {
@@ -113,23 +78,16 @@ async fn publish(s: &mut ProfileSocket, text: String, expiry: String) {
         emoji: None,
         until_ms: (expiry == "with an expiry").then(|| now_ms() + EXPIRY_MS),
     };
+    let clear = status == StatusText::default();
     let response: ProfileState = s
-        .call(Request::ProfileStatus {
+        .local
+        .running()
+        .request(Request::ProfileStatus {
             status: status.clone(),
         })
         .await;
-    assert_eq!(response.status.as_ref(), Some(&status));
-    s.status = Some(status);
-}
-
-#[when("the participant clears the profile status")]
-async fn clear(s: &mut ProfileSocket) {
-    let response: ProfileState = s
-        .call(Request::ProfileStatus {
-            status: StatusText::default(),
-        })
-        .await;
-    assert!(response.status.is_none());
+    s.status = (!clear).then_some(status);
+    assert_eq!(response.status, s.status);
 }
 
 #[when("the daemon's clock reaches or passes the status expiry")]
@@ -150,18 +108,16 @@ async fn expire(s: &mut ProfileSocket) {
 
 #[when("the daemon restarts")]
 async fn restart(s: &mut ProfileSocket) {
-    s.daemon.take().unwrap().stop().await;
-    s.daemon = Some(Daemon::start(&s.paths).await);
+    let daemon = s.local.daemon.take().unwrap();
+    let paths = daemon.paths.clone();
+    daemon.stop().await;
+    s.local.daemon = Some(Daemon::start(&paths).await);
 }
 
-#[then("the profile and both channels show that status")]
-async fn visible(s: &mut ProfileSocket) {
-    s.assert_status(Some(s.status.as_ref().unwrap())).await;
-}
-
-#[then("the profile and both channels show no status")]
-async fn absent(s: &mut ProfileSocket) {
-    s.assert_status(None).await;
+#[then(regex = r"^the profile and both channels show (that|no) status$")]
+async fn visible(s: &mut ProfileSocket, expected: String) {
+    let status = (expected == "that").then(|| s.status.as_ref().unwrap());
+    s.assert_status(status).await;
 }
 
 #[tokio::test]
@@ -169,9 +125,7 @@ async fn scenarios() {
     cucumber::Features::<ProfileSocket>::new("AIRC_DAEMON_SCENARIO", FEATURES)
         .after(|state, passed| {
             Box::pin(async move {
-                if passed && let Some(daemon) = state.daemon.take() {
-                    daemon.stop().await;
-                }
+                state.local.finish(passed).await;
             })
         })
         .run()

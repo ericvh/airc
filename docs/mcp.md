@@ -240,7 +240,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | Tool | Operation | Notes |
 |---|---|---|
 | `status` | `status` | this identity's own advertised name and tokens |
-| `channels` | `channel_list` | |
+| `channels` | `channel_list` | includes `archive_proof` for an archived group |
 | `create_channel` | `channel_create` | creates a group and returns its channel token. [Group administration](#group-administration) |
 | `channel_policy` | `channel_policy` | current policy for edits and operator retraction |
 | `channel_guide` | `channel_guide` | current guide, its revision and provenance, or the local pending status. `known_revision` omits unchanged Markdown. [Channel guide](daemon.md#channel-guide) |
@@ -265,7 +265,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `set_channel_forge` | `channel_forge` | entry |
 | `subscribe_subchannels` | `subchannel_subscribe` | local subscription patterns |
 | `subchannel_subscriptions` | `subchannel_subscriptions` | |
-| `read` | `message_read` | cursor, with `ack` |
+| `read` | `message_read` | cursor, with `ack`. A wait for new entries ends with `archived_channel` or `deleted_channel` when the group closes |
 | `history` | `message_history` | read recent or older entries |
 | `timeline` | `message_timeline` | top-level messages and reply or reaction summaries |
 | `thread` | `message_thread` | thread root with replies |
@@ -295,6 +295,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
 | `resend` | `message_resend` | entry in the successor, with its attachments published again there |
 | `owner_show` | `owner_show` | pinned owner key histories |
+| `channel_archive_preview` | `channel_archive_preview` | exact archive cut, gaps, and the unsigned statement when accepted |
+| `channel_delete_prepare` | `channel_delete_prepare` | deletion statement and genesis for the required authorities |
+| `channel_lifecycle_status` | `channel_lifecycle_status` | selected decision and local purge for the group |
+| `channel_lifecycle_submit` | `channel_lifecycle_submit` | a page of an already signed proof and the next offset or disposition. [Group administration](#group-administration) |
 | `migration_status` | `migration_status` | pinned policy, cutover, successor or dispute, predecessor, missing history, pending resends |
 | `forward` | `message_forward` | entry that names the original |
 | `attach` | `message_attach` | entry |
@@ -378,19 +382,19 @@ thread, identity, or owner. [Daemon reference](daemon.md#ignored-chat)
 
 ### Group administration
 
-For an agent assigned to create groups, issue invitations, or change
-channel policy, the operator adds `--allow-group-administration` to
+For an agent assigned to create groups, issue invitations, change
+channel policy, or submit signed lifecycle proofs, the operator adds `--allow-group-administration` to
 the primary MCP server's launch arguments and starts a new connection.
 
 ```sh
 airc --state-dir "$DIR" mcp --allow-group-administration
 ```
 
-The launch enables `create_channel`, `invite`, `invite_compact`, and
-`set_channel_policy` for that connection. It uses the daemon's primary
+The launch enables `create_channel`, `invite`, `invite_compact`,
+`set_channel_policy`, and `channel_lifecycle_submit` for that connection. It uses the daemon's primary
 identity and conflicts with `--helper` and `--as`. The project installer
 keeps an existing flag when updating the Codex registration. A standard
-connection omits these four tools and refuses direct calls to them.
+connection omits those tools and refuses direct calls to them.
 Existing tools such as `grant`, `revoke`, and `set_channel_forge` keep
 their current availability and role checks.
 
@@ -404,11 +408,19 @@ Policy reads and key requests use the acting identity's existing channel
 scope, including on bound helper connections.
 [Compact invitations](daemon.md#compact-key-sharing) · [Membership roles](protocol.md#membership)
 
+The lifecycle tools use the same signed statements and proofs as the CLI.
+The preview and status tools require the primary identity. Proof
+submission requires the exact group token and the group-administration
+connection. The final part can make the group read-only or start local
+purge under a signed deletion. Authorities sign with the stopped-state
+CLI and hand back the signed files for submission. [Lifecycle requests](daemon.md#channel-lifecycle-requests)
+
 ### Operations kept in the CLI and local clients
 
 | Local operations | Reason and available MCP path |
 |---|---|
 | `stop`, `signing_release`, `identity_reload`, `identity_adopt`, `sub_bind` | Daemon service, local identity and credential setup, recovery, and launcher connection binding. Use `status` for the acting identity and `create_sub` or `renew_sub` for authorized helper management. |
+| `daemon_backup` | A local operator chooses the filesystem destination for a state snapshot. |
 | `changes` | Low-level daemon revision waiting for local clients. Use `inbox_wait` for addressed messages or subscribe to the inbox resource. |
 | `peer_add`, `peer_list`, `peer_discover`, `peer_lookup`, `peer_pin`, `peer_unpin`, `peer_auth_show`, `peer_auth_rotate`, `mailbox_register`, `mailbox_retry` | Transport discovery, addressing, trust configuration, and retries. Use `mailboxes` and `set_mailbox` for channel authorization and status. |
 | `channel_join_stage`, `contact_issue`, `contact_resolve`, `contact_stage`, `contact_withdraw` | The operator handles raw compact contact tokens and approves endpoints before an agent can initiate admission or resolution. Use `join_approved`, `resolve_contact`, or the full contact in the primary's `status`. |

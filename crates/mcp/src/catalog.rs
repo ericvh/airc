@@ -35,6 +35,7 @@ impl Tool {
                 | Operation::ChannelInvite
                 | Operation::ChannelInviteCompact
                 | Operation::ChannelPolicySet
+                | Operation::ChannelLifecycleSubmit
         )
     }
 }
@@ -65,7 +66,7 @@ tools! {
         "This identity, its owner and kind, its advertised name, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.";
     "channels" => ChannelList [Reads, peer_text]
         "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. \
-        A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
+        A signed archive includes its digest as `archive_proof`. A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
         `predecessor` and the `missing_history` epochs.";
     "create_channel" => ChannelCreate [Membership, peer_text]
         "Creates a group under the primary identity, with optional permanent observers and limits. Supply the same idem key when retrying to find the same group.";
@@ -119,7 +120,8 @@ tools! {
         "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` \
         bounds the text returned; the result's `next` is the position to continue from and \
         `more` says whether entries remain. `ack` moves the cursor to the last entry returned \
-        and cannot be combined with `wait_ms`. An edited entry has `edited` and the text of its \
+        and cannot be combined with `wait_ms`. A read waiting for new entries ends with `archived_channel` \
+        or `deleted_channel` when a group closes. An edited entry has `edited` and the text of its \
         latest revision; a retracted one has kind `retracted` and no text. `changes` lists \
         earlier messages that edits and retractions in the range revised. Drop retracted \
         content from your notes.";
@@ -191,6 +193,14 @@ tools! {
     "owner_show" => OwnerShow [Reads]
         "Owner key histories this daemon pins: whether one is in effect, the active key, the recovery policy, the \
         records, and the retired keys. Signing, endorsing, and submitting owner records are not tools.";
+    "channel_archive_preview" => ChannelArchivePreview [Reads, peer_text]
+        "Previews exact archive heads, gaps, and excluded positions. A partial archive requires accept_partial to return an unsigned statement. Primary identity only.";
+    "channel_delete_prepare" => ChannelDeletePrepare [Reads, peer_text]
+        "Returns the exact group's unsigned deletion statement and public genesis for owner and permanent observer approval. Primary identity only.";
+    "channel_lifecycle_status" => ChannelLifecycleStatus [Reads]
+        "Returns a group's durable local decision, pending archive, and local purge status. Use the group token after deletion. Primary identity only.";
+    "channel_lifecycle_submit" => ChannelLifecycleSubmit [Membership]
+        "Submits a part of an already signed archive or deletion proof for the exact group token. The final part may close the group and start irreversible local deletion. Use the next received offset until the reply includes status and disposition. Primary group administration only.";
     "migration_status" => MigrationStatus [Reads]
         "A channel's pinned migration policy, applied cutover, successor or dispute, predecessor, missing history \
         epochs, pending resends, and `abandoned`: the migration IDs that unlocks abandon, whose certificates \
@@ -309,6 +319,7 @@ pub(super) const WITHOUT_TOOL: &[Operation] = {
     &[
         Changes,
         Stop,
+        DaemonBackup,
         SigningRelease,
         IdentityReload,
         IdentityAdopt,

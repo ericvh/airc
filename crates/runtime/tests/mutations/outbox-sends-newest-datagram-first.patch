@@ -1,0 +1,9 @@
+--- a/crates/runtime/src/driver.rs
++++ b/crates/runtime/src/driver.rs
+@@ -98,5 +98,5 @@
+         while self.sends.try_join_next().is_some() {}
+         while self.sends.len() < self.limit {
+-            let Some(datagram) = self.pending.pop_front() else {
++            let Some(datagram) = self.pending.pop_back() else {
+                 break;
+             };

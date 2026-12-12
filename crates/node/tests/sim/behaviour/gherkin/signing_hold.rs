@@ -39,14 +39,6 @@ fn restore_older_journal(s: &mut Scenario, actor: String) {
     c.world.nodes.insert(peer.clone(), node);
 }
 
-#[then("the node rejects the send request because signing is on hold")]
-fn send_while_held(s: &mut Scenario) {
-    assert_eq!(
-        s.last_request.take(),
-        Some((Request::Send, Err(Error::SigningHeld)))
-    );
-}
-
 #[when(regex = r"^(\w+) releases the signing hold$")]
 fn release(s: &mut Scenario, actor: String) {
     let c = s.channel();

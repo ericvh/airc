@@ -6,7 +6,7 @@ use egui::{
 
 use crate::daemon::Stream;
 use crate::daemon_label::Presence;
-use crate::icons::Icon;
+use crate::icons::{Duotone, Icon};
 use crate::identifiers;
 use crate::theme::{self, HOVER, MUTED, TEXT, accent, caption, on_selected, selected_fill};
 
@@ -18,12 +18,12 @@ pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
 const RAIL_AVATAR_SIZE: f32 = 36.0;
 const SIDEBAR_ROW_HEIGHT: f32 = 27.0;
-mod channel_header;
 mod inspector;
+mod section_header;
 mod sidebar;
-#[cfg(test)]
-pub(crate) use channel_header::CHANNEL_SECTION;
 pub(crate) use inspector::{InfoAction, Inspector, may_change_role};
+#[cfg(test)]
+pub(crate) use section_header::CHANNEL_SECTION;
 use sidebar::NavRow;
 pub(crate) use sidebar::{Scope, Sidebar, sub_title, title};
 
@@ -73,7 +73,7 @@ pub(crate) fn rail(
                 let top = ui.cursor().top();
                 let (badge, response) =
                     ui.allocate_exact_size(Vec2::splat(BRAND_SIZE), Sense::hover());
-                brand(ui, badge);
+                crate::widgets::brand(ui, badge, theme::palette());
                 response.on_hover_text("Agents In Real Conversation");
                 ui.add_space(brand_gap);
                 for (view, icon, label, id, badge) in [
@@ -95,7 +95,7 @@ pub(crate) fn rail(
                         action = Some(RailAction::Scope(view));
                     }
                 }
-                if Icon::Bell
+                if Icon::Activity
                     .destination(
                         ui,
                         Id::unique("rail-activity"),
@@ -179,41 +179,6 @@ pub(crate) fn rail(
         }
     });
     action
-}
-
-/// Paints the bubble of the application's icon over `badge`, in the
-/// accent. `airc-bubble.png` is the bubble cut out of `airc-512.png`,
-/// without the dark square behind it; its mint pixels are moved to the
-/// accent with [`crate::theme::retint`], once per palette generation.
-fn brand(ui: &Ui, badge: Rect) {
-    let id = Id::unique("application-icon");
-    let generation = crate::theme::generation();
-    let texture = ui
-        .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id))
-        .filter(|(made, _)| *made == generation)
-        .map(|(_, texture)| texture)
-        .or_else(|| {
-            let bytes = include_bytes!("../assets/icon/airc-bubble.png");
-            let mut image = crate::imaging::bundled_png(bytes)?;
-            let source = crate::theme::palette().source;
-            if source != crate::theme::Palette::MINT.source {
-                for pixel in image.pixels_mut() {
-                    *pixel = crate::theme::retint(*pixel, source);
-                }
-            }
-            let texture =
-                ui.ctx()
-                    .load_texture("application icon", image, egui::TextureOptions::LINEAR);
-            ui.data_mut(|data| data.insert_temp(id, (generation, texture.clone())));
-            Some(texture)
-        });
-    match texture {
-        Some(texture) => egui::Image::new((texture.id(), badge.size())).paint_at(ui, badge),
-        None => {
-            ui.painter().rect_filled(badge, 9.0, selected_fill());
-            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, on_selected());
-        }
-    }
 }
 
 /// The local identity's avatar and status, which opens the profile.
@@ -316,8 +281,8 @@ pub(crate) enum NavAction {
     Select(Stream),
     /// Mutes or unmutes the notifications of a conversation.
     Mute(Stream, bool),
-    /// Ignores a direct message's other participant.
-    Ignore(IgnoreScope),
+    /// Adds or removes an ignore for the other participant in a DM.
+    SetIgnore(IgnoreScope, bool),
 }
 
 impl Sidebar {
@@ -333,30 +298,24 @@ impl Sidebar {
         if self.rows.is_empty() {
             ui.label(caption("No conversations yet"));
         }
-        let hidden = self.hidden_channels();
-        let visible_count = self.rows.len() - hidden;
+        let visible = self.visible_indices();
         ui.spacing_mut().item_spacing.y = 3.0;
         ScrollArea::vertical()
             .id_salt("navigation")
             .auto_shrink([false, false])
-            .show_rows(ui, SIDEBAR_ROW_HEIGHT, visible_count, |ui, range| {
-                for index in range {
-                    let index = if index == 0 { 0 } else { index + hidden };
+            .show_rows(ui, SIDEBAR_ROW_HEIGHT, visible.len(), |ui, range| {
+                for index in visible.skip(range.start).take(range.len()) {
                     match &self.rows[index] {
                         NavRow::Channels => {
-                            match channel_header::show(
+                            action = section_header::channels(
                                 ui,
-                                self.channels_collapsed,
+                                &mut self.channels_collapsed,
                                 self.filtering,
                                 online,
-                            ) {
-                                Some(channel_header::Action::Toggle) => {
-                                    self.channels_collapsed = !self.channels_collapsed;
-                                    ui.ctx().request_repaint();
-                                }
-                                Some(channel_header::Action::Navigate(next)) => action = Some(next),
-                                None => {}
-                            }
+                            );
+                        }
+                        NavRow::Direct => {
+                            section_header::direct(ui, &mut self.direct_collapsed, self.filtering);
                         }
                         NavRow::Label(title) => {
                             ui.allocate_ui_with_layout(
@@ -388,13 +347,7 @@ impl Sidebar {
                                     .participant(peer)
                                 },
                             );
-                            let ignore_hint = if ignored.everywhere {
-                                Some("Ignored in all channels")
-                            } else if ignored.here() {
-                                Some("Ignored in this DM")
-                            } else {
-                                None
-                            };
+                            let ignore_hint = ignored.dm_hint();
                             #[cfg(test)]
                             if *direct {
                                 ui.ctx().data_mut(|data| {
@@ -422,12 +375,15 @@ impl Sidebar {
                                 }
                                 WidgetInfo::selected(Role::Button, true, active, title)
                             });
-                            if active || response.hovered() || response.has_focus() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    6.0,
-                                    if active { selected_fill() } else { HOVER },
-                                );
+                            let background = if active {
+                                selected_fill()
+                            } else if response.hovered() || response.has_focus() {
+                                HOVER
+                            } else {
+                                theme::SIDEBAR
+                            };
+                            if background != theme::SIDEBAR {
+                                ui.painter().rect_filled(rect, 6., background);
                             }
                             let color = if active || (unread && !*muted) {
                                 TEXT
@@ -444,7 +400,13 @@ impl Sidebar {
                             } else {
                                 Icon::Channel
                             };
-                            icon.paint(ui.painter(), pos2(x + 7.0, rect.center().y), 15.0, color);
+                            let tones = Duotone::on(color, background);
+                            icon.paint_duotone(
+                                ui.painter(),
+                                pos2(x + 7.0, rect.center().y),
+                                15.0,
+                                tones,
+                            );
                             let suffix = if unread {
                                 let count = if count > 99 {
                                     "99+".to_owned()
@@ -470,11 +432,11 @@ impl Sidebar {
                                 7.0
                             };
                             let suffix = if ignore_hint.is_some() {
-                                Icon::EyeOff.paint(
+                                Icon::EyeOff.paint_duotone(
                                     ui.painter(),
                                     pos2(rect.right() - suffix - 8.0, rect.center().y),
                                     15.0,
-                                    color,
+                                    tones,
                                 );
                                 suffix + 21.0
                             } else {
@@ -508,28 +470,13 @@ impl Sidebar {
                                 if let Some(peer) = direct_peer {
                                     ui.separator();
                                     ui.add_enabled_ui(can_ignore && ignores.is_some(), |ui| {
-                                        for (label, applied, channel) in [
-                                            (
-                                                "Ignore participant in this DM",
-                                                "Participant ignored in this DM",
-                                                Some(target.channel.as_str()),
-                                            ),
-                                            (
-                                                "Ignore participant in all channels",
-                                                "Participant ignored in all channels",
-                                                None,
-                                            ),
-                                        ] {
-                                            if ignored.action(ui, label, applied, channel.is_none())
-                                            {
-                                                action = Some(NavAction::Ignore(
-                                                    IgnoreScope::Identity {
-                                                        identity: peer.clone(),
-                                                        channel: channel.map(str::to_owned),
-                                                    },
-                                                ));
-                                                ui.close();
-                                            }
+                                        if let Some((scope, active)) = ignored.menu(
+                                            ui,
+                                            crate::ignores::Subject::DmPeer(peer),
+                                            &target.channel,
+                                        ) {
+                                            action = Some(NavAction::SetIgnore(scope, active));
+                                            ui.close();
                                         }
                                     });
                                 }

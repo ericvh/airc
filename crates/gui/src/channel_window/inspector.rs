@@ -135,6 +135,7 @@ fn channel_inspector() {
                 muted: false,
                 mute_listed: false,
                 pending: false,
+                archived: false,
             };
             window.borrow_mut().show(&ctx, &shown);
         });
@@ -146,10 +147,13 @@ fn channel_inspector() {
             i64::from(index / COLUMNS * height),
         );
     }
-    let path = std::env::var_os("AIRC_CHANNEL").map_or_else(
-        || std::env::temp_dir().join("airc-channel.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_CHANNEL",
+        "airc-channel.png",
+        12,
+        "Channel window",
+        "Current panes    /    Channel details, membership and controls",
+        "LAVENDER",
     );
-    sheet.save(&path).expect("write the channel sheet");
-    println!("channel sheet: {}", path.display());
 }

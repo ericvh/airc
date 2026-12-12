@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed. The first CLI, Store, and Daemon consolidations are in place.
-Actual matcher use is measured for the original scope. The next families
-are ranked below.
+Accepted on 2026-12-11. The CLI, Store, Daemon, and Node changes
+met the reduction target on the original feature scope. The inventory
+and catalogs record actual matcher use.
 
 ## Context
 
@@ -29,7 +29,8 @@ and Cucumber expressions contribute their registered source text.
 CLI and Node share one matcher string for going offline, so the sum of the
 crate columns is 625. A shared string can drive different boundaries. A
 single Rust binding can also legitimately register for `Given` and `When`.
-These counts measure catalog size. A full inventory of feature use is pending.
+These counts measure catalog size. The verification evidence below also
+measures how the features use each step.
 [Baseline tree](https://github.com/hugoferreira/airc/tree/02baa8c2c0b709b03cab08ec1cc27d31bf945477/crates)
 
 Some matcher families encode the example that introduced them. The CLI's
@@ -155,7 +156,8 @@ and coverage evidence determine where the next consolidation pays off.
   fails. Keep platform guards, the real interface exercised, and the
   fixture's teardown and failure behaviour.
   [Migration checks](../bdd-best-practices.md#verify-a-migration) ·
-  [Mutation testing](0054-mutation-testing.md)\n
+  [Mutation testing](0054-mutation-testing.md)
+
 ## First-pass evidence
 
 The inventory runs each owning runner's ignored discovery test. It uses
@@ -250,14 +252,14 @@ Rewriting a matching Daemon backup failed the modification-time assertion.
 [Watch mutation patch](../../crates/cli/tests/mutations/restart-drops-thread-watch-choices.patch) ·
 [Backup mutation patch](../../crates/state/tests/mutations/backup-rewrite-identical-copy.patch)
 
-### Next families
+### Ranked families for the second pass
 
 Use single-use counts to select families for review. Within a family,
 compare the actual operations and observations before combining steps.
-The next reduction target is 12 registrations and six distinct matcher
+The second-pass target was 12 registrations and six distinct matcher
 strings on the original feature scope. The first pass removed eight
 registrations and four strings, including four unused registrations.
-The next pass targets reuse among steps that already have callers.
+The second pass measures reuse among steps that already had callers.
 
 | Priority | Family | Single-use registrations at baseline | Repeated operation to examine |
 |---|---|---:|---|
@@ -267,3 +269,65 @@ The next pass targets reuse among steps that already have callers.
 | 4 | Node real relay | 15 | Participant lookup and peer discovery repeat within the transport fixture. Keep the real socket and authentication boundaries. |
 | 5 | Node membership | 12 | Membership and observer status reuse replica queries with different roles and result sets. |
 | 6 | Node recovery | 10 | History observations reuse replica reads while differing in which saved keys or entries are visible. |
+
+### Second-pass evidence
+
+| Family | Registrations before → after | Strings before → after | One use before → after |
+|---|---:|---:|---:|
+| Daemon owner contact history | 39 → 34 | 37 → 32 | 28 → 20 |
+| Daemon offline migration | 46 → 40 | 44 → 38 | 23 → 21 |
+| Node membership | 20 → 19 | 20 → 19 | 12 → 11 |
+| Node recovery | 19 → 18 | 19 → 18 | 10 → 9 |
+| Original six-crate scope | **651 → 638** | **620 → 607** | **346 → 334** |
+
+The owner-contact runner uses the same bindings for each outcome of
+the offline settings check, ordered journal history, discovery response,
+and observed sync. It uses the ordinary daemon stop step for both
+parties in the original order. The assertions retain the settings path
+and diagnostic, exact history record bytes and their order, endpoint
+identity and address hints, and absence or presence of observed sync.
+The watcher still waits for a recovery received over the network and
+checks its journal immediately after startup with configured history.
+[Owner contact history](../../crates/daemon/tests/features/owner-contacts/history.feature)
+
+The migration runner uses the existing close and open operations at
+each restart. The shared vote result step preserves the exact error
+variants and policy diagnostics, including both refusals allowed for
+replacement during a signing hold. A retry still compares the signed
+vote byte for byte after reopening or compaction.
+[Offline vote feature](../../crates/daemon/tests/features/migration/offline-vote.feature)
+
+The membership step reads each named replica. It checks presence,
+removal, or the permanent flag and reader role. The archive import
+step checks missing parts and, for an incomplete import, whether
+entries were added. The replay still proves that resending the first
+part adds no entries and that the recovered device reads the source
+message after completing the import.
+[Permanent observer feature](../../crates/node/tests/features/sim/membership/observer.feature) ·
+[History archive feature](../../crates/node/tests/features/sim/recovery/history.feature)
+
+The second pass removed 13 registrations and 13 distinct strings,
+exceeding both targets. Across both passes the original scope went
+from 659 to 638 registrations and from 624 to 607 distinct strings.
+The State runner's 52 registrations and 51 strings remain a separate
+measurement. The refreshed inventory reported no uncompiled
+registrations or unused steps on macOS. Its only undefined step is
+the deliberate Testing fixture.
+
+```sh
+cargo xtask scenario daemon-contact-history owner_contact_history
+cargo xtask scenario daemon-migration offline_migration_vote
+cargo xtask scenario node observer
+cargo xtask scenario node resume_history_archive
+cargo test --locked -p airc-daemon -p airc-node
+```
+
+The four selected tags passed with 18 scenarios and 232 steps. The
+owning crates passed their full test suites and strict Clippy. The
+Daemon mutation runs failed at the exact retired-key and signing-hold
+refusal steps. In the Node simulator, hiding the archive's missing
+parts failed the first incomplete-import assertion. Clearing the
+permanent-reader flag in the membership report failed the observation
+on Alice's and Helen's replicas.
+[Daemon mutation patches](../../crates/daemon/tests/mutations) ·
+[Node mutation patches](../../crates/node/tests/mutations)

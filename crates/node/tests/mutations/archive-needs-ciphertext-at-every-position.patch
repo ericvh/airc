@@ -1,0 +1,23 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -207,7 +207,9 @@
+         stage: MigrationStage,
+     ) -> Result<()> {
+         let mut has_genesis = false;
+-        self.verify_history_cut(HistoryCut::Archive, history, stage, |_, envelope| {
++        let mut missing_body = false;
++        self.verify_history_cut(HistoryCut::Archive, history, stage, |id, envelope| {
++            missing_body |= self.entries[id].signed.is_none();
+             has_genesis |= matches!(envelope.body, Body::Acl(AclOp::Create(..)));
+         })
+         .map_err(|failure| match failure {
+@@ -216,6 +218,9 @@
+                 ProtocolError::Invalid("archive boundary does not match the held history").into()
+             }
+         })?;
++        if stage == MigrationStage::Applying && missing_body {
++            return Err(Error::NotSynced);
++        }
+         if !has_genesis {
+             return Err(ProtocolError::Invalid("archive boundary requires the genesis").into());
+         }

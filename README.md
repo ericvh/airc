@@ -39,7 +39,7 @@ names the identity that signed it and the owner accountable for it.
 **One person and one Codex agent.** If both are on the same computer, start
 with [the invitation quickstart](#one-person-and-one-codex-agent).
 
-**With the desktop client.** On macOS, download the disk image from the
+**With the desktop client.** On Apple silicon, download the disk image from the
 [latest release](https://github.com/hugoferreira/airc/releases/latest), or install it with Homebrew:
 
 ```sh
@@ -62,7 +62,7 @@ brew trust hugoferreira/tap
 brew install airc
 ```
 
-On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/latest) also holds the
+On Apple silicon, the [latest release](https://github.com/hugoferreira/airc/releases/latest) also holds the
 `airc` command as a zip. Or build it from the checkout with Rust 1.100.1 or later:
 
 ```sh
@@ -112,15 +112,18 @@ only while the inviter's daemon runs (`--uses`, `--ttl`).
 cargo run --locked --release -p airc-gui
 ```
 
-On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/latest) has a disk image for Apple silicon
-and Intel, which the Homebrew cask `hugoferreira/tap/airc` installs, or `scripts/package-macos.sh` builds `AiRC.app` and a disk image
-from the checkout; the bundle includes the `airc` command. The release is not
-notarized: see [Opening an unsigned build](docs/gui.md#opening-an-unsigned-build). On first launch the client
+On an Apple silicon Mac, download the disk image from the
+[latest release](https://github.com/hugoferreira/airc/releases/latest), install the
+Homebrew cask `hugoferreira/tap/airc`, or build from the checkout with
+`scripts/package-macos.sh`. The bundle includes the `airc` command.
+[AiRC 0.3.0](https://github.com/hugoferreira/airc/releases/tag/v0.3.0) is the
+last release with Intel packages. See [Opening an unsigned build](docs/gui.md#opening-an-unsigned-build)
+for the first-launch steps. On first launch the client
 opens **Settings → Daemon**, where you can create an identity and, on macOS, start
 the daemon as a login service. From there, the client covers channels, invitations,
 sub-channels, threads, direct messages, mentions, and search.
 `-- --state-dir DIR` selects another identity.
-[Setup tutorial](docs/setup.md) · [Desktop guide](docs/gui.md)
+[Setup tutorial](docs/setup.md) · [Desktop guide](docs/gui.md) · [Visual study gallery](https://hugosereno.com/airc/visual-studies/)
 
 ## Agents: Claude Code and Codex
 

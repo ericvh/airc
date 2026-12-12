@@ -12,7 +12,7 @@ Feature: Checkpoints
 
     Scenario: A checkpoint discards the records before it and keeps the records after it
       Given the caller appends the record "old"
-      When the caller writes a checkpoint
+      When the caller writes the checkpoint "state"
       And the caller appends the record "new"
       And the caller opens the log again
       Then the log gives the record "new"
@@ -29,12 +29,12 @@ Feature: Checkpoints
     The deletion of a key without a row changes nothing.
 
     Scenario: A checkpoint changes only the rows that it names
-      Given the caller writes a checkpoint with these row changes:
+      Given the caller writes the checkpoint "" with these row changes:
         | Change | Key | Value |
         | put    | a   | one   |
         | put    | b   | two   |
         | put    | c   | three |
-      When the caller writes a checkpoint with these row changes:
+      When the caller writes the checkpoint "" with these row changes:
         | Change | Key    | Value |
         | put    | b      | TWO   |
         | delete | c      |       |
@@ -48,7 +48,7 @@ Feature: Checkpoints
         | d   |       |
 
     Scenario: The last change to a key in one checkpoint decides the row
-      When the caller writes a checkpoint with these row changes:
+      When the caller writes the checkpoint "" with these row changes:
         | Change | Key | Value  |
         | put    | a   | first  |
         | put    | a   | second |
@@ -63,10 +63,10 @@ Feature: Checkpoints
         | c   | new    |
 
     Scenario: A checkpoint without row changes keeps the rows
-      Given the caller writes a checkpoint with these row changes:
+      Given the caller writes the checkpoint "" with these row changes:
         | Change | Key | Value |
         | put    | a   | one   |
-      When the caller writes a checkpoint
+      When the caller writes the checkpoint "state"
       And the caller opens the log again
       Then the log gives these rows:
         | Key | Value |
@@ -77,7 +77,7 @@ Feature: Checkpoints
     The key "ab" comes before the key "b", although it is longer.
 
     Scenario: The caller puts rows in an order that is not the key order
-      When the caller writes a checkpoint with these row changes:
+      When the caller writes the checkpoint "" with these row changes:
         | Change | Key | Value |
         | put    | b   | two   |
         | put    | a   | one   |
@@ -93,27 +93,28 @@ Feature: Checkpoints
 
   Rule: The log gives back each byte of the checkpoint value
 
-    Scenario Outline: The log gives back <value> exactly
-      When the caller writes <value>
+    Scenario Outline: The log gives back the checkpoint <value> exactly
+      When the caller writes the checkpoint <value>
       And the caller opens the log again
       Then the log gives the checkpoint value that the caller wrote
 
       Examples:
-        | value                                                 |
-        | an empty checkpoint value                             |
-        | a checkpoint value of one byte                        |
-        | a checkpoint value that does not compress             |
-        | a long checkpoint value that repeats a short sequence |
+        | value                    |
+        | ""                       |
+        | "x"                      |
+        | with incompressible data |
+        | with repeating data      |
 
   Rule: The store keeps the checkpoint value compressed
 
     Scenario: The store keeps a long repetitive checkpoint value in fewer bytes
-      When the caller writes a long checkpoint value that repeats a short sequence
+      When the caller writes the checkpoint with repeating data
       Then the database stores the checkpoint value in fewer bytes than the value
 
   Rule: The store refuses to open a log whose checkpoint value does not decompress
 
     Scenario: The store reports a log with such a checkpoint value as damaged
-      Given the stored checkpoint value of the log does not decompress
+      Given the caller writes the checkpoint "state"
+      And the stored checkpoint value of the log does not decompress
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged

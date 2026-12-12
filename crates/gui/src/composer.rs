@@ -5,8 +5,9 @@ use egui::{
 };
 
 use crate::app::Draft;
-use crate::icons::{Control, FormatIcon, Icon};
+use crate::icons::{FormatIcon, Icon};
 use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, SURFACE, TEXT, caption, literal};
+use crate::widgets::compose::{ICON_INSET, attach_button, formatting_toolbar, send_button};
 
 /// Horizontal margin of the main composer's outer panel.
 pub(crate) const PANE_INSET: i8 = 19;
@@ -210,7 +211,7 @@ pub(crate) fn show(
             let input_id = ui.make_persistent_id(id.with("message-composer"));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(id.with("input-focus"), input_id));
-            let formatting = toolbar(ui, id, enabled);
+            let formatting = formatting_toolbar(ui, id, enabled);
             if let Some(edit) = formatting {
                 apply(ui, input_id, &mut draft.text, edit);
                 draft.error = None;
@@ -460,17 +461,12 @@ pub(crate) fn show(
             let valid =
                 !draft.loading_image && (draft.image.is_some() || !draft.text.trim().is_empty());
             ui.horizontal(|ui| {
-                // The attach icon sits a point deeper in its wider cell.
-                ui.add_space(-ICON_INSET - 1.0);
-                let pick = ui
-                    .add_enabled_ui(
-                        enabled && !draft.loading_image && cfg!(feature = "native"),
-                        |ui| {
-                            Icon::Folder.button(ui, id.with("attach"), "Attach file…", true, false)
-                        },
-                    )
-                    .inner
-                    .clicked();
+                let pick = attach_button(
+                    ui,
+                    id,
+                    enabled && !draft.loading_image && cfg!(feature = "native"),
+                )
+                .clicked();
                 let hovered = response.hovered() || response.has_focus();
                 let hint = if can_write {
                     "Shift + Enter for a new line"
@@ -484,7 +480,7 @@ pub(crate) fn show(
                 }
                 let send = ui
                     .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        send(ui, id, enabled && valid) || (enter && valid)
+                        send_button(ui, id, enabled && valid).clicked() || (enter && valid)
                     })
                     .inner;
                 if pick {
@@ -506,10 +502,13 @@ pub(crate) fn show(
 fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui::Response {
     let (rect, row) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
     row.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, offer.label()));
-    if chosen || row.hovered() {
-        ui.painter()
-            .rect_filled(rect, 6.0, crate::theme::selected_fill());
-    }
+    let background = if chosen || row.hovered() {
+        let fill = crate::theme::selected_fill();
+        ui.painter().rect_filled(rect, 6.0, fill);
+        fill
+    } else {
+        ui.visuals().window_fill
+    };
     let middle = rect.center().y;
     let text = |x: f32, text: &str, size: f32, color: Color32| {
         ui.painter().text(
@@ -529,11 +528,11 @@ fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui:
         }
         Offer::Command(slash) => {
             // The glyph takes the place a member's avatar has.
-            slash.icon.paint(
+            slash.icon.paint_duotone(
                 ui.painter(),
                 egui::pos2(rect.left() + 16.0, middle),
                 17.0,
-                MUTED,
+                crate::icons::Duotone::on(MUTED, background),
             );
             let name = text(rect.left() + 35.0, &offer.label(), 14.0, TEXT);
             let title_right = slash.argument.map_or(name.right(), |argument| {
@@ -562,121 +561,20 @@ pub(crate) fn drop_area(ctx: &egui::Context, id: Id) -> Option<egui::Rect> {
         .map(|(_, rect)| rect)
 }
 
-#[derive(Clone, Copy)]
-struct Format {
-    icon: FormatIcon,
-    name: &'static str,
-    before: &'static str,
-    after: &'static str,
-}
-
-const FORMATS: [Format; 11] = [
-    Format {
-        icon: FormatIcon::Bold,
-        name: "Bold",
-        before: "**",
-        after: "**",
-    },
-    Format {
-        icon: FormatIcon::Italic,
-        name: "Italic",
-        before: "*",
-        after: "*",
-    },
-    Format {
-        icon: FormatIcon::Underline,
-        name: "Underline",
-        before: "++",
-        after: "++",
-    },
-    Format {
-        icon: FormatIcon::Strike,
-        name: "Strikethrough",
-        before: "~~",
-        after: "~~",
-    },
-    Format {
-        icon: FormatIcon::Heading,
-        name: "Heading",
-        before: "## ",
-        after: "",
-    },
-    Format {
-        icon: FormatIcon::Link,
-        name: "Link",
-        before: "[",
-        after: "](https://)",
-    },
-    Format {
-        icon: FormatIcon::Ordered,
-        name: "Numbered list",
-        before: "1. ",
-        after: "",
-    },
-    Format {
-        icon: FormatIcon::Bulleted,
-        name: "Bulleted list",
-        before: "- ",
-        after: "",
-    },
-    Format {
-        icon: FormatIcon::Quote,
-        name: "Quote",
-        before: "> ",
-        after: "",
-    },
-    Format {
-        icon: FormatIcon::Code,
-        name: "Inline code",
-        before: "`",
-        after: "`",
-    },
-    Format {
-        icon: FormatIcon::CodeBlock,
-        name: "Code block",
-        before: "```\n",
-        after: "\n```",
-    },
-];
-
-/// Space between the left edge of an icon's cell and its glyph. The rows of
-/// icons start that far left of the text, so that glyphs and text share an
-/// edge.
-const ICON_INSET: f32 = 7.0;
-
-fn toolbar(ui: &mut Ui, id: Id, enabled: bool) -> Option<Format> {
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let mut edit = None;
-            for format in FORMATS {
-                // A wrapping row takes no negative space, so each cell moves.
-                let (_, rect) = ui.allocate_space(vec2(25.0, 24.0));
-                let rect = rect.translate(vec2(-ICON_INSET, 0.0));
-                if Icon::Formatting(format.icon)
-                    .control(
-                        ui,
-                        rect,
-                        Control {
-                            id: id.with(("format", format.name)),
-                            label: format.name,
-                            visible: true,
-                            selected: false,
-                        },
-                    )
-                    .clicked()
-                {
-                    edit = Some(format);
-                }
-            }
-            edit
-        })
-        .inner
-    })
-    .inner
-}
-
-fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
+fn apply(ui: &Ui, id: Id, text: &mut String, format: FormatIcon) {
+    let (before, after) = match format {
+        FormatIcon::Bold => ("**", "**"),
+        FormatIcon::Italic => ("*", "*"),
+        FormatIcon::Underline => ("++", "++"),
+        FormatIcon::Strike => ("~~", "~~"),
+        FormatIcon::Heading => ("## ", ""),
+        FormatIcon::Link => ("[", "](https://)"),
+        FormatIcon::Ordered => ("1. ", ""),
+        FormatIcon::Bulleted => ("- ", ""),
+        FormatIcon::Quote => ("> ", ""),
+        FormatIcon::Code => ("`", "`"),
+        FormatIcon::CodeBlock => ("```\n", "\n```"),
+    };
     let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
     let len = text.chars().count();
     let end = CCursor::new(len);
@@ -692,7 +590,7 @@ fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
     };
     let (start, finish) = (byte(from), byte(to));
     let selection = &text[start..finish];
-    let (replacement, anchor, cursor) = if format.after.is_empty() {
+    let (replacement, anchor, cursor) = if after.is_empty() {
         let prefix = if start > 0 && !text[..start].ends_with('\n') {
             "\n"
         } else {
@@ -700,19 +598,20 @@ fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
         };
         let replacement = selection
             .split('\n')
-            .map(|line| format!("{}{line}", format.before))
+            .map(|line| format!("{before}{line}"))
             .collect::<Vec<_>>()
             .join("\n");
         let replacement = format!("{prefix}{replacement}");
         let cursor = from + replacement.chars().count();
         (replacement, cursor, cursor)
     } else {
-        let needs_line = format.name == "Code block" && start > 0 && !text[..start].ends_with('\n');
+        let needs_line =
+            format == FormatIcon::CodeBlock && start > 0 && !text[..start].ends_with('\n');
         let prefix = if needs_line { "\n" } else { "" };
-        let replacement = format!("{prefix}{}{selection}{}", format.before, format.after);
-        let anchor = from + prefix.len() + format.before.chars().count();
+        let replacement = format!("{prefix}{before}{selection}{after}");
+        let anchor = from + prefix.len() + before.chars().count();
         let cursor = anchor + to - from;
-        if format.name == "Link" && !selection.is_empty() {
+        if format == FormatIcon::Link && !selection.is_empty() {
             let url = cursor + 2;
             (replacement, url, url + "https://".len())
         } else {
@@ -725,31 +624,6 @@ fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
         CCursor::new(cursor),
     )));
     TextEdit::store_state(ui.ctx(), id, state);
-}
-
-fn send(ui: &mut Ui, id: Id, enabled: bool) -> bool {
-    ui.add_enabled_ui(enabled, |ui| {
-        let (_, rect) = ui.allocate_space(vec2(42.0, 27.0));
-        let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Send message"));
-        let green = Color32::from_rgb(22, 106, 72);
-        let fill = if !enabled {
-            SURFACE
-        } else if response.hovered() || response.has_focus() {
-            green.gamma_multiply(1.24)
-        } else {
-            green
-        };
-        ui.painter().rect_filled(rect, 6.0, fill);
-        Icon::Send.paint(
-            ui.painter(),
-            rect.center(),
-            19.0,
-            if enabled { TEXT } else { MUTED },
-        );
-        response.on_hover_text("Send message").clicked()
-    })
-    .inner
 }
 
 #[cfg(test)]

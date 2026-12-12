@@ -1,0 +1,6 @@
+--- a/crates/node/src/node/lifecycle.rs
++++ b/crates/node/src/node/lifecycle.rs
+@@ -147,3 +147,2 @@
+         self.require_not_deleted(statement.channel())?;
+-        statement.check_archive_boundary(boundary, &self.registry)?;
+         self.channels

@@ -23,11 +23,12 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{FormatIcon, Icon};
+use super::Icon;
 use crate::theme::{
-    ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, PLACEHOLDER, RAIL, SIDEBAR, SURFACE, TEXT,
-    TOOLBAR, accent, selected_fill,
+    ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR,
+    accent, selected_fill,
 };
+use crate::widgets::{ConversationHeader, compose};
 
 pub(crate) const PIXELS_PER_POINT: f32 = 2.0;
 const CELL: Vec2 = vec2(132.0, 150.0);
@@ -41,9 +42,8 @@ const HOVERED_ACTION: usize = 1;
 /// The two-tone glyphs: those of the rail's destinations
 /// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
 /// shows the glyph at 48 points, then idle, hovered, and chosen at the size
-/// its place paints it, first for mint and then for pink, a light and a dark
-/// accent. The tones are the application's: the details in the accent's
-/// Surface tone in every state, the body and the pill marking the state.
+/// its place paints it, first for lavender and then for pink. The outline,
+/// fill and selection pill use the application palette.
 ///
 /// ```sh
 /// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
@@ -88,7 +88,7 @@ fn duotone_inspector() {
         .map(|(icon, name)| (Duo::Rail(icon), name))
         .chain(Glyph::SHEET.map(|(glyph, name)| (Duo::Settings(glyph), name)))
         .collect();
-    let palettes = [Accent::Mint, Accent::Pink].map(|accent| {
+    let palettes = [Accent::default(), Accent::Pink].map(|accent| {
         let [r, g, b] = accent.colour().expect("a named accent has a colour");
         Palette::from_accent(Color32::from_rgb(r, g, b))
     });
@@ -142,12 +142,15 @@ fn duotone_inspector() {
             );
         }
     });
-    let path = std::env::var_os("AIRC_DUOTONE").map_or_else(
-        || std::env::temp_dir().join("airc-duotone.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_DUOTONE",
+        "airc-duotone.png",
+        9,
+        "Two-tone navigation",
+        "Lavender and pink    /    Rail and settings glyphs at rest, hovered and selected",
+        "MULTI",
     );
-    sheet.save(&path).expect("write the duotone sheet");
-    println!("duotone sheet: {}", path.display());
 }
 
 #[test]
@@ -176,12 +179,48 @@ fn glyph_inspector() {
         }
         in_context(ui, context);
     });
-    let path = std::env::var_os("AIRC_GLYPHS").map_or_else(
-        || std::env::temp_dir().join("airc-glyphs.png"),
-        std::path::PathBuf::from,
+    crate::visual_study::reference(
+        &sheet,
+        "AIRC_GLYPHS",
+        "airc-glyphs.png",
+        8,
+        "Glyph inventory",
+        "Design grid and application sizes    /    Inline marks, toolbars and navigation",
+        "LAVENDER",
     );
-    sheet.save(&path).expect("write the glyph sheet");
-    println!("glyph sheet: {}", path.display());
+}
+
+/// The ordinary paint path must include both the accent fill and the outline.
+#[test]
+fn default_icon_uses_both_tones() {
+    let (_, shapes, _) = run(vec2(40., 40.), PIXELS_PER_POINT, None, |ui| {
+        Icon::Lock.paint(ui.painter(), pos2(20., 20.), 17., TEXT);
+    });
+    let fill = crate::theme::palette().surface();
+    let mut paths = shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Path(path) => Some(path),
+        _ => None,
+    });
+    assert!(paths.clone().any(|path| path.fill == fill));
+    assert!(
+        paths.any(|path| path.closed && path.stroke.color == egui::epaint::ColorMode::Solid(TEXT))
+    );
+}
+
+#[test]
+fn selection_lifts_the_fill_and_disabling_dims_both_tones() {
+    let palette = crate::theme::Palette::default();
+    let selected = super::Duotone::of(palette, TEXT, palette.selected);
+    assert_eq!(selected.primary, TEXT);
+    assert_eq!(
+        selected.secondary,
+        palette.surface().lerp_to_gamma(palette.accent, 0.3)
+    );
+
+    let disabled = super::Duotone::of(palette, MUTED.gamma_multiply(0.45), RAIL);
+    assert!(disabled.primary.a() < 255);
+    assert_eq!(disabled.secondary.a(), disabled.primary.a());
+    assert_eq!(disabled.background, RAIL);
 }
 
 /// Every glyph stays inside its square at the size it is painted, so it
@@ -190,26 +229,32 @@ fn glyph_inspector() {
 fn glyphs_stay_inside_their_square() {
     let size = 24.0;
     for (icon, name) in Icon::sheet() {
-        let center = pos2(20.0, 20.0);
-        let (ctx, shapes, _) = run(vec2(40.0, 40.0), None, |ui| {
-            icon.paint(ui.painter(), center, size, Color32::WHITE);
-        });
-        let mut bounds = Rect::NOTHING;
-        for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
-            if let Primitive::Mesh(mesh) = primitive.primitive {
-                for vertex in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
-                    bounds.extend_with(vertex.pos);
-                }
+        assert_fits(name, size, |p, c| icon.paint(p, c, size, Color32::WHITE));
+    }
+}
+
+/// Check a rendered glyph against its size, including its stroke.
+pub(super) fn assert_fits(name: &str, size: f32, paint: impl Fn(&Painter, Pos2)) {
+    let side = size + 16.;
+    let center = pos2(side / 2., side / 2.);
+    let (ctx, shapes, _) = run(vec2(side, side), PIXELS_PER_POINT, None, |ui| {
+        paint(ui.painter(), center)
+    });
+    let mut bounds = Rect::NOTHING;
+    for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+        if let Primitive::Mesh(mesh) = primitive.primitive {
+            for vertex in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
+                bounds.extend_with(vertex.pos);
             }
         }
-        assert!(bounds.is_positive(), "{name} paints nothing");
-        // One point of slack covers the anti-aliasing feather.
-        let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
-        assert!(
-            square.contains_rect(bounds),
-            "{name} paints {bounds:?} outside {square:?}"
-        );
     }
+    assert!(bounds.is_positive(), "{name} paints nothing");
+    // One point of slack covers the anti-aliasing feather.
+    let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
+    assert!(
+        square.contains_rect(bounds),
+        "{name} paints {bounds:?} outside {square:?}"
+    );
 }
 
 fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {
@@ -260,9 +305,14 @@ fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {
     );
 }
 
+const MESSAGE_TOP: f32 = ConversationHeader::HEIGHT + 20.0;
+
 /// Where the message action bar starts: over the top right of the message.
 fn actions_origin(context: Rect) -> Pos2 {
-    pos2(context.right() - 32.0 - 6.0 * 32.0, context.top() + 64.0)
+    pos2(
+        context.right() - 32.0 - 6.0 * 32.0,
+        context.top() + MESSAGE_TOP,
+    )
 }
 
 /// Glyphs in the places the application uses them, built from its widgets.
@@ -282,7 +332,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
                 (Icon::Home, "Home", 0),
                 (Icon::Direct, "Direct", 3),
                 (Icon::Unread, "Unread", 12),
-                (Icon::Bell, "Activity", 1),
+                (Icon::Activity, "Activity", 1),
                 (Icon::Bookmark, "Later", 0),
             ]
             .into_iter()
@@ -316,7 +366,12 @@ fn in_context(ui: &mut Ui, context: Rect) {
         }
         let color = if active || unread > 0 { TEXT } else { MUTED };
         let x = row.left() + 10.0 + depth as f32 * 12.0;
-        icon.paint(ui.painter(), pos2(x + 7.0, row.center().y), 15.0, color);
+        icon.paint_duotone(
+            ui.painter(),
+            pos2(x + 7., row.center().y),
+            15.,
+            super::Duotone::on(color, if active { selected_fill() } else { SIDEBAR }),
+        );
         ui.painter().text(
             pos2(x + 23.0, row.center().y),
             Align2::LEFT_CENTER,
@@ -380,38 +435,18 @@ fn in_context(ui: &mut Ui, context: Rect) {
 
     // The conversation: header toolbar, a message with its actions, composer.
     let main = Rect::from_min_max(sidebar.right_top(), area.max);
-    let header = Rect::from_min_size(main.min, vec2(main.width(), 44.0));
-    ui.painter().rect_filled(header, 0.0, TOOLBAR);
-    Icon::Channel.paint(
-        ui.painter(),
-        pos2(header.left() + 20.0, header.center().y),
-        17.0,
-        MUTED,
-    );
-    ui.painter().text(
-        pos2(header.left() + 34.0, header.center().y),
-        Align2::LEFT_CENTER,
-        "general",
-        FontId::proportional(15.0),
-        TEXT,
-    );
-    let tools = Rect::from_min_max(header.min + vec2(150.0, 8.0), header.max - vec2(10.0, 8.0));
-    place(ui, tools, Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (index, (icon, label)) in [
-            (Icon::Details, "Details"),
-            (Icon::Search, "Search"),
-            (Icon::Join, "Join"),
-            (Icon::Compose, "New thread"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            icon.button(ui, Id::unique(("header", index)), label, true, index == 0);
+    place(ui, main, Layout::top_down(Align::Min), |ui| {
+        ConversationHeader {
+            title: "general",
+            icon: Icon::Channel,
+            details_open: Some(true),
+            online: true,
+            ignored: None,
         }
+        .show(ui, |_| {});
     });
 
-    let message = main.min + vec2(20.0, 64.0);
+    let message = main.min + vec2(20.0, MESSAGE_TOP);
     ui.painter().text(
         message,
         Align2::LEFT_TOP,
@@ -485,38 +520,31 @@ fn in_context(ui: &mut Ui, context: Rect) {
     ui.painter().rect_filled(composer, 10.0, SURFACE);
     ui.painter()
         .rect_stroke(composer, 10.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    let id = Id::unique("inspector-composer");
     place(
         ui,
-        composer.shrink2(vec2(8.0, 6.0)),
-        Layout::left_to_right(Align::Min),
+        composer.shrink2(vec2(11., 6.)),
+        Layout::top_down(Align::Min),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (index, (kind, name)) in FormatIcon::sheet().into_iter().enumerate() {
-                Icon::Formatting(kind).button(
-                    ui,
-                    Id::unique(("format", index)),
-                    name,
-                    true,
-                    index == 1,
-                );
-            }
+            compose::formatting_toolbar(ui, id, true);
         },
     );
     ui.painter().text(
         composer.left_center() + vec2(14.0, 6.0),
         Align2::LEFT_CENTER,
-        "Message #general",
+        "The updated icons are ready for review.",
         FontId::proportional(14.0),
-        PLACEHOLDER,
+        TEXT,
     );
     let bottom = Rect::from_min_max(
-        composer.max - vec2(80.0, 36.0),
-        composer.max - vec2(8.0, 6.0),
+        composer.left_bottom() + vec2(11., -36.),
+        composer.max - vec2(10., 6.),
     );
-    place(ui, bottom, Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        Icon::Send.button(ui, Id::unique("send"), "Send", true, true);
-        Icon::Picture.button(ui, Id::unique("attach"), "Attach", true, false);
+    place(ui, bottom, Layout::left_to_right(Align::Center), |ui| {
+        compose::attach_button(ui, id, true);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            compose::send_button(ui, id, true);
+        });
     });
 }
 
@@ -534,6 +562,7 @@ type Texture = (TextureId, ImageData);
 /// its context, shapes, and every texture upload of both frames.
 fn run(
     size: Vec2,
+    density: f32,
     pointer: Option<Pos2>,
     paint: impl Fn(&mut Ui),
 ) -> (Context, Vec<ClippedShape>, Vec<Texture>) {
@@ -551,7 +580,7 @@ fn run(
             .viewports
             .entry(input.viewport_id)
             .or_default()
-            .native_pixels_per_point = Some(PIXELS_PER_POINT);
+            .native_pixels_per_point = Some(density);
         let mut output = ctx.run_ui(input, |ui| paint(ui));
         textures.extend(
             output
@@ -607,11 +636,21 @@ pub(crate) fn render(
     pointer: Option<Pos2>,
     paint: impl Fn(&mut Ui),
 ) -> image::RgbaImage {
-    let (ctx, shapes, textures) = run(size, pointer, paint);
-    let width = (size.x * PIXELS_PER_POINT) as u32;
-    let height = (size.y * PIXELS_PER_POINT) as u32;
+    render_at(size, PIXELS_PER_POINT, pointer, paint)
+}
+
+/// Render at a device's pixel density before magnifying the pixels for comparison.
+pub(super) fn render_at(
+    size: Vec2,
+    density: f32,
+    pointer: Option<Pos2>,
+    paint: impl Fn(&mut Ui),
+) -> image::RgbaImage {
+    let (ctx, shapes, textures) = run(size, density, pointer, paint);
+    let width = (size.x * density) as u32;
+    let height = (size.y * density) as u32;
     let mut pixels = vec![[0.0_f32; 3]; (width * height) as usize];
-    for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+    for primitive in ctx.tessellate(shapes, density) {
         let clip = primitive.clip_rect;
         let Primitive::Mesh(mesh) = primitive.primitive else {
             continue;
@@ -625,6 +664,7 @@ pub(crate) fn render(
             fill_triangle(
                 &mut pixels,
                 (width, height),
+                density,
                 clip,
                 vertices,
                 texture.as_deref(),
@@ -647,16 +687,17 @@ fn to_byte(value: f32) -> u8 {
 fn fill_triangle(
     pixels: &mut [[f32; 3]],
     (width, height): (u32, u32),
+    density: f32,
     clip: Rect,
     vertices: [egui::epaint::Vertex; 3],
     texture: Option<&egui::ColorImage>,
 ) {
-    let q = vertices.map(|v| v.pos * PIXELS_PER_POINT);
+    let q = vertices.map(|v| v.pos * density);
     let area = (q[1] - q[0]).x * (q[2] - q[0]).y - (q[2] - q[0]).x * (q[1] - q[0]).y;
     if area.abs() < 1e-9 {
         return;
     }
-    let clip = Rect::from_min_max(clip.min * PIXELS_PER_POINT, clip.max * PIXELS_PER_POINT);
+    let clip = Rect::from_min_max(clip.min * density, clip.max * density);
     let low = |v: [f32; 3], floor: f32| {
         v.into_iter()
             .fold(f32::MAX, f32::min)

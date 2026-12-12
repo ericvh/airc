@@ -25,7 +25,7 @@ pub struct MigrationAuthority {
 
 impl MigrationAuthority {
     /// Opens this authority's journal while its daemon is stopped. Restores
-    /// durable pins, votes, owner retirement, and the signing hold before
+    /// durable pins, votes, owner retirement, lifecycle receipts, and the signing hold before
     /// any vote can be signed, and places the hold when the journal is
     /// another file than the one the state directory last ran with
     /// (ADR 0037).
@@ -45,6 +45,7 @@ impl MigrationAuthority {
                         | Stored::MigrationBootstrapLock { .. }
                         | Stored::MigrationAbandonment { .. }
                         | Stored::MigrationUnlock { .. }
+                        | Stored::LifecycleReceipt { .. }
                         | Stored::SigningHold(_)
                 )
             },

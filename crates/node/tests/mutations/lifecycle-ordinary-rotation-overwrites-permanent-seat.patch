@@ -1,0 +1,9 @@
+--- a/crates/node/src/acl.rs
++++ b/crates/node/src/acl.rs
+@@ -1210,5 +1210,5 @@
+                 .insert(successor.clone(), previous.owner.clone());
+         }
+-        if previous.permanent {
++        {
+             state
+                 .permanent_rotations

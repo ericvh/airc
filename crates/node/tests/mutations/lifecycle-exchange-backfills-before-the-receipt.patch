@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/sync.rs
++++ b/crates/node/src/node/sync.rs
+@@ -350,5 +350,2 @@
+                 self.offer_lifecycle(from, &summary.channel, now_ms);
+-            }
+-            if !self.archived_peer_ready(from, &summary.channel, now_ms) {
+-                continue;
+             }

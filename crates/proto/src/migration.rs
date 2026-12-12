@@ -532,11 +532,7 @@ fn validate_source_digest(
 }
 
 fn validate_digest(digest: &Digest, registry: &Registry) -> Result<()> {
-    let len = registry.get(digest.suite)?.hash(&[]).bytes.len();
-    if digest.bytes.len() != len {
-        return Err(Error::Invalid("invalid migration digest length"));
-    }
-    Ok(())
+    crate::encoding::validate_digest(digest, registry, "invalid migration digest length")
 }
 
 fn validate_linked_commitment(digest: &Digest, registry: &Registry) -> Result<()> {

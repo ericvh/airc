@@ -10,9 +10,8 @@ Feature: Reading owner contact configuration
       Given a version <version> owner contact file
       And its <list> list contains a bare address
       When the daemon reads the owner contact file
-      Then it reads 1 <list> route for the configured owner
-      And the route supplies no peer authentication pin
-      And the owner contact file stays byte for byte unchanged
+      Then it reads 1 <list> route for the configured owner with no pin
+      And the original file stays byte for byte unchanged
 
       Examples:
         | version | list  |
@@ -28,8 +27,8 @@ Feature: Reading owner contact configuration
       And its <list> list contains a bare address
       And its <list> list contains an address mapping <kind>
       When the daemon reads the owner contact file
-      Then it refuses the file because an address mapping requires version 2
-      And the owner contact file stays byte for byte unchanged
+      Then it reports a settings error equal to "owner entry 1: a route with 'addr' and 'peer_auth' needs 'version: 2'"
+      And the original file stays byte for byte unchanged
 
       Examples:
         | list  | kind          |
@@ -43,9 +42,8 @@ Feature: Reading owner contact configuration
       And its <list> list contains a bare address
       And its <list> list contains an address mapping with a pin
       When the daemon reads the owner contact file
-      Then it reads 2 <list> routes for the configured owner
-      And the daemon reads exactly the mapped endpoint's peer authentication pin
-      And the owner contact file stays byte for byte unchanged
+      Then it reads 2 <list> routes for the configured owner with only the mapped endpoint's pin
+      And the original file stays byte for byte unchanged
 
       Examples:
         | list  |
@@ -56,9 +54,8 @@ Feature: Reading owner contact configuration
       Given a version 2 owner contact file
       And its watch list contains an address mapping without a pin
       When the daemon reads the owner contact file
-      Then it reads 1 watch route for the configured owner
-      And the route supplies no peer authentication pin
-      And the owner contact file stays byte for byte unchanged
+      Then it reads 1 watch route for the configured owner with no pin
+      And the original file stays byte for byte unchanged
 
   Rule: A file with an invalid version or route is refused
 
@@ -70,7 +67,7 @@ Feature: Reading owner contact configuration
         """
       When the daemon checks the owner contact file
       Then it reports a settings error containing "<reason>"
-      And the owner contact file stays byte for byte unchanged
+      And the original file stays byte for byte unchanged
 
       Examples:
         | problem                  | route                                       | reason                                    |
@@ -85,7 +82,7 @@ Feature: Reading owner contact configuration
         """
       When the daemon reads the owner contact file
       Then it reports a settings error containing "<reason>"
-      And the owner contact file stays byte for byte unchanged
+      And the original file stays byte for byte unchanged
 
       Examples:
         | problem                | document                   | reason          |
@@ -100,5 +97,5 @@ Feature: Reading owner contact configuration
         {"addr":"{{address}}","other":1}
         """
       When the daemon reads the owner contact file
-      Then it reports version 3 as newer than this build
-      And the owner contact file stays byte for byte unchanged
+      Then the daemon reports the newer file version and the highest supported version
+      And the original file stays byte for byte unchanged

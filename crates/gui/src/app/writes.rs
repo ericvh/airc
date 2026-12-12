@@ -41,6 +41,8 @@ pub(super) enum PendingWrite {
     Resend,
     /// An edit or a retraction of a chat message.
     Revise,
+    /// Submission of a signed archive or deletion proof.
+    Lifecycle(u64),
     /// A change from the channel window.
     Channel(crate::channel_window::Write),
 }

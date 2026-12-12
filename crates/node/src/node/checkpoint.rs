@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Node,
     contacts::{Contacts, SavedContacts, SavedContactsRef},
+    lifecycle::{LifecycleReceipts, PurgedGroups, SavedLifecycle, SavedLifecycleRef},
     migration::{
         BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations, SavedMigrationsRef,
     },
@@ -24,6 +25,17 @@ use super::{
 };
 use crate::acl::inline_ancestry;
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
+
+/// Selected group closures read from journal metadata.
+#[derive(Default)]
+pub struct JournalClosures {
+    /// All groups with a selected archive or deletion.
+    pub closed: BTreeSet<ChannelId>,
+    /// The subset permanently deleted.
+    pub deleted: BTreeSet<ChannelId>,
+    /// Whether any deleted history still needs journal reclamation.
+    pub history_purge_pending: bool,
+}
 
 const VERSION_WITH_ROWS: u8 = 4;
 const VERSION_WITH_OWNERS: u8 = 5;
@@ -49,7 +61,11 @@ const VERSION_WITH_HOLD: u8 = 12;
 /// unlocks it holds. Earlier versions read as if there were none.
 const VERSION_WITH_ABANDONMENTS: u8 = 13;
 /// Version 14 keeps signed mailbox registrations and withdrawals.
-const VERSION: u8 = 14;
+const VERSION_WITH_MAILBOX_REGISTRATIONS: u8 = 14;
+/// Version 15 keeps lifecycle receipts and their scoped authority evidence.
+const VERSION_WITH_LIFECYCLE: u8 = 15;
+/// Version 16 retains proof routing and seat evidence after removing history.
+const VERSION: u8 = 16;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -59,7 +75,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 9] = [
+const EARLIER_VERSIONS: [(u8, Guard); 11] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -80,6 +96,13 @@ const EARLIER_VERSIONS: [(u8, Guard); 9] = [
     (VERSION_WITH_NOTICES, |_| Ok(())),
     (VERSION_WITH_EVIDENCE, |_| Ok(())),
     (VERSION_WITH_ABANDONMENTS, |_| Ok(())),
+    (VERSION_WITH_MAILBOX_REGISTRATIONS, |_| Ok(())),
+    (VERSION_WITH_LIFECYCLE, |node| {
+        refuse(
+            !node.purged_groups.is_empty(),
+            "version 15 cannot store purged tombstone evidence",
+        )
+    }),
     (VERSION_WITH_HOLD, |node| {
         refuse(
             !node.migrations.abandonments.is_empty(),
@@ -163,6 +186,8 @@ struct Decoded {
     hold: Option<SigningHold>,
     abandonments: SavedAbandonments,
     mailbox_registrations: Vec<Signed<MailboxRegistration>>,
+    lifecycle: SavedLifecycle,
+    purged_groups: PurgedGroups,
 }
 
 impl Decoded {
@@ -180,6 +205,8 @@ impl Decoded {
             hold: None,
             abandonments: SavedAbandonments::default(),
             mailbox_registrations: Vec::new(),
+            lifecycle: SavedLifecycle::new(),
+            purged_groups: PurgedGroups::new(),
         }
     }
 }
@@ -198,6 +225,8 @@ struct Parts<'a, S> {
     hold: &'a Option<SigningHold>,
     abandonments: SavedAbandonmentsRef<'a>,
     mailbox_registrations: Vec<&'a Signed<MailboxRegistration>>,
+    lifecycle: SavedLifecycleRef<'a>,
+    purged_groups: &'a PurgedGroups,
 }
 
 /// Generates `decode_state` and `encode_state` from one list of layouts:
@@ -234,7 +263,9 @@ layouts! {
     VERSION_WITH_EVIDENCE => (owners, migrations, bootstraps, cutovers, clear_notices, evidence);
     VERSION_WITH_HOLD => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold);
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
-    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
+    VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
+    VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
+    VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
@@ -261,7 +292,11 @@ impl Node {
 
     /// Records that the last [`Node::checkpoint_changes`] is stored.
     pub fn checkpoint_written(&mut self) {
-        for replica in self.channels.values_mut() {
+        for replica in self
+            .channels
+            .values_mut()
+            .chain(self.retired_channels.values_mut())
+        {
             replica.saved();
         }
         self.removed_rows.clear();
@@ -288,7 +323,7 @@ impl Node {
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 13, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 15, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -330,17 +365,24 @@ impl Node {
             .into());
         }
         let mailbox_registrations = self.saved_mailbox_registrations();
-        if version < VERSION && !mailbox_registrations.is_empty() {
+        if version < VERSION_WITH_MAILBOX_REGISTRATIONS && !mailbox_registrations.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store mailbox registrations",
             )
             .into());
         }
+        if version < VERSION_WITH_LIFECYCLE && !self.lifecycle.is_empty() {
+            return Err(airc_proto::Error::Invalid(
+                "earlier checkpoint versions cannot store lifecycle receipts",
+            )
+            .into());
+        }
+        let channels: BTreeMap<_, _> = self.channels.iter().chain(&self.retired_channels).collect();
         let parts = Parts {
             snapshot: State {
                 version,
                 mailbox: self.mailbox,
-                channels: &self.channels,
+                channels: &channels,
                 cursors: &self.cursors,
                 renewing: &self.renewing,
                 subscriptions: &self.subscriptions,
@@ -356,6 +398,8 @@ impl Node {
             hold: &self.hold,
             abandonments: self.migrations.abandonments.snapshot(),
             mailbox_registrations,
+            lifecycle: self.lifecycle.snapshot(),
+            purged_groups: &self.purged_groups,
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
             encode_state(version, &parts)?
@@ -363,7 +407,7 @@ impl Node {
             inline_ancestry(|| encode_state(version, &parts))?
         };
         let mut rows = BTreeMap::new();
-        for replica in self.channels.values() {
+        for replica in channels.values() {
             rows.extend(replica.rows(all)?);
         }
         let removed = if all {
@@ -381,6 +425,45 @@ impl Node {
         })
     }
 
+    /// Reads committed lifecycle closures from checkpoint metadata and the
+    /// journal tail without restoring entry rows or keys.
+    pub fn inspect_journal_closures(
+        checkpoint: Option<&[u8]>,
+        records: &[super::Stored],
+    ) -> crate::Result<JournalClosures> {
+        let registry = airc_crypto::Registry::default();
+        let deleted = super::lifecycle::journal_deletions(records, &registry)?;
+        let closed = records
+            .iter()
+            .filter_map(|record| match record {
+                super::Stored::LifecycleReceipt {
+                    channel,
+                    proof: Some(_),
+                    ..
+                } => Some(channel.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut closures = JournalClosures {
+            history_purge_pending: !deleted.is_empty(),
+            deleted,
+            closed,
+        };
+        if let Some(state) = checkpoint {
+            let decoded = decode_checkpoint_state(state)?;
+            let lifecycle = LifecycleReceipts::restore(decoded.lifecycle, &registry)?;
+            closures
+                .deleted
+                .extend(lifecycle.deleted_channels().cloned());
+            closures.closed.extend(lifecycle.closed_channels().cloned());
+            closures.history_purge_pending = closures
+                .deleted
+                .iter()
+                .any(|channel| !decoded.purged_groups.contains_key(channel));
+        }
+        Ok(closures)
+    }
+
     /// Restores only the pinned histories in trusted local checkpoint state.
     /// A caller doing a local authority check needs neither entry rows nor
     /// decryption keys. Subsequent owner history records can be replayed
@@ -394,7 +477,8 @@ impl Node {
     }
 
     /// Restores the pinned owner histories and migration locks into an
-    /// offline signing node at startup. Entry rows and channel keys are
+    /// offline signing node at startup. Restores lifecycle receipts before
+    /// the authority can sign again. Entry rows and channel keys are
     /// unneeded because the caller authenticates the cutover evidence.
     pub fn restore_migration_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
@@ -406,6 +490,7 @@ impl Node {
             evidence,
             hold,
             abandonments,
+            lifecycle,
             ..
         } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
@@ -423,6 +508,7 @@ impl Node {
             abandonments,
             &self.registry,
         )?;
+        self.lifecycle = LifecycleReceipts::restore(lifecycle, &self.registry)?;
         self.contacts = contacts;
         self.migrations = migrations;
         self.restore_signing_hold(hold);
@@ -431,7 +517,7 @@ impl Node {
     }
 
     fn ensure_migration_restore_at_startup(&self) -> crate::Result<()> {
-        if !self.migrations.is_empty() || !self.cutovers.is_empty() {
+        if !self.migrations.is_empty() || !self.cutovers.is_empty() || !self.lifecycle.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "cannot replace current migration authority state",
             )
@@ -445,7 +531,7 @@ impl Node {
     pub fn restore_checkpoint(&mut self, checkpoint: &Checkpoint) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
         let incompatible = || airc_proto::Error::Invalid("incompatible replica checkpoint");
-        if !checkpoint.removed.is_empty() {
+        if !checkpoint.removed.is_empty() || !self.lifecycle.is_empty() {
             return Err(incompatible().into());
         }
         let Decoded {
@@ -460,8 +546,16 @@ impl Node {
             hold,
             abandonments,
             mailbox_registrations,
+            lifecycle,
+            purged_groups,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
+            return Err(incompatible().into());
+        }
+        let receipts = LifecycleReceipts::restore(lifecycle, &self.registry)?;
+        if purged_groups.keys().any(|channel| {
+            snapshot.channels.contains_key(channel) || !receipts.has_tombstone(channel)
+        }) {
             return Err(incompatible().into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
@@ -483,20 +577,53 @@ impl Node {
                 .ok_or_else(incompatible)?;
             replica.restore_entry(id, entry);
         }
+        // Startup can pre-join channels from settings before the journal
+        // tells it that one of those groups was already purged.
+        self.channels
+            .retain(|channel, _| !purged_groups.contains_key(channel));
         self.channels.extend(snapshot.channels);
         self.cursors = snapshot.cursors;
         self.renewing = snapshot.renewing;
         self.subscriptions = snapshot.subscriptions;
         self.retention_retries = snapshot.retention_retries;
         self.contacts = contacts;
+        self.lifecycle = receipts;
+        self.purged_groups = purged_groups;
         self.migrations = migrations;
         self.owner_exchanges = super::owner_exchange::Exchanges::default();
-        self.refresh_contact_bindings();
-        for replica in self.channels.values_mut() {
-            replica.restore_keys(&self.kem_secrets, &self.registry);
+        let deleted: Vec<_> = self
+            .channels
+            .keys()
+            .filter(|id| self.require_not_deleted(id).is_err())
+            .cloned()
+            .collect();
+        for channel in deleted {
+            self.retire_channel(&channel);
         }
+        self.refresh_contact_bindings();
         for evidence in cutovers {
             self.restore_cutover(evidence)?;
+        }
+        for (channel, history) in self.lifecycle.archive_boundaries(false) {
+            if let Some(replica) = self.channels.get_mut(channel) {
+                replica.apply_archive(history.clone());
+            }
+        }
+        let waiting: Vec<_> = self
+            .lifecycle
+            .archive_boundaries(true)
+            .map(|(channel, history)| (channel.clone(), history.clone()))
+            .collect();
+        for (channel, history) in waiting {
+            if let Some(replica) = self.channels.get_mut(&channel) {
+                replica.set_pending_archive(Some(history));
+                self.recheck_archive_after_history(&channel);
+            }
+        }
+        for (id, replica) in &mut self.channels {
+            if !self.replay_deletions.contains(id) {
+                replica.restore_keys(&self.kem_secrets, &self.registry);
+            }
         }
         self.notices.clear();
         for notice in clear_notices {

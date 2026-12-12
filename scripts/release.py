@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -23,8 +24,11 @@ GITHUB = "https://github.com"
 PAGES = "https://hugosereno.com/airc/"
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 CHECKSUMS = "SHA256SUMS.txt"
+MACOS_TARGET = "aarch64-apple-darwin"
 CASK_URL = ('  url "https://github.com/hugoferreira/airc/releases/download/'
-            'v#{version}/AiRC-#{version}-macos-universal.dmg"')
+            'v#{version}/AiRC-#{version}-macos-aarch64.dmg"')
+LEGACY_CASK_URL = CASK_URL.replace("macos-aarch64", "macos-universal")
+CASK_ARCH = "  depends_on arch: :arm64"
 GIT_AUTH = ("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
 ENV = {**os.environ, "GH_PROMPT_DISABLED": "1", "GIT_TERMINAL_PROMPT": "0"}
 
@@ -117,7 +121,7 @@ def prepare(args):
 
 
 def packages(version):
-    return (f"AiRC-{version}-macos-universal.dmg", f"airc-{version}-macos-universal.zip")
+    return (f"AiRC-{version}-macos-aarch64.dmg", f"airc-{version}-macos-aarch64.zip")
 
 
 def sha256(path):
@@ -135,9 +139,9 @@ def local_assets(directory, version):
 
 
 def check_program(path, name, build_version):
-    for arch in ("arm64", "x86_64"):
-        require(read("arch", f"-{arch}", path, "--version") == f"{name} {build_version}",
-                f"{path} {arch} does not report {build_version}.")
+    require(read("lipo", "-archs", path) == "arm64", f"{path} must contain only arm64.")
+    require(read(path, "--version") == f"{name} {build_version}",
+            f"{path} does not report {build_version}.")
 
 
 def check_macos(directory, version, revision):
@@ -179,16 +183,18 @@ def check_checkout(version):
     return revision
 
 
+def require_apple_silicon():
+    require(sys.platform == "darwin" and platform.machine() == "arm64",
+            "Use an Apple silicon Mac with native tools to check the macOS packages.")
+
+
 def build(args):
     revision = check_checkout(args.version)
-    require(sys.platform == "darwin", "Universal release packages must be built on macOS.")
+    require_apple_silicon()
     output = args.output
     require(not output.exists(), f"{output} already exists. Choose a fresh --output directory.")
-    for arch, target in (("arm64", "aarch64"), ("x86_64", "x86_64")):
-        run("arch", f"-{arch}", "/usr/bin/true")
-        lib = Path(read(ENV.get("RUSTC", "rustc"), "--print", "target-libdir", "--target",
-                        f"{target}-apple-darwin"))
-        require(lib.is_dir(), f"Active rustc lacks the {target}-apple-darwin target. See docs/release.md.")
+    lib = Path(read(ENV.get("RUSTC", "rustc"), "--print", "target-libdir", "--target", MACOS_TARGET))
+    require(lib.is_dir(), f"Active rustc lacks {MACOS_TARGET}. See docs/release.md.")
     run("cargo", "fmt", "--all", "--", "--check")
     run("cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path",
         ROOT / "fuzz/Cargo.toml", capture=True)
@@ -198,7 +204,7 @@ def build(args):
     require(clean_checkout() == revision, "HEAD changed during release checks. Restart the build.")
     env = {**ENV, "CARGO_TARGET_DIR": metadata["target_directory"], "MACOSX_DEPLOYMENT_TARGET": "11.0"}
     run("cargo", "build", "--release", "--locked", "-p", "airc-gui", "-p", "airc-cli",
-        "--target", "aarch64-apple-darwin", "--target", "x86_64-apple-darwin", env=env)
+        "--target", MACOS_TARGET, env=env)
     require(clean_checkout() == revision, "HEAD changed during the release build. Restart the build.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".airc-build-", dir=output.parent) as temporary:
@@ -208,7 +214,7 @@ def build(args):
             archive.extractall(stage / "source", filter="data")
         source = stage / "source"
         signing = ("--sign",) if args.sign else ()
-        run(source / "scripts/package-macos.sh", "--arch", "universal", "--skip-build", *signing,
+        run(source / "scripts/package-macos.sh", "--skip-build", *signing,
             cwd=source, env=env)
         ready = stage / "packages"
         ready.mkdir()
@@ -286,9 +292,21 @@ def tap_definitions(version, revision, assets, temporary):
     }
 
 
+def cask_for_apple_silicon(text):
+    lines = text.splitlines()
+    if CASK_URL in lines:
+        require(CASK_ARCH in lines, "The Homebrew cask needs an arm64 requirement.")
+        return text
+    require(LEGACY_CASK_URL in lines, "The Homebrew cask uses an unexpected download URL.")
+    text = replace_once(text, rf"^{re.escape(LEGACY_CASK_URL)}$", lambda _: CASK_URL,
+                        "Homebrew cask download URL")
+    if CASK_ARCH in lines:
+        return text
+    return replace_once(text, r"^  depends_on :macos$", f"{CASK_ARCH}\n  depends_on :macos",
+                        "Homebrew cask macOS requirement")
+
+
 def tap_update(name, current, version, version_pattern, checksum):
-    if name.startswith("Casks/"):
-        require(CASK_URL in current.splitlines(), "The Homebrew cask uses an unexpected download URL.")
     match = re.search(version_pattern, current, re.MULTILINE)
     require(match is not None, f"Cannot read the current version of {name}.")
     old = match.group(1)
@@ -297,8 +315,10 @@ def tap_update(name, current, version, version_pattern, checksum):
                            lambda line: line[0].replace(old, version, 1), name)
     changed = replace_once(changed, r'^(  sha256 ")[a-f0-9]{64}(")$',
                            rf"\g<1>{checksum}\2", f"{name} SHA-256")
+    if name.startswith("Casks/"):
+        changed = cask_for_apple_silicon(changed)
     require(old != version or changed == current,
-            f"{name} already serves {version} with a different checksum.")
+            f"{name} already serves {version} with different download settings.")
     return changed
 
 
@@ -458,7 +478,7 @@ def publish(args):
     info = release_info(tag) if known else None
     if info:
         missing_assets(info, assets, tag)
-    require(sys.platform == "darwin", "Publishing requires macOS to verify both packaged architectures.")
+    require_apple_silicon()
     check_macos(args.output, args.version, revision)
     if args.dry_run:
         print(f"Verified {tag} at {revision}. Publish to {REPO}, {TAP}, and {PAGES} with --yes.")
@@ -493,7 +513,7 @@ def cli():
     commands = parser.add_subparsers(dest="command")
     for name, action, help_text in (
         ("prepare", prepare, "Update the workspace version, locks, and site"),
-        ("build", build, "Run release checks and build verified universal macOS packages"),
+        ("build", build, "Run release checks and build verified Apple silicon macOS packages"),
         ("publish", publish, "Publish the tag, GitHub release, Homebrew tap, and Pages"),
         ("verify", verify, "Check GitHub, Homebrew, and Pages against staged packages"),
     ):

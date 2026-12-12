@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/lifecycle/durable.rs
++++ b/crates/node/src/node/lifecycle/durable.rs
+@@ -53,4 +53,3 @@
+         LifecycleAction::Delete => 0,
+-        LifecycleAction::ArchiveWithStructuralRanges { .. } => 1,
+-        LifecycleAction::Archive { .. } => 2,
++        LifecycleAction::ArchiveWithStructuralRanges { .. } | LifecycleAction::Archive { .. } => 1,
+     };

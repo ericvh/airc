@@ -328,18 +328,24 @@ fn follow(s: &mut RelayScenario, participants: String) {
     }
 }
 
-#[then(regex = r"^(.+) reads? these messages:$")]
+#[then(regex = r"^(.+) reads? these messages in the (group|direct) channel:$")]
 async fn read_channel(
     s: &mut RelayScenario,
     readers: String,
+    kind: String,
     #[step] step: &cucumber::gherkin::Step,
 ) {
     let mut expected: Vec<_> = rows(step, ["Message"])
         .map(|[text]| s.message(text))
         .collect();
     expected.sort_unstable();
+    let channel = match kind.as_str() {
+        "group" => s.channel(),
+        "direct" => s.direct(),
+        _ => unreachable!("channel kind restricted by the step pattern"),
+    };
     for reader in names(&readers) {
-        s.peer(reader).sees(reader, s.channel(), &expected).await;
+        s.peer(reader).sees(reader, channel, &expected).await;
     }
 }
 
@@ -367,13 +373,6 @@ fn send_direct(s: &mut RelayScenario, sender: String, text: String, recipient: S
         "direct channel already open"
     );
     assert!(s.messages.insert(text, id).is_none(), "duplicate message");
-}
-
-#[then(regex = r#"^(\w+) reads "([^"]+)" in the direct channel$"#)]
-async fn read_direct(s: &mut RelayScenario, reader: String, text: String) {
-    s.peer(&reader)
-        .sees(&reader, s.direct(), &[s.message(&text)])
-        .await;
 }
 
 #[then(regex = r"^the replica for (\w+) has no copy of the direct channel$")]

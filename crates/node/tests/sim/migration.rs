@@ -1437,7 +1437,7 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
 pub(super) struct DraftedCutover {
     author: PeerId,
     policy: MigrationPolicy,
-    draft: airc_node::MigrationDraft,
+    pub(super) draft: airc_node::MigrationDraft,
 }
 
 impl DraftedCutover {
@@ -1471,14 +1471,26 @@ impl DraftedCutover {
         }
     }
 
+    pub(super) fn certificate(
+        &self,
+        signer: &SecretKey,
+        registry: &Registry,
+    ) -> MigrationCertificate {
+        common::certify(
+            self.draft.proposal.clone(),
+            &self.policy,
+            [signer],
+            registry,
+        )
+    }
+
     pub(super) fn apply(
         self,
         world: &mut World,
         signer: &SecretKey,
         peers: &[&PeerId],
     ) -> ChannelId {
-        let certificate =
-            common::certify(self.draft.proposal, &self.policy, [signer], &world.registry);
+        let certificate = self.certificate(signer, &world.registry);
         for peer in peers {
             if **peer != self.author {
                 pin(world, peer, &self.policy);

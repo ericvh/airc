@@ -38,7 +38,7 @@ The documents that state the rules are linked from each section.
 | Peer authentication key | A key of the hybrid suite, separate from the identity and the endpoint key, with which a node proves in each connection that it is the peer a pin names | `peer_auth_key`, `airc peer auth show`, `airc peer auth rotate` |
 | Peer authentication | The mutual proof of peer authentication keys inside one peer connection, one `PeerAuthProof` each way on `airc/2`; its result is `authenticated`, `unpinned`, `absent`, or `failed` | `PeerAuthProof`, `peer_auth`, `--require-peer-auth` |
 | Pin (of a peer authentication key) | The trusted statement that an endpoint's peer authentication key is a given key: from a pairing, an invitation, or `airc peer pin` | `peer_auth:`, `airc peer pin` |
-| Key fingerprint | A digest that identifies a complete peer authentication key or contact bundle. Proposed for compact sharing in [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) | — |
+| Key fingerprint | A digest that identifies a complete peer authentication key or contact bundle. Used for compact sharing in [ADR 0069](adr/0069-compact-post-quantum-key-sharing.md) | — |
 | Contact token | What to give someone who is to admit an identity or message it: its key, KEM key, delegation chain, and, from version 2, its advertised name | `contact:` |
 
 [Trust model](trust.md) · [Identities](protocol.md#identities) · [Sub-identities](protocol.md#sub-identities) · [Helper isolation](adr/0029-helper-process-isolation.md)
@@ -57,9 +57,20 @@ The documents that state the rules are linked from each section.
 | Member | A participant in a channel: in a group channel, admitted by ACL operations with a role and a history access; in a direct channel, one of its two identities, without a role | `Member` |
 | Seat | A member's place in a group channel, which `Rotate` moves to a successor key; permanent for the creator and observers | `Rotate` |
 | Creator seat | The permanent admin seat first held by the identity that signed the genesis. Seat rotation can move it to a successor identity | `creator` in `Resolution` |
-| Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive` (proposed) |
-| Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete` (proposed) |
+| Channel archive | A group channel closed to new entries at a signed history boundary, with retained history still readable by entitled members. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel archive`, `ArchivedChannel`, `require_lifecycle_writable` |
+| Archive preview | The exact archive boundary prepared by one replica, with known log gaps, missing dependencies, and held valid entries outside the cut | `ArchivePreview`, `ArchiveRange`, `preview_archive`, `channel_archive_preview` |
+| Structural range | Consecutive positions a signed archive boundary keeps for ancestry. The archive omits their bodies and ACL authority | `ArchiveBoundary`, `ArchiveStructuralRange` |
+| Archive exclusion | A local author’s entry outside the selected archive or its applied cutover, available to that author for manual recovery | `archive_excluded`, `archive_excluded_attachment` |
+| Channel deletion | The permanent retirement of a group channel ID, with a purge on compliant replicas that receive the signed proof. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | `airc channel delete`, `channel_delete_prepare`, `DeletedChannel`, `require_not_deleted` |
+| Channel lifecycle statement | Detached commitment to a group, its archive or deletion decision, and the archive boundary if present | `LifecycleStatement`, `LifecycleAction` |
+| Lifecycle draft | An exact lifecycle statement with the public genesis, any archive boundary, and authority evidence available for signing | `LifecycleDraft` |
+| Lifecycle proof | Versioned evidence for a lifecycle statement, with the public genesis, required approvals, authority paths, and archive heads when present | `LifecycleProof`, `LifecycleEvidence`, `airc channel lifecycle-certify`, `channel_lifecycle_submit` |
+| Lifecycle exchange | Bounded delivery of a selected proof to an authenticated group peer, with durable acknowledgement before archived history transfer | `LifecycleExchange`, `LifecycleProofRef` |
+| Lifecycle receipt | Journaled evidence of a received lifecycle proof, its selected decision or pending archive, and authority changes local to the group | `Stored::LifecycleReceipt`, `prepare_lifecycle_receipt`, `restore_journal`, `channel_lifecycle_status` |
+| Lifecycle approval | The signature of a claimed creating owner or permanent observer over a statement and the authority head it recognizes | `LifecycleApproval`, `LifecycleApprover`, `LifecycleAuthorityHead`, `airc channel lifecycle-approve` |
+| Lifecycle seat transfer | Both seat keys' detached consent to move lifecycle authority along a named group rotation | `LifecycleSeatTransfer`, `SeatTransferStatement` |
 | Tombstone | Durable signed deletion evidence retained to keep a deleted group channel from being restored by sync or import. Proposed in [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md) | — |
+| Datagram permit | A queue’s permission to complete already queued frames. Deletion revokes the old permit before the next sync round builds new frames | `DatagramPermit` |
 | Admission, cutoff | Where a membership starts and where its removal ends what it may write | `admission`, `cutoff` |
 | Admission request | A submission for review specifying a group channel, a contact token for the identity seeking membership, and a requested role. Defined in [ADR 0071](adr/0071-company-gitlab-channel-admission.md#vocabulary) | — |
 | Membership revocation | The removal of a member and its sub-identities from one group channel, with a cutoff for each and a new key epoch | `AclOp::Revoke`, `airc channel revoke` |
@@ -103,6 +114,9 @@ The documents that state the rules are linked from each section.
 | Rekey | The ACL operation that starts an epoch or delivers earlier keys | `Rekey` |
 | Fork proof | Two different envelopes at one channel, author, and sequence: a transferable proof that voids the author's log from there | `Wire::Fork` |
 | Mention, thread, reaction | An entry addressed to an identity, a reply chain, and an emoji on an entry | `Mention`, `thread`, `Reaction` |
+| Participant reference | A third participant named in a DM without addressing them | [ADR 0078](adr/0078-private-references-and-introductions.md), unimplemented |
+| Introduction | A request to connect two participants who each choose whether to exchange contacts | [ADR 0078](adr/0078-private-references-and-introductions.md), unimplemented |
+| Private identity | An independent identity and profile used for one relationship | [ADR 0078](adr/0078-private-references-and-introductions.md), unimplemented |
 | Activity | What addresses an identity across channels: direct entries, mentions, threads, tasks, reactions | `ActivityKind`, `activity_list` |
 | Card | A participant's published name, picture, skills, and description in one channel | `Card` |
 | Status | A participant's published short state in one channel | `Status` |
@@ -174,7 +188,7 @@ The documents that state the rules are linked from each section.
 | Connection budget | The number of local API connections a daemon serves at once, with a reserve that answers `status` and `stop` | `MAX_LOCAL_CONNECTIONS`, `local_connections`, `connection_limit` |
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
 | Signing hold | A node's refusal to write entries in a channel, and to sign new migration votes and approvals, while its state may be an older copy; it ends by a peer's evidence of the identity's latest entry or by the owner's release | `SigningHold`, `HoldReason`, `signing_hold`, `signing_held`, `signing_release`, `airc daemon release-signing` |
-| Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon backup` |
+| Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon_backup`, `daemon backup` |
 | Signing marker | `signing.json`: which file the journal was and the highest own positions, recorded outside the journal to detect a restored copy | `state::signing`, `Paths::signing` |
 | Retention | The point before which a node no longer keeps a channel's content | `channel retain` |
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |
@@ -222,6 +236,7 @@ The documents that state the rules are linked from each section.
 | Term | Meaning | In code |
 |---|---|---|
 | Features | The Gherkin features of one test target, run one scenario at a time with the runner contract of `airc-testing`. Not "suite", which is a cipher suite, and distinct from a Cargo feature such as `test-utils` | `airc_testing::Features` |
+| Journal fixture | Synthetic daemon state prepared from named scenarios for a test or inspection session | Proposed `cargo xtask journal` ([ADR 0077](adr/0077-canonical-journal-fixtures.md)) |
 | Scenario selector | The environment variable that names the one tag whose scenarios a test target runs | `AIRC_NODE_SCENARIO`, `AIRC_NODE_RELAY_SCENARIO`, `AIRC_CLI_SCENARIO` |
 | Participant list, quoted list | Step arguments: names separated by commas with an optional final "and"; and quoted texts separated by a comma and a space | `airc_testing::arguments::names`, `airc_testing::arguments::quoted` |
 

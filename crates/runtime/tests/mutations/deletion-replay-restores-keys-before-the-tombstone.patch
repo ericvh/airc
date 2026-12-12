@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/checkpoint.rs
++++ b/crates/node/src/node/checkpoint.rs
+@@ -548,6 +548,4 @@
+         }
+-        for (id, replica) in &mut self.channels {
+-            if !self.replay_deletions.contains(id) {
+-                replica.restore_keys(&self.kem_secrets, &self.registry);
+-            }
++        for replica in self.channels.values_mut() {
++            replica.restore_keys(&self.kem_secrets, &self.registry);
+         }

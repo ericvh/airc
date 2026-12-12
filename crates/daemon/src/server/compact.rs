@@ -1,17 +1,19 @@
 //! Issuance and atomic redemption of compact capabilities.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airc_api::text::compact::{self, Capability, Contact, Invitation};
 use airc_crypto::{CompactSecret, KeyFingerprint, PublicKey, Registry, suites::Hybrid};
 use airc_net::{
-    PeerId,
+    DatagramPermit, PeerId,
     iroh::{CompactResponse, IncomingCompact},
 };
 use airc_proto::compact::{CompactJoin, ContactBundle, ExchangeReply, ExchangeRequest};
+use airc_proto::lifecycle::LifecycleProofRef;
 use airc_proto::{ChannelId, HistoryAccess, MsgId, decode_strict, encode};
+use airc_runtime::LifecycleReceiptOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -119,7 +121,7 @@ struct Pending {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PinPolicy {
     operator: Option<KeyFingerprint>,
-    owners: std::collections::BTreeSet<KeyFingerprint>,
+    owners: BTreeSet<KeyFingerprint>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -141,6 +143,16 @@ enum Authority {
     Contact(ContactBundle),
 }
 
+enum JoinReply {
+    Granted(MsgId),
+    Lifecycle {
+        reference: LifecycleProofRef,
+        bytes: Arc<Vec<u8>>,
+        expires_ms: u64,
+        permit: DatagramPermit,
+    },
+}
+
 impl Issued {
     fn redeemable(&self, at: u64, peer_auth: &PublicKey) -> bool {
         self.expires_ms > at && self.peer_auth == KeyFingerprint::peer_auth(peer_auth)
@@ -149,10 +161,57 @@ impl Issued {
 
 impl State {
     pub(super) fn load(journal: &Journal, paths: &Paths) -> Result<Self, state::Error> {
-        journal.private(KEY)?.map_or_else(
+        Self::decode(journal.private(KEY)?, paths)
+    }
+
+    fn decode(bytes: Option<Vec<u8>>, paths: &Paths) -> Result<Self, state::Error> {
+        bytes.map_or_else(
             || Ok(Self::default()),
             |bytes| decode_strict(&bytes).map_err(|_| state::Error::Malformed(paths.journal())),
         )
+    }
+
+    pub(super) fn has_closed_residue(&self, closed: impl Fn(&ChannelId) -> bool) -> bool {
+        self.pending.keys().any(&closed)
+            || self.issued.values().any(|issued| match &issued.authority {
+                Authority::Invite {
+                    channel,
+                    writer,
+                    full_history,
+                    remaining,
+                    redeemed,
+                } => {
+                    closed(channel)
+                        && (*writer || *full_history || *remaining != 1 || !redeemed.is_empty())
+                }
+                Authority::Contact(_) => false,
+            })
+    }
+
+    fn retire_closed(&mut self, closed: impl Fn(&ChannelId) -> bool, at: u64) {
+        self.pending.retain(|channel, _| !closed(channel));
+        self.issued.retain(|_, issued| {
+            if let Authority::Invite {
+                channel,
+                writer,
+                full_history,
+                remaining,
+                redeemed,
+            } = &mut issued.authority
+                && closed(channel)
+            {
+                if *remaining == 0 || issued.expires_ms <= at {
+                    return false;
+                }
+                // The selected proof is the durable closure. Keep only the
+                // original verifier, its scope, and whether a use was left.
+                *writer = false;
+                *full_history = false;
+                *remaining = 1;
+                redeemed.clear();
+            }
+            true
+        });
     }
 
     pub(super) fn store(
@@ -193,7 +252,45 @@ impl State {
     }
 }
 
+pub(super) fn stopped_reclamation_pending(
+    paths: &Paths,
+    closed: &BTreeSet<ChannelId>,
+) -> Result<bool, state::Error> {
+    if closed.is_empty() {
+        return Ok(false);
+    }
+    let state = State::decode(airc_store::read_private(&paths.journal(), KEY)?, paths)?;
+    Ok(state.has_closed_residue(|channel| closed.contains(channel)))
+}
+
 impl Shared {
+    pub(super) fn reclaim_compact(&self, core: &mut Core) -> Result<(), api::Error> {
+        let closed = |channel: &ChannelId| core.node.require_lifecycle_writable(channel).is_err();
+        if !core.compact.has_closed_residue(closed) {
+            return Ok(());
+        }
+        let mut state = core.compact.clone();
+        state.retire_closed(closed, now());
+        for (id, cancellation) in &core.compact_running {
+            if let Some(cancellation) = cancellation
+                && closed(id)
+            {
+                cancellation.cancel();
+            }
+        }
+        let written = encode(&state)
+            .map_err(|error| state::Error::Delegation(error.to_string()))
+            .and_then(|bytes| core.journal.replace_private_for_purge(KEY, &bytes));
+        if let Err(error) = written {
+            tracing::error!(%error, "compact invitation reclamation failed");
+            self.fail_journal(core);
+            return Err(journal_unavailable());
+        }
+        core.compact = state;
+        self.touch();
+        Ok(())
+    }
+
     pub(super) fn commit_compact(&self, core: &mut Core, state: State) -> Result<(), api::Error> {
         self.commit_compact_observation(core, state, None)
     }
@@ -424,11 +521,23 @@ impl Shared {
             return;
         }
         let reply = match &incoming.request {
-            ExchangeRequest::Join(signed) => signed
+            ExchangeRequest::Join(signed) => match signed
                 .open(&Registry::default())
                 .ok()
                 .and_then(|opened| self.accept_compact_join(&mut core, opened.value).ok())
-                .map_or(ExchangeReply::Refused, ExchangeReply::Joined),
+            {
+                Some(JoinReply::Granted(grant)) => ExchangeReply::Joined(grant),
+                Some(JoinReply::Lifecycle {
+                    reference,
+                    bytes,
+                    expires_ms,
+                    permit,
+                }) => {
+                    incoming.reply_lifecycle(reference, bytes, expires_ms, permit);
+                    return;
+                }
+                None => ExchangeReply::Refused,
+            },
             ExchangeRequest::Contact(secret) => {
                 let bundle = core
                     .compact
@@ -451,7 +560,7 @@ impl Shared {
         &self,
         core: &mut Core,
         request: CompactJoin,
-    ) -> Result<MsgId, api::Error> {
+    ) -> Result<JoinReply, api::Error> {
         let CompactJoin {
             issuer,
             channel,
@@ -483,11 +592,24 @@ impl Shared {
         if *issued_channel != channel {
             return Err(refused());
         }
+        if core.node.require_lifecycle_writable(&channel).is_err() {
+            let (reference, bytes, permit) = core
+                .node
+                .lifecycle_reply(&channel)
+                .filter(|_| *remaining > 0)
+                .ok_or_else(refused)?;
+            return Ok(JoinReply::Lifecycle {
+                reference,
+                bytes,
+                expires_ms: issued.expires_ms,
+                permit,
+            });
+        }
         let members = core.node.members(&channel).map_err(node_error)?;
         if let Some(grant) = redeemed.get(&holder.identity) {
             return members
                 .contains_key(&holder.identity)
-                .then(|| grant.clone())
+                .then(|| JoinReply::Granted(grant.clone()))
                 .ok_or_else(refused);
         }
         if *remaining == 0
@@ -540,7 +662,7 @@ impl Shared {
         tracing::debug!(name: "compact_grant_committing", "committing compact grant");
         self.commit_compact(core, state)?;
         tracing::debug!(name: "compact_grant_committed", "committed compact grant");
-        Ok(grant)
+        Ok(JoinReply::Granted(grant))
     }
 
     pub(super) async fn join_compact(&self, token: &str) -> Result<Value, api::Error> {
@@ -642,7 +764,11 @@ impl Shared {
                 .expect("reserved compact join") = cancellation;
             (address, capability.expires_ms, exchange)
         };
-        let CompactResponse { reply, route } = match exchange.await {
+        let CompactResponse {
+            reply,
+            route,
+            lifecycle_proof,
+        } = match exchange.await {
             Ok(reply) => reply,
             Err(error) => {
                 let mut core = self.core();
@@ -662,8 +788,26 @@ impl Shared {
             }
         };
         let mut core = self.core();
-        if !core.compact.pending.contains_key(&id) {
+        if core.journal_failed {
+            return Err(journal_unavailable());
+        }
+        if let Err(error) = core.node.require_lifecycle_writable(&id) {
+            self.reclaim_compact(&mut core)?;
+            return Err(node_error(error));
+        }
+        let valid = core.compact.pending.get(&id).is_some_and(|pending| {
+            pending.resume
+                && expires_ms > now()
+                && pending.pins == pin_policy(&core, &pending.invitation.capability.endpoint)
+        });
+        if !valid {
             return Err(refused());
+        }
+        if let ExchangeReply::Lifecycle(reference) = &reply {
+            let proof = lifecycle_proof
+                .filter(|_| reference.channel == id)
+                .ok_or_else(refused)?;
+            return Err(self.record_compact_lifecycle(&mut core, &id, &proof));
         }
         let mut state = core.compact.clone();
         state.pending.remove(&id);
@@ -698,6 +842,35 @@ impl Shared {
         result(self.channel_info(&mut core, &id))
     }
 
+    fn record_compact_lifecycle(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        proof: &[u8],
+    ) -> api::Error {
+        let Core { node, journal, .. } = core;
+        match journal.record_invitation_lifecycle_receipt(node, id, proof) {
+            Ok(LifecycleReceiptOutcome::Authorized) => {
+                if let Err(error) = self.reclaim_compact(core) {
+                    return error;
+                }
+                core.node
+                    .require_lifecycle_writable(id)
+                    .err()
+                    .map_or_else(refused, node_error)
+            }
+            Ok(LifecycleReceiptOutcome::AwaitingHistory) => {
+                node_error(airc_node::Error::ArchivedChannel)
+            }
+            Ok(LifecycleReceiptOutcome::Refused(error)) => node_error(error),
+            Err(error) => {
+                tracing::error!(%error, "compact lifecycle receipt journal write failed");
+                self.fail_journal(core);
+                journal_unavailable()
+            }
+        }
+    }
+
     pub(super) fn retry_compact(self: &Arc<Self>) {
         let mut core = self.core();
         let at = now();
@@ -705,6 +878,9 @@ impl Shared {
         core.contact_references.expire(at, clock);
         core.invitation_approvals.expire(at, clock);
         if core.journal_failed {
+            return;
+        }
+        if self.reclaim_compact(&mut core).is_err() {
             return;
         }
         let expired = core

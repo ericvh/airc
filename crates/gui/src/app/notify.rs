@@ -6,6 +6,7 @@ use egui::ViewportCommand;
 
 use crate::daemon::Stream;
 use crate::notify::Scene;
+use crate::settings::{Settings, includes_deleted_channel};
 use crate::theme::literal;
 
 use super::Chat;
@@ -30,6 +31,40 @@ impl Chat {
         self.alerts.receive(page, &scene);
     }
 
+    /// Applies local deletion state to notifications already in memory.
+    pub(super) fn refresh_deleted_countdowns(&mut self) {
+        if self.remote.is_none()
+            && let Ok(settings) = Settings::load(&self.paths)
+        {
+            self.apply_desktop_deletions(&settings);
+        }
+    }
+
+    pub(super) fn channel_deleted(&self, channel: &str) -> bool {
+        includes_deleted_channel(&self.deleted_channels, channel)
+    }
+
+    pub(super) fn remember_deleted_channel(&mut self, channel: String) {
+        let channel = airc_api::text::parse_channel(&channel)
+            .map_or(channel, |id| airc_api::text::channel(&id));
+        self.deleted_channels.insert(channel);
+        self.forget_deleted_countdowns();
+    }
+
+    fn forget_deleted_countdowns(&mut self) {
+        self.countdowns
+            .forget_channels(|channel| includes_deleted_channel(&self.deleted_channels, channel));
+    }
+
+    fn apply_desktop_deletions(&mut self, settings: &Settings) {
+        if !settings.deleted_local_channels.is_empty() {
+            self.deleted_channels
+                .extend(settings.deleted_local_channels.iter().cloned());
+            self.forget_deleted_countdowns();
+            self.reload_legacy_mutes(settings);
+        }
+    }
+
     /// Counts a countdown started here and keeps it in `gui.yaml`. The
     /// error is the reason it was not kept, and so does not run.
     pub(super) fn keep_countdown(
@@ -41,15 +76,33 @@ impl Chat {
         if kept.is_err() {
             self.countdowns.cancel(&countdown);
         }
-        kept.map_err(|error| literal(&format!("Could not keep the countdown: {error}"), false))
+        kept.map_err(|error| literal(&format!("Could not keep the countdown: {error}"), false))?;
+        if countdown
+            .channel
+            .as_deref()
+            .is_some_and(|channel| self.channel_deleted(channel))
+        {
+            return Err("The countdown's channel has been deleted.".to_owned());
+        }
+        Ok(())
     }
 
-    fn write_countdowns(&self) -> Result<(), airc_state::Error> {
+    fn write_countdowns(&mut self) -> Result<(), airc_state::Error> {
+        self.forget_deleted_countdowns();
         let kept = self.countdowns.to_keep();
         let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
-        crate::settings::Settings::update(&self.paths, |settings| {
+        let local = remote.is_none();
+        let mut updated = None;
+        Settings::update(&self.paths, |settings| {
             settings.set_countdowns(remote, kept);
-        })
+            if local && !settings.deleted_local_channels.is_empty() {
+                updated = Some(settings.clone());
+            }
+        })?;
+        if let Some(settings) = updated {
+            self.apply_desktop_deletions(&settings);
+        }
+        Ok(())
     }
 
     /// Writes the countdowns started here to `gui.yaml`.
@@ -78,6 +131,9 @@ impl Chat {
     /// that ended while the client did not run is handled now.
     pub(super) fn end_countdowns(&mut self) {
         let now_ms = airc_api::text::now_ms();
+        if self.countdowns.next_ms().is_some_and(|at| at <= now_ms) {
+            self.refresh_deleted_countdowns();
+        }
         let (ended, read) = self.countdowns.take_ended(now_ms);
         if let Some(next_ms) = self.countdowns.next_ms() {
             self.ctx

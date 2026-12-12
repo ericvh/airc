@@ -515,3 +515,161 @@ fn rate_budget_refills_the_endpoint_and_its_class_together() {
     assert!(!budget.take(peer, true, start, limit, 1));
     assert!(budget.take(peer, false, start + Duration::from_secs(1), limit, 1));
 }
+
+fn signed_join(
+    holder: &Transport,
+    issuer: EndpointId,
+    channel: airc_proto::ChannelId,
+) -> ExchangeRequest {
+    use airc_crypto::{SeededEntropy, Suite, suites::Hybrid};
+    use airc_proto::Signed;
+    use airc_proto::compact::{CompactJoin, ContactBundle};
+
+    let mut entropy = SeededEntropy::new(b"compact holder");
+    let (secret, identity) = Hybrid.sig_keygen(&mut entropy).unwrap();
+    let (_, kem_key) = Hybrid.kem_keygen(&mut entropy).unwrap();
+    let request = CompactJoin {
+        issuer: *issuer.as_bytes(),
+        channel,
+        holder: ContactBundle {
+            identity,
+            kem_key,
+            chain: Vec::new(),
+        },
+        secret: CompactSecret::generate().unwrap(),
+    };
+    ExchangeRequest::Join(Signed::seal(&request, &secret, &holder.shared.registry).unwrap())
+}
+
+#[tokio::test]
+async fn only_v2_can_fetch_a_large_lifecycle_proof() {
+    use airc_crypto::{Suite, suites::Hybrid};
+    use airc_proto::ChannelId;
+
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let address = issuer.addr().to_iroh().unwrap();
+    let mut incoming = issuer.compact_requests();
+    let expected = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
+    let channel = ChannelId::Group(Hybrid.hash(&[b"compact lifecycle"]));
+    let bytes = Arc::new(vec![42; LIFECYCLE_PAGE_BYTES + 17]);
+    let reference =
+        LifecycleProofRef::new(channel.clone(), &bytes, &holder.shared.registry).unwrap();
+    let expires_ms = now_ms() + 30_000;
+    for alpn in [ALPN, ALPN_LIFECYCLE] {
+        let connection = holder
+            .shared
+            .endpoint
+            .connect(address.clone(), alpn)
+            .await
+            .unwrap();
+        let session = Session::begin(&holder.shared, address.id, None).unwrap();
+        session.attach(&connection).unwrap();
+        let exchange = holder.exchange_on(
+            &session,
+            &connection,
+            expected,
+            expires_ms,
+            signed_join(&holder, address.id, channel.clone()),
+        );
+        let reply = async {
+            let incoming = incoming.recv().await.unwrap();
+            incoming.reply_lifecycle(
+                reference.clone(),
+                Arc::clone(&bytes),
+                expires_ms,
+                DatagramPermit::default(),
+            );
+        };
+        let (result, ()) = tokio::time::timeout(TIMEOUT, async { tokio::join!(exchange, reply) })
+            .await
+            .unwrap();
+        if alpn == ALPN {
+            assert!(matches!(result, Ok((ExchangeReply::Refused, None))));
+        } else {
+            let (ExchangeReply::Lifecycle(held), Some(proof)) = result.unwrap() else {
+                panic!("expected the detached proof");
+            };
+            assert_eq!(held, reference);
+            assert_eq!(proof.as_slice(), bytes.as_slice());
+        }
+    }
+}
+
+#[tokio::test]
+async fn revocation_interrupts_a_proof_stream_already_in_progress() {
+    use ::iroh::endpoint::{ConnectOptions, QuicTransportConfig};
+    use airc_crypto::{Suite, suites::Hybrid};
+    use airc_proto::ChannelId;
+
+    let (holder, issuer) = tokio::join!(endpoint(), endpoint());
+    let address = issuer.addr().to_iroh().unwrap();
+    let target = address.id;
+    let mut incoming = issuer.compact_requests();
+    let channel = ChannelId::Group(Hybrid.hash(&[b"superseded compact lifecycle"]));
+    let proof = Arc::new(vec![42; LIFECYCLE_PAGE_BYTES + 17]);
+    let reference =
+        LifecycleProofRef::new(channel.clone(), &proof, &holder.shared.registry).unwrap();
+    let permit = DatagramPermit::default();
+    let reply = async {
+        incoming.recv().await.unwrap().reply_lifecycle(
+            reference.clone(),
+            proof,
+            now_ms() + 30_000,
+            permit.clone(),
+        );
+    };
+    let fetch_then_stop = async {
+        // Retain unread proof data in the stream while changing the permit.
+        let config = QuicTransportConfig::builder()
+            .stream_receive_window(16_384u32.into())
+            .build();
+        let connection = holder
+            .shared
+            .endpoint
+            .connect_with_opts(
+                address,
+                ALPN_LIFECYCLE,
+                ConnectOptions::new().with_transport_config(config),
+            )
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+        let key = Arc::clone(&holder.shared.peer_auth_key.lock().expect("lock"));
+        let issuer_key = peer_auth::dial(
+            &connection,
+            connection.open_bi().await.unwrap(),
+            holder.shared.endpoint.id(),
+            &key.secret,
+            &holder.shared.registry,
+        )
+        .await
+        .unwrap();
+        assert_eq!(issuer_key, issuer.peer_auth_key());
+        let (mut send, mut recv) = connection.open_bi().await.unwrap();
+        send.write_all(&[READY]).await.unwrap();
+        let mut ready = [0];
+        recv.read_exact(&mut ready).await.unwrap();
+        assert_eq!(ready, [READY]);
+        send.write_all(&encode(&signed_join(&holder, target, channel)).unwrap())
+            .await
+            .unwrap();
+        send.finish().unwrap();
+        let metadata = recv.read_to_end(MAX_COMPACT_EXCHANGE_BYTES).await.unwrap();
+        assert!(
+            matches!(decode_strict(&metadata), Ok(ExchangeReply::Lifecycle(held)) if held == reference)
+        );
+        let mut stream = connection.accept_uni().await.unwrap();
+        let mut first = [0];
+        stream.read_exact(&mut first).await.unwrap();
+        assert_eq!(first, [42]);
+        permit.revoke();
+        assert!(stream.read_to_end(MAX_LIFECYCLE_PROOF_BYTES).await.is_err());
+        assert!(
+            matches!(connection.closed().await, ConnectionError::ApplicationClosed(close) if close.error_code == 1u32.into())
+        );
+    };
+    tokio::time::timeout(TIMEOUT, async { tokio::join!(fetch_then_stop, reply) })
+        .await
+        .unwrap();
+}

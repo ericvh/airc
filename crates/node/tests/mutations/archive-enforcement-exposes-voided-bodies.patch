@@ -1,0 +1,14 @@
+--- a/crates/node/src/channel/archive.rs
++++ b/crates/node/src/channel/archive.rs
+@@ -287,11 +287,6 @@
+                 && self.outside_boundary(&entry.envelope.author, entry.envelope.seq))
+         {
+             return None;
+-        }
+-        if self.archive_voids(id) {
+-            return matches!(entry.envelope.body, Body::Detachable(_))
+-                .then(|| Envelope::detach(signed).ok())
+-                .flatten();
+         }
+         Some(signed.clone())
+     }

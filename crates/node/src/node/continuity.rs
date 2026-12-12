@@ -9,6 +9,29 @@ use super::authoring::{DraftKind, RESEND_CONTEXT, derived_idem};
 use super::{Item, Node};
 
 impl Node {
+    /// Returns excluded entries to their local author for manual recovery.
+    /// Their positions are zero because they are in no shared stream.
+    pub fn archive_excluded(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<Item>> {
+        if !self.locals.contains_key(me) {
+            return Err(crate::Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        let replica = self.replica(channel)?;
+        let mut items = Vec::new();
+        for id in replica.archive_exclusions(me) {
+            if let Some((envelope, body)) = replica.own_excluded_body(me, &id, &registry)
+                && !matches!(body, Body::BlobChunk(_))
+            {
+                items.push(replica.item(id, envelope, body, false, None));
+            }
+        }
+        Ok(items)
+    }
+
     /// The chat entries of `me` that `source` holds outside an applied
     /// cutover's boundary: written by a node that had not learned the
     /// cutover, stored, and not valid. Their position is 0: they are in no

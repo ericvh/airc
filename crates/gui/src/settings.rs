@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use airc_api::api::Mute;
 use airc_state::Paths;
 use airc_state::settings::SettingsFile;
-use airc_state::settings::Upgrade;
+use airc_state::settings::{Upgrade, desktop};
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Stream;
@@ -46,6 +46,9 @@ pub struct Settings {
     /// Started countdowns for each SSH daemon, by its pinned identity.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub remote_countdowns: BTreeMap<String, Vec<Countdown>>,
+    /// Verified group deletions recorded by the local daemon.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) deleted_local_channels: BTreeSet<String>,
 }
 
 impl Settings {
@@ -58,6 +61,17 @@ impl Settings {
                 .map_or(&[], Vec::as_slice),
             None => &self.countdowns,
         }
+    }
+
+    pub(crate) fn is_deleted_countdown(&self, countdown: &Countdown) -> bool {
+        countdown
+            .channel
+            .as_deref()
+            .is_some_and(|channel| self.local_channel_deleted(channel))
+    }
+
+    pub(crate) fn local_channel_deleted(&self, channel: &str) -> bool {
+        includes_deleted_channel(&self.deleted_local_channels, channel)
     }
 
     /// Replaces only the selected daemon's countdowns.
@@ -74,9 +88,21 @@ impl Settings {
                 self.remote_countdowns
                     .insert(profile.identity.clone(), countdowns);
             }
-            None => self.countdowns = countdowns,
+            None => {
+                self.countdowns = countdowns
+                    .into_iter()
+                    .filter(|countdown| !self.is_deleted_countdown(countdown))
+                    .collect();
+            }
         }
     }
+}
+
+/// Checks a channel token against canonical local tombstones.
+pub(crate) fn includes_deleted_channel(deleted: &BTreeSet<String>, channel: &str) -> bool {
+    deleted.contains(channel)
+        || airc_api::text::parse_channel(channel)
+            .is_some_and(|id| deleted.contains(&airc_api::text::channel(&id)))
 }
 
 /// A countdown started with `/countdown`, of which this client notifies
@@ -270,39 +296,9 @@ impl Window {
     }
 }
 
-/// Each addition from version 1 on has a default, so no key changes.
-const KEEP: Upgrade = |_| {};
-
-/// Version 10: rows wrap at a share of the pane's width, so the measure,
-/// `typography.measure`, is gone.
-const DROP_MEASURE: Upgrade = |settings| {
-    if let Some(typography) = settings
-        .get_mut("typography")
-        .and_then(|value| value.as_mapping_mut())
-    {
-        typography.remove("measure");
-    }
-};
-
 impl SettingsFile for Settings {
-    /// Version of `gui.yaml`.
-    const VERSION: u32 = 13;
-
-    /// One step per earlier version, from 1 on.
-    const UPGRADES: &[Upgrade] = &[
-        KEEP,
-        KEEP,
-        KEEP,
-        KEEP,
-        KEEP,
-        KEEP,
-        KEEP,
-        KEEP,
-        DROP_MEASURE,
-        KEEP,
-        KEEP,
-        KEEP,
-    ];
+    const VERSION: u32 = desktop::VERSION;
+    const UPGRADES: &'static [Upgrade] = desktop::UPGRADES;
 
     fn path(paths: &Paths) -> PathBuf {
         paths.gui_settings()
@@ -333,11 +329,33 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
             format!(
-                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\n  accent: mint\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
+                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\n  accent: '#454b83'\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
                 Settings::VERSION
             )
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
+    }
+
+    #[test]
+    fn lavender_is_the_default_and_saved_accents_take_precedence() {
+        use crate::preferences::Accent;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        for (value, expected) in [
+            ("", Accent::LAVENDER),
+            ("  accent: '#454b83'", Accent::LAVENDER),
+            ("  accent: mint", Accent::Mint),
+            ("  accent: '#123456'", Accent::Custom([0x12, 0x34, 0x56])),
+            ("  accent: system", Accent::System),
+        ] {
+            let file = format!(
+                "version: {}\npreferences:\n  pictures: true\n{value}\n",
+                Settings::VERSION
+            );
+            std::fs::write(paths.gui_settings(), file).unwrap();
+            assert_eq!(Settings::load(&paths).unwrap().preferences.accent, expected);
+        }
     }
 
     #[test]
@@ -531,6 +549,40 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_local_countdown_save_respects_a_durable_deletion() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::at(directory.path());
+        let countdown = Countdown {
+            at_ms: 60000,
+            text: "local countdown".into(),
+            channel: Some("ch:deleted".into()),
+            message: None,
+        };
+        let personal = Countdown {
+            at_ms: 60001,
+            text: "personal countdown".into(),
+            channel: None,
+            message: None,
+        };
+        let settings = Settings {
+            countdowns: vec![countdown.clone(), personal.clone()],
+            remote_countdowns: [("ssh-id".into(), vec![countdown.clone()])].into(),
+            ..Settings::default()
+        };
+        settings.save(&paths).unwrap();
+        let deleted = BTreeSet::from(["ch:deleted".to_owned()]);
+        desktop::reclaim(&paths, &deleted, |channel| deleted.contains(channel)).unwrap();
+        Settings::update(&paths, |current| {
+            current.set_countdowns(None, settings.countdowns.clone());
+        })
+        .unwrap();
+        let updated = Settings::load(&paths).unwrap();
+        assert_eq!(updated.countdowns, [personal]);
+        assert_eq!(updated.remote_countdowns["ssh-id"], [countdown]);
+        assert_eq!(updated.deleted_local_channels, deleted);
+    }
+
+    #[test]
     fn sizes_stay_within_what_a_window_takes() {
         assert_eq!(Window::of([10.0, f32::NAN]), Window::MIN);
         assert_eq!(
@@ -584,10 +636,10 @@ mod tests {
             // Version 8: the update check is not asked yet, and off.
             assert_eq!(settings.preferences.update_check, None);
             assert_eq!(settings.update_checked_ms, None);
-            // Version 10: the accent stays the green of earlier versions.
+            // A file without an accent inherits the current default.
             assert_eq!(
                 settings.preferences.accent,
-                crate::preferences::Accent::Mint
+                crate::preferences::Accent::default()
             );
             // Version 9: notifications keep the content they showed.
             assert_eq!(

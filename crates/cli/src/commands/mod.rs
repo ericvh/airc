@@ -17,6 +17,7 @@ mod daemon;
 mod identity;
 mod ignores;
 mod leases;
+mod lifecycle;
 mod mailbox;
 mod message;
 mod migration;
@@ -170,7 +171,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Channel(crate::args::ChannelCommand::RevokeAll { identity, apply }) => {
             return channels::revoke_all(identity, apply, &session, mode);
         }
-        Command::Channel(command) => channels::execute(command, &session),
+        Command::Channel(command) => channels::execute(command, &session, &input),
         Command::Contact(command) => channels::contact(command, &session),
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),

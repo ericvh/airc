@@ -1,0 +1,10 @@
+--- a/crates/node/src/node.rs
++++ b/crates/node/src/node.rs
+@@ -430,7 +430,6 @@
+     /// Revokes queued frames, including any the transport has taken.
+     /// The next sync round regenerates frames from the live replicas.
+     pub fn invalidate_outbound(&mut self) {
+-        self.outbound_permit.revoke();
+         self.outbound_permit = DatagramPermit::default();
+         self.outbox.clear();
+     }

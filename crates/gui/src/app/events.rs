@@ -274,10 +274,11 @@ impl Chat {
                     }
                 }
             }
+            Event::ChannelLifecycle(serial, result) => self.finish_lifecycle(serial, result),
             Event::Workspace(result) => {
                 self.workspace_poll.busy = false;
                 match *result {
-                    Ok(workspace) => {
+                    Ok(mut workspace) => {
                         let fresh_identity = self.app.workspace.as_ref().is_some_and(|old| {
                             old.identity.identity != workspace.identity.identity
                         });
@@ -300,6 +301,9 @@ impl Chat {
                         }
                         self.app.online = true;
                         self.app.connection_error = None;
+                        workspace
+                            .channels
+                            .retain(|held| !self.channel_deleted(&held.channel));
                         let channels_changed = self
                             .app
                             .workspace
@@ -308,7 +312,29 @@ impl Chat {
                         if channels_changed {
                             self.activity_poll.invalidate();
                         }
+                        let current = self.app.stream.as_ref().and_then(|stream| {
+                            workspace
+                                .channels
+                                .iter()
+                                .find(|held| held.channel == stream.channel)
+                        });
+                        let previous = self.app.channel();
+                        let vanished = current.is_none() && previous.is_some();
+                        let new_archive = current
+                            .and_then(|held| held.archive_proof.as_ref())
+                            .is_some_and(|proof| {
+                                previous.and_then(|held| held.archive_proof.as_ref()) != Some(proof)
+                            });
                         self.app.workspace = Some(workspace);
+                        if vanished {
+                            self.clear_closed_history();
+                            self.set_stream(None);
+                        } else if new_archive {
+                            self.clear_closed_history();
+                            self.group_poll.invalidate();
+                            self.detail_poll.invalidate();
+                        }
+                        self.refresh_deleted_countdowns();
                         self.app.refresh_forge(&self.ctx);
                         self.ask_direct_names();
                         self.refresh_own_face();
@@ -382,8 +408,32 @@ impl Chat {
                     Err(airc_api::client::Error::Api(error))
                         if matches!(key.anchor, Anchor::Detached(_))
                             && error.code == "not_found" => {}
+                    Err(airc_api::client::Error::Api(error)) if error.code == "deleted_channel" => {
+                        let channel = key.stream.channel;
+                        self.remember_deleted_channel(channel.clone());
+                        if let Some(workspace) = &mut self.app.workspace {
+                            workspace.channels.retain(|held| held.channel != channel);
+                        }
+                        self.clear_closed_history();
+                        self.set_stream(None);
+                        self.workspace_poll.invalidate();
+                    }
+                    Err(airc_api::client::Error::Api(error))
+                        if error.code == "not_found"
+                            && key.archive_proof.is_some()
+                            && key.stream.sub.is_some()
+                            && matches!(
+                                key.anchor,
+                                Anchor::Latest | Anchor::Before(_) | Anchor::After(_)
+                            ) =>
+                    {
+                        self.select(Stream::main(key.stream.channel));
+                    }
                     Err(error) => {
-                        if matches!(key.anchor, Anchor::Around(_)) {
+                        if matches!(key.anchor, Anchor::Around(_))
+                            || (key.stream.sub.is_some()
+                                && matches!(&error, airc_api::client::Error::Api(error) if error.code == "not_found"))
+                        {
                             self.app.timeline.reset(false);
                         }
                         self.app.page_error = Some(error_text(&error));
@@ -626,9 +676,12 @@ impl Chat {
             }
             Event::Alerts(identity, result) => {
                 self.alerts_poll.busy = false;
-                if let Ok(page) = result
+                if let Ok(mut page) = result
                     && self.receive_mutes(&identity, &page)
                 {
+                    self.refresh_deleted_countdowns();
+                    page.items
+                        .retain(|item| !self.channel_deleted(&item.target.channel));
                     self.notify(&page);
                     self.countdowns.receive(&page, airc_api::text::now_ms());
                 }
@@ -662,7 +715,15 @@ impl Chat {
                         .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
             }
+            Event::CountdownDeleted(channel) => {
+                self.remember_deleted_channel(channel);
+                self.save_countdowns();
+            }
             Event::Countdown(channel, message, read) => {
+                self.refresh_deleted_countdowns();
+                if self.channel_deleted(&channel) {
+                    return;
+                }
                 let ended = self.countdowns.ended(
                     &channel,
                     &message,
@@ -719,10 +780,15 @@ impl Chat {
                     .mark_timeline_layout(crate::message::LayoutUpdate::Original(&key));
                 crate::forward::store(&self.ctx, key, original);
             }
-            Event::Revisions(result) => match result {
-                Ok(revisions) => self.app.open(crate::dialog::Content::Revisions(revisions)),
-                Err(error) => self.app.note = Some((error_text(&error), true)),
-            },
+            Event::Revisions(key, result) => {
+                if self.app.page_key().as_ref() != Some(&key) {
+                    return;
+                }
+                match result {
+                    Ok(revisions) => self.app.open(crate::dialog::Content::Revisions(revisions)),
+                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                }
+            }
             Event::ActivityRead(event, result) => {
                 match result {
                     Ok(read) => self.app.activity.mark_seen(&event, read.marked),
@@ -850,6 +916,16 @@ impl Chat {
         }
     }
 
+    fn clear_closed_history(&mut self) {
+        self.app.thread = None;
+        self.app.patch = None;
+        self.app.reaction_menu = None;
+        self.app.modal = None;
+        self.app.previews = Default::default();
+        crate::forward::clear(&self.ctx);
+        self.history(Anchor::Latest);
+    }
+
     /// Asks for the originals that forwards among `messages` name, once
     /// each.
     fn request_originals(&self, messages: &[airc_api::api::Message]) {
@@ -860,8 +936,9 @@ impl Chat {
 }
 
 impl App {
-    fn page_key(&self) -> Option<PageKey> {
+    pub(super) fn page_key(&self) -> Option<PageKey> {
         Some(PageKey {
+            archive_proof: self.channel().and_then(|held| held.archive_proof.clone()),
             stream: self.stream.as_ref().filter(|_| self.online)?.clone(),
             anchor: self.anchor.clone(),
             include_ignored: self.include_ignored,

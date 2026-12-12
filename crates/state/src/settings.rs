@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use crate::{self as state, Error, Paths, io_at};
 
 mod daemon;
+pub mod desktop;
 
 pub use daemon::{Daemon, RelayFlags, is_relay_url};
 /// The YAML values an [`Upgrade`] step rewrites.
@@ -246,14 +247,31 @@ pub fn open<T: DeserializeOwned + Default + Serialize>(
     Ok(settings)
 }
 
-fn write_lock(path: &Path) -> Result<fs::File, Error> {
+fn lock_path(path: &Path) -> Result<PathBuf, Error> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(parent) = parent {
         fs::create_dir_all(parent).map_err(io_at(parent))?;
     }
     let mut lock = path.as_os_str().to_owned();
     lock.push(".lock");
-    state::upgrade::lock(Path::new(&lock))
+    Ok(lock.into())
+}
+
+fn write_lock(path: &Path) -> Result<fs::File, Error> {
+    state::upgrade::lock(&lock_path(path)?)
+}
+
+fn try_write_lock(path: &Path) -> Result<fs::File, Error> {
+    let path = lock_path(path)?;
+    let lock = state::upgrade::open_lock(&path).map_err(io_at(&path))?;
+    lock.try_lock().map_err(|error| {
+        let error = match error {
+            fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
+            fs::TryLockError::Error(error) => error,
+        };
+        io_at(&path)(error)
+    })?;
+    Ok(lock)
 }
 
 fn encode(path: &Path, settings: &impl Serialize) -> Result<String, Error> {

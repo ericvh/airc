@@ -24,12 +24,30 @@ impl Pending {
 
     /// Opens a chooser for one file.
     pub fn file(ctx: &Context) -> Option<Self> {
-        native::file(ctx)
+        Self::file_named(ctx, "Attach file")
     }
 
     /// Chooses where to save an original attachment.
     pub fn save(ctx: &Context) -> Option<Self> {
-        native::save(ctx)
+        Self::save_named(ctx, "Save original attachment")
+    }
+
+    /// Chooses a file with a title describing the requested input.
+    pub fn file_named(ctx: &Context, title: &str) -> Option<Self> {
+        #[cfg(test)]
+        if let Some(pending) = Self::preselected(ctx) {
+            return Some(pending);
+        }
+        native::file(ctx, title)
+    }
+
+    /// Chooses a destination for a file exported by the desktop.
+    pub fn save_named(ctx: &Context, title: &str) -> Option<Self> {
+        #[cfg(test)]
+        if let Some(pending) = Self::preselected(ctx) {
+            return Some(pending);
+        }
+        native::save(ctx, title)
     }
 
     /// Opens a chooser for one folder. `None` when this build has no native
@@ -46,6 +64,21 @@ impl Pending {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn choose_next(ctx: &Context, path: PathBuf) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("next-file-choice"), path));
+    }
+
+    #[cfg(test)]
+    fn preselected(ctx: &Context) -> Option<Self> {
+        ctx.data_mut(|data| {
+            let id = egui::Id::unique("next-file-choice");
+            let path = data.get_temp::<PathBuf>(id)?;
+            data.remove::<PathBuf>(id);
+            Some(Self::chosen(path))
+        })
     }
 
     #[cfg(test)]
@@ -82,19 +115,17 @@ mod native {
         Some(wait(ctx, dialog))
     }
 
-    pub(super) fn file(ctx: &Context) -> Option<Pending> {
+    pub(super) fn file(ctx: &Context, title: &str) -> Option<Pending> {
         Some(wait(
             ctx,
-            AsyncFileDialog::new().set_title("Attach file").pick_file(),
+            AsyncFileDialog::new().set_title(title).pick_file(),
         ))
     }
 
-    pub(super) fn save(ctx: &Context) -> Option<Pending> {
+    pub(super) fn save(ctx: &Context, title: &str) -> Option<Pending> {
         Some(wait(
             ctx,
-            AsyncFileDialog::new()
-                .set_title("Save original attachment")
-                .save_file(),
+            AsyncFileDialog::new().set_title(title).save_file(),
         ))
     }
 
@@ -129,11 +160,11 @@ mod native {
         None
     }
 
-    pub(super) fn file(_: &Context) -> Option<Pending> {
+    pub(super) fn file(_: &Context, _: &str) -> Option<Pending> {
         None
     }
 
-    pub(super) fn save(_: &Context) -> Option<Pending> {
+    pub(super) fn save(_: &Context, _: &str) -> Option<Pending> {
         None
     }
 

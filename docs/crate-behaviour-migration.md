@@ -1,6 +1,6 @@
 # Crate-local behaviour test migration
 
-The proposals below extend the crate-level approach in
+The records below extend the crate-level approach in
 [ADR 0039](adr/0039-node-behaviour-tests.md). The
 [migration records](#migration-records) track what has landed.
 Each applies the [decision rule](#decision-rule) to every
@@ -9,7 +9,8 @@ test in its crate. The
 retained these suites in Rust because exact bytes, on-disk contents,
 fixture versions, and staged replay were their observations. Under the
 decision rule those observations are expressible as steps and are not
-reasons to retain Rust; the proposals replace those dispositions.
+reasons to retain Rust. The [ADR index](adr/README.md) distinguishes
+accepted migrations from proposals.
 [ADR 0040](adr/0040-integration-behaviour-tests.md) owns the integration
 study. Its desktop migration follows the notification families of ADR 0046.
 Its MCP migration has no crate-local prerequisite.
@@ -132,14 +133,15 @@ hand and leaves the secrets out.
 Tokio entry points, and the step-argument parsing that more than one
 test target uses (`arguments::names`, `arguments::quoted`,
 `arguments::rows`). The
-Node, CLI, and Store runners use it. Step definitions, scenario state, fixtures,
+CLI, Daemon, Node, Protocol, Runtime, State and Store runners use it.
+Step definitions, scenario state, fixtures,
 boundary observations, and domain assertions stay in their owning
 crates. A helper moves into `airc-testing` once a second test target
 needs it.
 [ADR 0047](adr/0047-shared-behaviour-test-crate.md) ·
 [Crate rules](../crates/testing/AGENTS.md) ·
 [Node runner: `scenarios`](../crates/node/tests/sim/behaviour/gherkin.rs) ·
-[CLI runner: `scenarios`](../crates/cli/tests/cli/thread_watch/gherkin.rs)
+[CLI runner: `scenarios`](../crates/cli/tests/cli/behaviour/gherkin.rs)
 
 ## Migration records
 
@@ -607,12 +609,19 @@ global profile access, actor overrides, and name ambiguity outside the
 helper's group.
 [Mutation patches](../crates/daemon/tests/mutations)
 
-The seven local socket wait scenarios read back each unrelated stream
+The local socket wait scenarios read back each unrelated stream
 message before checking that the waiting read remains pending. A
 matching message returns the expected ID and next position. The inbox
 cases use separate helper inboxes, compare the changed revision with a
 fresh read, check the requested timeout, and observe the bound socket
-closing on revocation.
+closing on revocation. A writer helper waits through an ordinary post
+that the primary identity has read back. A message addressed to the
+helper then completes the wait. A fresh read of the helper's
+[inbox](daemon.md#addressed-inbox) must return exactly that message,
+its channel, and the revision from the wait, with no further page.
+This example uses the same helper admission and message operations
+as the forwarding examples.
+
 At the 64-connection limit, a reserved socket can read status and gets a
 retryable refusal for an ordinary request. Disconnecting a waiting client
 lets the same request succeed while the other waits remain pending.
@@ -622,9 +631,11 @@ subscription keys receive notifications.
 [Wait feature](../crates/daemon/tests/features/local-requests/wait.feature) ·
 [Native watch test](../crates/daemon/src/server/waiting.rs)
 
-The daemon wait runner passed seven scenarios and 63 steps in 2.38
-seconds on macOS, excluding compilation. All seven mutations failed
-their wait assertions. They change the stream query or notification key,
+Before the writer helper example, the daemon wait runner passed seven
+scenarios and 63 steps in 2.38 seconds on macOS, excluding compilation.
+With the writer helper, the runner passed eight scenarios and 73 steps
+on macOS. The wait assertions caught all seven mutations. They change
+the stream query or notification key,
 the reader notification key, the reported revision change, the timeout,
 the reserved request list, and disconnect handling.
 [Mutation patches](../crates/daemon/tests/mutations) ·
@@ -675,6 +686,17 @@ backup creation and reuse, path collisions, relocation, settings
 versions, and relay handling. All 15 patches failed at the corresponding
 observation. The four runners passed 73 scenarios and 279 steps on macOS.
 [Mutation patches](../crates/state/tests/mutations)
+
+### Runtime
+
+The first family covers FIFO admission, reuse of a single freed place,
+a zero limit, timeout, and clearing a queue with an active send. The
+one-place scenario reuses the two-place scenario's steps. A paused
+clock and transport acknowledgements give distinct observations of
+admission, completion, and cancellation. The original outbox test
+moved to this feature. The journal tests still run in Rust.
+[Outbox feature](../crates/runtime/tests/features/outbox/admission.feature) ·
+[ADR 0045 evidence](adr/0045-runtime-behaviour-tests.md#outbox-evidence)
 
 ### Protocol
 

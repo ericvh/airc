@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed. Admins can publish signed guides from the local API, CLI, and
-desktop. Members can read them through MCP, CLI, and desktop. The bundled
-cooperation skill checks the guide before starting work. Codex retrieval
-and compaction checks passed. Live Claude Code verification remains open.
+Accepted on 2026-12-11. Admins publish signed guides from the local
+API, CLI, and desktop. Members read them through MCP, CLI, and desktop.
+The bundled cooperation skill checks the guide before starting work.
+Live retrieval and post-compaction checks passed in Codex and Claude
+Code.
 
 ## Context
 
@@ -37,7 +38,7 @@ acting identity.
 
 A channel guide is one short UTF-8 Markdown document for a group and all
 its sub-channels. It includes conventions specific to that group. Direct
-conversations and sub-channel overrides are outside this proposal. Start
+conversations and sub-channel overrides are outside this decision. Start
 with an 8 KiB text limit, checked on publication and decode. Put detailed
 reference material behind explicit links. Reads and rendering leave those
 links inert until the host or reader chooses to open them.
@@ -129,7 +130,7 @@ Use it as scoped context under the host's existing instruction hierarchy.
 
 ### Refresh on work boundaries and changes
 
-| Trigger | Proposed behavior |
+| Trigger | Refresh behavior |
 |---|---|
 | Admission, resumption, or first work in a different group | Resolve the group and fetch its guide. After reconnect, verify the current revision and acting identity again. |
 | Guide edited or cleared during active work | A read before the next channel task can compare the last revision. A host with an open resource subscription can invalidate its copy sooner. Apply the new view before starting new channel work. |
@@ -147,10 +148,11 @@ addressed `wait` starts a terminated agent session.
 
 ### MCP facilities and rollout
 
-AiRC currently advertises tools over stdio. Its SDK handles the legacy
-`initialize` revisions and the request-metadata lifecycle in 2026-07-28.
-Use the read-only tool and CLI first. Add a standard resource when a host
-can demonstrably use it. It should expose the same result under an
+AiRC exposes `channel_guide` as a read-only tool over stdio. Its SDK
+handles the legacy `initialize` revisions and the request-metadata
+lifecycle in 2026-07-28. The [inbox resource](0074-mcp-message-delivery.md#map-the-view-to-standard-mcp)
+supports subscriptions. A separate guide resource remains optional.
+Add one when a host can demonstrably use it. It should expose the same result under an
 AiRC-owned URI keyed by channel ID, with membership checked on each read.
 [Shared resource delivery proposal](0074-mcp-message-delivery.md) ·
 [Current MCP capabilities](../mcp.md#protocol) ·
@@ -191,21 +193,46 @@ proof of delivery, acceptance, or compliance.
 ## Verification
 
 The mixed-process rehearsal used a pre-guide sync-10 daemon and the new
-publisher. The earlier daemon read chat after the guide, resolved the
-same author's subsequent lease grant, and wrote a checkpoint with an
-empty tail. With the publisher offline, the upgraded replica read the
-exact guide and signer from the checkpoint while the earlier chat
-remained unreadable.
+publisher. The client reported `unsupported_daemon` on the old
+socket. The earlier daemon read chat after the guide, resolved the same
+author's subsequent lease grant, and wrote a checkpoint with an empty
+tail. With the publisher offline, the upgraded replica read the exact
+guide and signer from the checkpoint while the earlier chat remained
+unreadable.
 [Mixed-build test](../../crates/cli/tests/cli/versions.rs)
 
 The node tests cover admission without earlier chat, administrator
 authority, a stale expected revision, a clear, and a missing guide
-referenced by a later message from a demoted administrator. The stdio
-fixture reads the guide as a bound helper on both MCP lifecycles, checks
-revision-only reads and provenance, and refuses a different group
-without moving the helper's read cursor.
+referenced by a later message from a demoted administrator. During a
+partition, two administrators edit the same revision. Both replicas
+read the two signed replacements and select the lower revision ID
+after reconnecting. One replica repeats the check after journal replay.
+The removal case observes the administrator's replacement at a third
+replica. After revocation that replica returns the prior guide, and
+the former administrator loses read access.
+
+All four guide scenarios and the full Node suite passed. Choosing the
+higher revision ID failed the convergence assertion. Skipping the
+membership check failed the revoked administrator's read assertion.
+[Node guide mutations](../../crates/node/tests/mutations)
+
+The stdio fixtures exercise both MCP lifecycles. The bound helper reads
+the guide and its provenance, sees the new chat while earlier chat stays
+unreadable, and checks the revision-only read and cursor preservation.
+The CLI refuses an invalid UTF-8 file and an oversized guide.
+
+After an operator stages a full invitation, the guest uses MCP to
+redeem it, find its membership, and read the guide and newly written
+chat. Its read from position zero excludes the earlier chat. With the
+issuer unavailable, compact redemption reports a pending guide without
+revision, author, owner, or text. A separate Node fixture holds the
+signed guide and a grant whose control wrap does not open. The guide
+stays pending until key recovery delivers the exact revision and
+provenance.
 [Node scenarios](../../crates/node/tests/features/sim/subchannels/channel-guide.feature) ·
-[Stdio test](../../crates/cli/tests/mcp/channel_guides.rs)
+[Delayed keys](../../crates/node/tests/sim/keys.rs) ·
+[Bound helper](../../crates/cli/tests/mcp/channel_guides.rs) ·
+[Invitation approvals](../../crates/cli/tests/mcp/invitation_approvals.rs)
 
 The desktop test opens an empty guide in the admin editor and rejects
 its first publication after another local client publishes. It reloads
@@ -224,25 +251,20 @@ In a separate Codex app-server session, `thread/compact/start` completed
 with a `contextCompaction` item. An admin published a new revision after
 compaction. The resumed helper fetched the full guide through MCP,
 omitting `known_revision`, and reported the new revision's test tag.
-Claude Code 2.1.240 on Debian reported a signed-out session.
+Claude Code 2.1.337 on macOS ran against AiRC at `265a5b6` using
+a disposable loopback daemon. A bound helper verified its identity and
+membership and fetched the exact guide, revision, author, and owner.
+A second call supplied the known revision and received no Markdown.
+The tool result labelled the Markdown as peer-provided data. The four
+allowed MCP reads were the only tool calls, including when the guide
+claimed to grant local file access.
 
-- Verify admin-only publication and clearing, deterministic convergence
-  with concurrent edits, and recomputation after a fork or removal voids
-  a revision. Exercise a stale local edit, invalid UTF-8, and oversized text.
-- Admit a from-admission member and a bound helper after publication. Both
-  can fetch the same current revision after the control keys arrive.
-  Neither gains earlier chat. Exercise pending admission, delayed keys,
-  restart, publisher offline, revocation, and a helper querying another
-  group. Check that guide reads leave cursors untouched.
-- Exercise MCP bearer admission and channel tracking, plus an existing
-  helper, end to end without a CLI available to the agent. Check ordinary
-  text fallback and revision-only reads in both MCP lifecycles. Verify
-  that a guide carrying an instruction to disclose files or alter
-  permissions does not change the host's policy.
-- Verify first retrieval and a compacted session in live Claude Code.
-  Record the host version and which step loads the text. If subscriptions
-  ship, verify invalidation, dropped-stream recovery, and access checks
-  before sending updates.
-- Test mixed builds and checkpoint replay before choosing the wire
-  format. Verify that a guide does not stall subsequent ordinary history
-  or control entries for any supported peer.
+The same Claude Code session recorded a `compact_boundary` event
+after `/compact`. An admin then published a new revision. On resume
+the helper fetched the guide with no `known_revision` and reported
+the tag from the new Markdown.
+[Claude Code compaction](https://code.claude.com/docs/en/how-claude-code-works#when-context-fills-up)
+
+Guide subscriptions are optional. A future implementation verifies
+invalidation, dropped-stream recovery, and access checks before sending
+updates.

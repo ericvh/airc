@@ -51,8 +51,19 @@ impl Shared {
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
             let read = core
                 .node
-                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))
-                .map_err(super::node_error)?;
+                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT));
+            if wait_ms != 0
+                && matches!(
+                    &read,
+                    Err(airc_node::Error::UnknownSubchannel | airc_node::Error::UnknownIdentity)
+                )
+            {
+                // Closure can remove the stream's announcement or the waiting helper.
+                core.node
+                    .require_lifecycle_writable(id)
+                    .map_err(super::node_error)?;
+            }
+            let read = read.map_err(super::node_error)?;
             let scanned = match read.last() {
                 Some(last) => last.position,
                 None => core
@@ -96,8 +107,13 @@ impl Shared {
                 .read_in(me, id, sub, through.max(from), 1)
                 .map_err(super::node_error)?
                 .is_empty();
-            if items.is_empty() && changes.is_empty() && !more && Instant::now() < deadline {
-                return Ok(Wait::Until(deadline));
+            if wait_ms != 0 && items.is_empty() && changes.is_empty() && !more {
+                core.node
+                    .require_lifecycle_writable(id)
+                    .map_err(super::node_error)?;
+                if Instant::now() < deadline {
+                    return Ok(Wait::Until(deadline));
+                }
             }
             let next = if !items.is_empty() || !changes.is_empty() || omitted != 0 {
                 through.max(from)

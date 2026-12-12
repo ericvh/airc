@@ -42,6 +42,7 @@ macro_rules! mirror {
 mod activity;
 mod channels;
 mod coordination;
+mod lifecycle;
 mod mailboxes;
 mod messages;
 mod migration;
@@ -64,6 +65,10 @@ pub use channels::{
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
     QuorumOptions, QuorumProof, ReleaseReason, Threshold,
+};
+pub use lifecycle::{
+    ArchiveHead, ArchiveRange, ChannelArchivePreview, ChannelLifecycle, ChannelLifecycleState,
+    LifecycleDisposition, LifecyclePurge, LifecycleStatement, LifecycleSubmission,
 };
 pub use mailboxes::{
     MailboxRegistration, MailboxRegistrations, MailboxStatistics, MembershipRevocation,
@@ -91,9 +96,10 @@ pub use profiles::{
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
-    API_VERSION, Changes, HeldStream, LocalConnections, NameSource, Peer, PeerAuth, PeerAuthKey,
-    PeerHint, PeerName, PeerPin, PeerRelease, PeerState, PeerVersion, RestartNeeded, RotationOffer,
-    SigningHold, SigningRelease, Status, Sub, SuiteNotice, VersionLayer,
+    API_VERSION, Backup, BackupPath, Changes, HeldStream, LocalConnections, NameSource, Peer,
+    PeerAuth, PeerAuthKey, PeerHint, PeerName, PeerPin, PeerRelease, PeerState, PeerVersion,
+    RestartNeeded, RotationOffer, SigningHold, SigningRelease, Status, Sub, SuiteNotice,
+    VersionLayer,
 };
 pub use schema::{Operation, RESULTS, schema};
 

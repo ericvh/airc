@@ -5,7 +5,11 @@ use egui::{
     Align, Color32, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, Stroke, Ui, vec2,
 };
 
+pub(crate) mod compose;
+mod conversation_header;
 mod segments;
+
+pub(crate) use conversation_header::{ConversationHeader, HeaderAction};
 
 pub(crate) use segments::{segments, segments_sized};
 
@@ -13,6 +17,16 @@ use crate::icons::Icon;
 use crate::theme::{
     self, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, accent, literal,
 };
+
+/// Draw the folded Ai in the rail's accent at its allocated size.
+pub(crate) fn brand(ui: &Ui, badge: egui::Rect, palette: theme::Palette) {
+    Icon::Brand.paint_duotone(
+        ui.painter(),
+        badge.center(),
+        badge.size().min_elem(),
+        crate::icons::Duotone::of(palette, palette.accent, theme::RAIL),
+    );
+}
 
 /// How a daemon, a peer, or a setting stands, as its dot shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
