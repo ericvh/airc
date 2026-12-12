@@ -87,30 +87,40 @@ struct Page {
     next: Option<u64>,
 }
 
+const CONTROL_SIZE: egui::Vec2 = vec2(33., 30.);
+
+/// Give paging and playback the same hit area and focus treatment.
+fn control(ui: &mut Ui, label: &str, enabled: bool) -> (egui::Response, egui::Color32) {
+    let response = ui.add_enabled(enabled, |ui: &mut Ui| {
+        ui.allocate_response(CONTROL_SIZE, Sense::click())
+    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    let (fill, ink) = if !response.enabled() {
+        (theme::SURFACE, theme::PLACEHOLDER)
+    } else if response.is_pointer_button_down_on() || response.has_focus() {
+        (theme::selected_fill(), theme::on_selected())
+    } else if response.hovered() {
+        (theme::BORDER, TEXT)
+    } else {
+        (theme::HOVER, TEXT)
+    };
+    ui.painter().rect_filled(response.rect, 7., fill);
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label);
+    (response, ink)
+}
+
 /// A pair of equal targets. Draw the chevrons about the centre of each
 /// button so their position and weight are independent of the text font.
 fn pager<T>(ui: &mut Ui, previous: Option<T>, next: Option<T>) -> Option<T> {
     ui.spacing_mut().item_spacing.x = 6.;
     let mut clicked = None;
     for (label, direction, target) in [("Previous page", -1., previous), ("Next page", 1., next)] {
-        let response = ui.add_enabled(target.is_some(), |ui: &mut Ui| {
-            ui.allocate_response(vec2(33., 30.), Sense::click())
-        });
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
-        });
-        let (fill, ink) = if !response.enabled() {
-            (theme::SURFACE, theme::PLACEHOLDER)
-        } else if response.is_pointer_button_down_on() || response.has_focus() {
-            (theme::selected_fill(), theme::on_selected())
-        } else if response.hovered() {
-            (theme::BORDER, TEXT)
-        } else {
-            (theme::HOVER, TEXT)
-        };
+        let (response, ink) = control(ui, label, target.is_some());
         let center = response.rect.center();
         let dx = direction * 1.75;
-        ui.painter().rect_filled(response.rect, 7., fill);
         ui.painter().add(egui::Shape::line(
             vec![
                 center + vec2(-dx, -3.5),
@@ -119,11 +129,7 @@ fn pager<T>(ui: &mut Ui, previous: Option<T>, next: Option<T>) -> Option<T> {
             ],
             Stroke::new(1.5, ink),
         ));
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(label)
-            .clicked()
-        {
+        if response.clicked() {
             clicked = target;
         }
     }
@@ -263,10 +269,10 @@ impl Inspector {
     }
 
     fn rate(&self) -> String {
-        if self.paused.is_some() {
+        if self.replay.is_some() {
+            "Replaying".to_owned()
+        } else if self.paused.is_some() {
             "Paused".to_owned()
-        } else if self.lane.is_some() {
-            "Live".to_owned()
         } else {
             format!("{} / sec", self.volumes[30])
         }
@@ -593,31 +599,47 @@ impl Inspector {
             .inner
     }
 
+    fn playback_button(&mut self, ui: &mut Ui) {
+        let playing = self.paused.is_none() || self.replay.is_some();
+        let (response, ink) = control(ui, if playing { "Pause" } else { "Play" }, true);
+        let center = response.rect.center();
+        if playing {
+            for dx in [-3., 3.] {
+                let bar = Rect::from_center_size(center + vec2(dx, 0.), vec2(3., 12.));
+                ui.painter().rect_filled(bar, 1., ink);
+            }
+        } else {
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    center + vec2(-4., -6.),
+                    center + vec2(6., 0.),
+                    center + vec2(-4., 6.),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+        if response.clicked() {
+            if playing {
+                self.freeze();
+            } else if self.at() >= self.data.now {
+                self.through = None;
+                self.paused = None;
+                self.reindex();
+            } else {
+                self.replay = Some(std::time::Instant::now());
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
     pub(super) fn timeline(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let live = self.paused.is_none();
-            if ui
-                .button(if live || self.replay.is_some() {
-                    "Pause"
-                } else {
-                    "Play"
-                })
-                .clicked()
-            {
-                if live {
-                    self.freeze();
-                } else if self.replay.is_some() {
-                    self.replay = None;
-                } else {
-                    self.replay = Some(std::time::Instant::now());
-                    ui.ctx().request_repaint();
-                }
-            }
+            ui.set_height(CONTROL_SIZE.y);
             ui.label(caption(theme::time(self.at(), "%H:%M:%S")));
-            let (rect, response) = ui.allocate_exact_size(
-                vec2((ui.available_width() - 56.).max(70.), 26.),
-                Sense::click_and_drag(),
-            );
+            let width = ui.available_width() - CONTROL_SIZE.x - ui.spacing().item_spacing.x;
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(width.max(70.), 26.), Sense::click_and_drag());
             let stride = rect.width() / 31.;
             let max = *self.volumes.iter().max().unwrap_or(&0);
             let offset = (self.data.now.saturating_sub(self.at()) / 1000).min(30) as usize;
@@ -649,16 +671,19 @@ impl Inspector {
                 && let Some(pos) = response.interact_pointer_pos()
             {
                 let seconds = 30 - (((pos.x - rect.left()) / stride) as u64).min(30);
-                self.seek(Some(self.data.now.saturating_sub(seconds * 1000)));
+                self.seek((seconds > 0).then(|| self.data.now.saturating_sub(seconds * 1000)));
             }
-            response.on_hover_text(if self.view == View::Queue {
+            let at_end = response
+                .hover_pos()
+                .is_some_and(|pos| pos.x >= rect.right() - stride);
+            response.on_hover_text(if at_end {
+                "Return to live activity"
+            } else if self.view == View::Queue {
                 "Outbound submissions each second · last 30 s"
             } else {
                 "Events each second · last 30 s"
             });
-            if ui.add_enabled(!live, egui::Button::new("Live")).clicked() {
-                self.seek(None);
-            }
+            self.playback_button(ui);
         });
     }
 }
@@ -707,4 +732,63 @@ fn pager_keeps_both_targets_in_place_at_either_end() {
         frame(page, vec![press(true)]);
         assert_eq!(frame(page, vec![press(false)]).1, expected);
     }
+}
+
+#[test]
+fn playback_stays_on_the_right_and_the_last_bar_resumes_live_activity() {
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
+
+    let ctx = Context::default();
+    let mut inspector = Inspector::sample("messages");
+    let frame = |inspector: &mut Inspector, events| {
+        let mut right = 0.;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(540.);
+                right = ui.max_rect().right();
+                inspector.timeline(ui);
+            },
+        );
+        output.textures_delta.clear();
+        let mut rects = output.shapes.iter().filter_map(|item| match &item.shape {
+            Shape::Rect(r) => Some(r.rect),
+            _ => None,
+        });
+        let button = rects.clone().find(|r| r.size() == CONTROL_SIZE).unwrap();
+        assert!((button.right() - right).abs() < 1.);
+        let last_bar = rects
+            .rfind(|r| r.height() <= 24. && r.width() > 5.)
+            .unwrap();
+        assert!(last_bar.right() < button.left());
+        (button.center(), last_bar.center())
+    };
+    let (button, last_bar) = frame(&mut inspector, vec![]);
+    let click = |inspector: &mut Inspector, pos| {
+        frame(inspector, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            let event = Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            assert_eq!(frame(inspector, vec![event]).0, button);
+        }
+    };
+    click(&mut inspector, button);
+    assert_eq!(inspector.paused, Some(inspector.data.now));
+    click(&mut inspector, button);
+    assert!(inspector.paused.is_none());
+    click(&mut inspector, last_bar - vec2(120., 0.));
+    assert!(inspector.at() < inspector.data.now);
+    click(&mut inspector, button);
+    assert!(inspector.replay.is_some());
+    click(&mut inspector, button);
+    assert!(inspector.replay.is_none() && inspector.paused.is_some());
+    click(&mut inspector, last_bar);
+    assert!(inspector.paused.is_none() && inspector.through.is_none());
 }
