@@ -100,6 +100,9 @@ fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
 pub struct Options {
     /// The state directory. Must hold keys.
     pub paths: Paths,
+    /// Directory for local daemon registrations. Defaults to the user's
+    /// registry when not embedding the daemon in an isolated environment.
+    pub local_registry: Option<std::path::PathBuf>,
     /// Relays to be reachable through.
     pub relays: Relays,
     /// Whether to use IP paths.
@@ -949,9 +952,13 @@ pub async fn run_with_browser(
             accepted,
         ))
     });
-    let _registration = crate::discovery::register(&shared.paths, &text::identity(&shared.me))
-        .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
-        .ok();
+    let identity = text::identity(&shared.me);
+    let _registration = match options.local_registry {
+        Some(dir) => crate::discovery::register_in(&dir, &shared.paths, &identity),
+        None => crate::discovery::register(&shared.paths, &identity),
+    }
+    .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
+    .ok();
     let browser = web::start(browser, &shared).await.map_err(Error::Socket)?;
     ready();
 

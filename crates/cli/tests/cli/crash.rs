@@ -77,6 +77,7 @@ async fn daemon_stops_at_the_requested_journal_boundary() {
     run_with_browser(
         Options {
             paths,
+            local_registry: None,
             relays: relay.map_or(Relays::Disabled, |url| Relays::Custom(vec![url])),
             direct,
             require_hybrid: false,

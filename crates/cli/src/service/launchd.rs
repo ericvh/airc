@@ -93,13 +93,20 @@ impl Definition {
         level: Option<String>,
         log: String,
     ) -> Result<Self, Failure> {
+        let mut environment_variables = BTreeMap::new();
+        if let Some(level) = level {
+            environment_variables.insert("AIRC_LOG".to_owned(), level);
+        }
+        // launchd starts a separate process outside the test command's
+        // environment. Keep its registry under the same temporary home.
+        #[cfg(debug_assertions)]
+        if let Ok(home) = std::env::var("AIRC_TEST_SERVICE_HOME") {
+            environment_variables.insert("HOME".to_owned(), home);
+        }
         let definition = Self {
             label,
             program_arguments: arguments,
-            environment_variables: level
-                .map(|level| ("AIRC_LOG".to_owned(), level))
-                .into_iter()
-                .collect(),
+            environment_variables,
             // The daemon is started again after a failure and stays stopped
             // after 'airc daemon stop', which ends it with status 0.
             run_at_load: true,

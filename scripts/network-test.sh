@@ -47,7 +47,8 @@ start() {
     name=$1
     shift
     "$AIRC" --state-dir "$work/$name" --quiet init
-    "$AIRC" --state-dir "$work/$name" daemon run "$@" >"$work/$name.log" 2>&1 &
+    HOME="$work" XDG_STATE_HOME="$work" APPDATA="$work" \
+        "$AIRC" --state-dir "$work/$name" daemon run "$@" >"$work/$name.log" 2>&1 &
     pid=$!
     pids="$pids $pid"
     tries=0

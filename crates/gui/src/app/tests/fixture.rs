@@ -75,6 +75,7 @@ impl Fixture {
     ) -> FixtureApi<'a> {
         let options = Options {
             paths: paths.clone(),
+            local_registry: Some(self.root.path().join(airc_api::discovery::DIRECTORY)),
             relays: Relays::Disabled,
             direct: true,
             require_hybrid: false,

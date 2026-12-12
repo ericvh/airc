@@ -177,6 +177,37 @@ fn attachment_availability_uses_the_composer_that_submitted_the_command() {
 }
 
 #[test]
+fn identity_rechecks_a_changed_contact_without_scanning_for_other_daemons() {
+    let fixture = Fixture::new(1);
+    let paths = airc_state::Paths::at(fixture.root.path().join("identity"));
+    Keys::create_with_suite(&paths, airc_crypto::suites::Hybrid::ID, None).unwrap();
+    let _daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    let contact = screen
+        .chat
+        .app
+        .workspace
+        .as_ref()
+        .unwrap()
+        .identity
+        .contact
+        .clone();
+    screen.chat.open_settings(Pane::Identity);
+    screen.paint(Vec::new());
+    let settings = screen.chat.app.settings.as_mut().unwrap();
+    assert!(!settings.daemon().discovery_started());
+    let form = settings.account().unwrap();
+    assert!(form.supports_compact_contact(&contact));
+    assert!(!form.supports_compact_contact("invalid"));
+    screen.until("Create compact contact");
+    screen.chat.open_settings(Pane::Daemons);
+    screen.paint(Vec::new());
+    let settings = screen.chat.app.settings.as_mut().unwrap();
+    assert!(settings.daemon().discovery_started());
+}
+
+#[test]
 fn settings_navigation_shows_the_selected_connection_pane_on_the_click_frame() {
     let fixture = Fixture::new(1);
     let paths = fixture.state("settings-navigation");

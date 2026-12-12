@@ -309,6 +309,69 @@ pub(super) fn privacy(ui: &mut Ui, next: &mut Preferences, advertised: Option<bo
     }
 }
 
+/// Reserve the last measured space for a static shortcut group outside
+/// the viewport. A scope and its placeholder each consume one automatic ID.
+fn shortcut_group(ui: &mut Ui, menu: &str, rows: impl FnOnce(&mut Ui)) {
+    let id = ui.make_persistent_id(("shortcut-group", menu));
+    let layout = [
+        ui.available_width(),
+        ui.pixels_per_point(),
+        ui.text_style_height(&egui::TextStyle::Body),
+        ui.text_style_height(&egui::TextStyle::Small),
+        ui.spacing().item_spacing.x,
+        ui.spacing().item_spacing.y,
+    ];
+    if let Some((previous, size)) = ui.data(|data| data.get_temp::<([f32; 6], egui::Vec2)>(id))
+        && previous == layout
+        && !ui.is_sizing_pass()
+        && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
+        // Offscreen labels still belong in the accessibility tree.
+        && !ui.ctx().has_accesskit_node(ui.unique_id())
+    {
+        ui.allocate_space(size);
+        return;
+    }
+    let rect = ui
+        .scope(|ui| {
+            super::rows::title(ui, menu);
+            group(ui, rows);
+        })
+        .response
+        .rect;
+    ui.data_mut(|data| data.insert_temp(id, (layout, rect.size())));
+}
+
+#[test]
+fn clipped_shortcuts_keep_their_height_and_return_when_scrolled_into_view() {
+    let ctx = egui::Context::default();
+    let draw = |width, visible: bool| {
+        let mut laid_out = false;
+        let mut height = 0.;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            if !visible {
+                ui.set_clip_rect(egui::Rect::NOTHING);
+            }
+            ui.scope(|ui| {
+                shortcut_group(ui, "View", |ui| {
+                    laid_out = true;
+                    row(ui, "Zoom in", "", |ui| keys(ui, &[COMMAND, "+"]));
+                });
+            });
+            height = ui.min_rect().height();
+        });
+        out.textures_delta.clear();
+        (laid_out, height)
+    };
+    let (rendered, height) = draw(500., true);
+    assert!(rendered && height > 0.);
+    assert_eq!(draw(500., false), (false, height));
+    assert_eq!(draw(500., true), (true, height));
+    assert!(draw(300., false).0);
+    ctx.enable_accesskit();
+    assert!(draw(300., false).0);
+}
+
 /// The shortcuts of the desktop commands, by menu, then the keys of the
 /// composer.
 pub(super) fn keyboard(ui: &mut Ui, send: SendKey) {
@@ -319,8 +382,7 @@ pub(super) fn keyboard(ui: &mut Ui, send: SendKey) {
         }
     }
     for menu in menus {
-        super::rows::title(ui, menu);
-        group(ui, |ui| {
+        shortcut_group(ui, menu, |ui| {
             let mut first = true;
             for spec in SPECS.iter().filter(|spec| spec.menu == menu) {
                 let Some((key, command, shift, option)) = spec.chord else {

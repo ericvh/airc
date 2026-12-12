@@ -224,7 +224,15 @@ impl Party {
     pub fn start_daemon_command(&mut self, mut command: Command) {
         assert!(self.daemon.is_none(), "fixture daemon already started");
         let log = File::create(self.daemon_log_path()).unwrap();
+        // Discovery uses the platform home even with --state-dir. Keep
+        // registrations inside the fixture, including for older binaries
+        // and crash tests which never run the daemon's destructors.
+        let home = self.temporary.path().join("daemon-home");
+        fs::create_dir_all(&home).unwrap();
         command
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &home)
+            .env("APPDATA", &home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log);

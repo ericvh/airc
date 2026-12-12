@@ -6,7 +6,7 @@
 |---|---|
 | Check the appearance of a change | [Visual studies](#visual-studies), [window inspectors](#window-inspectors), [accent colour](#accent-colour), [glyphs](#glyphs) |
 | Trace a repaint or layout change | [Rendering](#rendering), [frame diagnostics](#frame-diagnostics), [daemon watches](#daemon-watches) |
-| Compare performance | [Pointer movement](#pointer-movement), [timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
+| Compare performance | [Pointer movement](#pointer-movement), [Settings panes](#settings-panes), [timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
 | Build the app and disk image | [macOS packaging](#macos-application-and-disk-image), [release procedure](release.md) |
 
 ## Visual studies
@@ -494,6 +494,70 @@ the UI pass and CPU tessellation for the last 400 of 500 frames per sweep.
 The process instruction counter covers all 500. Timeline sweep medians
 ranged from 192–209 µs before and 147–154 µs after. The probe excludes
 native event delivery, GPU rendering and presentation.
+
+### Settings panes
+
+Settings and channel navigation reuse the [control mesh cache](../crates/gui/src/icons/mesh.rs).
+Identity reuses the result of the compact contact check while the full
+token stays the same. A change to the signed name triggers a new check.
+The Keyboard shortcuts pane reserves the measured space of offscreen
+menu groups. It lays them out again when they return, when the layout
+changes or when building the accessibility tree.
+
+Measure the first visit separately from pointer movement. Opening
+**Other daemons** starts local registry discovery in the background.
+Other panes can open without a registry scan. A scan reuses one bounded
+read buffer and still checks each candidate against the live daemon.
+
+On an Apple M1 Pro with macOS 27.2.1 and Rust 1.100.1, a temporary
+release probe compared the same source snapshot (base `b156befe` plus
+the concurrent peer and inspector changes) with and without the Settings
+optimisations. Both used the running daemon through a read-only relay.
+It returned ten channels, six peer rows and four timeline entries.
+There were no ignored chats or mailbox registrations.
+
+| Pane | Million retired instructions per frame | Thousand cycles per frame | Instructions per cycle |
+|---|---:|---:|---:|
+| Profile | 2.18 → 1.85 | 612 → 555 | 3.57 → 3.33 |
+| Status | 2.28 → 1.94 | 617 → 534 | 3.70 → 3.64 |
+| Identity | 2.57 → 1.79 | 720 → 500 | 3.58 → 3.58 |
+| Ignored chat | 2.01 → 1.68 | 573 → 471 | 3.51 → 3.58 |
+| Appearance | 2.19 → 1.87 | 587 → 546 | 3.74 → 3.43 |
+| Messages | 2.19 → 1.86 | 610 → 504 | 3.59 → 3.70 |
+| Notifications | 2.03 → 1.71 | 552 → 470 | 3.69 → 3.62 |
+| Privacy | 2.24 → 1.92 | 595 → 534 | 3.77 → 3.58 |
+| Keyboard shortcuts | 3.96 → 3.06 | 1,039 → 822 | 3.81 → 3.72 |
+| Daemon | 2.63 → 2.30 | 705 → 630 | 3.73 → 3.66 |
+| Peers | 2.62 → 2.30 | 707 → 634 | 3.71 → 3.62 |
+| Mailboxes | 2.03 → 1.71 | 532 → 473 | 3.83 → 3.61 |
+| Network | 2.46 → 2.14 | 648 → 584 | 3.80 → 3.66 |
+| Other daemons | 2.24 → 1.97 | 573 → 552 | 3.87 → 3.58 |
+
+The probe used the same headless window and process order as the
+[pointer measurement](#pointer-movement). After 30 warmup frames it
+moved the pointer across navigation and content. Each column gives the
+median of ten sweeps per build. Each sweep measured the GUI process's
+hardware counters (`ri_instructions` and `ri_cycles` from
+`proc_pid_rusage`) across 300 frames, including CPU tessellation.
+Summing pane medians gives 16.5% fewer instructions and 13.9% fewer
+cycles for equal use of the panes. Cycle savings varied between 11%
+and 19% across the two pairs of processes.
+
+With about 22,000 local registry records, opening Profile through
+background work settling fell from 9.55 billion to 99 million retired
+instructions. The first visit to Other daemons rose from 90 million
+to 9.33 billion. These totals include warmup and discovery on a worker
+thread. They measure CPU work across two visits per build, independent
+of how soon the window accepts input.
+
+In a separate measurement with 47 timeline entries, removing 22,451
+orphaned test registrations reduced the first Other daemons visit from
+9.57 billion to 98 million instructions and from 3.88 billion to 56
+million cycles. The same GUI executable ran twice on either side of the
+cleanup. With [automatic collection](daemon.md#local-daemon-discovery)
+enabled, the first scan collected 232 further orphans and cost 261 million
+instructions and 123 million cycles. The next two visits in fresh
+processes averaged 105 million instructions and 73 million cycles.
 
 ### Timeline profile
 

@@ -608,9 +608,9 @@ impl SettingsWindow {
                 form.message(ui);
                 form.status(ui);
             }
-            (Pane::Identity, _, Some(workspace)) => {
+            (Pane::Identity, Some(form), Some(workspace)) => {
                 profile::identity(ui, &workspace.identity);
-                if airc_api::text::compact::supports_contact(&workspace.identity.contact)
+                if form.supports_compact_contact(&workspace.identity.contact)
                     && ui
                         .add_enabled(
                             shown.online && !shown.pending,

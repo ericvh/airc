@@ -151,6 +151,7 @@ if __name__ == "__main__":
         subprocess.run([*prefix, "init"], check=True, stdout=subprocess.DEVNULL)
         with subprocess.Popen(
             [*prefix, "daemon", "run", "--no-relay"],
+            env=dict(os.environ, HOME=directory, XDG_STATE_HOME=directory, APPDATA=directory),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ) as primary:
