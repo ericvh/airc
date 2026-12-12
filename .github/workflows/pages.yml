@@ -5,6 +5,11 @@ on:
     branches: [master]
     paths:
       - site/**
+      - scripts/visual-studies.py
+      - scripts/visual-studies.html
+      - crates/gui/**
+      - Cargo.toml
+      - Cargo.lock
       - docs/images/composer-commands.jpg
       - docs/images/desktop.jpg
       - docs/images/settings-appearance.jpg
@@ -12,33 +17,55 @@ on:
       - .github/workflows/pages.yml
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: pages-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/gui/Cargo.toml') }}
+      - name: Render visual studies
+        run: python3 scripts/visual-studies.py
+      - name: Assemble site
+        run: |
+          mkdir -p _site/images _site/visual-studies
+          cp -R site/. _site/
+          # The gallery already embeds every sheet.
+          cp target/visual-studies/index.html _site/visual-studies/
+          cp docs/images/composer-commands.jpg docs/images/desktop.jpg \
+            docs/images/settings-appearance.jpg docs/images/setup-invite.jpg _site/images/
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Assemble site
-        run: |
-          mkdir -p _site/images
-          cp -R site/. _site/
-          cp docs/images/composer-commands.jpg docs/images/desktop.jpg \
-            docs/images/settings-appearance.jpg docs/images/setup-invite.jpg _site/images/
-          touch _site/.nojekyll
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
