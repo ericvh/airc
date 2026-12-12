@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-/// Version 8 adds activity reads scoped by channel.
-const VERSION: u32 = 8;
+/// Version 9 adds proof-only verifiers for closed group invitations.
+const VERSION: u32 = 9;
 
 fn legacy_version() -> u32 {
     1
@@ -76,6 +76,9 @@ pub struct Saved {
     /// Invitations this daemon issued and still honours.
     #[serde(default)]
     pub invites: Vec<IssuedInvite>,
+    /// Unexpired proof-only verifiers of retired full invitations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub closed_invites: BTreeMap<String, ClosedInvite>,
     /// Invitations this daemon used and has not been admitted under yet.
     #[serde(default)]
     pub joins: Vec<String>,
@@ -175,6 +178,52 @@ pub struct IssuedInvite {
     pub uses: u32,
 }
 
+/// An issued invitation retained only for authenticated lifecycle replies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedInvite {
+    channel: String,
+    expires_ms: u64,
+    verifier: String,
+}
+
+impl ClosedInvite {
+    fn lookup(channel: &str, secret: &[u8]) -> String {
+        use airc_crypto::{Suite, suites::Classic};
+        crate::text::hex(
+            &Classic
+                .hash(&[
+                    b"airc/closed-invitation-lookup/v1",
+                    channel.as_bytes(),
+                    secret,
+                ])
+                .bytes,
+        )
+    }
+
+    fn verifier(channel: &str, expires_ms: u64, secret: &[u8]) -> String {
+        use airc_crypto::{Suite, suites::Classic};
+        crate::text::hex(
+            &Classic
+                .hash(&[
+                    b"airc/closed-invitation/v1",
+                    channel.as_bytes(),
+                    &expires_ms.to_be_bytes(),
+                    secret,
+                ])
+                .bytes,
+        )
+    }
+}
+
+fn same_secret(left: &str, right: &str) -> bool {
+    left.bytes()
+        .zip(right.bytes())
+        .fold(left.len() ^ right.len(), |difference, (a, b)| {
+            difference | usize::from(a ^ b)
+        })
+        == 0
+}
+
 /// Read positions by channel token.
 type Positions = BTreeMap<String, u64>;
 /// Read positions by channel token and then message token.
@@ -262,6 +311,88 @@ impl Saved {
             }),
             Some(token) => self.subs.get(token).map(Reads::positions),
         }
+    }
+
+    pub(crate) fn live_invitation(
+        &self,
+        channel: &str,
+        secret: &[u8; 16],
+        at: u64,
+    ) -> Option<usize> {
+        let secret = crate::text::hex(secret);
+        self.invites.iter().position(|invite| {
+            invite.channel == channel
+                && invite.expires_ms > at
+                && invite.uses > 0
+                && same_secret(&invite.secret, &secret)
+        })
+    }
+
+    pub(crate) fn closed_invitation(
+        &self,
+        channel: &str,
+        secret: &[u8; 16],
+        at: u64,
+    ) -> Option<u64> {
+        let invite = self
+            .closed_invites
+            .get(&ClosedInvite::lookup(channel, secret))?;
+        (invite.channel == channel
+            && invite.expires_ms > at
+            && same_secret(
+                &invite.verifier,
+                &ClosedInvite::verifier(channel, invite.expires_ms, secret),
+            ))
+        .then_some(invite.expires_ms)
+    }
+
+    pub(crate) fn has_raw_invitation_in(&self, closed: &BTreeSet<airc_proto::ChannelId>) -> bool {
+        !closed.is_empty()
+            && (self.invites.iter().any(|invite| {
+                crate::text::parse_channel(&invite.channel)
+                    .is_some_and(|channel| closed.contains(&channel))
+            }) || self.joins.iter().any(|token| {
+                crate::text::parse_invite(token)
+                    .is_some_and(|invite| closed.contains(&invite.channel))
+            }))
+    }
+
+    pub(crate) fn closed_invitation_expired(&self, at: u64) -> bool {
+        self.closed_invites
+            .values()
+            .any(|invite| invite.expires_ms <= at)
+    }
+
+    /// Replaces the bearer secrets of closed groups with proof-only verifiers.
+    pub(crate) fn retire_invitations(&mut self, closed: &BTreeSet<airc_proto::ChannelId>, at: u64) {
+        self.closed_invites
+            .retain(|_, invite| invite.expires_ms > at);
+        self.joins.retain(|token| {
+            crate::text::parse_invite(token).is_none_or(|invite| !closed.contains(&invite.channel))
+        });
+        self.invites.retain(|invite| {
+            let Some(channel) = crate::text::parse_channel(&invite.channel)
+                .filter(|id| closed.contains(id))
+                .map(|id| crate::text::channel(&id))
+            else {
+                return true;
+            };
+            if invite.expires_ms > at
+                && invite.uses > 0
+                && let Some(secret) =
+                    crate::text::unhex(&invite.secret).filter(|bytes| bytes.len() == 16)
+            {
+                self.closed_invites.insert(
+                    ClosedInvite::lookup(&channel, &secret),
+                    ClosedInvite {
+                        verifier: ClosedInvite::verifier(&channel, invite.expires_ms, &secret),
+                        expires_ms: invite.expires_ms,
+                        channel,
+                    },
+                );
+            }
+            false
+        });
     }
 
     /// Checks channel-scoped activity reads and the legacy unscoped set.

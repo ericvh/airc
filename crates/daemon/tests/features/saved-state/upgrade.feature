@@ -63,6 +63,7 @@ Feature: Daemon saved-state upgrades
         | 5       | "activity_reads": {"id:me": ["src:1"]}, "peer_history": {"ab": {"added_ms": 5}}, "peer_pins": {"ab": "0003:key"},                                            |
         | 6       | "activity_reads": {"id:me": ["src:1"]}, "peer_history": {"ab": {"added_ms": 5}}, "peer_pins": {"ab": "0003:key"}, "ignores": {"id:me": [{"kind":"owner","owner":"owner:one"}]}, |
         | 7       | "activity_reads": {"id:me": ["src:1"]}, "mutes": {"id:me": [{"channel": "ch:legacy"}]}, |
+        | 8       | "activity_reads_in": {"id:me": {"ch:legacy": ["msg:one"]}}, |
 
     Scenario: A matching backup from an interrupted upgrade can be reused
       Given the unversioned saved state from an earlier daemon
@@ -122,6 +123,7 @@ Feature: Daemon saved-state upgrades
         | 6       |
         | 7       |
         | 8       |
+        | 9       |
 
     Scenario: The version is checked before the daemon interprets the body
       Given a newer saved state with an unfamiliar cursor representation

@@ -50,8 +50,8 @@ pub enum BackupError {
     /// The state directory belongs to a running daemon.
     #[error("back up the running state directory through its daemon")]
     Running,
-    /// Committed deletion still requires reclamation before a snapshot.
-    #[error("deleted channel history is still being reclaimed")]
+    /// A committed closure still requires reclamation before a snapshot.
+    #[error("channel history or invitation reclamation is still pending")]
     PurgePending,
 }
 
@@ -99,9 +99,14 @@ pub fn backup(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
         }
         Err(error) => return Err(io_at(&paths.dir)(error).into()),
     };
-    let (deleted, pending) = Journal::inspect_history_purge(paths)?;
-    check_purge(paths, pending, &deleted)?;
-    copy_snapshot(paths, to, &deleted)
+    let closures = Journal::inspect_closures(paths)?;
+    check_purge(
+        paths,
+        closures.history_purge_pending,
+        &closures.deleted,
+        &closures.closed,
+    )?;
+    copy_snapshot(paths, to, &closures.deleted)
 }
 
 /// Refuses admission while a committed deletion still has managed state.
@@ -109,14 +114,21 @@ pub(crate) fn check_purge(
     paths: &Paths,
     journal_pending: bool,
     deleted: &BTreeSet<ChannelId>,
+    closed: &BTreeSet<ChannelId>,
 ) -> Result<(), BackupError> {
     if journal_pending {
+        return Err(BackupError::PurgePending);
+    }
+    if closed.is_empty() {
+        return Ok(());
+    }
+    let saved = Saved::load(paths)?;
+    if saved.has_raw_invitation_in(closed) {
         return Err(BackupError::PurgePending);
     }
     if deleted.is_empty() {
         return Ok(());
     }
-    let saved = Saved::load(paths)?;
     let mut reclaimed = saved.clone();
     reclaimed.forget_channels(deleted);
     if reclaimed != saved
@@ -135,10 +147,10 @@ pub(crate) fn reclaim_desktop(
     deleted: &BTreeSet<ChannelId>,
 ) -> Result<(), state::Error> {
     let tokens = deleted.iter().map(crate::text::channel).collect();
-    airc_state::settings::desktop::reclaim(paths, &tokens, |token| is_deleted(deleted, token))
+    airc_state::settings::desktop::reclaim(paths, &tokens, |token| in_channels(deleted, token))
 }
 
-fn is_deleted(deleted: &BTreeSet<ChannelId>, token: &str) -> bool {
+fn in_channels(deleted: &BTreeSet<ChannelId>, token: &str) -> bool {
     crate::text::parse_channel(token).is_some_and(|channel| deleted.contains(&channel))
 }
 
@@ -150,7 +162,7 @@ pub(crate) fn copy_snapshot(
 ) -> Result<Backup, BackupError> {
     use airc_state::settings::desktop;
     let desktop = match desktop::snapshot(paths, !deleted.is_empty(), |token| {
-        is_deleted(deleted, token)
+        in_channels(deleted, token)
     })? {
         desktop::Snapshot::Ready(bytes) => bytes,
         desktop::Snapshot::Pending => return Err(BackupError::PurgePending),

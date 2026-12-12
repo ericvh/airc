@@ -412,7 +412,8 @@ impl Shared {
             let pending = core.node.has_retired_history()
                 || core.journal.history_purge_pending()
                 || !core.reclaimed_history.is_superset(&deleted);
-            crate::backup::check_purge(&shared.paths, pending, &deleted)
+            let closed = core.node.closed_channels().cloned().collect();
+            crate::backup::check_purge(&shared.paths, pending, &deleted, &closed)
                 .map_err(crate::BackupError::api)?;
             // A request can write saved state before its queued journal records
             // are committed by the request loop.

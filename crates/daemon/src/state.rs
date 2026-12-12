@@ -25,7 +25,8 @@ pub use migration::MigrationAuthority;
 pub use profile::{Profile, Published};
 pub(crate) use saved::PreparedSaved;
 pub use saved::{
-    IssuedInvite, Later, Reads, ReadsMut, ReadsRef, Saved, SavedMessage, ThreadWatches,
+    ClosedInvite, IssuedInvite, Later, Reads, ReadsMut, ReadsRef, Saved, SavedMessage,
+    ThreadWatches,
 };
 pub use subs::{SubRecord, SubStore};
 

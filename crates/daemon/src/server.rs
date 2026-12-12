@@ -242,11 +242,30 @@ impl Core {
             .filter(|channel| !self.reclaimed_history.contains(*channel))
             .cloned()
             .collect();
-        if deleted.is_empty() {
+        let closed: BTreeSet<_> = self.node.closed_channels().cloned().collect();
+        let at = now();
+        if deleted.is_empty()
+            && !self.saved.has_raw_invitation_in(&closed)
+            && !self.saved.closed_invitation_expired(at)
+        {
             return false;
         }
-        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
         let mut saved = self.saved.clone();
+        saved.retire_invitations(&closed, at);
+        if deleted.is_empty() {
+            return match self.replace_saved(paths, saved) {
+                Ok(()) => {
+                    self.history_cleanup_retry = None;
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "invitation verifiers are pending reclamation");
+                    self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+                    false
+                }
+            };
+        }
+        let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
         saved.scope_legacy_activity_reads(&mut self.node);
         saved.forget_channels(&deleted);
         let saved = self.replace_saved(paths, saved);

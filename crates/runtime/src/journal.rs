@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use airc_node::{Checkpoint, Node, Stored};
+use airc_node::{Checkpoint, JournalClosures, Node, Stored};
 use airc_proto::{ChannelId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
@@ -355,13 +355,19 @@ impl Journal {
         })
     }
 
-    /// Reads the deleted groups and pending journal purge state without
-    /// opening replica rows or upgrading a stopped daemon's journal.
-    /// The caller holds the state directory lock through snapshot capture.
+    /// Reads the deleted groups and pending journal purge state.
     pub fn inspect_history_purge(paths: &Paths) -> Result<(BTreeSet<ChannelId>, bool), Error> {
+        let closures = Self::inspect_closures(paths)?;
+        Ok((closures.deleted, closures.history_purge_pending))
+    }
+
+    /// Reads selected group closures without opening replica rows or upgrading
+    /// the journal. The caller holds the stopped daemon's state directory lock
+    /// through snapshot capture.
+    pub fn inspect_closures(paths: &Paths) -> Result<JournalClosures, Error> {
         let path = paths.journal();
         if airc_store::inspect(&path)?.is_none_or(|version| version < FIRST_LIFECYCLE_VERSION) {
-            return Ok((BTreeSet::new(), false));
+            return Ok(JournalClosures::default());
         }
         let (state, marker) = airc_store::read_state_and_tail_with_private(&path, PURGE_KEY)?;
         let records = state
@@ -369,10 +375,10 @@ impl Journal {
             .iter()
             .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
             .collect::<Result<Vec<Stored>, Error>>()?;
-        let (deleted, pending_checkpoint) =
-            Node::inspect_journal_deletions(state.checkpoint.as_deref(), &records)
-                .map_err(|_| Error::Malformed(path.clone()))?;
-        Ok((deleted, pending_checkpoint || marker.is_some()))
+        let mut closures = Node::inspect_journal_closures(state.checkpoint.as_deref(), &records)
+            .map_err(|_| Error::Malformed(path.clone()))?;
+        closures.history_purge_pending |= marker.is_some();
+        Ok(closures)
     }
 
     /// Whether a deletion's journal reclamation still has a durable marker.

@@ -17,6 +17,23 @@ const PAGES_PER_WINDOW: u8 = 8;
 const RETRY_MS: u64 = 1_000;
 const TRANSFER_TIMEOUT_MS: u64 = 2 * PULL_TIMEOUT_MS;
 const RECENT_TRANSFERS: usize = 128;
+/// Simultaneous endpoint and channel pairs proved by pending invitations.
+const MAX_INVITATION_ROUTES: usize = 256;
+
+type InvitationRoutes = BTreeMap<(PeerId, ChannelId), u64>;
+
+fn remember_invitation_route(
+    routes: &mut InvitationRoutes,
+    peer: &PeerId,
+    channel: &ChannelId,
+    expires_ms: u64,
+    now_ms: u64,
+) {
+    routes.insert(
+        (peer.clone(), channel.clone()),
+        expires_ms.min(now_ms.saturating_add(PULL_TIMEOUT_MS)),
+    );
+}
 
 struct Pull {
     proof: LifecycleProofRef,
@@ -37,6 +54,10 @@ pub(super) struct Transfers {
     recent: VecDeque<(LifecycleProofRef, u64)>,
     // Recheck a durable pending archive after new history arrives.
     backfilled: BTreeSet<ChannelId>,
+    // An invitee accepts proof offers and pages only from its issuing endpoint.
+    invitation_issuers: InvitationRoutes,
+    // An issuer supplies pages to a caller that proved a closed invitation.
+    invitees: InvitationRoutes,
 }
 
 impl Transfers {
@@ -48,6 +69,8 @@ impl Transfers {
         self.recent.retain(|(_, expires)| now_ms < *expires);
         self.answered.retain(|_, window| !window.ended(now_ms));
         self.known.retain(|_, (_, expires)| now_ms < *expires);
+        self.invitation_issuers.retain(|_, expiry| *expiry > now_ms);
+        self.invitees.retain(|_, expiry| *expiry > now_ms);
     }
 
     pub(super) fn peer_knows(&self, peer: &PeerId, proof: &LifecycleProofRef, now_ms: u64) -> bool {
@@ -131,6 +154,65 @@ impl Node {
         }
     }
 
+    pub(super) fn expect_invitation_lifecycle(
+        &mut self,
+        issuer: &PeerId,
+        channel: &ChannelId,
+        expires_ms: u64,
+        now_ms: u64,
+    ) {
+        remember_invitation_route(
+            &mut self.lifecycle_transfers.invitation_issuers,
+            issuer,
+            channel,
+            expires_ms,
+            now_ms,
+        );
+    }
+
+    /// Revokes issuer routes before resending the still-pending invitations.
+    pub fn reset_invitation_lifecycle_expectations(&mut self) {
+        self.lifecycle_transfers.invitation_issuers.clear();
+    }
+
+    /// Offers lifecycle evidence on the authenticated route whose bearer
+    /// invitation the issuer verified. This route can only read proof pages.
+    pub fn offer_lifecycle_to_invitee(
+        &mut self,
+        peer: &PeerId,
+        channel: &ChannelId,
+        expires_ms: u64,
+        now_ms: u64,
+    ) {
+        let Some((reference, _)) = self.offered_lifecycle_proof(channel) else {
+            return;
+        };
+        let offer = LifecycleExchange::Offer(reference.clone());
+        if expires_ms <= now_ms {
+            return;
+        }
+        let routes = &mut self.lifecycle_transfers.invitees;
+        routes.retain(|_, expiry| *expiry > now_ms);
+        if routes.len() >= MAX_INVITATION_ROUTES
+            && !routes.contains_key(&(peer.clone(), channel.clone()))
+        {
+            return;
+        }
+        remember_invitation_route(routes, peer, channel, expires_ms, now_ms);
+        self.emit_lifecycle(peer, MailboxAccess::Active, &offer);
+    }
+
+    fn allows_invitation_frame(&self, peer: &PeerId, frame: &LifecycleExchange) -> bool {
+        let routes = match frame {
+            LifecycleExchange::Offer(_) | LifecycleExchange::Page { .. } => {
+                &self.lifecycle_transfers.invitation_issuers
+            }
+            LifecycleExchange::Read { .. } => &self.lifecycle_transfers.invitees,
+            LifecycleExchange::Known(_) => return false,
+        };
+        routes.contains_key(&(peer.clone(), frame.proof().channel.clone()))
+    }
+
     pub(super) fn offer_lifecycle(&mut self, peer: &PeerId, channel: &ChannelId, now_ms: u64) {
         let Some((reference, _)) = self.offered_lifecycle_proof(channel) else {
             return;
@@ -165,6 +247,11 @@ impl Node {
     ) {
         self.lifecycle_transfers.expire(now_ms);
         let access = self.lifecycle_route(peer, &frame.proof().channel, now_ms);
+        let access = if !access.is_active() && self.allows_invitation_frame(peer, &frame) {
+            MailboxAccess::Active
+        } else {
+            access
+        };
         if !access.is_active() {
             return;
         }
@@ -222,12 +309,23 @@ impl Node {
             return None;
         }
         if let Some(pull) = transfers.pulls.get_mut(peer) {
-            if pull.proof != proof || now_ms.saturating_sub(pull.requested_ms) < RETRY_MS {
-                return None;
+            if pull.proof != proof {
+                // A peer that selected a newer decision can no longer serve
+                // the old proof. Wait for stalled progress before replacing it.
+                if pull.proof.channel != proof.channel
+                    || now_ms.saturating_sub(pull.progress_ms) < 2 * RETRY_MS
+                {
+                    return None;
+                }
+                transfers.pulls.remove(peer);
+            } else {
+                if now_ms.saturating_sub(pull.requested_ms) < RETRY_MS {
+                    return None;
+                }
+                pull.requested_ms = now_ms;
+                let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
+                return Some(LifecycleExchange::Read { proof, offset });
             }
-            pull.requested_ms = now_ms;
-            let offset = u32::try_from(pull.bytes.len()).expect("the proof length is bounded");
-            return Some(LifecycleExchange::Read { proof, offset });
         }
         if transfers.pulls.len() + transfers.received.len() >= MAX_TRANSFERS
             || transfers.pulls.values().any(|pull| pull.proof == proof)
@@ -329,5 +427,48 @@ impl Node {
         if let Ok(bytes) = frame.to_bytes() {
             self.send_bytes_with_proof(peer, bytes, access.required_proof());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::{OsEntropy, Registry, Suite, suites::Classic};
+    use airc_proto::TransportKind;
+
+    #[test]
+    fn a_replacement_from_the_same_issuer_restarts_a_stalled_pull() {
+        let registry = Registry::default();
+        let channel = ChannelId::Group(Classic.hash(&[b"group"]));
+        let archive = LifecycleProofRef::new(channel.clone(), b"archive", &registry).unwrap();
+        let deletion = LifecycleProofRef::new(channel, b"deletion", &registry).unwrap();
+        let issuer = PeerId(vec![1]);
+        let mut invitee = Node::new(
+            registry,
+            PeerId(vec![2]),
+            TransportKind::InMemory,
+            Box::new(OsEntropy),
+        );
+        assert!(
+            invitee
+                .pull_lifecycle(&issuer, archive.clone(), 0)
+                .is_some()
+        );
+        let pull = invitee.lifecycle_transfers.pulls.get_mut(&issuer).unwrap();
+        pull.bytes.extend(b"first page");
+        pull.progress_ms = 1;
+        assert!(
+            invitee
+                .pull_lifecycle(&issuer, deletion.clone(), 2 * RETRY_MS)
+                .is_none()
+        );
+        assert_eq!(
+            invitee.pull_lifecycle(&issuer, deletion.clone(), 1 + 2 * RETRY_MS),
+            Some(LifecycleExchange::Read {
+                proof: deletion,
+                offset: 0
+            }),
+        );
+        assert!(invitee.lifecycle_transfers.pulls[&issuer].bytes.is_empty());
     }
 }

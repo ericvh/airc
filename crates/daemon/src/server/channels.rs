@@ -247,11 +247,12 @@ impl Shared {
         let at = now();
         self.import_full_invitation(&mut core, &token, &invite, at)?;
         core.node
-            .request_join(
+            .request_join_until(
                 &self.me,
                 &invite.addr.peer,
                 &invite.channel,
                 invite.secret,
+                invite.expires_ms,
                 at,
             )
             .map_err(super::node_error)?;

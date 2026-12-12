@@ -21,8 +21,9 @@ and restarts reclamation when interrupted. The daemon sweeps imported
 archives, manifests and parts, helper records, and channel-indexed
 preferences. Running and stopped backups check this reclamation before
 copying. Activity reads are scoped by channel. The daemon purges local
-desktop countdowns and legacy mutes. Invitation replies, proactive
-SSH client cache cleanup, abandoned staging files outside the history
+desktop countdowns and legacy mutes. Full invitations give proof-only
+access after closure. Compact invitation replies, proactive SSH client
+cache cleanup, abandoned staging files outside the history
 directory, and client integration remain open.
 
 ## Context
@@ -478,6 +479,23 @@ through the real transport remains to be checked.
 
 [Lifecycle exchange scenarios](../../crates/node/tests/features/sim/lifecycle/exchange.feature) ·
 [Runtime journal](../../crates/runtime/src/journal.rs)
+
+### Proof-only full invitations
+
+Saved state format 9 replaces an issuer's usable full invitation with
+channel- and expiry-bound verifiers after a selected archive or deletion.
+The authenticated sender of a matching invitation can fetch the selected
+proof in bounded pages. The proof route grants no membership, history
+access, or archive backfill. An unadmitted invitee can record an archive
+as awaiting history and keep asking its issuer for the current decision
+until the invitation expires. A later deletion can supersede that
+pending archive. Running and stopped backups refuse to copy bearer
+secrets for groups with selected closures.
+
+The loopback fixture verifies retrieval after issuer restart, checks
+original expiry and remaining uses, and exercises an archive followed by
+a deletion. Compact invitation replies remain open.
+[Daemon invitation tests](../../crates/daemon/tests/invitation_lifecycle.rs)
 
 ### Live journal purge
 
