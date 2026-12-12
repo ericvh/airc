@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use egui::Context;
 use serde::Deserialize;
 
-use super::command::{explicit, invoke, perform, prepare};
+use super::command::{explicit, perform, prepare, service_info};
 use super::network::{Overrides, RunOptions};
 use super::{DaemonPane, SERVICE};
 
@@ -59,8 +59,6 @@ pub(super) enum Job {
     Restart,
     /// Stop a daemon that runs outside the service and start the service.
     Adopt,
-    /// Register the service again, with the command this window runs.
-    Reinstall,
     /// Stop the daemon and unregister its service.
     Stop,
     /// Stop the daemon and leave its service, if any, registered.
@@ -72,7 +70,7 @@ impl Job {
         match self {
             Self::Inspect => "",
             Self::Setup(..) => "Creating the identity…",
-            Self::Start | Self::Reinstall => "Starting the daemon…",
+            Self::Start => "Starting the daemon…",
             Self::Restart | Self::Adopt => "Restarting the daemon…",
             Self::Stop | Self::StopDaemon => "Stopping the daemon…",
         }
@@ -82,7 +80,7 @@ impl Job {
     pub(super) fn starts(self) -> bool {
         matches!(
             self,
-            Self::Setup(..) | Self::Start | Self::Restart | Self::Adopt | Self::Reinstall
+            Self::Setup(..) | Self::Start | Self::Restart | Self::Adopt
         )
     }
 }
@@ -160,9 +158,8 @@ impl DaemonPane {
                 ),
             };
             let service = SERVICE
-                .then(|| invoke(&tool, state.as_deref(), &["service", "info"]).ok())
-                .flatten()
-                .and_then(|value| serde_json::from_value(value).ok());
+                .then(|| service_info(&tool, state.as_deref()).ok())
+                .flatten();
             // The window may have closed meanwhile.
             let _ = send.send(Outcome {
                 job,
@@ -182,7 +179,7 @@ impl DaemonPane {
             self.overrides = outcome
                 .service
                 .as_ref()
-                .filter(|service| service.registered)
+                .filter(|service| service.plist.is_some())
                 .map_or_default(|service| {
                     Overrides::of(&service.run_options.clone().unwrap_or_default())
                 });
