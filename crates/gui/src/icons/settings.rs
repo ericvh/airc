@@ -15,6 +15,7 @@ pub(crate) enum Glyph {
     Privacy,
     Keyboard,
     Daemon,
+    DaemonActivity,
     Peers,
     Mailboxes,
     Network,
@@ -33,7 +34,7 @@ pub(crate) enum Glyph {
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 23] = [
+    pub(crate) const SHEET: [(Self, &'static str); 24] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
@@ -44,6 +45,7 @@ impl Glyph {
         (Self::Privacy, "Privacy"),
         (Self::Keyboard, "Keyboard"),
         (Self::Daemon, "Daemon"),
+        (Self::DaemonActivity, "Daemon activity"),
         (Self::Peers, "Peers"),
         (Self::Mailboxes, "Mailboxes"),
         (Self::Network, "Network"),

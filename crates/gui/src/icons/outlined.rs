@@ -721,6 +721,13 @@ impl<'a> Outlined<'a> {
                     self.line(&[(11., y), (17.5, y)]);
                 }
             }
+            Glyph::DaemonActivity => {
+                for y in [3., 10., 17.] {
+                    for x in [3., 10., 17.] {
+                        self.fill(&rect(x, y, x + 4., y + 4.), self.ink);
+                    }
+                }
+            }
             Glyph::Peers => {
                 let nodes = [(12., 5.35), (5.1, 17.95), (18.9, 17.95)];
                 self.draw(&nodes);

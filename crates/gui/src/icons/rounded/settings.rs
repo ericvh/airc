@@ -84,6 +84,13 @@ impl Glyph {
                     pen.line((11.5, y), (17., y));
                 }
             }
+            Self::DaemonActivity => {
+                for y in [3., 10., 17.] {
+                    for x in [3., 10., 17.] {
+                        fill(&rect((x, y), (x + 4., y + 4.), 1.));
+                    }
+                }
+            }
             // Three endpoints joined to one another.
             Self::Peers => {
                 pen.path(&[(12., 6.5), (5.5, 17.5), (18.5, 17.5), (12., 6.5)]);

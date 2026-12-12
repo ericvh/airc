@@ -563,7 +563,8 @@ Device preferences take effect immediately and stay in `gui.yaml`.
 
 | Pane | Controls |
 |---|---|
-| [Daemon](gui-connections.md#local-daemon) | First setup, status, [activity inspector](gui-connections.md#inspect-activity), build, backup and macOS service controls |
+| [Daemon](gui-connections.md#local-daemon) | First setup, status, build, backup and macOS service controls |
+| [Daemon activity](gui-connections.md#inspect-activity) | Inspect messages, journal records, queued packets and peer exchange |
 | [Peers](gui-connections.md#pair-with-a-peer) | Pair daemons, check connection states and retry routes |
 | [Mailboxes](gui-connections.md#mailboxes) | Register a keyless mailbox, inspect statistics and manage sponsorship |
 | [Network](gui-connections.md#network) | Edit routes, discovery and name advertising in `daemon.yaml` |

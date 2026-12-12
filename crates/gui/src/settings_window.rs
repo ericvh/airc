@@ -78,6 +78,8 @@ pub(crate) enum Pane {
     Keyboard,
     /// The state of the attached daemon, its service, and its facts.
     Daemon,
+    /// Recent messages, journal records and packet traffic.
+    DaemonActivity,
     /// The peers the daemon keeps.
     Peers,
     /// The keyless mailboxes registered in the daemon's channels.
@@ -115,6 +117,7 @@ impl Pane {
             "Connections",
             &[
                 Self::Daemon,
+                Self::DaemonActivity,
                 Self::Peers,
                 Self::Mailboxes,
                 Self::Network,
@@ -135,6 +138,7 @@ impl Pane {
             Self::Privacy => "Privacy",
             Self::Keyboard => "Keyboard shortcuts",
             Self::Daemon => "Daemon",
+            Self::DaemonActivity => "Daemon activity",
             Self::Peers => "Peers",
             Self::Mailboxes => "Mailboxes",
             Self::Network => "Network",
@@ -154,6 +158,7 @@ impl Pane {
             Self::Privacy => Glyph::Privacy,
             Self::Keyboard => Glyph::Keyboard,
             Self::Daemon => Glyph::Daemon,
+            Self::DaemonActivity => Glyph::DaemonActivity,
             Self::Peers => Glyph::Peers,
             Self::Mailboxes => Glyph::Mailboxes,
             Self::Network => Glyph::Network,
@@ -173,7 +178,7 @@ impl Pane {
     /// The connection pane this is, if it is one.
     fn section(self) -> Option<Section> {
         match self {
-            Self::Daemon => Some(Section::Daemon),
+            Self::Daemon | Self::DaemonActivity => Some(Section::Daemon),
             Self::Peers => Some(Section::Peers),
             Self::Mailboxes => Some(Section::Mailboxes),
             Self::Network => Some(Section::Network),
@@ -274,7 +279,9 @@ impl SettingsWindow {
 
     /// Shows `pane`.
     pub(crate) fn show_pane(&mut self, pane: Pane) {
-        self.inspection = None;
+        if pane != Pane::DaemonActivity {
+            self.inspection = None;
+        }
         self.pane = pane;
         if let Some(section) = pane.section() {
             self.daemon.show_section(section);
@@ -421,7 +428,18 @@ impl SettingsWindow {
         ui.spacing_mut().item_spacing.y = 2.0;
         // A window too short for the navigation at its full size draws it
         // closer, so that every pane stays in view at the smallest window.
-        let (head, tall, gap) = navigation_metrics(ui.available_height());
+        let height = ui.available_height();
+        let (head, tall, gap) = navigation_metrics(height);
+        // Reserve the group headings and gaps before dividing the remaining
+        // space among destinations, including at intermediate window heights.
+        let heading = ui.spacing().interact_size.y.min(tall);
+        ui.spacing_mut().interact_size.y = heading;
+        let count: usize = Pane::GROUPS.iter().map(|(_, panes)| panes.len()).sum();
+        let spacing = ui.spacing().item_spacing.y;
+        let headings = Pane::GROUPS.len() as f32 * (heading + gap + spacing);
+        let tall = ((height - head - headings) / count as f32 - spacing)
+            .floor()
+            .clamp(19., tall);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), head), Sense::click());
         let avatar =
@@ -536,9 +554,9 @@ impl SettingsWindow {
                     .button(ui, Id::unique(CLOSE), "Close", true, false)
                     .clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    if self.inspection.is_some() {
+                    if pane == Pane::DaemonActivity {
                         if ui.link("Daemon").clicked() {
-                            self.inspection = None;
+                            self.show_pane(Pane::Daemon);
                         }
                         widgets::heading(ui, "›  Activity");
                     } else {
@@ -549,7 +567,7 @@ impl SettingsWindow {
         );
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             ScrollArea::vertical()
-                .id_salt(("settings-body", pane, self.inspection.is_some()))
+                .id_salt(("settings-body", self.pane))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -625,26 +643,25 @@ impl SettingsWindow {
                 self.ignored_chat(ui, workspace, shown, actions)
             }
             (Pane::Profile | Pane::Status | Pane::Identity | Pane::IgnoredChat, ..) => {}
+            (Pane::DaemonActivity, ..) => {
+                self.inspection
+                    .get_or_insert_default()
+                    .show(ui, shown, &self.daemon);
+            }
             (Pane::Daemon | Pane::Peers | Pane::Mailboxes | Pane::Network | Pane::Daemons, ..) => {
-                if self.pane == Pane::Daemon {
-                    if let Some(inspector) = &mut self.inspection {
-                        inspector.show(ui, shown, &self.daemon);
-                        return;
-                    }
-                    if status.is_some() {
-                        rows::group(ui, |ui| {
-                            rows::row(
-                                ui,
-                                "Daemon activity",
-                                "Messages, journal and packet exchange",
-                                |ui| {
-                                    if ui.button("Inspect activity").clicked() {
-                                        self.inspection = Some(Box::default());
-                                    }
-                                },
-                            )
-                        });
-                    }
+                if self.pane == Pane::Daemon && status.is_some() {
+                    rows::group(ui, |ui| {
+                        rows::row(
+                            ui,
+                            "Daemon activity",
+                            "Messages, journal, queue and peer exchange",
+                            |ui| {
+                                if ui.button("Inspect activity").clicked() {
+                                    self.show_pane(Pane::DaemonActivity);
+                                }
+                            },
+                        )
+                    });
                 }
                 let action = self.daemon.body(ui, status, &shown.choices);
                 actions.extend(action.map(daemon_action));

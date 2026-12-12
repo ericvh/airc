@@ -92,7 +92,7 @@ fn settings_inspector() {
     logicraft_ui::set_accent(crate::accent::controls(crate::theme::palette()));
     let activity = std::env::var("AIRC_SETTINGS_ACTIVITY").ok();
     let panes: Vec<Pane> = if activity.is_some() {
-        vec![Pane::Daemon]
+        vec![Pane::DaemonActivity]
     } else {
         Pane::GROUPS
             .iter()
@@ -122,9 +122,10 @@ fn settings_inspector() {
                 let mut daemon = crate::service::DaemonPane::new(&ctx, &paths, &paths.dir, None);
                 daemon.show_sample(mailboxes.clone());
                 let mut settings = SettingsWindow::new(pane, Some(&workspace), daemon);
-                if let Some(view) = &activity {
-                    settings.inspection =
-                        Some(Box::new(super::inspection::Inspector::sample(view)));
+                if pane == Pane::DaemonActivity {
+                    settings.inspection = Some(Box::new(super::inspection::Inspector::sample(
+                        activity.as_deref().unwrap_or("messages"),
+                    )));
                 }
                 settings
             });
