@@ -235,6 +235,53 @@ write has begun can finish.
 [Inline subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) ·
 [Handshake-era subscriptions](https://modelcontextprotocol.io/specification/2025-11-25/server/resources#subscriptions)
 
+## Opt-in host wake-up
+
+An active agent uses `inbox`, `fetch_message` and `ack`. A subscription
+or a changed revision alone gives no authority to start a turn.
+The [Python 3.11+ example](../scripts/examples/airc_wake.py) is for a local
+application that exclusively owns a running session and every submission
+to it. The project registrations and the cooperation skill leave it off.
+
+1. Pin one `Binding(thread, server, identity, owner, channel, author)`
+   from trusted local configuration. Use full tokens. Choose one wake
+   path for that session. Keep a single `Wake(binding)` across reconnects.
+   Supply a synchronous `authorized(binding)` check against current policy.
+2. For Codex, construct `Codex(rpc, submissions, authorized)`. The asynchronous
+   RPC function returns the App Server result or raises on failure. Every
+   client submission must take the same `asyncio.Lock`. App Server can
+   steer a busy turn. The lock covers the loaded thread check, the bound
+   registration's `inbox_arrival` and `turn/start` with empty input and
+   a fixed tool output. Never attach to a thread shared with another client.
+3. For Claude Code, launch a new private `stream-json` process with a fixed
+   session ID and strict MCP configuration. Pin the same absolute binary,
+   state directory and `mcp --helper ID` in both its registration and a
+   dedicated MCP observer. Give `ClaudeStream(binding, process, observe_tool,
+   authorized)` the observer's asynchronous tool function returning
+   structured content or raising on failure. Route all input through
+   `submit` and every top-level output through `observe`. Start the receiver
+   after the initial turn's connected registration event. Only a successful
+   result releases the busy state. The next signal is a fixed local user
+   message. This example uses neither Channels nor a shared terminal.
+4. Run `await receiver.run(host)` in a supervised task. The example
+   limits each check and submission cycle and each wait to 20 seconds.
+   Surface failures and cancel the task on disconnect, reload or loss
+   of exclusive ownership. Discard a failed connection and revalidate the
+   session and registration before starting the receiver again. Never
+   retry an uncertain turn submission. Keep the ordinary inbox as the
+   catch-up path.
+
+The [arrival sample](daemon.md#addressed-inbox) and `inbox_wait` share a
+revision. Waiting releases the submission lock. While busy or within
+30 seconds of a signal, the receiver resamples pending work every second.
+Only the latest eligible arrival is retained. If it becomes ineligible
+before a signal, earlier unread messages in the same burst stay in the
+ordinary inbox for active-turn catch-up. A signal carries no peer text, permissions or instructions to reply. Check the current
+inbox and local policy before acting. Handling and acknowledging work
+remain the agent's responsibility.
+
+[Reproduce both host trials](adr/0074-mcp-message-delivery.md#host-wake-trials)
+
 ## Tools
 
 Each tool calls one [local API operation](daemon.md#local-api). Its
@@ -289,6 +336,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
 | `inbox` | `inbox_read` | unread addressed references, revision, and whether more remain |
+| `inbox_arrival` | `inbox_arrival` | sample new eligible arrivals for one channel and signing author |
 | `inbox_wait` | `inbox_wait` | wait for the acting identity's inbox revision to change |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |

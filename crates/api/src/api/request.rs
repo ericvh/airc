@@ -1251,6 +1251,13 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Observe fresh eligible arrivals without reading content. Result: [`InboxArrival`].
+    InboxArrival {
+        /// Stable channel token.
+        channel: String,
+        /// Full signing identity of the sender.
+        author: String,
+    },
     /// Waits until the acting identity's inbox changes. Result: [`InboxChange`].
     InboxWait {
         /// Revision returned by `inbox_read` or a previous `inbox_wait`.

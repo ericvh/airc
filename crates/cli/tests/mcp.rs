@@ -739,6 +739,7 @@ fn the_server_follows_the_protocol() {
             "ack",
             "wait",
             "inbox",
+            "inbox_arrival",
             "inbox_wait",
             "mentions",
             "activity",

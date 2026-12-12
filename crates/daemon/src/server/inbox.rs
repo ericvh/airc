@@ -10,6 +10,9 @@ use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 use tokio::time::Instant;
 
+mod arrival;
+pub(super) use arrival::Arrivals;
+
 use super::connection::admission_ended;
 use super::mutes::ChannelMutes;
 use super::reading::interleave;
@@ -81,6 +84,7 @@ impl Shared {
     pub(super) async fn handle_inbox(&self, request: Request) -> Result<Value, api::Error> {
         match request {
             Request::InboxRead { limit } => self.inbox_read(page_limit(limit)?),
+            Request::InboxArrival { channel, author } => self.inbox_arrival(&channel, &author),
             Request::InboxWait { revision, wait_ms } => {
                 let revision = revision
                     .strip_prefix(REVISION_PREFIX)

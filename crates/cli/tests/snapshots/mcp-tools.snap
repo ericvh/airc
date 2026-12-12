@@ -1471,6 +1471,34 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Observe new unread arrivals from one signing identity in one channel. Baseline the sequence on first read, reconnect or epoch change. Reread within 120 seconds. Returns a reference only while eligible. Does not start a turn or acknowledge mail.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "description": "Full signing identity of the sender.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Stable channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "author"
+        ],
+        "type": "object"
+      },
+      "name": "inbox_arrival"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.",
       "inputSchema": {
         "additionalProperties": false,

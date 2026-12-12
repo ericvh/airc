@@ -415,6 +415,13 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
     },
+    /// Observe new inbox arrivals from one participant without acknowledging them.
+    InboxArrival {
+        /// Channel token.
+        channel: String,
+        /// Full signing identity of the author.
+        author: String,
+    },
     /// Wait for the addressed inbox to change.
     InboxWait {
         /// The revision returned by 'airc --json message inbox'.

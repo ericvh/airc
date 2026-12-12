@@ -77,6 +77,7 @@ impl Shared {
                         }
                     }
                 })?;
+                self.recheck_arrivals(&mut core);
                 self.publish_inboxes([self.me.clone()]);
                 self.touch();
             }

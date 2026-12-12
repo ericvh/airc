@@ -144,6 +144,7 @@ pub(super) fn prepare_core(
             profile,
             token_name: None,
             owner_changes: Default::default(),
+            arrivals: Default::default(),
             journal,
             lifecycle_uploads: Default::default(),
             join_observations,

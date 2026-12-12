@@ -112,6 +112,7 @@ impl Shared {
                         }
                     }
                 })?;
+                self.recheck_arrivals(&mut core);
                 self.publish_addresses([self.me.clone()]);
             }
         }

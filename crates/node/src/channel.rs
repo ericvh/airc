@@ -90,7 +90,7 @@ pub enum Reject {
 
 pub(crate) struct Entry {
     /// Index in the channel's arrival order, rebuilt from that order on restore.
-    arrival: usize,
+    pub(crate) arrival: usize,
     pub signed: Option<Signed<Envelope>>,
     /// Shared with the items reads return.
     pub envelope: Arc<Envelope>,

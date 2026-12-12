@@ -496,6 +496,29 @@ pub struct InboxOrigin {
     pub message: String,
 }
 
+/// Local observation of new inbox arrivals for a single channel and author.
+/// The first sample in each epoch is a baseline. No cursor moves.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct InboxArrival {
+    /// Signing identity whose inbox was sampled.
+    pub identity: String,
+    /// Root of the acting identity's delegation chain.
+    pub owner: String,
+    /// Resolved channel token.
+    pub channel: String,
+    /// Exact signing identity selected by the caller.
+    pub author: String,
+    /// Opaque observation identifier. Changes after restart or inactivity.
+    pub epoch: String,
+    /// Number of journal batches with eligible arrivals observed in this epoch.
+    pub sequence: u64,
+    /// Latest eligible arrival, only while it is still in this inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<InboxEntry>,
+    /// Scoped revision sampled under the same lock. Pass to inbox_wait.
+    pub revision: String,
+}
+
 /// The latest revision at the end of an inbox wait.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct InboxChange {

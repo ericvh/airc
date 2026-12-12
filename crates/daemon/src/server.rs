@@ -221,6 +221,7 @@ struct Core {
     token_name: Option<airc_proto::SignedName>,
     // Private transactions can drain the node before the next notification pass.
     owner_changes: inbox::OwnerChanges,
+    arrivals: inbox::Arrivals,
     journal: Journal,
     lifecycle_uploads: lifecycle::Uploads,
     join_observations: join::State,

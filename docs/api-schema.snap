@@ -63,6 +63,7 @@ source: crates/cli/tests/cli/output.rs
     "identity_rotation_proof": "RotationOffer",
     "ignore_list": "Ignores",
     "ignore_set": "Ignores",
+    "inbox_arrival": "InboxArrival",
     "inbox_read": "Inbox",
     "inbox_wait": "InboxChange",
     "introduction_accept": "{}",
@@ -4044,6 +4045,29 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Observe fresh eligible arrivals without reading content. Result: [`InboxArrival`].",
+        "properties": {
+          "author": {
+            "description": "Full signing identity of the sender.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Stable channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "inbox_arrival",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "author"
         ],
         "type": "object"
       },
@@ -8896,6 +8920,127 @@ source: crates/cli/tests/cli/output.rs
         "more"
       ],
       "title": "Inbox",
+      "type": "object"
+    },
+    "InboxArrival": {
+      "$defs": {
+        "InboxEntry": {
+          "description": "A reference to an addressed entry, without its text.",
+          "properties": {
+            "channel": {
+              "description": "Channel holding the entry.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the entry.",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InboxOrigin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Original sub-channel message when the main-stream entry is a mention notice."
+            },
+            "position": {
+              "description": "Acknowledgement position in the entry's stream.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token of the acknowledgement stream.\nAbsent for the main stream, including for signed mention notices.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "position"
+          ],
+          "type": "object"
+        },
+        "InboxOrigin": {
+          "description": "The original destination of a sub-channel mention.",
+          "properties": {
+            "message": {
+              "description": "Message token in that sub-channel. The message may not be held yet.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sub",
+            "message"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Local observation of new inbox arrivals for a single channel and author.\nThe first sample in each epoch is a baseline. No cursor moves.",
+      "properties": {
+        "author": {
+          "description": "Exact signing identity selected by the caller.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "Resolved channel token.",
+          "type": "string"
+        },
+        "entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest eligible arrival, only while it is still in this inbox."
+        },
+        "epoch": {
+          "description": "Opaque observation identifier. Changes after restart or inactivity.",
+          "type": "string"
+        },
+        "identity": {
+          "description": "Signing identity whose inbox was sampled.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "Root of the acting identity's delegation chain.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "Scoped revision sampled under the same lock. Pass to inbox_wait.",
+          "type": "string"
+        },
+        "sequence": {
+          "description": "Number of journal batches with eligible arrivals observed in this epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identity",
+        "owner",
+        "channel",
+        "author",
+        "epoch",
+        "sequence",
+        "revision"
+      ],
+      "title": "InboxArrival",
       "type": "object"
     },
     "InboxChange": {
