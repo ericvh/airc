@@ -80,9 +80,9 @@ pub use mailboxes::{
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,
-    IgnoreScope, Ignores, Inbox, InboxChange, InboxEntry, InboxOrigin, LaterItem, LaterList,
-    LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor, MessageAt,
-    MessageChange, MessageContext, MessageKind, Messages, ModerationNotice, Mute, Mutes,
+    IgnoreScope, Ignores, Inbox, InboxArrival, InboxChange, InboxEntry, InboxOrigin, LaterItem,
+    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
+    MessageAt, MessageChange, MessageContext, MessageKind, Messages, ModerationNotice, Mute, Mutes,
     NoticeState, Reason, Retracted, Retraction, RetractionKind, Revision, Revisions, SearchHit,
     SearchResults, Task, TaskState, ThreadPage, ThreadWatch, TimelinePage, Visibility, Written,
 };

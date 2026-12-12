@@ -18,6 +18,7 @@ impl Shared {
         let cursor = core.node.cursor_in(&self.me, id, sub);
         self.save_cursor(core, id, sub, cursor)?;
         if cursor != before {
+            self.recheck_arrivals(core);
             self.publish_inboxes([self.me.clone()]);
         }
         Ok(cursor)

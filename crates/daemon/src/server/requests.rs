@@ -212,6 +212,7 @@ requests! {
     MessageMentionRead { channel } => [Channel(channel), local] handle_message.await;
     MessageWait => [Identity] handle_message.await;
     InboxRead => [Identity] handle_inbox.await;
+    InboxArrival { channel } => [Channel(channel)] handle_inbox.await;
     InboxWait => [Identity] handle_inbox.await;
     MessageAck { channel } => [Channel(channel), local] handle_message.await;
     MessageUnread { channel } => [Channel(channel), local] handle_message.await;

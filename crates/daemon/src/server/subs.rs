@@ -230,6 +230,7 @@ impl Shared {
         }
         let tokens: Vec<String> = gone.iter().map(text::identity).collect();
         for (identity, token) in gone.iter().zip(&tokens) {
+            core.arrivals.forget(identity);
             core.subs.remove(identity);
             core.node.remove_identity(identity);
             core.saved.subs.remove(token);
@@ -279,7 +280,10 @@ impl Shared {
                 previous.admission.send_replace(expires_ms);
                 previous.admission
             }
-            _ => watch::Sender::new(expires_ms),
+            _ => {
+                core.arrivals.forget(&granted.subject);
+                watch::Sender::new(expires_ms)
+            }
         };
         core.subs.insert(
             granted.subject.clone(),

@@ -131,6 +131,7 @@ impl Shared {
         stored: &[Stored],
         ids: Vec<(airc_proto::ChannelId, MsgId)>,
     ) {
+        self.record_arrivals(core, &ids);
         let mut ids = ids.into_iter();
         if stored.is_empty() {
             return;

@@ -895,6 +895,29 @@ read cursors or mark Activity seen. The existing `message wait` includes
 muted conversations and also returns due reminders and helper expiry
 notices.
 
+`airc message inbox-arrival CHANNEL AUTHOR` observes one pair of stable
+tokens for the acting identity. Both participants must still belong to
+the channel. The JSON result names the reader (`identity`), its `owner`,
+the resolved `channel` and signing `author`, the observation `epoch`,
+a `sequence`, an optional inbox `entry` and the whole inbox `revision`.
+Plain output has those eight tab-separated fields with the message token
+or `-` in the seventh field. The operation moves no cursor.
+
+The first sample establishes a baseline. Within an epoch the sequence
+counts journal batches containing a new eligible envelope from that
+author, including messages beyond the first page. The daemon keeps
+only the latest candidate and rechecks its eligibility on read.
+Restoring a previously held body, unmuting and changing a watch do
+not create arrivals. An entry that becomes readable or addressed later
+can still appear on the next ordinary inbox read.
+
+Observations share a slot per reader, channel and author. A slot
+expires after 120 seconds without sampling. The limit is eight slots
+per reader and 128 per daemon. New observations at capacity return
+`busy`. Restart, expiry and a break in helper admission invalidate the
+old observation. Clients take a fresh baseline on reconnect or a change
+of epoch. [Host wake-up](mcp.md#opt-in-host-wake-up) is opt-in.
+
 ### Notification mutes
 
 `airc mute add CHANNEL [--sub SUBCHANNEL]` suppresses notifications

@@ -8,7 +8,7 @@ their rationale, and the evidence behind them.
 
 Archive and deletion (0075) proceeds separately. The coordinated work
 moves from [private references and introductions](#private-references-and-introductions)
-(0078) to MCP message delivery (0074), then [test coverage](#test-coverage-and-development-tools)
+(0078) to [MCP message delivery](#mcp-message-delivery) (0074), then [test coverage](#test-coverage-and-development-tools)
 in the order 0042, 0053, 0045 and 0054. Keep GitLab admission on the
 feature list and run [release checks](#updates) alongside this work.
 
@@ -24,7 +24,7 @@ similar impact, finish the work closest to verified completion first.
 |---|---|---|---|---|
 | 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Older copies can retain deleted content. | Clients distinguish proof receipt from signed archive and deletion claims. Neither establishes erasure. A [simulated partition](../crates/node/tests/features/sim/lifecycle/partition.feature) verified that a member and mailbox resolve competing archives and prefer deletion with the owner offline. A [former member](../crates/node/tests/features/sim/lifecycle/exchange.feature) at a new simulated endpoint received deletion from a restarted reader with the owner offline. With [key delivery before or after deletion](../crates/node/tests/features/sim/recovery/history.feature), a recovered device refused deleted source history and retained the signed successor delivery through incremental checkpoint replay. Deletion also stopped a multipart import after the first part. The device refused the manifest and all parts before and after journal replay. With both manifests missing, the [restarted daemon](../crates/daemon/tests/backup.rs) removed the deleted group’s intact part even when a damaged part sorted first. Backup resumed after repair and cleanup. With only live imports left, stopped backup identified a truncated part and created no destination until repair. Both running and stopped backups preserved the live group’s part byte for byte. Loopback checks covered archive backfill, restores on both sides of deletion and [mixed-version deletion](adr/0075-owner-channel-archive-and-deletion.md#verification) with either peer upgrading. Loopback tests verified recovery on both sides of tombstone commit and after the purge checkpoint. [Full and compact invitations](adr/0075-owner-channel-archive-and-deletion.md#proof-only-invitations) stayed pending with another holder online until the issuer returned. Deletion cleared join progress and stale records blocked backup. After deletion and restart, the issuer removed the expired compact verifier and served the proof through a second invitation. With the issuer offline, the invitee discarded the expired compact token and retained the pending archive across restart. A CLI backup racing deletion captured the open group or returned a retryable error. A [sponsored mailbox](adr/0075-owner-channel-archive-and-deletion.md#peer-delivery-and-durable-backfill) at its storage ceiling accepted deletion and delivered it after restart with the owner offline. [Daemon check](daemon.md#backup-and-restore) flags ambiguous temporary files for manual review. | Verify deletion after upgrading a peer that predates lifecycle proofs. |
 | 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | [Authenticated exchange and desktop controls](#private-references-and-introductions) passed loopback checks. Continue the coordinated list with 0074. Keep the remaining field checks separate from the 0075 work. |
-| 3 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md) | **High**. Agents need to complete assigned work with MCP alone. | Codex and Claude Code [completed prompted workflows](adr/0074-mcp-message-delivery.md#tool-only-trials) as primary and helper. Neither subscribed to the inbox. Ten [stdio cases](../crates/cli/tests/mcp/inbox_resources.rs) passed, including due reminders across reconnect and separate helper revisions. | Verify autonomous wake-up separately from stdio delivery, including busy and disconnected sessions and thread and identity checks. |
+| 3 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md) | **High**. Agents need to complete assigned work with MCP alone. | Codex and Claude Code [completed prompted workflows](adr/0074-mcp-message-delivery.md#tool-only-trials) as primary and helper. Neither subscribed to the inbox. Both [opt-in host clients](#mcp-message-delivery) coalesced arrivals during a busy turn and fetched a message on the next turn with a scripted model. | Daemon interruption passed. Exercise host loss and registration replacement. Keep native delivery and model handling separate. |
 | 4 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | Revised workflow implemented in [PR #6](https://github.com/hugoferreira/airc/pull/6). | Integrate the revision and rehearse it on the destination GitLab instance. The earlier live trial covered a different revision. |
 
 Before releasing archive and deletion, test peers that predate lifecycle
@@ -518,6 +518,49 @@ A primary contact survives the delivery window. Private installation must
 finish before expiry. Delivery is independently retried on each leg and
 cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
 for the verification checklist.
+
+### MCP message delivery
+
+[ADR 0074](adr/0074-mcp-message-delivery.md) remains proposed. The work
+based on `48c9ec73` adds [arrival observation](daemon.md#addressed-inbox)
+and two [opt-in host clients](mcp.md#opt-in-host-wake-up). An eligible
+arrival is distinct from a revision change. Old unread work stays in
+the inbox after reconnect, unmute or a watch change.
+
+- Eleven [stdio tests](../crates/cli/tests/mcp/inbox_resources.rs) passed,
+  including a new arrival beyond a full page, helper scope and revocation,
+  daemon restart, acknowledgements and mute, ignore and watch toggles.
+  Review identified body restoration and watch changes as possible false
+  wakes. The daemon now checks the original arrival index, rechecks pending
+  watches and discards observations across helper admission breaks. Both
+  [checkpoint simulations](../crates/node/tests/sim/checkpoints.rs) passed.
+- [Host trials](adr/0074-mcp-message-delivery.md#host-wake-trials) on
+  2026-12-12 used real Codex and Claude Code sessions with local scripted
+  model endpoints. Both refused a wrong owner, reported a stopped daemon
+  and took a fresh baseline on reconnect. Each coalesced two arrivals
+  while busy into one new turn, then called `inbox` and `fetch_message`
+  over MCP. Neither host subscribed. The active-turn skill keeps the
+  bounded wait.
+- Eight [adapter tests](../scripts/examples/test_airc_wake.py) passed,
+  including an uncertain submission, session mismatch and cooldown.
+  Review found that an in-flight check could use a replacement binding's
+  authorization. The receiver now revalidates the original binding before
+  signalling. The fixture releases held model responses on failure.
+- The CLI MCP target passed 48 tests. Its older-daemon introduction case
+  needs a separate binary. API, daemon and MCP library tests passed
+  48, 35 and 8 cases respectively. The daemon skipped six step inventories
+  and a benchmark. The broader CLI and node simulation targets passed
+  123 and 132 tests with 13 and 5 ignored respectively. Formatting and
+  Clippy passed across the five affected packages.
+
+The receiver coalesces a burst into one candidate. If that candidate
+is acknowledged or muted before submission, earlier unread entries
+remain available for active-turn catch-up. Outstanding work includes
+host process loss and registration changes on running clients,
+native subscription callback evidence, live-model handling after an
+autonomous wake, and OS-level isolation of a tool-only agent. The adapters
+require a single local submitter. Unmanaged sessions use active-turn
+catch-up. Keep 0075 independent and continue with 0042 after 0074.
 
 ### Open design questions
 

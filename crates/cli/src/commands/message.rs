@@ -281,6 +281,36 @@ pub(super) fn execute(
             limit: Some(limit),
         })?),
         MessageCommand::Inbox { limit } => inbox(call(Request::InboxRead { limit: Some(limit) })?),
+        MessageCommand::InboxArrival { channel, author } => {
+            let value = call(Request::InboxArrival { channel, author })?;
+            let sample: api::InboxArrival = typed(&value)?;
+            let message = sample
+                .entry
+                .as_ref()
+                .map_or("-", |entry| entry.message.as_str());
+            let plain = format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                sample.identity,
+                sample.owner,
+                sample.channel,
+                sample.author,
+                sample.epoch,
+                sample.sequence,
+                message,
+                sample.revision
+            );
+            let text = format!(
+                "Inbox arrival {} for {} from {} in {}  {}\nEpoch {}  Revision {}",
+                sample.sequence,
+                sample.identity,
+                sample.author,
+                sample.channel,
+                message,
+                sample.epoch,
+                sample.revision
+            );
+            Ok(Output::single(value, plain, text))
+        }
         MessageCommand::InboxWait { revision, timeout } => inbox_wait(call(Request::InboxWait {
             revision,
             wait_ms: timeout.saturating_mul(1000),

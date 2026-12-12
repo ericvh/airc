@@ -268,6 +268,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
     assert_eq!(world.chats(&b, &bob, &channel), ["new"]);
     world.node(&b).prepare_addressing();
 
+    let held = world.node(&b).held(&channel);
     // Lifting the cutoff fetches the content again: the rows change back.
     world
         .node(&b)
@@ -275,6 +276,16 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         .unwrap();
     world.settle();
     assert!(world.node(&b).export(&channel, &old[0]).is_some());
+    assert!(
+        world
+            .node(&b)
+            .arrived_from_since(&channel, &old[0], &alice, 0)
+    );
+    assert!(
+        !world
+            .node(&b)
+            .arrived_from_since(&channel, &old[0], &alice, held)
+    );
     assert_eq!(
         world
             .node(&b)

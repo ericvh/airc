@@ -194,6 +194,41 @@ impl Node {
             .map(|entry| Self::read_item(replica, &reader, registry, entry)))
     }
 
+    /// Whether this author first entered this envelope into local history
+    /// since a sample of [`Node::held`]. Restoring a body retains its index.
+    pub fn arrived_from_since(
+        &self,
+        channel: &ChannelId,
+        target: &MsgId,
+        author: &PublicKey,
+        held: usize,
+    ) -> bool {
+        self.channels
+            .get(channel)
+            .and_then(|replica| replica.entry(target))
+            .is_some_and(|entry| entry.arrival >= held && entry.envelope.author == *author)
+    }
+
+    /// Check a particular envelope against the same per-stream index and
+    /// cursor as an addressed read, even beyond the first page of unread mail.
+    pub fn unread_addressed_item(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        target: &MsgId,
+    ) -> crate::Result<Option<Item>> {
+        let Some((sub, position)) = self.replica(channel)?.stream_position(me, target) else {
+            return Ok(None);
+        };
+        if position <= self.cursor_in(me, channel, sub.as_ref()) {
+            return Ok(None);
+        }
+        Ok(self
+            .read_addressed_in(me, channel, sub.as_ref(), position - 1, 1)?
+            .pop()
+            .filter(|item| item.id == *target && item.addressed))
+    }
+
     /// Finds a currently readable message in its original stream.
     pub fn message_position(
         &mut self,

@@ -596,7 +596,7 @@ impl Channel {
         let sub = &self.entries.get(target)?.envelope.sub;
         view.stream(sub.as_ref())
             .iter()
-            .position(|id| id == target)
+            .rposition(|id| id == target)
             .map(|index| (sub.clone(), index as u64 + 1))
     }
 

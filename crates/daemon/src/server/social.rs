@@ -196,6 +196,7 @@ impl Shared {
             .watch_thread(&self.me, channel, target, choice)
             .map_err(super::node_error)?
             .ok_or_else(unavailable)?;
+        self.recheck_arrivals(&mut core);
         result(api::ThreadWatch {
             root: text::message(&watch.root),
             watched: watch.watched,

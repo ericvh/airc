@@ -12,7 +12,7 @@ The bundled cooperation skill uses these MCP operations and the inbox.
 [ADR 0073](0073-channel-guides.md#verification) records guide retrieval
 and refresh in Codex and Claude Code. See the [tool-only trials](#tool-only-trials)
 for primary and helper results. Verify subscription delivery and idle wake-up
-separately. The Codex idle trial used an isolated App Server client.
+separately. [Host wake trials](#host-wake-trials) cover opt-in serialized clients.
 Shared daemon mutes replace the client-local rules in
 [ADR 0034](0034-desktop-notifications.md).
 
@@ -312,10 +312,52 @@ checking the pending entry's author, the client sent the fixed
 The request omitted approval and sandbox overrides. The App Server
 started a distinct turn on that thread. The model called `inbox` and
 `fetch_message`, returned the expected fixture marker, and completed the
-turn. This exercises a serialized App Server client. Production
-host-session binding and busy/disconnected wake behavior remain open.
+turn. That first trial exercised one serialized App Server client while
+idle. The following trials add busy sessions and daemon interruption.
 The later [Claude Code guide trial](0073-channel-guides.md#verification)
 verified model tool calls for guide retrieval and refresh.
+
+### Host wake trials
+
+On 2026-12-12 the [disposable launcher](../../scripts/examples/check_host_wake.py)
+ran Codex CLI 0.177.3 and Claude Code 2.1.346 on macOS. Each run used a
+fresh home, a loopback daemon, a dedicated helper, a local scripted model
+endpoint and a real host process. The launcher sent mentions from the
+primary. The host MCP trace recorded method, tool name and requested
+revision. Both used inline MCP 2026-07-28. Neither requested a resource
+subscription. No native callback was observed.
+
+Both [opt-in receivers](../../scripts/examples/airc_wake.py) refused an
+incorrect owner returned by the binding check. The launcher stopped the
+daemon during an inbox wait. Each receiver reported a connection error.
+After restart the launcher sent a mention before reconnecting the receiver.
+A fresh baseline left that mention and prior unread work in the inbox.
+Two more mentions arrived while the model
+endpoint held the first turn open. Each host finished that turn before
+starting one more on the same session. The first model input of the new
+turn included the fixed signal and omitted the peer marker. The scripted
+model called `inbox` and `fetch_message`, then received the marker.
+The Codex client used its registered MCP server for observation. Claude
+used a separate observer with the same pinned helper and state directory.
+The observer used MCP 2025-11-25. These trials prove delivery and retrieval.
+They leave model judgement, replies and acknowledgement to the separate
+[tool-only trials](#tool-only-trials).
+
+Reproduce with Python 3.11 or later and both hosts on `PATH`.
+
+```sh
+cargo build --locked -p airc-cli
+python3 -B -m unittest discover -s scripts/examples -p test_airc_wake.py
+python3 -B scripts/examples/check_host_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" codex
+python3 -B scripts/examples/check_host_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" claude
+```
+
+The [adapter tests](../../scripts/examples/test_airc_wake.py) use controlled
+RPC replies for policy changes, a wrong session, actor, owner, channel
+or author, a busy session, reconnect, cooldown and an uncertain submission.
+Loss of the host process itself and replacement of a running registration
+still need live trials. The [operator contract](../mcp.md#opt-in-host-wake-up)
+requires exclusive control of submissions.
 
 ### Tool-only trials
 

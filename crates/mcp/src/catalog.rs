@@ -165,6 +165,8 @@ tools! {
         handled, and change or remove a reminder with `save`.";
     "inbox" => InboxRead [Reads]
         "Returns a bounded page of unread addressed message references eligible for notifications and its revision. Read the actual entries with fetch_message or read. Acknowledge only positions you have handled.";
+    "inbox_arrival" => InboxArrival [Reads]
+        "Observe new unread arrivals from one signing identity in one channel. Baseline the sequence on first read, reconnect or epoch change. Reread within 120 seconds. Returns a reference only while eligible. Does not start a turn or acknowledge mail.";
     "inbox_wait" => InboxWait [Reads]
         "Returns when the acting identity's inbox revision changes or wait_ms elapses. Pass a revision from inbox. This never moves a read cursor.";
     "mentions" => MessageMentions [Reads, peer_text]
