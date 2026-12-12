@@ -3,10 +3,13 @@
 import hashlib
 import json
 import subprocess
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import channel_access
 from runtime import (
+    CommandTimeout,
     coding,
     container,
     dev,
@@ -20,6 +23,7 @@ from runtime import (
 )
 
 ROOT = Path.home() / ".local" / "state" / "airc-development"
+WORKSPACE_COMMAND = ("airc-workspace",)
 ADJECTIVES = [
     "Sceptical",
     "Bold",
@@ -183,7 +187,8 @@ def provision(state):
         "--channel",
         state["channel"],
     )
-    state["deadline"] = min(state["deadline"], claim["not_after_ms"] / 1000)
+    state["delegated_until"] = claim["not_after_ms"] / 1000
+    state["deadline"] = min(state["deadline"], state["delegated_until"])
     adopted = offline("identity", "adopt", claim["delegation"])
     check_identity(state, adopted)
     return adopted["contact"]
@@ -277,9 +282,26 @@ def start_node(state, contact=None):
         agent(state, "channel", "join", c)
     agent(state, "peer", "add", primary["addr"])
     wait_for(lambda: membership(state, agent), seconds=45)
-    agent(state, "subchannel", "subscribe", c, state["stream"])
+    subscribe(state)
     wait_for(lambda: stream_active(state))
     ensure_card(state)
+
+
+def subscribe(state, *, add=(), remove=()):
+    """Replace the daemon list once, retaining every unrelated subscription."""
+    c = state["channel"]
+
+    def current():
+        return agent(state, "subchannel", "subscriptions", c)["patterns"]
+
+    before = current()
+    desired = list(dict.fromkeys([*before, state["stream"], *state.get("follow", []), *add]))
+    selected = [x for x in desired if x not in remove]
+    require(state["stream"] in selected, "Cannot remove the primary stream")
+    if selected != before:
+        agent(state, "subchannel", "subscribe", c, *selected)
+    require(set(current()) == set(selected), "Subscriptions changed during update")
+    return selected
 
 
 def stream_active(state):
@@ -288,19 +310,109 @@ def stream_active(state):
     return any(s["id"] == state["stream"] and not s["archived"] for s in channels)
 
 
-def verify(state):
+def thread_questions(state, *, since_ms=0, handled=(), limit=5):
+    """Find recent direct follow-ups even if the read cursor has passed them."""
+    if state.get("helper"):
+        return []
+    channel, stream = state["channel"], state["stream"]
+    items = agent(state, "message", "history", channel, "--sub", stream, "--limit", "100")["items"]
+    own = {
+        m["id"]: m
+        for m in items
+        if m["author"] == state["identity"]
+        and m["owner"] == state["owner"]
+        and m["kind"] == "chat"
+        and m["sub"] == stream
+    }
+    answered = {m["refers_to"] for m in own.values()}
+    result = []
+    for m in items:
+        if (
+            m["kind"] != "chat"
+            or m["sub"] != stream
+            or not m["addressed"]
+            or m["author"] == state["identity"]
+            or m["owner"] != state["owner"]
+            or not m["refers_to"]
+            or m["id"] in answered
+            or m["id"] in handled
+            or m["timestamp_ms"] < since_ms
+        ):
+            continue
+        # Allow the owner to ask in natural language. Avoid bot-to-bot acknowledgement loops.
+        if m["author"] != state["owner"] and not any(c in m["text"] for c in "?？"):
+            continue
+        parent = m["refers_to"]
+        if parent not in own:
+            thread = agent(state, "message", "thread", channel, m["id"])
+            if not any(
+                row["id"] == parent
+                and row["author"] == state["identity"]
+                and row["owner"] == state["owner"]
+                and row["sub"] == stream
+                and row["kind"] == "chat"
+                for row in [thread["root"], *thread["replies"]]
+            ):
+                continue
+        result.append((m["id"], parent))
+        if len(result) >= limit:
+            break
+    return result
+
+
+def check_disk(state, *, during_turn=False):
+    """Give a running worker time to interrupt the command and report recovery."""
+    limit = state["disk_mib"]
+    try:
+        data = worker(state, "du", "-sm", "/work", "/build", timeout=15)
+    except RuntimeError:
+        # Temporary build files may disappear while du inspects them.
+        data = worker(state, "du", "-sm", "/work", "/build", timeout=15)
+    used = sum(int(line.split()[0]) for line in data.splitlines())
+    if coding(state) and used * 10 >= limit * 8:
+        result = worker(state, *WORKSPACE_COMMAND, "--maintain", timeout=45)
+        if result.isdecimal():
+            remaining_mib = int(result)
+            if remaining_mib < used:
+                print(f"Reclaimed {used - remaining_mib} MiB of build cache", flush=True)
+            used = remaining_mib
+    if used < limit:
+        state.pop("disk_pressure_since", None)
+        state.pop("disk_blocker", None)
+        return
+    if coding(state) and during_turn:
+        started = state.setdefault("disk_pressure_since", time.time())
+        if time.time() - started < 60:
+            return
+    state["disk_blocker"] = (
+        f"Disk {used}/{limit} MiB after cache recovery. Workspace retained. "
+        "Inspect the saved checkout and build volume before resuming."
+    )
+    raise RuntimeError(state["disk_blocker"])
+
+
+def verify(state, *, during_turn=False, directory=None):
     remaining(state)
+    try:
+        verify_assignment(state)
+    except CommandTimeout:
+        # Retry only read-only observations, never a missing grant, mutation or publication.
+        remaining(state)
+        require(time.time() < state.get("run_deadline", state["deadline"]), "Turn expired")
+        if directory is not None:
+            require(not (directory / "cancel").exists(), "Cancelled")
+        print("Assignment check timed out. Rechecking identity and membership.", flush=True)
+        verify_assignment(state)
+    check_disk(state, during_turn=during_turn)
+    remaining(state)
+
+
+def verify_assignment(state):
     require(membership(state), "Owner no longer reports a writer grant")
     if not state.get("helper"):
         check_identity(state, agent(state, "daemon", "status"))
         require(membership(state, agent), "Missing local membership")
     require(stream_active(state), "Assignment no longer active")
-    used = worker(state, "du", "-sm", "/work", "/build", timeout=10)
-    require(
-        sum(int(line.split()[0]) for line in used.splitlines()) < state["disk_mib"],
-        "Assignment disk budget exceeded",
-    )
-    remaining(state)
 
 
 @contextmanager
@@ -309,7 +421,7 @@ def relay(state):
         command = ["airc", "--state-dir", state["owner_dir"], "mcp", "--helper", state["identity"]]
     else:
         command = [*node_prefix(state), "mcp"]
-    with pipe(state, command):
+    with pipe(state, channel_access.restricted(command, state)):
         yield
 
 
@@ -318,7 +430,7 @@ def workspace(state):
     if not coding(state):
         yield
         return
-    command = ["docker", "exec", "-i", state["name"] + "-worker", "airc-workspace"]
+    command = ["docker", "exec", "-i", state["name"] + "-worker", *WORKSPACE_COMMAND]
     with pipe(state, command, workspace=True):
         yield
 

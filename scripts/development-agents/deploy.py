@@ -148,6 +148,10 @@ def publication(state):
     return head, data
 
 
+class BaseMoved(RuntimeError):
+    """The remote rejected the base before the publisher attempted a write."""
+
+
 def push(state, head, data, *, dry_run=False):
     """Publish the bundle to the approved destination from a fresh bare repository."""
     require(
@@ -161,7 +165,14 @@ def push(state, head, data, *, dry_run=False):
         "No branch publication approval",
     )
     target = state.get("push_target", state["branch"])
-    require(target in (state["branch"], "master"), "Unexpected push destination")
+    expected = ""
+    if state.get("pr_trial") and not state.get("integrator"):
+        require(re.fullmatch(state["branch"] + "-[a-f0-9]{12}", target or ""), "Wrong topic")
+        expected = state.get("previous_topic_head", "")
+        require(not expected or re.fullmatch("[a-f0-9]{40}", expected), "Invalid prior head")
+        require(expected or target == state["branch"] + "-" + head[:12], "Wrong new topic")
+    else:
+        require(target in (state["branch"], "master"), "Unexpected push destination")
     result = container(
         state,
         "git",
@@ -179,11 +190,9 @@ def push(state, head, data, *, dry_run=False):
         cat >topic.bundle
         git init -q --bare delivery
         cd delivery
-        git fetch -q --depth=1 --no-tags "$1" "$2"
-        test "$(git rev-parse FETCH_HEAD)" = "$2"
-        git bundle unbundle ../topic.bundle >/dev/null
-        git merge-base --is-ancestor "$2" "$3"
-        test "$(git rev-parse "$3^{commit}")" = "$3"
+        if test -n "$6"; then
+            git fetch -q --no-tags "$1" "$6"
+        fi
         ref="refs/heads/$4"
         if test "$4" = master; then
             if test "$(git ls-remote --refs "$1" "$ref" | cut -f1)" != "$2"; then
@@ -192,9 +201,17 @@ def push(state, head, data, *, dry_run=False):
             fi
             expected="$2"
         else
-            test -z "$(git ls-remote --refs "$1" "$ref")"
-            expected=""
+            expected="$6"
+            test "$(git ls-remote --refs "$1" "$ref" | cut -f1)" = "$expected"
         fi
+        # A merge bundle can require the topic fork point as well as the base tip.
+        git fetch -q --no-tags "$1" "$2"
+        test "$(git rev-parse FETCH_HEAD)" = "$2"
+        git bundle unbundle ../topic.bundle >/dev/null
+        git merge-base --is-ancestor "$2" "$3"
+        test "$(git rev-parse "$3^{commit}")" = "$3"
+        if test -n "$expected"; then git merge-base --is-ancestor "$expected" "$3"; fi
+        git diff --quiet "$2" "$3" -- .github/workflows scripts/development-agents
         # Ancestry above guarantees a fast-forward. The lease binds the update to that base.
         git push -q ${5:+"$5"} --force-with-lease="$ref:$expected" "$1" "$3:$ref"
         if test -z "$5"; then
@@ -208,10 +225,10 @@ def push(state, head, data, *, dry_run=False):
             head,
             target,
             "--dry-run" if dry_run else "",
+            expected,
         ],
     )
-    require(
-        result != "stale", "Remote master differs from the assignment base. Review local commits."
-    )
+    if result == "stale":
+        raise BaseMoved("Remote master differs from the assignment base. Review local commits.")
     require(result == head, "Unexpected publication result")
     return result

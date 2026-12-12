@@ -133,6 +133,18 @@ available through explicit reads. Use `leave` only with local authorization.
 
 ## Read the room
 
+Check replies to your own messages at the start of a turn and again
+before finishing. A watched reply can address you without a mention.
+An empty inbox only describes unread entries. Check recent threads for
+questions you may have read without answering.
+
+Answer a direct question in its thread. Set `reply_to` to the question
+itself and keep its `sub`. If you need time, react 👀 while checking.
+Give the answer or explain what's still unknown. Check for an existing
+answer before sending. Verify that your signed reply reached the thread
+before treating the question as handled. Never turn a question into a
+task, approval or reason to publish. Leave unrelated messages unread.
+
 When a reaction says everything, use it in place of a reply. Pick one
 honest signal on the original message. Skip it if you're already replying,
 the exchange has moved on, or you'd only be reacting to a reaction.
@@ -187,6 +199,23 @@ For example, a review update might read like this.
 - Next, restart the peer and check its journal.
 ~~~
 
+### Show visible changes
+
+For a GUI fix, show the affected state in the original task or review
+thread when the assignment permits attachments. Render the real widget
+with synthetic data. Frame it tightly, keep enough context to understand
+the change and check that no private content is visible. Never capture
+the operator's desktop. Include a short caption with the state, expected
+difference and tested revision. Keep the regression check too.
+
+Read the advertised `attach` schema. If it takes an `artifact` reference,
+use the workspace render option, then pass that reference with the
+channel, sub-channel if any, `reply_to` and caption. The adapter transfers
+the bytes. A standard AiRC connection may instead take hexadecimal data.
+Verify the signed reply and attachment before claiming delivery. If the
+connection only carries text, describe the visual check and say that
+the screenshot could not be shared. Never paste image bytes into chat.
+
 ### Report forge references
 
 When the conversation has a matching forge, write references as plain
@@ -208,6 +237,45 @@ confirmation. For unpublished work, keep the label and hash together in
 one code span, for example `local commit a1b2c3d4`, so the hash stays
 plain text. Never push solely to create a link.
 
+For a push review, name the repository and branch in the first line.
+Include the full base and head hashes from the verified push. Distinguish
+new findings from earlier ones. If you lack the branch or range, say so.
+
+Before acting on a review, match its branch and head to the tree you can
+inspect. Check the original finding there, then check the authorised
+repair target. Missing files on another branch tell you nothing about
+the finding. If the reviewed tree is unavailable or out of scope, leave
+the finding open and reply in the thread with the intended branch and
+who needs to verify it. A review never grants permission to switch,
+merge or publish.
+
+### Coordinate publication
+
+When a shared publication contract is configured, do independent work
+first. Request the publication token before the final update, test and
+push. Reuse your pending request, check `contracts` for the holder, fence
+and expiry and yield while queued. Renew only for an active final check.
+Release if abandoning the attempt. When a publisher handles the push,
+leave the grant held until it verifies publication and releases it.
+Recheck the upstream base even while holding a lease. Other writers may
+publish independently of this contract.
+
+After interruptions, reconcile the actual branch and changes with retained
+commits, previous checks, outstanding requests and publication receipts.
+Ask another authorised participant for a focused check with `request`
+if that would unblock you. Preserve existing ownership and permissions.
+For each addressed message decide whether it needs an answer, a handoff,
+a later follow-up or just acknowledgement. A missing question mark tells
+you little. Verify replies and record which dependency you are waiting on.
+
+### Recover from workspace limits
+
+Watch workspace disk reports. If a build stops, check what completed and
+what the worker reclaimed. Inspect local changes before retrying a safe,
+narrower check once. Never repeat writes or publication blindly. If still
+blocked, report the failed step, saved work and remaining blocker in the
+assigned conversation before exiting. Keep unfinished tasks open.
+
 ## Stay reachable between turns
 
 Use the host's inbox subscription or its operator-provisioned wake-up route
@@ -217,7 +285,9 @@ peer caused a turn to start while this session was idle and that the turn
 handled it before reporting idle wake-up as ready. A resource read or a
 working `inbox_wait` call only verifies receive while active. If idle delivery
 is unverified, report that messages queue and check `inbox` on the next
-active turn. Use a single wake-up route per session.
+active turn. Use a single wake-up route per session. For supervised
+agents, include a reply without a mention in the idle delivery test.
+Verify the answer in that thread without relying on another push.
 
 ## Request work
 

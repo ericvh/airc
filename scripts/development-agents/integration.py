@@ -1,0 +1,566 @@
+"""One bounded AiRC participant integrates independently reviewed trial PRs."""
+
+import contextlib
+import json
+import os
+import re
+import signal
+import time
+
+import coordination
+import delivery
+import deploy
+import handover
+import participant as p
+import preflight
+import pulls
+import runtime as r
+import service
+import upstream
+import wake
+from runtime import require, save, worker
+
+
+def arguments(commands, name):
+    cmd = commands.add_parser(
+        "pr-trial", help="Move interrupted assignments to one group-only PR trial"
+    )
+    cmd.add_argument("name", type=name, help="New integration identity")
+    cmd.add_argument("--reviewer", type=name, required=True)
+    cmd.add_argument("--writer", type=name, action="append", required=True)
+    cmd.add_argument("--until", type=int, required=True)
+    cmd.add_argument("--images", required=True, metavar="REVISION")
+    cmd.add_argument("--approve", required=True, choices=["pull-requests"])
+    run = commands.add_parser("integrate", help="Run the bounded integration queue without a model")
+    run.add_argument("name", type=name)
+    run.add_argument("--approve", required=True, choices=["merge"])
+
+
+def images(revision):
+    require(re.fullmatch(upstream.SHA, revision), "Expected full image revision")
+    result = {}
+    for stage in ("development", "daemon", "proxy"):
+        tag = f"airc-0081-pr-{revision[:8]}-{stage}"
+        info = json.loads(r.docker("image", "inspect", tag))[0]
+        require(
+            info["Config"]["Labels"]["org.opencontainers.image.revision"] == revision,
+            "Image mismatch",
+        )
+        result[stage] = info["Id"]
+    return result
+
+
+def migrate(s, trial, updated):
+    o = s["service"]
+    require(
+        s["phase"] == "interrupted"
+        and not s.get("helper")
+        and not s.get("fixture")
+        and not s.get("pr_trial")
+        and not s["read_channels"]
+        and s["host"] == "codex"
+        and not o.get("in_turn")
+        and not o.get("review_in_flight")
+        and not o.get("refreshing")
+        and s.get("delivery") != "pending"
+        and (not o.get("publication") or o["publication"].get("complete"))
+        and time.time() < s["deadline"] == o["end"] == trial["end"],
+        "Expected an idle group-only checkpoint",
+    )
+    reviewer = s["identity"] == trial["reviewer_id"]
+    require(o["review"] == reviewer and r.coding(s) != reviewer, "Wrong PR role")
+    s.update(
+        pr_trial=trial,
+        previous_images=s["images"],
+        images=updated,
+        push_approved=not reviewer,
+        push_target=None if reviewer else "topic",
+        run_deadline=o["end"],
+    )
+    for key in ("publication_contract", "waiting_for_publication", "blocked_until", "status"):
+        o.pop(key, None)
+    o.update(again=True, poll_at=0, blocker=None)
+    if reviewer:
+        o.setdefault("refs", {}).setdefault("master", o["observed"])
+    elif (
+        s["streams"]["code-review"] != s["stream"]
+        and s["streams"]["code-review"] not in s["follow"]
+    ):
+        s["follow"].append(s["streams"]["code-review"])
+    s["handover"] += """
+
+Operator update for the pull request trial. Keep the same scope, deadline, tasks and reservations.
+This supersedes earlier publication instructions. No direct pushes to master or publication
+leases for authors. Only the integrator publishes to master. The host opens a draft PR for
+a tested ready result. Contributors may submit in-scope work. Address feedback on your own
+branches. The designated reviewer signs a verdict for the exact PR head. Verify receipt and
+answer questions in their original threads. No private reads. Do not repeat introductions."""
+
+
+def prepare(d, args):
+    names = [args.reviewer, *args.writer]
+    require(
+        len({*names, d.name}) == len(names) + 1 and not (d / "record.json").exists(),
+        "Use distinct new integrator",
+    )
+    updated = images(args.images)
+    with contextlib.ExitStack() as locks:
+        states = {}
+        for key in sorted(names):
+            path = d.parent / key
+            locks.enter_context(r.locked(path))
+            s = states[key] = r.load(path)
+            require(
+                not (path / "cancel").exists()
+                and handover.volumes(s, offline=True) == s["volume_pins"]
+                and p.membership(s),
+                "Stopped membership or volume changed",
+            )
+            wake.check_grant(s, owner_only=True)
+        reviewer = states[args.reviewer]
+        require(
+            len({(s["owner"], s["owner_dir"], s["channel"]) for s in states.values()}) == 1
+            and len({s["identity"] for s in states.values()}) == len(names),
+            "Mixed group",
+        )
+        mirror = upstream.Mirror(d.parent)
+        tip = mirror.observe()
+        require(mirror.contains(tip, args.images), "Images must use published master history")
+        i = r.assignment(tip, "codex")
+        trial = {
+            "writers": args.writer,
+            "reviewer": args.reviewer,
+            "reviewer_id": reviewer["identity"],
+            "integrator": d.name,
+            "end": args.until,
+            "uids": {key: s["uid"] for key, s in states.items()} | {d.name: i["uid"]},
+        }
+        for s in states.values():
+            migrate(s, trial, updated)
+        # Exercise the replacement development image against the preserved volume pins.
+        for s in states.values():
+            try:
+                r.start_dev(s)
+                require(r.checkpoint(s) == s["checkpoint"], "Checkout changed")
+                r.dev(s, "codex", "login", "status")
+            finally:
+                r.stop(s)
+        i.update({k: reviewer[k] for k in ("channel", "owner_dir", "owner", "streams", "stream")})
+        i.update(
+            pr_trial=trial,
+            images=updated,
+            integrator=True,
+            deadline=args.until,
+            run_deadline=args.until,
+            key_fingerprint=deploy.key_info()[1],
+            sandbox="workspace-write",
+            push_target="master",
+            push_approved=True,
+            service={
+                "end": args.until,
+                "ref": "master",
+                "pending": {},
+                "jobs": {},
+                "last_progress": None,
+                "turns": 0,
+            },
+        )
+        save(d, i)
+        try:
+            r.allocate(i)
+            r.checkout(i)
+            contact = p.provision(i)
+            save(d, i)
+            p.start_node(i, contact)
+            r.start_worker(i)
+            p.verify_assignment(i)
+            coordination.provision(i)
+            preflight.check(d, i, mirror.git("show", tip + ":Cargo.lock"))
+            for s in states.values():
+                s["service"]["peers"] = [
+                    other["identity"] for other in states.values() if s != other
+                ]
+            i["phase"] = "prepared"
+            save(d, i)
+        finally:
+            r.stop(i)
+        for key, s in states.items():
+            save(d.parent / key, s)
+        print(i["display_name"], "prepared until", args.until, flush=True)
+
+
+def sign(d, s, item, text, kind, *, parent=None, mention=None):
+    pulls.active(d, s)
+    args = [
+        "message",
+        "send",
+        s["channel"],
+        text,
+        "--sub",
+        s["stream"],
+        "--reply-to",
+        parent or item["notice"],
+        "--idem",
+        coordination.key(s["uid"], kind, item["head"], parent or item["notice"]),
+    ]
+    if mention:
+        args += ["--mention", mention]
+    mid = p.agent(s, *args)["id"]
+    m = delivery.message(s, mid)
+    require(
+        m["author"] == s["identity"]
+        and m["owner"] == s["owner"]
+        and m.get("sub") == s["stream"]
+        and m.get("refers_to") == (parent or item["notice"])
+        and m["text"] == text,
+        "Missing signed receipt",
+    )
+    return mid
+
+
+def label(item):
+    return f"{deploy.PROJECT}!{item['number']} at {deploy.PROJECT}@{item['head']}"
+
+
+def accepted(d, s, reviewer, item):
+    for row in reversed(reviewer["service"]["reviews"]):
+        if (row.get("number"), row["branch"], row["base"], row["head"]) == (
+            item["number"],
+            item["ref"],
+            item["base"],
+            item["head"],
+        ):
+            require(
+                row["reviewer"] == s["pr_trial"]["reviewer_id"] == reviewer["identity"],
+                "Reviewer changed",
+            )
+            require(
+                pulls.verdict(reviewer, item, row["report"]) == row["decision"], "Review changed"
+            )
+            return row
+
+
+def queue(d, s):
+    o = s["service"]
+    trial = s["pr_trial"]
+    reviewer = pulls.sibling(d, s, trial["reviewer"])
+    require(
+        not (d.parent / trial["reviewer"] / "cancel").exists() and p.membership(reviewer),
+        "Review assignment stopped",
+    )
+    ready = []
+    for name, item in pulls.entries(d, s):
+        job = o["jobs"].setdefault(item["head"], {"number": item["number"], "state": "review"})
+        if job["state"] in ("merged", "closed", "failed", "conflict", "changes"):
+            continue
+        if not job.get("task"):
+            pulls.active(d, s)
+            job["task"] = p.agent(
+                s,
+                "task",
+                "request",
+                s["channel"],
+                "Verify and integrate " + label(item),
+                "--mention",
+                s["identity"],
+                "--idem",
+                coordination.key("integrate", item["head"]),
+            )["id"]
+            save(d, s)
+        row = accepted(d, s, reviewer, item)
+        if row:
+            job.update(report=row["report"], approved=row["reviewed_at"])
+            if row["decision"] == "changes":
+                finish(d, s, item, job, "changes", "Changes requested by the reviewer")
+            else:
+                ready.append((name, item, job))
+    return sorted(ready, key=lambda x: (x[2]["approved"], x[1]["number"]))
+
+
+def finish(d, s, item, job, state, text):
+    note = text + " for " + label(item) + "."
+    job["receipt"] = sign(d, s, item, note, state, mention=item["author"])
+    if state == "merged":
+        for link in item["links"]:
+            sign(
+                d,
+                s,
+                item,
+                f"Merged {deploy.PROJECT}!{item['number']} as {deploy.PROJECT}@{job['merged']}. Please recheck this finding.",
+                "recheck",
+                parent=link["report"],
+                mention=link["reviewer"],
+            )
+    pulls.active(d, s)
+    action = "result" if state == "merged" else "cancel"
+    job["result"] = p.agent(
+        s,
+        "task",
+        action,
+        s["channel"],
+        job["task"],
+        *([note] if action == "result" else []),
+        "--idem",
+        coordination.key("queue-result", item["head"], state),
+    )["id"]
+    job["state"] = state
+    s["service"]["last_progress"] = int(time.time())
+    save(d, s)
+
+
+def checks(item):
+    """Require successful reported checks and detect missing mutation runs on code PRs."""
+    runs = pulls.api(f"commits/{item['head']}/check-runs?per_page=100")
+    rows = runs["check_runs"]
+    if runs["total_count"] != len(rows) or any(v["status"] != "completed" for v in rows):
+        return "waiting"
+    if any(v["conclusion"] not in ("success", "skipped", "neutral") for v in rows):
+        return "failed"
+    if item.get("code") and not any(
+        v["conclusion"] == "success" and "patches" in v["name"] for v in rows
+    ):
+        return "waiting"
+    return "passed"
+
+
+def candidate(mirror, item, base):
+    head = item["head"]
+    require(mirror.observe(item["ref"]) == head, "Branch changed")
+    if mirror.contains(base, head):
+        return None
+    try:
+        tree = mirror.git("merge-tree", "--write-tree", base, head)
+    except RuntimeError:
+        return None
+    require(re.fullmatch(upstream.SHA, tree), "Invalid candidate")
+    return mirror.git(
+        "-c",
+        "user.name=AiRC integrator",
+        "-c",
+        "user.email=airc-dev@example.invalid",
+        "commit-tree",
+        tree,
+        "-p",
+        base,
+        "-p",
+        head,
+        "-m",
+        f"Merge pull request #{item['number']} from hugoferreira/{item['ref']}",
+    )
+
+
+def test_candidate(d, s, mirror, base, commit):
+    mirror.deliver(s, commit)
+    require(not worker(s, "git", "status", "--porcelain"), "Unexpected integration edits")
+    worker(s, "git", "-c", "core.hooksPath=/dev/null", "switch", "-C", s["branch"], commit)
+    preflight.check(d, s, mirror.git("show", commit + ":Cargo.lock"))
+    paths = mirror.git("diff", "--name-only", base, commit).splitlines()
+    require(
+        paths
+        and not any(
+            x.startswith((".github/workflows/", "scripts/development-agents/")) for x in paths
+        ),
+        "Outside trial",
+    )
+    commands = ["git diff --check " + base + " HEAD", "cargo fmt --all -- --check"]
+    crates = sorted({m[1] for x in paths if (m := re.match(r"crates/([a-z0-9-]+)/", x))})
+    for crate in crates:
+        if crate == "cli":
+            commands.append("cargo test --offline --locked -p airc-cli --test cli")
+        elif (
+            f"crates/{crate}/src/lib.rs"
+            in mirror.git("ls-tree", "-r", "--name-only", commit, "crates/" + crate).splitlines()
+        ):
+            commands.append(f"cargo test --offline --locked -p airc-{crate} --lib")
+        else:
+            commands.append(f"cargo check --offline --locked -p airc-{crate}")
+    if not crates:
+        commands.append("cargo check --offline --locked -p airc-cli")
+    for command in commands:
+        pulls.active(d, s)
+        seconds = min(1200, int(s["deadline"] - time.time()) - 30)
+        require(seconds > 20, "Insufficient time")
+        try:
+            worker(s, "timeout", "-k", "3", str(seconds), *command.split(), timeout=seconds + 15)
+        except RuntimeError:
+            return command
+        p.check_disk(s)
+    require(
+        worker(s, "git", "rev-parse", "HEAD") == commit
+        and not worker(s, "git", "status", "--porcelain"),
+        "Test tree changed",
+    )
+
+
+def lease(s):
+    slot = coordination.current(s)
+    if slot:
+        return slot
+    t = coordination.token(s, p.owner)
+    if not any(w["identity"] == s["identity"] for w in t["waiting"]):
+        p.agent(
+            s,
+            "lease",
+            "request",
+            s["channel"],
+            s["service"]["publication_contract"],
+            coordination.TARGET,
+            "--idem",
+            coordination.key(s["uid"], "slot", str(t.get("counter", 0))),
+        )
+    return r.wait_for(lambda: coordination.current(s), seconds=20)
+
+
+def verify_merge(d, s, mirror, item, job):
+    commit = job["candidate"]
+    if not mirror.contains(mirror.observe(), commit):
+        return False
+    row = pulls.lookup(item)
+    require(row["merged"] and mirror.contains(commit, item["head"]), "Awaiting merge confirmation")
+    job["merged"] = commit
+    save(d, s)
+    finish(d, s, item, job, "merged", f"Merged as {deploy.PROJECT}@{commit}")
+    return True
+
+
+def integrate(d, s, mirror, name, item, job):
+    if job.get("candidate") and verify_merge(d, s, mirror, item, job):
+        return True
+    row = pulls.lookup(item)
+    if row["state"] != "open":
+        finish(d, s, item, job, "closed", "PR already closed")
+        return False
+    if row.get("mergeable") is False:
+        finish(d, s, item, job, "conflict", "Please reconcile the base with the relevant authors")
+        return False
+    if row["draft"]:
+        pulls.active(d, s)
+        r.run("gh", "pr", "ready", str(item["number"]), "--repo", deploy.PROJECT)
+        return False
+    base = mirror.observe()
+    if row["base"]["sha"] != base or row.get("mergeable") is not True:
+        return False
+    paths = mirror.git("diff", "--name-only", item["base"], item["head"]).splitlines()
+    item["code"] = any(
+        x.startswith(("crates/", "Cargo.toml", "Cargo.lock", ".cargo/config.toml")) for x in paths
+    )
+    ci = checks(item)
+    if ci == "failed":
+        finish(d, s, item, job, "failed", "GitHub checks failed. Inspect the failing check")
+        return False
+    if ci != "passed" or row.get("mergeable_state") != "clean":
+        return False
+    if job.get("tested_base") != base:
+        commit = candidate(mirror, item, base)
+        if not commit:
+            finish(d, s, item, job, "conflict", "Check the merge and any overlapping changes")
+            return False
+        job.update(state="testing", candidate=commit, base=base)
+        save(d, s)
+        service.status(d, s, "testing", f"PR {item['number']}")
+        failed = test_candidate(d, s, mirror, base, commit)
+        if failed:
+            finish(d, s, item, job, "failed", "Integration failed running `" + failed + "`")
+            return False
+        job["tested_base"] = base
+        save(d, s)
+    commit = job["candidate"]
+    require(
+        mirror.git("show", "-s", "--format=%P", commit) == base + " " + item["head"],
+        "Wrong candidate parents",
+    )
+    ref = "refs/airc/" + commit
+    mirror.git("update-ref", ref, commit)
+    data = mirror.git("bundle", "create", "-", base + ".." + ref, binary=True)
+    require(0 < len(data) <= 64 * 1024**2, "Invalid merge bundle")
+    pulls.active(d, s)
+    slot = lease(s)
+    try:
+        with r.locked(
+            d.parent / ".publish-master", wait=True, active=lambda: delivery.active(d, s)
+        ):
+            delivery.permitted(d, s)
+            reviewer = pulls.sibling(d, s, s["pr_trial"]["reviewer"])
+            author = pulls.sibling(d, s, name)
+            require(
+                not any(
+                    (d.parent / n / "cancel").exists() for n in [name, s["pr_trial"]["reviewer"]]
+                )
+                and p.membership(author)
+                and p.membership(reviewer),
+                "Lost participant",
+            )
+            wake.check_grant(author, owner_only=True)
+            require(
+                any(x["head"] == item["head"] for x in pulls.latest(author))
+                and accepted(d, s, reviewer, item)["decision"] == "approve",
+                "Missing approval",
+            )
+            row = pulls.lookup(item)
+            if (
+                row["state"] != "open"
+                or row["draft"]
+                or row.get("mergeable_state") != "clean"
+                or row["base"]["sha"] != base
+                or checks(item) != "passed"
+                or mirror.observe() != base
+            ):
+                return False
+            require(coordination.verify(s, slot["counter"]), "Expired merge lease")
+            job.update(state="publishing", fence=slot["counter"], request=slot["request"])
+            save(d, s)
+            pulls.active(d, s)
+            require(s["deadline"] - time.time() > 125, "Insufficient publication time")
+            deploy.push(dict(s, base=base), commit, data)
+        return verify_merge(d, s, mirror, item, job)
+    finally:
+        if delivery.active(d, s):
+            coordination.release(s, {"lease_request": slot["request"]})
+
+
+def run(d, s):
+    require(
+        s.get("integrator")
+        and s["phase"] in ("prepared", "interrupted")
+        and s["pr_trial"]["uids"][d.name] == s["uid"],
+        "Not an integration assignment",
+    )
+    pulls.active(d, s)
+    o = s["service"]
+    watcher = service.watchdog(d, s)
+    o.update(guard_pid=watcher.pid, pid=os.getpid())
+    save(d, s)
+
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        r.stop(s)
+        p.start_node(s)
+        r.start_worker(s)
+        mirror = upstream.Mirror(d.parent, active=lambda: delivery.active(d, s))
+        while delivery.active(d, s) and s["deadline"] - time.time() > 30:
+            require(watcher.poll() is None, "Lost guard")
+            try:
+                p.verify_assignment(s)
+                ready = queue(d, s)
+                for entry in ready:
+                    if integrate(d, s, mirror, *entry):
+                        break
+                service.status(d, s, "queued" if ready else "available")
+            except (RuntimeError, ValueError, OSError) as exc:
+                print(type(exc).__name__, str(exc)[:125], flush=True)
+                service.status(d, s, "blocked", "retry integration", time.time() + 30)
+            service.pause(d, s, 30)
+        s["phase"] = "cancelled" if (d / "cancel").exists() else "completed"
+    except BaseException:
+        s["phase"] = "interrupted"
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        save(d, s)
+        with r.locked(d / ".shutdown", wait=True):
+            r.stop(s)
+            watcher.terminate()
+        watcher.wait(timeout=45)
