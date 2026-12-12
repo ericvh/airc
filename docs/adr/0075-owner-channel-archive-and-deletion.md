@@ -667,7 +667,13 @@ holding the selected proof after the deletion.
 
 The backup fixture verifies refusal before creating the destination,
 retry after a failed sweep, and retention of the tombstone and unrelated
-history in a running snapshot. To model an interrupted sweep, the test
+history in a running snapshot. With only live imports remaining after
+cleanup, the test truncates a live part whose manifest is absent. Stopped
+backup reports the exact malformed path, leaves the damaged bytes intact
+and creates no destination. After repair, a retry at the same destination
+copies the live part byte for byte.
+
+To model an interrupted sweep, the test
 leaves the second part of each of two exports without either manifest.
 The live group’s part sorts first. Stopped backup still refuses the
 snapshot because the second file belongs to the deleted group. The test

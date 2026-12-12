@@ -723,9 +723,30 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         fs::remove_file(file).unwrap();
     }
 
+    // With only live imports left, a truncated part still prevents a
+    // stopped snapshot until its source can be identified.
+    let live_path = history.join("a.part");
+    let live_part = &live_import.parts[1];
+    let prefix = &live_part[..live_part.len() / 2];
+    fs::write(&live_path, prefix).unwrap();
+    assert!(matches!(
+        backup(&source, &blocked),
+        Err(BackupError::State(airc_state::Error::Malformed(path))) if path == live_path
+    ));
+    assert!(!blocked.try_exists().unwrap());
+    assert_eq!(fs::read(&live_path).unwrap(), prefix);
+
+    airc_state::replace(&live_path, live_part).unwrap();
+    backup(&source, &blocked).unwrap();
+    let repaired = Paths::at(blocked);
+    assert_eq!(
+        fs::read(repaired.history_archives().join("a.part")).unwrap(),
+        *live_part
+    );
+
     // Model an interrupted sweep with only later parts left on disk.
     // The live part sorts first so admission must look past it.
-    fs::write(history.join("a.part"), &live_import.parts[1]).unwrap();
+    let blocked = directory.path().join("blocked-parts");
     fs::write(history.join("b.part"), &deleted_import.parts[1]).unwrap();
     assert!(matches!(
         backup(&source, &blocked),
