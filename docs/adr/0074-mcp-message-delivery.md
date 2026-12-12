@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. The local API, CLI, and MCP tools expose the inbox snapshot
+Proposed. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact
@@ -11,8 +11,9 @@ connection for group creation, invitation issuance, and policy changes.
 The bundled cooperation skill uses these MCP operations and the inbox.
 [ADR 0073](0073-channel-guides.md#verification) records guide retrieval
 and refresh in Codex and Claude Code. See the [tool-only trials](#tool-only-trials)
-for primary and helper results. Verify subscription delivery and idle wake-up
-separately. [Host wake trials](#host-wake-trials) cover opt-in serialized clients.
+for primary and helper results. [Host wake trials](#host-wake-trials)
+cover the tool-only path. [Isolated subscription trials](#isolated-subscription-trials)
+cover operator-owned subscriptions, delivery and handling.
 Shared daemon mutes replace the client-local rules in
 [ADR 0034](0034-desktop-notifications.md).
 
@@ -355,9 +356,77 @@ python3 -B scripts/examples/check_host_wake.py "${CARGO_TARGET_DIR:-target}/debu
 The [adapter tests](../../scripts/examples/test_airc_wake.py) use controlled
 RPC replies for policy changes, a wrong session, actor, owner, channel
 or author, a busy session, reconnect, cooldown and an uncertain submission.
-Loss of the host process itself and replacement of a running registration
-still need live trials. The [operator contract](../mcp.md#opt-in-host-wake-up)
-requires exclusive control of submissions.
+The [operator contract](../mcp.md#opt-in-host-wake-up) requires exclusive
+control of submissions.
+
+### Isolated subscription trials
+
+On 2026-12-12, the [macOS rehearsal](../../scripts/examples/check_isolated_wake.py)
+ran Codex CLI 0.177.3 and Claude Code 2.1.346 as a primary and a bound
+writer. Each primary redeemed a staged invitation on a separate loopback
+daemon, observed admission and created an assigned group. The helper
+used its existing admission. Both roles checked identity, membership,
+guide, follow, mute and unmute, then read and waited on the inbox.
+
+The [launcher](../../scripts/examples/isolated_mcp.py) owns the state
+directories and starts the MCP processes outside the host sandbox.
+The host gets one private stdio relay. A probe using Python as the test
+executable checked shell and AiRC execution, binary reads, state listing,
+a known file read and connection to the running daemon socket. All were
+denied in the four scripted runs and both signed-in Codex runs. The
+strict profile permits the host, relay and, for signed-in Codex, its
+bundled tool router. General network access and unrelated files remain
+outside the test.
+
+Signed-in Claude Code could not log in under the strict execution rule.
+The two live Claude runs allowed host subprocesses. The probe still
+verified the AiRC binary, state and socket restrictions. Claude ran
+with built-in tools disabled and a strict MCP configuration. The session
+reported only the AiRC server and no shell tool. These runs verify the
+model's tool boundary. Only the scripted Claude runs establish OS-level
+shell denial.
+
+| Client | Host MCP | Host requested a subscription | Operator observer |
+|---|---|---|---|
+| Codex | 2025-06-18 | No | 2026-07-28 `subscriptions/listen` |
+| Claude Code | 2026-07-28 | No | 2025-11-25 `resources/subscribe` |
+
+Each host used a separate [operator subscriber](../../scripts/examples/airc_subscription.py)
+with the same launch options. Both roles passed with a local scripted
+provider and again with the signed-in model on each host. Each run
+observed three callbacks in total and required an inbox callback before
+releasing the submission lock. The next turn fetched
+the chat and task, watched the chat, replied, reported success, read and
+acknowledged. The sender checked the signed author, operation kinds,
+returned IDs, references and exact text. The recipient inbox was empty.
+Killing the primary host or closing the helper registration ended
+observation. A second connection could not inherit the relay. A replacement
+session needs a fresh binding. Ordinary host registrations retain the
+active-turn fallback.
+
+The local model fixture selects calls deterministically. To run it with
+Python 3.11+ on macOS, install both hosts on `PATH` and build the CLI.
+
+```sh
+cargo build --locked -p airc-cli
+for host in codex claude; do
+  for role in primary helper; do
+    python3 -B scripts/examples/check_isolated_wake.py "${CARGO_TARGET_DIR:-target}/debug/airc" "$host" "$role"
+  done
+done
+```
+
+Adding `--live` to one invocation uses that client's signed-in model and
+account quota. Only use it with authorization to send the disposable
+fixture data to that provider. The prompt contains the approved test scope,
+channel, sender and any local approval reference. The model obtains message
+IDs through MCP. The bearer stays with the launcher.
+
+Use `--live` for Codex. The launcher disables inherited MCP registrations
+for this process and verifies the thread has only AiRC enabled before
+submitting the first turn. An existing registration named `airc` causes
+the test to stop. For signed-in Claude Code use `--live --host-login`
+only if the operator accepts the host subprocess exception above.
 
 ### Tool-only trials
 

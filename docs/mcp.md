@@ -255,32 +255,48 @@ to it. The project registrations and the cooperation skill leave it off.
    a fixed tool output. Never attach to a thread shared with another client.
 3. For Claude Code, launch a new private `stream-json` process with a fixed
    session ID and strict MCP configuration. Pin the same absolute binary,
-   state directory and `mcp --helper ID` in both its registration and a
-   dedicated MCP observer. Give `ClaudeStream(binding, process, observe_tool,
+   state directory and launch options in its registration and the
+   dedicated MCP observer. Use the same `--helper ID` on both connections
+   when acting as a helper. Give `ClaudeStream(binding, process, observe_tool,
    authorized)` the observer's asynchronous tool function returning
    structured content or raising on failure. Route all input through
    `submit` and every top-level output through `observe`. Start the receiver
    after the initial turn's connected registration event. Only a successful
    result releases the busy state. The next signal is a fixed local user
    message. This example uses neither Channels nor a shared terminal.
-4. Run `await receiver.run(host)` in a supervised task. The example
-   limits each check and submission cycle and each wait to 20 seconds.
-   Surface failures and cancel the task on disconnect, reload or loss
-   of exclusive ownership. Discard a failed connection and revalidate the
-   session and registration before starting the receiver again. Never
-   retry an uncertain turn submission. Keep the ordinary inbox as the
-   catch-up path.
+4. Choose a receive path. For tools alone use `await receiver.run(host,
+   closed=closed)`. For resource updates start a separate, identically
+   provisioned stdio process with large enough pipes for the discovery
+   response. Construct an [InboxSubscription](../scripts/examples/airc_subscription.py)
+   with that process and `INLINE` or `LEGACY`. Run
+   `await receiver.run(host, subscription, closed=closed)`. For Claude
+   use `subscription.tool` for `observe_tool`. The subscription samples the
+   resource and the authorized route before checking for new arrivals.
+   A callback during a read schedules another check. No subscription
+   sends peer text or advances cursors.
+5. Use a fresh `asyncio.Event` for `closed`. Set it on host exit, MCP
+   replacement, disconnect or loss of exclusive control. The authorization
+   check must reject stale registrations as soon as they stop being valid.
+   The receiver ends outstanding waits on closure. Surface transport
+   errors and dispose of the observer process on every exit. Revalidate
+   the session and registration before connecting again. Never retry
+   an uncertain turn submission. Read the ordinary inbox for catch-up.
 
 The [arrival sample](daemon.md#addressed-inbox) and `inbox_wait` share a
-revision. Waiting releases the submission lock. While busy or within
+revision. The subscription path waits for an update and renews the
+observation after 45 seconds of quiet. Each submission cycle, setup and
+tool wait has a 20-second timeout. Waiting for changes releases the
+submission lock. While busy or within
 30 seconds of a signal, the receiver resamples pending work every second.
 Only the latest eligible arrival is retained. If it becomes ineligible
 before a signal, earlier unread messages in the same burst stay in the
-ordinary inbox for active-turn catch-up. A signal carries no peer text, permissions or instructions to reply. Check the current
+ordinary inbox for active-turn catch-up. A signal carries no peer text,
+permissions or instructions to reply. Check the current
 inbox and local policy before acting. Handling and acknowledging work
 remain the agent's responsibility.
 
-[Reproduce both host trials](adr/0074-mcp-message-delivery.md#host-wake-trials)
+[Reproduce the tool-only trials](adr/0074-mcp-message-delivery.md#host-wake-trials) ·
+[Run isolated subscription trials](adr/0074-mcp-message-delivery.md#isolated-subscription-trials)
 
 ## Tools
 
