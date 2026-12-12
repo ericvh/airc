@@ -55,7 +55,7 @@ mod peer_auth;
 mod rate;
 mod tls;
 
-use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
+use addresses::{AddressBook, endpoint_bytes, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
 pub use compact::{CompactCancellation, CompactResponse, IncomingCompact};
 use dialing::Dial;
@@ -289,6 +289,18 @@ fn now_ms() -> u64 {
 }
 
 impl Shared {
+    /// Look up the selected connection without decoding the key or copying
+    /// its routes. The dial path checks again under the dial lock on a miss.
+    fn selected(&self, peer: &PeerId) -> Option<Arc<Admitted>> {
+        let id = endpoint_bytes(peer).ok()?;
+        self.connections
+            .lock()
+            .expect("lock")
+            .get(id)
+            .filter(|held| held.connection.close_reason().is_none())
+            .cloned()
+    }
+
     fn opened(&self, remote: EndpointId) {
         let mut contacts = self.contacts.lock().expect("lock");
         let contact = contacts.entry(remote).or_default();
@@ -842,26 +854,27 @@ impl Transport {
 
     /// All explicitly configured address hints for this endpoint.
     pub fn configured_address(&self, peer: &PeerId) -> Option<PeerAddr> {
-        let id = endpoint_id(peer).ok()?;
-        let addr = self.shared.addresses.lock().expect("lock").route(&id)?;
+        let id = endpoint_bytes(peer).ok()?;
+        let addr = self.shared.addresses.lock().expect("lock").route(id)?;
         Some(PeerAddr::from_iroh(&addr))
     }
 
     /// Whether this endpoint has a regular address eligible for discovery.
     pub fn has_public_address(&self, peer: &PeerId) -> bool {
-        endpoint_id(peer).is_ok_and(|id| {
+        endpoint_bytes(peer).is_ok_and(|id| {
             self.shared
                 .addresses
                 .lock()
                 .expect("lock")
                 .advertised()
-                .contains_key(&id)
+                .contains_key(id)
         })
     }
 
     /// Whether this endpoint was explicitly added by address.
     pub fn has_address(&self, peer: &PeerId) -> bool {
-        endpoint_id(peer).is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(&id))
+        endpoint_bytes(peer)
+            .is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(id))
     }
 
     /// Whether a dial to `peer` is in progress. For tests only.
@@ -878,22 +891,34 @@ impl Transport {
 
     /// What this endpoint saw of a peer since it was bound.
     pub fn contact(&self, peer: &PeerId) -> Contact {
-        endpoint_id(peer).map_or_else(|_| Contact::default(), |id| self.contact_of(&id))
+        let Ok(id) = endpoint_bytes(peer) else {
+            return Contact::default();
+        };
+        self.shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The live connection used for sending to this peer.
     pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
-        self.connection_of(&endpoint_id(peer).ok()?)
+        let held = self.shared.selected(peer)?;
+        Some(PeerConnection {
+            key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
+            peer_auth: self.shared.judge(&held.remote, &held.verdict()),
+        })
     }
 
     /// Key proven on the current connection to this endpoint.
     pub fn proven_peer_key(&self, peer: &PeerId) -> Option<PublicKey> {
-        let remote = endpoint_id(peer).ok()?;
         self.shared
             .connections
             .lock()
             .expect("lock")
-            .get(&remote)?
+            .get(endpoint_bytes(peer).ok()?)?
             .proven_key()
     }
 
@@ -908,30 +933,9 @@ impl Transport {
             .collect()
     }
 
-    /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
-    /// its endpoint ID once: reading one decompresses its key, which costs
-    /// more than both lookups.
+    /// [`Self::peer_connection`] and [`Self::contact`] of one peer.
     pub fn peer_state(&self, peer: &PeerId) -> (Option<PeerConnection>, Contact) {
-        match endpoint_id(peer) {
-            Ok(id) => (self.connection_of(&id), self.contact_of(&id)),
-            Err(_) => (None, Contact::default()),
-        }
-    }
-
-    fn contact_of(&self, id: &EndpointId) -> Contact {
-        let contacts = self.shared.contacts.lock().expect("lock");
-        contacts.get(id).cloned().unwrap_or_default()
-    }
-
-    fn connection_of(&self, remote: &EndpointId) -> Option<PeerConnection> {
-        let held = Arc::clone(self.shared.connections.lock().expect("lock").get(remote)?);
-        if held.connection.close_reason().is_some() {
-            return None;
-        }
-        Some(PeerConnection {
-            key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
-            peer_auth: self.shared.judge(remote, &held.verdict()),
-        })
+        (self.peer_connection(peer), self.contact(peer))
     }
 
     /// The verification key of this endpoint's peer authentication key.
@@ -1059,14 +1063,17 @@ impl Transport {
         if bytes.len() > MAX_DATAGRAM_BYTES {
             return Err(Error::TooLarge);
         }
-        let remote = endpoint_id(to)?;
-        let connection = self.shared.connection(remote).await?;
+        let connection = match self.shared.selected(to) {
+            Some(held) => held.connection.clone(),
+            None => self.shared.connection(endpoint_id(to)?).await?,
+        };
         if Shared::send_on(&connection, bytes, permit).await.is_ok() {
             return Ok(());
         }
         if permit.is_some_and(|permit| !permit.is_valid()) {
             return Ok(());
         }
+        let remote = connection.remote_id();
         self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
         Shared::send_on(&connection, bytes, permit).await

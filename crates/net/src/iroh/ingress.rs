@@ -326,6 +326,11 @@ impl State {
             // time: idle time is not saved up.
             flow.tag = flow.tag.max(virtual_time[flow.class()]);
         }
+        // A single connection can queue one datagram. Avoid reserving a
+        // batch of slots on the first arrival or any slots before it.
+        if flow.queue.capacity() == 0 {
+            flow.queue.reserve_exact(1);
+        }
         flow.queue.push_back(queued);
         self.schedule(&peer, now);
     }
@@ -334,10 +339,9 @@ impl State {
         if self.closed {
             return Take::Closed;
         }
-        while let Some((at, peer)) = self.waiting.first().cloned() {
-            if at > now {
-                break;
-            }
+        while self.waiting.first().is_some_and(|(at, _)| *at <= now) {
+            let (_, peer) = self.waiting.pop_first().expect("due");
+            self.flows.get_mut(&peer).expect("waiting flow").place = None;
             self.schedule(&peer, now);
         }
         let first = |class: usize| self.eligible[class].first().is_some();
@@ -356,13 +360,14 @@ impl State {
         if let Some(at) = self.bytes.above(-1, now) {
             return Take::Until(at);
         }
-        let peer = self.eligible[class].first().expect("chosen").1.clone();
+        let (_, peer) = self.eligible[class].pop_first().expect("chosen");
         let size = self.flows[&peer]
             .queue
             .front()
             .map_or(0, |queued| queued.datagram.bytes.len());
         let cost = self.byte_cost(size);
         let flow = self.flows.get_mut(&peer).expect("an eligible flow exists");
+        flow.place = None;
         let datagram = flow
             .queue
             .pop_front()
@@ -379,8 +384,11 @@ impl State {
             self.served[other] = self.served[other].max(self.served[class]);
             self.virtual_time[other] = self.virtual_time[other].max(self.virtual_time[class]);
         }
-        self.schedule(&peer, now);
-        self.prune(&peer, now);
+        if !flow.queue.is_empty() {
+            self.schedule(&peer, now);
+        } else if flow.connections == 0 {
+            self.prune(&peer, now);
+        }
         Take::Datagram(datagram)
     }
 
@@ -399,8 +407,9 @@ impl State {
         flow.tag = flow.tag.saturating_add(nanos);
         let class = flow.class();
         self.served[class] = self.served[class].saturating_add(nanos);
-        self.schedule(peer, now);
-        self.prune(peer, now);
+        if !flow.queue.is_empty() {
+            self.schedule(peer, now);
+        }
     }
 }
 
@@ -815,8 +824,12 @@ mod tests {
     #[tokio::test]
     async fn a_connection_queues_one_datagram_and_waits_for_room() {
         let ingress = Ingress::new(limits());
-        let _opened = ingress.open(&PeerId(vec![1]), false);
+        let peer = PeerId(vec![1]);
+        let _opened = ingress.open(&peer, false);
+        let capacity = || ingress.state.lock().unwrap().flows[&peer].queue.capacity();
+        assert_eq!(capacity(), 0);
         ingress.push(queued(datagram(1, 1))).await.unwrap();
+        assert_eq!(capacity(), VecDeque::<Queued>::with_capacity(1).capacity());
         let second = tokio::spawn({
             let ingress = Arc::clone(&ingress);
             async move { ingress.push(queued(datagram(1, 2))).await }
