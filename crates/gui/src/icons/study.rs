@@ -2,8 +2,8 @@
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, pos2, vec2};
 use image::RgbaImage;
 
-use super::inspector::render;
-use crate::theme::{BACKGROUND, MUTED, Palette, TEXT, TOOLBAR};
+use super::{Duotone, Icon, inspector::render};
+use crate::theme::{BACKGROUND, MUTED, Palette, RAIL, TEXT, TOOLBAR};
 use crate::visual_study::{Study, WIDTH, label};
 
 /// Centre, point size and usage of each comparison column.
@@ -98,4 +98,50 @@ pub(super) fn grid<T: Copy>(
             line(pos2(x, 9.), pos2(x, size.y));
         }
     })
+}
+
+/// Destinations and actions in rail order.
+pub(super) const RAIL_ITEMS: [(Icon, &str); 7] = [
+    (Icon::Home, "Home"),
+    (Icon::Direct, "DMs"),
+    (Icon::Unread, "Unread"),
+    (Icon::Activity, "Activity"),
+    (Icon::Bookmark, "Later"),
+    (Icon::Join, "Join"),
+    (Icon::Compose, "New"),
+];
+
+/// The full-height rail below the logo, with the same sample profile in each study.
+pub(super) fn rail_items(
+    p: &Painter,
+    pal: Palette,
+    first: Pos2,
+    selected: Icon,
+    paint: impl Fn(Icon, Pos2, Duotone),
+) {
+    for (j, (icon, title)) in RAIL_ITEMS.into_iter().enumerate() {
+        let at = first + vec2(0., 57. * j as f32 + if j >= 5 { 47. } else { 0. });
+        let (ink, bg, col) = if icon == selected {
+            p.rect_filled(Rect::from_center_size(at, vec2(33., 30.)), 8., pal.selected);
+            (TEXT, pal.selected, pal.accent)
+        } else {
+            (MUTED, RAIL, MUTED)
+        };
+        paint(icon, at, Duotone::of(pal, ink, bg));
+        label(
+            p,
+            at + vec2(0., 23.),
+            Align2::CENTER_CENTER,
+            title,
+            10.5,
+            col,
+        );
+    }
+    let avatar = first + vec2(0., 481.);
+    p.rect_filled(
+        Rect::from_center_size(avatar, vec2(30., 30.)),
+        7.,
+        pal.selected,
+    );
+    label(p, avatar, Align2::CENTER_CENTER, "AJ", 13., pal.accent);
 }

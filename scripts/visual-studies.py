@@ -43,6 +43,12 @@ REFINEMENT = Study(
     (*BOTH, "-mint"),
     (("Navigation", ""), ("Composer", "-composer"), ("Send button", "-send")),
 )
+BRAND = Study("Brand mark", "airc-brand", "icons::brand_study::brand_mark", (*BOTH, "-mint"))
+MONOGRAM = Study(
+    "Monogram", "airc-monogram", "icons::brand_study::monogram::monogram",
+    (*BOTH, "-mint"), (("Bubble", ""), ("Ai", "-ai"), ("Letterforms", "-stem")),
+)
+FOLDED = Study("Folded Ai", "airc-folded", "icons::brand_study::monogram::folded_ai", (*BOTH, "-mint"))
 STUDIES = [
     OUTLINED,
     Study("Icon styles", "duotone-styles", "icons::duotone::duotone_styles", BOTH),
@@ -60,6 +66,9 @@ STUDIES = [
     Study("Diff preview", "airc-diff", "message::body::tests::diff_sample"),
     Study("Patch review", "airc-patch", "patch::pane::tests::patch_sample"),
     REFINEMENT,
+    BRAND,
+    MONOGRAM,
+    FOLDED,
 ]
 
 
@@ -109,6 +118,12 @@ def main():
                         help="only the outlined icon comparison")
     single.add_argument("--refinement", dest="only", action="store_const", const=REFINEMENT,
                         help="only the icon refinement study")
+    single.add_argument("--brand", dest="only", action="store_const", const=BRAND,
+                        help="only the brand mark study")
+    single.add_argument("--monogram", dest="only", action="store_const", const=MONOGRAM,
+                        help="only the monogram refinements")
+    single.add_argument("--folded", dest="only", action="store_const", const=FOLDED,
+                        help="only the folded Ai study")
     args = parser.parse_args()
     selection = [args.only] if args.only else STUDIES
     output = args.output.resolve()
@@ -123,7 +138,10 @@ def main():
             html = gallery(staging, selection)
             for png in staging.glob("*.png"):
                 png.replace(output / png.name)
-    filename = {OUTLINED: "outlined.html", REFINEMENT: "refinement.html"}
+    filename = {
+        OUTLINED: "outlined.html", REFINEMENT: "refinement.html",
+        BRAND: "brand.html", MONOGRAM: "monogram.html", FOLDED: "folded.html",
+    }
     path = output / filename.get(args.only, "index.html")
     path.write_text(html, encoding="utf-8")
     print(path)

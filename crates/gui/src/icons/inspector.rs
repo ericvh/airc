@@ -193,7 +193,7 @@ fn glyph_inspector() {
 /// The ordinary paint path must include both the accent fill and the outline.
 #[test]
 fn default_icon_uses_both_tones() {
-    let (_, shapes, _) = run(vec2(40., 40.), None, |ui| {
+    let (_, shapes, _) = run(vec2(40., 40.), PIXELS_PER_POINT, None, |ui| {
         Icon::Lock.paint(ui.painter(), pos2(20., 20.), 17., TEXT);
     });
     let fill = crate::theme::palette().surface();
@@ -237,7 +237,9 @@ fn glyphs_stay_inside_their_square() {
 pub(super) fn assert_fits(name: &str, size: f32, paint: impl Fn(&Painter, Pos2)) {
     let side = size + 16.;
     let center = pos2(side / 2., side / 2.);
-    let (ctx, shapes, _) = run(vec2(side, side), None, |ui| paint(ui.painter(), center));
+    let (ctx, shapes, _) = run(vec2(side, side), PIXELS_PER_POINT, None, |ui| {
+        paint(ui.painter(), center)
+    });
     let mut bounds = Rect::NOTHING;
     for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
         if let Primitive::Mesh(mesh) = primitive.primitive {
@@ -560,6 +562,7 @@ type Texture = (TextureId, ImageData);
 /// its context, shapes, and every texture upload of both frames.
 fn run(
     size: Vec2,
+    density: f32,
     pointer: Option<Pos2>,
     paint: impl Fn(&mut Ui),
 ) -> (Context, Vec<ClippedShape>, Vec<Texture>) {
@@ -577,7 +580,7 @@ fn run(
             .viewports
             .entry(input.viewport_id)
             .or_default()
-            .native_pixels_per_point = Some(PIXELS_PER_POINT);
+            .native_pixels_per_point = Some(density);
         let mut output = ctx.run_ui(input, |ui| paint(ui));
         textures.extend(
             output
@@ -633,11 +636,21 @@ pub(crate) fn render(
     pointer: Option<Pos2>,
     paint: impl Fn(&mut Ui),
 ) -> image::RgbaImage {
-    let (ctx, shapes, textures) = run(size, pointer, paint);
-    let width = (size.x * PIXELS_PER_POINT) as u32;
-    let height = (size.y * PIXELS_PER_POINT) as u32;
+    render_at(size, PIXELS_PER_POINT, pointer, paint)
+}
+
+/// Render at a device's pixel density before magnifying the pixels for comparison.
+pub(super) fn render_at(
+    size: Vec2,
+    density: f32,
+    pointer: Option<Pos2>,
+    paint: impl Fn(&mut Ui),
+) -> image::RgbaImage {
+    let (ctx, shapes, textures) = run(size, density, pointer, paint);
+    let width = (size.x * density) as u32;
+    let height = (size.y * density) as u32;
     let mut pixels = vec![[0.0_f32; 3]; (width * height) as usize];
-    for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+    for primitive in ctx.tessellate(shapes, density) {
         let clip = primitive.clip_rect;
         let Primitive::Mesh(mesh) = primitive.primitive else {
             continue;
@@ -651,6 +664,7 @@ pub(crate) fn render(
             fill_triangle(
                 &mut pixels,
                 (width, height),
+                density,
                 clip,
                 vertices,
                 texture.as_deref(),
@@ -673,16 +687,17 @@ fn to_byte(value: f32) -> u8 {
 fn fill_triangle(
     pixels: &mut [[f32; 3]],
     (width, height): (u32, u32),
+    density: f32,
     clip: Rect,
     vertices: [egui::epaint::Vertex; 3],
     texture: Option<&egui::ColorImage>,
 ) {
-    let q = vertices.map(|v| v.pos * PIXELS_PER_POINT);
+    let q = vertices.map(|v| v.pos * density);
     let area = (q[1] - q[0]).x * (q[2] - q[0]).y - (q[2] - q[0]).x * (q[1] - q[0]).y;
     if area.abs() < 1e-9 {
         return;
     }
-    let clip = Rect::from_min_max(clip.min * PIXELS_PER_POINT, clip.max * PIXELS_PER_POINT);
+    let clip = Rect::from_min_max(clip.min * density, clip.max * density);
     let low = |v: [f32; 3], floor: f32| {
         v.into_iter()
             .fold(f32::MAX, f32::min)

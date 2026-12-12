@@ -2,7 +2,7 @@
 use super::{Duotone, FormatIcon, Icon, Outlined};
 use crate::icons::{
     inspector::{assert_fits, render},
-    study::{COLUMNS, grid},
+    study::{COLUMNS, RAIL_ITEMS, grid},
 };
 use crate::theme::{
     BACKGROUND, BORDER, HOVER, MUTED, PLACEHOLDER, Palette, RAIL, SIDEBAR, SURFACE, TEXT,
@@ -61,16 +61,6 @@ fn plate(p: &Painter, center: Pos2, w: f32, h: f32, radius: f32, fill: C) {
 }
 
 type Row = (Icon, &'static str, &'static str, C);
-
-const RAIL_ITEMS: [(Icon, &str); 7] = [
-    (Icon::Home, "Home"),
-    (Icon::Direct, "DMs"),
-    (Icon::Unread, "Unread"),
-    (Icon::Activity, "Activity"),
-    (Icon::Bookmark, "Later"),
-    (Icon::Join, "Join"),
-    (Icon::Compose, "New"),
-];
 
 fn navigation_rows() -> Vec<Row> {
     let mut rows: Vec<_> = RAIL_ITEMS

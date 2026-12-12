@@ -36,6 +36,9 @@ the window. Switching accents keeps the same position on the sheet.
 | 08–10 · [Glyph inventory](#glyph-sheet), [two-tone navigation](#two-tone-glyphs) and [accent tones](#regenerate-the-tones-board) | The current glyphs, states and colour roles |
 | 11–15 · [Window inspectors](#window-inspectors), [checklist and diff](../crates/gui/src/message/body.rs) and [patch review](../crates/gui/src/patch/pane.rs) | Current application layouts at their native sizes |
 | 16 · [Icon refinement](#icon-refinement) | The original, intermediate and default rail, composer and Send button in context |
+| 17 · [Brand mark](#brand-mark) | The original logo and three alternatives at rail and Dock sizes |
+| 18 · [Monogram](#monogram) | Three speech bubble treatments with a continuous A or a dotted right stroke, including 16 pt samples at two pixel densities |
+| 19 · [Folded Ai](#folded-ai) | A horizontal cut in the right stroke of the A, with variations in tail length and spacing |
 
 Use `--output PATH` to choose another directory. Pass `--gallery-only` to
 rebuild the HTML from an existing set of PNGs. The individual inspector
@@ -122,6 +125,50 @@ also run in the glyph inspector. The formatting toolbar wraps at narrow
 widths and omits the divider when a group starts a line. The editor owns
 draft validation, text changes and keyboard shortcuts.
 
+### Brand mark
+
+Run `python3 scripts/visual-studies.py --brand` and open
+`target/visual-studies/brand.html`. The [study](../crates/gui/src/icons/brand_study.rs)
+compares **A · Original**, **B · Mesh**, **C · Monogram** and **D · Duet**.
+Mesh keeps the three connected peers inside a speech outline. Monogram
+uses the tail of a speech bubble as the crossbar of an A. Duet pairs
+two speech bubbles.
+
+Check the 34 pt mark above Home at **App size**. Later stays selected in
+all four rails. Switch between lavender, pink and mint to compare accent
+colours. The Dock examples use Lavender across all three sheets, except
+for A, which preserves the original mint icon.
+
+### Monogram
+
+Run `python3 scripts/visual-studies.py --monogram` and open
+`target/visual-studies/monogram.html`. All three pages use **C from study 17**
+as the first column. The first two pages pair the same bubble treatments.
+**Bubble** keeps the two strokes of the A joined. **Ai** separates the
+right stroke and adds a dot. **Letterforms** uses the floating bubble in
+three more variations on the lowercase i.
+
+Start with the 16 pt marks at **App size**. Can you see a speech tail
+and, on the second page, a separate dot? The [renderer](../crates/gui/src/icons/brand_study/monogram.rs)
+draws the mark independently at one and two pixels per point. The
+enlargements below the samples show those pixels without smoothing.
+Compare the same marks above Home and on the lavender Dock icons.
+
+### Folded Ai
+
+Run `python3 scripts/visual-studies.py --folded` and open
+`target/visual-studies/folded.html`. **A** repeats the original monogram
+from study 17. In **B · Sketch**, a horizontal cut lets the folded tip of
+the A double as the dot of an i. The speech bubble follows the same
+diagonal as the right leg. **C** widens the space between the tail and
+the left stroke. **D** raises the bottom of the bubble to lengthen its
+tail. Check both gaps at 16 pt, then compare the marks in the rail.
+
+The [application painter](../crates/gui/src/icons/brand.rs) uses **B**
+for the 34 pt rail logo and **C** for marks up to and including 24 pt.
+The mark occupies 64% of the application icon's width, so both the 16 pt
+and 32 pt macOS icons use C at 1× and 2×.
+
 ## Window inspectors
 
 Run the inspectors from the repository root. Replace the corresponding
@@ -161,7 +208,7 @@ The swatches start with Lavender (`#454b83`), the default for AiRC and the
 visual studies, followed by Mint and the eight dark-appearance accents
 from macOS System Settings. The accent applies to selection fills, marks,
 links, toggles, badges, primary buttons, rail glyphs and the rail logo.
-The Dock and bundle icons stay green.
+The Dock and bundle icons stay lavender.
 
 ### Contrast rules
 
@@ -598,7 +645,7 @@ a collision between `AiRC` and `airc` on case-insensitive volumes.
   `Applications` link, the window layout, `Info.plist`, the icon, that the
   binaries contain only arm64, the bundle's signature, and that each program answers
   `--version` with its own name.
-- The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
-  `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
-  draws both. The shapes and colours are constants at its top. It needs
-  `rsvg-convert`, `iconutil`, Pillow, and NumPy.
+- The bundle uses `crates/gui/assets/icon/airc.icns`. The window and
+  Dock use `airc-512.png`. Run `python3 scripts/render-icon.py` on macOS
+  to regenerate both. Cargo renders each size with the [folded Ai painter](#folded-ai)
+  and the default Lavender palette. `iconutil` packages the ten images.

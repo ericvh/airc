@@ -22,33 +22,9 @@ pub(super) fn rail(pal: Palette) -> RgbaImage {
                 Rect::from_center_size(center(105.), vec2(34., 34.)),
                 pal,
             );
-            for (j, (icon, title)) in RAIL_ITEMS.into_iter().enumerate() {
-                let at = center(157. + 57. * j as f32 + if j >= 5 { 47. } else { 0. });
-                let (ink, bg, col) = if j == 0 {
-                    plate(p, at, 33., 30., 8., pal.selected);
-                    (TEXT, pal.selected, pal.accent)
-                } else {
-                    (MUTED, RAIL, MUTED)
-                };
-                v.paint(p, icon, at, 21., Duotone::of(pal, ink, bg));
-                label(
-                    p,
-                    at + vec2(0., 23.),
-                    Align2::CENTER_CENTER,
-                    title,
-                    10.5,
-                    col,
-                );
-            }
-            plate(p, center(638.), 30., 30., 7., pal.selected);
-            label(
-                p,
-                center(638.),
-                Align2::CENTER_CENTER,
-                "AJ",
-                13.,
-                pal.accent,
-            );
+            crate::icons::study::rail_items(p, pal, center(157.), Icon::Home, |icon, at, tones| {
+                v.paint(p, icon, at, 21., tones);
+            });
             sidebar(p, v, pal, x + 64.);
         }
     })

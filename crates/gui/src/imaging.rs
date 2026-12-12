@@ -13,7 +13,8 @@ pub(crate) fn readable_format(bytes: &[u8]) -> Option<ImageFormat> {
         .filter(ImageFormat::reading_enabled)
 }
 
-/// Decodes a PNG bundled with the application into texture pixels.
+/// Decodes a reference PNG for the visual studies.
+#[cfg(test)]
 pub(crate) fn bundled_png(bytes: &[u8]) -> Option<ColorImage> {
     let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
         .ok()?

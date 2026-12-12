@@ -599,7 +599,8 @@ device preferences, connections and countdowns. It lives in the
 **Lavender** is the default. AiRC keeps your saved accent, including Mint.
 Under **Settings → Appearance → Accent colour**, choose from ten swatches,
 a custom colour or **System** on macOS. Changes apply immediately to
-selections, links, badges and controls. The app and Dock icons stay green.
+selections, links, badges, controls and the rail logo. The application
+and Dock icons stay lavender.
 **System** reads the macOS accent at launch and on focus. Other platforms
 use Lavender for that setting.
 [Colour and contrast rules](gui-development.md#accent-colour)

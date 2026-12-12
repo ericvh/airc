@@ -447,6 +447,7 @@ pub(crate) fn control(
         .on_hover_text(style.label)
 }
 
+mod brand;
 pub(crate) mod checklist;
 mod outlined;
 
@@ -455,6 +456,9 @@ mod rounded;
 
 #[cfg(test)]
 pub(crate) mod inspector;
+
+#[cfg(test)]
+mod brand_study;
 
 #[cfg(test)]
 mod outline_study;

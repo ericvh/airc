@@ -302,10 +302,7 @@ impl<'a> Outlined<'a> {
             }
 
             Icon::Brand => {
-                line(&[(4.5, 17.5), (12., 6.), (19.5, 17.5)]);
-                for at in [(4.5, 17.5), (12., 6.), (19.5, 17.5)] {
-                    self.round(at, 2.65);
-                }
+                super::brand::Fold::for_size(size).paint(self.p, self.c, size, ink, accent_fill)
             }
             Icon::Pencil => {
                 outline(&[
