@@ -9,6 +9,7 @@ struct Storage {
     _temp: tempfile::TempDir,
     paths: Paths,
     store: Entries,
+    publish: PublishCredential,
     original: Zeroizing<Vec<u8>>,
     before: Option<Keys>,
     prior_peer: Option<PublicKey>,
@@ -38,6 +39,7 @@ impl Storage {
             _temp,
             paths,
             store: Entries::default(),
+            publish: publish_credential,
             original: Zeroizing::default(),
             before: None,
             prior_peer: None,
@@ -63,7 +65,7 @@ impl Storage {
         Keys::read_file(&self.paths).unwrap()
     }
     fn load(&self) -> Result<Keys, Error> {
-        Keys::load_with(&self.paths, self.password(), &self.store)
+        Keys::load_with(&self.paths, self.password(), &self.store, self.publish)
     }
     fn check_identity(&self, keys: &Keys) {
         if let Some(before) = &self.before {
@@ -124,6 +126,68 @@ fn v2(s: &mut Storage, name: String, mode: String) {
     ));
     s.prior_credential = s.file().credential;
     s.before = Some(keys);
+}
+
+#[given(regex = r"^a (classic|post-quantum|hybrid) identity in credential storage$")]
+fn stored(s: &mut Storage, name: String) {
+    create(s, name);
+    Keys::move_to_credentials(&s.paths, None, &s.store).unwrap();
+    s.original = s.bytes();
+}
+
+#[given("directory sync is unavailable")]
+fn unavailable(s: &mut Storage) {
+    s.publish = |paths, file, original| {
+        write_key_file(&paths.keys(), file, original)?;
+        Ok(false)
+    };
+}
+
+#[given("directory sync is unsuccessful")]
+fn fail_sync(s: &mut Storage) {
+    s.publish = |paths, file, original| {
+        write_key_file(&paths.keys(), file, original)?;
+        Err(io_at(&paths.keys())(std::io::ErrorKind::StorageFull.into()))
+    };
+}
+
+#[when("I restore the previous key file")]
+fn restore(s: &mut Storage) {
+    airc_state::replace(&s.paths.keys(), &s.original).unwrap();
+    s.opened = None;
+    s.publish = publish_credential;
+}
+
+#[then("the operation returns the same identity")]
+fn completed(s: &mut Storage) {
+    assert!(s.failure.is_none());
+    s.check_identity(s.opened.as_ref().expect("returned keys"));
+}
+
+#[then("the operation reports the I/O error")]
+fn sync_error(s: &mut Storage) {
+    assert!(matches!(&s.failure, Some(Error::Io { path, source })
+        if *path == s.paths.keys() && source.kind() == std::io::ErrorKind::StorageFull));
+}
+
+#[then("the new file opens the same identity with a new peer authentication key")]
+fn replacement(s: &mut Storage) {
+    let file = s.file();
+    assert_eq!(file.version, KEY_FILE_VERSION);
+    let old = s.prior_credential.as_ref().expect("previous credential");
+    let current = file.credential.expect("replacement credential");
+    assert!(current.id() != old.id());
+    let keys = s.load().expect("open the replacement file");
+    s.check_identity(&keys);
+    if s.version == KEY_FILE_VERSION {
+        assert_ne!(
+            Hybrid.sig_public(&keys.peer_auth).unwrap(),
+            *s.prior_peer.as_ref().unwrap()
+        );
+    }
+    if let Some(opened) = &s.opened {
+        assert!(keys.peer_auth.expose() == opened.peer_auth.expose());
+    }
 }
 
 #[given("the credential store refuses writes")]
@@ -206,6 +270,12 @@ fn open(s: &mut Storage) {
             s.failure = Some(e);
         }
     }
+}
+
+#[then("the opened keys match the original identity and peer authentication key")]
+fn restored(s: &mut Storage) {
+    assert_eq!(s.version, KEY_FILE_VERSION);
+    identity(s);
 }
 
 #[then("the opened keys match the original identity")]
@@ -356,7 +426,16 @@ fn seal(s: &mut Storage) {
 fn rotate(s: &mut Storage) {
     s.prior_credential = s.file().credential;
     s.prior_peer = Keys::public(&s.paths).unwrap().peer_auth;
-    s.opened = Some(Keys::rotate_peer_auth_with(&s.paths, s.password(), &s.store).unwrap());
+    match Keys::rotate_peer_auth_with(&s.paths, s.password(), &s.store, s.publish) {
+        Ok(keys) => {
+            s.opened = Some(keys);
+            s.failure = None;
+        }
+        Err(e) => {
+            s.opened = None;
+            s.failure = Some(e);
+        }
+    }
 }
 
 #[then("the peer authentication key changed")]
@@ -441,7 +520,9 @@ fn failed(s: &mut Storage, expected: String) {
             ..
         }) => "future version",
         Some(Error::CredentialStore(_)) => "credential store",
-        Some(Error::Io { .. }) => "backup conflict",
+        Some(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            "backup conflict"
+        }
         Some(Error::Passphrase) => "wrong passphrase",
         _ => "no matching failure",
     };

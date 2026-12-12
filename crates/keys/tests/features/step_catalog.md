@@ -43,3 +43,11 @@
 | Given | `^a key file with (null version\|explicit version one\|short secrets\|future version)$` | [Keys](../../src/tests/behaviour.rs) |
 | When | `I inspect the public keys` | [Keys](../../src/tests/behaviour.rs) |
 | Then | `^the failure is (malformed\|future version\|credential store\|backup conflict\|wrong passphrase)$` | [Keys](../../src/tests/behaviour.rs) |
+| Given | `^a (classic\|post-quantum\|hybrid) identity in credential storage$` | [Keys](../../src/tests/behaviour.rs) |
+| Given | `directory sync is unavailable` | [Keys](../../src/tests/behaviour.rs) |
+| Given | `directory sync is unsuccessful` | [Keys](../../src/tests/behaviour.rs) |
+| When | `I restore the previous key file` | [Keys](../../src/tests/behaviour.rs) |
+| Then | `the operation returns the same identity` | [Keys](../../src/tests/behaviour.rs) |
+| Then | `the operation reports the I/O error` | [Keys](../../src/tests/behaviour.rs) |
+| Then | `the new file opens the same identity with a new peer authentication key` | [Keys](../../src/tests/behaviour.rs) |
+| Then | `the opened keys match the original identity and peer authentication key` | [Keys](../../src/tests/behaviour.rs) |

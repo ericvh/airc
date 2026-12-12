@@ -319,8 +319,15 @@ Invalid settings stop startup.
 
 - `airc init --credential-store` creates an identity whose private keys are
   held by the system credential store. `airc identity store` moves an
-  existing identity's signing, KEM, and endpoint secrets there. The public
-  keys and a credential reference remain in `keys.json`.
+  existing identity's signing, KEM, endpoint and peer authentication
+  secrets there. The public keys and a credential reference remain in
+  `keys.json`. Upgrading a version 2 identity or rotating the peer
+  authentication key writes a new credential before replacing that
+  reference. The previous entry
+  remains available until directory sync confirms the replacement.
+  If sync fails after the rename, the operation reports an I/O error.
+  Either file can still open the identity with its own credential.
+  See [peer authentication](#peer-authentication) before retrying rotation.
 - `airc identity protect --keyring` stores the existing key-file passphrase,
   or generates one for unprotected keys. Its account name is a
   suite-qualified fingerprint. Existing legacy account names remain readable.
@@ -672,6 +679,10 @@ airc peer auth rotate                # replace this daemon's key
   credential store) and signs later proofs with it. Pins of the former key
   on other daemons then give `unpinned`; give them the new key through a
   trusted route. A new key is never accepted on the strength of the former.
+  If directory sync fails after replacement, the daemon keeps signing
+  with its previous key while the file can already hold the new key.
+  Restart the daemon and check `airc peer auth show` before retrying
+  rotation or distributing a pin.
 - `daemon run`, `service start`, and `service run` accept
   `--require-peer-auth`. The daemon then uses a peer connection only once the
   peer proved possession of a pinned key; a connection on `airc/1` (an

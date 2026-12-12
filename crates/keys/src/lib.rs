@@ -43,6 +43,19 @@ use file::{
     passphrase_key, remove_clear_backups, write_key_file,
 };
 
+// Publish the reference and report whether the directory entry is durable.
+type PublishCredential = fn(&Paths, &KeyFile, Option<(u32, &[u8])>) -> Result<bool, Error>;
+
+fn publish_credential(
+    paths: &Paths,
+    file: &KeyFile,
+    original: Option<(u32, &[u8])>,
+) -> Result<bool, Error> {
+    write_key_file(&paths.keys(), file, original)?;
+    // Both replacement paths in airc-state already sync the parent on Unix.
+    Ok(cfg!(unix))
+}
+
 /// A failure of the system credential store.
 fn credential_store(error: keyring::Error) -> Error {
     Error::CredentialStore(Box::new(error))
@@ -107,7 +120,7 @@ impl Keys {
         create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
         let _lock = key_update_lock(paths)?;
         let keys = Self::new_identity(paths, suite)?;
-        keys.write_credentials(paths, &SystemCredentials, None)?;
+        keys.write_credentials(paths, &SystemCredentials, None, publish_credential)?;
         Ok(keys)
     }
 
@@ -219,13 +232,14 @@ impl Keys {
     /// current version under the same protection, keeping the original as
     /// `keys.json.vN`.
     pub fn load(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
-        Self::load_with(paths, passphrase, &SystemCredentials)
+        Self::load_with(paths, passphrase, &SystemCredentials, publish_credential)
     }
 
     fn load_with(
         paths: &Paths,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<Self, Error> {
         let document = Self::read_document(paths)?;
         if document.original.is_none() {
@@ -236,7 +250,7 @@ impl Keys {
         let document = Self::read_document(paths)?;
         let keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
         if document.original.is_some() {
-            keys.rewrite(paths, &document, passphrase, credentials)?;
+            keys.rewrite(paths, &document, passphrase, credentials, publish)?;
         }
         Ok(keys)
     }
@@ -250,6 +264,7 @@ impl Keys {
         document: &KeyDocument,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<(), Error> {
         let file = &document.file;
         let original = document.legacy_bytes();
@@ -266,7 +281,7 @@ impl Keys {
                 )
             }
             (None, Some(reference)) => {
-                if self.write_credentials(paths, credentials, original)? {
+                if self.write_credentials(paths, credentials, original, publish)? {
                     credentials.delete(reference);
                 }
                 Ok(())
@@ -281,19 +296,20 @@ impl Keys {
         paths: &Paths,
         passphrase: Option<&SecretString>,
     ) -> Result<Self, Error> {
-        Self::rotate_peer_auth_with(paths, passphrase, &SystemCredentials)
+        Self::rotate_peer_auth_with(paths, passphrase, &SystemCredentials, publish_credential)
     }
 
     fn rotate_peer_auth_with(
         paths: &Paths,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
+        publish: PublishCredential,
     ) -> Result<Self, Error> {
         let _lock = key_update_lock(paths)?;
         let document = Self::read_document(paths)?;
         let mut keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
         keys.peer_auth = new_peer_auth()?;
-        keys.rewrite(paths, &document, passphrase, credentials)?;
+        keys.rewrite(paths, &document, passphrase, credentials, publish)?;
         Ok(keys)
     }
 
@@ -469,7 +485,12 @@ impl Keys {
         if file.credential.is_some() {
             return remove_clear_backups(paths);
         }
-        let durable = keys.write_credentials(paths, credentials, document.legacy_bytes())?;
+        let durable = keys.write_credentials(
+            paths,
+            credentials,
+            document.legacy_bytes(),
+            publish_credential,
+        )?;
         if durable && file.sealed.is_some() && file.passphrase_in_store != Some(false) {
             for entry in passphrase_entries(file) {
                 let _ = entry.delete_credential();
@@ -483,6 +504,7 @@ impl Keys {
         paths: &Paths,
         credentials: &impl CredentialStore,
         original: Option<(u32, &[u8])>,
+        publish: PublishCredential,
     ) -> Result<bool, Error> {
         let (mut file, secrets) = self.file_parts()?;
         let reference = CredentialRef::generate()?;
@@ -491,11 +513,18 @@ impl Keys {
             .put(&reference, &plain)
             .map_err(credential_store)?;
         file.credential = Some(reference.clone());
-        if let Err(error) = write_key_file(&paths.keys(), &file, original) {
-            credentials.delete(&reference);
-            return Err(error);
-        }
-        sync_key_directory(paths)
+        publish(paths, &file, original).inspect_err(|_| {
+            // A directory flush can fail after the rename. Under the writer
+            // lock, discard only an entry the visible file cannot need.
+            let unused = match Self::read_file(paths) {
+                Ok(visible) => visible.credential.as_ref() != Some(&reference),
+                Err(Error::Uninitialized(_)) => true,
+                Err(_) => false,
+            };
+            if unused {
+                credentials.delete(&reference);
+            }
+        })
     }
 }
 
