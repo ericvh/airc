@@ -15,7 +15,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 33 proposals. The plan
+The [ADR index](adr/README.md) lists 34 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -55,6 +55,14 @@ branch push and a second host's review.
 for source lines, related references and inline sub-channel mentions.
 Review the [snapshot workflow](gui-messages.md#making-a-private-snapshot)
 and verify native interactions across thread layouts.
+
+[ADR 0083](adr/0083-daemon-activity-observability.md) proposes extending
+the [daemon activity inspector](gui-connections.md#inspect-activity) and
+adding [operator metrics](adr/0083-daemon-activity-observability.md#operator-metrics-for-relays-and-mailboxes).
+It is unranked. Start the desktop work with colour modes, a peer overview
+and queue pressure using the existing capture. For historical monitoring,
+verify scraping the pinned iroh relay, then add the mailbox storage
+exporter and rehearse both targets in Grafana.
 
 #### Implemented proposals awaiting review
 
