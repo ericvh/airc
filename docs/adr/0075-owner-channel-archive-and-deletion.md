@@ -515,6 +515,13 @@ owner stayed offline. After the second member restarted and reconnected,
 the writer applied the same proof, reported local purge complete and
 refused reads with `deleted_channel`. The second member listed both a
 receipt and a signed deletion claim for the writer's endpoint.
+
+After both daemons stopped, a backup taken before revocation reopened
+at the same writer endpoint on signing hold. The earlier message was
+readable offline. The second member restarted and delivered the same
+proof again. After local purge the signing hold listed no channels.
+After another offline restart the restored writer retained the proof,
+reported purge complete and refused reads with `deleted_channel`.
 Run `cargo test --locked -p airc-cli --test cli restarted_member_delivers_deletion_to_a_former_writer`.
 
 In five [partition scenarios](../../crates/node/tests/features/sim/lifecycle/partition.feature),
