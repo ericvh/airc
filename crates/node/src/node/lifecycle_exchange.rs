@@ -449,11 +449,7 @@ mod tests {
             TransportKind::InMemory,
             Box::new(OsEntropy),
         );
-        assert!(
-            invitee
-                .pull_lifecycle(&issuer, archive.clone(), 0)
-                .is_some()
-        );
+        assert!(invitee.pull_lifecycle(&issuer, archive, 0).is_some());
         let pull = invitee.lifecycle_transfers.pulls.get_mut(&issuer).unwrap();
         pull.bytes.extend(b"first page");
         pull.progress_ms = 1;
