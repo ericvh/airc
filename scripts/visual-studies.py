@@ -38,6 +38,11 @@ OUTLINED = Study(
         ("Settings and channels", "-settings"),
     ),
 )
+REFINEMENT = Study(
+    "Icon refinement", "airc-refinement", "icons::outlined::refinement::icon_refinement",
+    (*BOTH, "-mint"),
+    (("Navigation", ""), ("Composer", "-composer"), ("Send button", "-send")),
+)
 STUDIES = [
     OUTLINED,
     Study("Icon styles", "duotone-styles", "icons::duotone::duotone_styles", BOTH),
@@ -54,6 +59,7 @@ STUDIES = [
     Study("Checklist progress", "airc-checklist", "message::body::tests::checklist_sample"),
     Study("Diff preview", "airc-diff", "message::body::tests::diff_sample"),
     Study("Patch review", "airc-patch", "patch::pane::tests::patch_sample"),
+    REFINEMENT,
 ]
 
 
@@ -98,9 +104,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/visual-studies")
     parser.add_argument("--gallery-only", action="store_true", help="reuse existing PNGs")
-    parser.add_argument("--outlined", action="store_true", help="only the outlined icon comparison")
+    single = parser.add_mutually_exclusive_group()
+    single.add_argument("--outlined", dest="only", action="store_const", const=OUTLINED,
+                        help="only the outlined icon comparison")
+    single.add_argument("--refinement", dest="only", action="store_const", const=REFINEMENT,
+                        help="only the icon refinement study")
     args = parser.parse_args()
-    selection = [OUTLINED] if args.outlined else STUDIES
+    selection = [args.only] if args.only else STUDIES
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if args.gallery_only:
@@ -113,7 +123,8 @@ def main():
             html = gallery(staging, selection)
             for png in staging.glob("*.png"):
                 png.replace(output / png.name)
-    path = output / ("outlined.html" if args.outlined else "index.html")
+    filename = {OUTLINED: "outlined.html", REFINEMENT: "refinement.html"}
+    path = output / filename.get(args.only, "index.html")
     path.write_text(html, encoding="utf-8")
     print(path)
 

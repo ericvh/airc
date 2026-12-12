@@ -35,6 +35,7 @@ the window. Switching accents keeps the same position on the sheet.
 | 05–07 · [Rail selection, state pairs and contrast](../crates/gui/src/icons/duotone.rs) | Eleven selection treatments, the change from idle to selected and the measured contrast ratios |
 | 08–10 · [Glyph inventory](#glyph-sheet), [two-tone navigation](#two-tone-glyphs) and [accent tones](#regenerate-the-tones-board) | The current glyphs, states and colour roles |
 | 11–15 · [Window inspectors](#window-inspectors), [checklist and diff](../crates/gui/src/message/body.rs) and [patch review](../crates/gui/src/patch/pane.rs) | Current application layouts at their native sizes |
+| 16 · [Icon refinement](#icon-refinement) | The original, intermediate and default rail, composer and Send button in context |
 
 Use `--output PATH` to choose another directory. Pass `--gallery-only` to
 rebuild the HTML from an existing set of PNGs. The individual inspector
@@ -96,6 +97,30 @@ For just the PNGs, run
 The test writes `airc-icons.png` and `airc-icons-pink.png` for the overview
 and adds a page name to each further pair. Set `AIRC_BOARDS` to change the
 destination from `airc-boards` in the system temporary directory.
+
+### Icon refinement
+
+Run `python3 scripts/visual-studies.py --refinement` and open
+`target/visual-studies/refinement.html`. Choose **App size** to judge the
+controls at their usual size. The [renderer](../crates/gui/src/icons/outlined/refinement.rs)
+uses the same letters throughout. **C · Simple** is the app default. It
+uses the production painter, with a list for Activity, a bell for Notices
+and a plus to attach a file. **A** preserves the previous outlined icons.
+**B** adjusts their spacing and weight. A and B live in the test build.
+
+| Page | What to inspect |
+|---|---|
+| Navigation | Compare the full rail and sidebar, especially the 15 pt conversation icons, the Join arrow and the difference between Activity and the Notices bell. |
+| Composer | Compare all eleven formatting tools, attachment and Send with an empty draft and while writing. Bold is hovered in the second set. |
+| Send button | Compare the 19 pt glyph in a 42 × 27 pt target when disabled, ready and hovered or focused. The enlarged views magnify the actual pixels four times. |
+
+Switch between lavender, pink and mint to check the controls against
+different accent colours. The mockups use sample conversations and drafts.
+They share the rail logo, formatting glyphs, dividers and Send rendering
+with the app. The [composer widgets](../crates/gui/src/widgets/compose.rs)
+also run in the glyph inspector. The formatting toolbar wraps at narrow
+widths and omits the divider when a group starts a line. The editor owns
+draft validation, text changes and keyboard shortcuts.
 
 ## Window inspectors
 
@@ -213,9 +238,15 @@ cargo test -p airc-gui --lib glyph_inspector -- --ignored --nocapture
 ```
 
 The inspector renders each glyph at 72 points over its design grid and
-at 13, 17 and 21 points. A panel shows the rail, sidebar rows, header
-toolbar, message actions with one hovered control, menu, caption and
-composer.
+at 13, 17 and 21 points. A panel shows the rail, sidebar rows, conversation
+header, message actions with one hovered control, menu, caption and composer.
+
+The inspector and the app share [`ConversationHeader`](../crates/gui/src/widgets/conversation_header.rs).
+Its 50 pt toolbar uses a 17 pt title and 19 pt icons. Each action keeps a
+34 × 32 pt target as the pane narrows. The title truncates to fit the space
+left by the controls. Hover over it to see the full path. The app supplies
+the menu actions and displays sub-channel information and history controls
+below the toolbar.
 
 - `AIRC_GLYPHS` sets the output path. The default is `airc-glyphs.png`
   in the temporary directory.

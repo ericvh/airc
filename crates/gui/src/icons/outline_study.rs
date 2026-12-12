@@ -66,7 +66,7 @@ fn context(p: &Painter, pal: Palette, b: bool, y: f32) {
         Icon::Home,
         Icon::Direct,
         Icon::Unread,
-        Icon::Bell,
+        Icon::Activity,
         Icon::Bookmark,
         Icon::Compose,
     ]
@@ -213,9 +213,9 @@ fn page(icon: Icon) -> Page {
     match icon {
         Lock | Gear | Calendar | Folder | Trash | Forward => Page::Overview,
         Direct | Bookmark | BookmarkRemove | Compose | Pencil | Smile | Reply | React | Copy
-        | Send | Picture | Unread => Page::Messages,
+        | Attach | Send | Picture | Unread => Page::Messages,
         Home | Join | Leave | Person | PersonAdd | PersonRemove | Channel | Branch | Feed
-        | Bell | BellOff => Page::People,
+        | Activity | Bell | BellOff => Page::People,
         Eye | EyeOff | Hourglass | Unlock | ShieldCheck | Key | Clock | History | Archive
         | RestoreArchive => Page::Access,
         Brand | Info | Help | Search | FindInList | Issue | ChangeRequest | Commit | Terminal

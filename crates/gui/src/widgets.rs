@@ -5,7 +5,11 @@ use egui::{
     Align, Color32, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, Stroke, Ui, vec2,
 };
 
+pub(crate) mod compose;
+mod conversation_header;
 mod segments;
+
+pub(crate) use conversation_header::{ConversationHeader, HeaderAction};
 
 pub(crate) use segments::{segments, segments_sized};
 
@@ -13,6 +17,40 @@ use crate::icons::Icon;
 use crate::theme::{
     self, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, accent, literal,
 };
+
+/// Paints the bubble of the application's icon over `badge`, in the
+/// accent. `airc-bubble.png` is the bubble cut out of `airc-512.png`,
+/// without the dark square behind it; its mint pixels are moved to the
+/// accent with [`crate::theme::retint`], once per accent change.
+pub(crate) fn brand(ui: &Ui, badge: egui::Rect, palette: theme::Palette) {
+    let id = Id::unique("application-icon");
+    let source = palette.source;
+    let texture = ui
+        .data(|data| data.get_temp::<(Color32, egui::TextureHandle)>(id))
+        .filter(|(made, _)| *made == source)
+        .map(|(_, texture)| texture)
+        .or_else(|| {
+            let bytes = include_bytes!("../assets/icon/airc-bubble.png");
+            let mut image = crate::imaging::bundled_png(bytes)?;
+            if source != crate::theme::Palette::MINT.source {
+                for pixel in image.pixels_mut() {
+                    *pixel = crate::theme::retint(*pixel, source);
+                }
+            }
+            let texture =
+                ui.ctx()
+                    .load_texture("application icon", image, egui::TextureOptions::LINEAR);
+            ui.data_mut(|data| data.insert_temp(id, (source, texture.clone())));
+            Some(texture)
+        });
+    match texture {
+        Some(texture) => egui::Image::new((texture.id(), badge.size())).paint_at(ui, badge),
+        None => {
+            ui.painter().rect_filled(badge, 9.0, palette.selected);
+            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, palette.on_selected);
+        }
+    }
+}
 
 /// How a daemon, a peer, or a setting stands, as its dot shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,6 +12,9 @@
 
 ## Composer
 
+Choose the plus to attach a file. The circular up arrow takes the accent
+colour when the message is ready to send. Click it to send.
+
 By default, Enter sends and Shift+Enter inserts a newline. To send with
 Command/Ctrl+Enter, change **Settings → Messages**. **Saved on this daemon**
 appears briefly after the daemon commits the message. Replies keep a link

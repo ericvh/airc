@@ -359,7 +359,7 @@ impl Icon {
                 pen.path(&[(11., 12.), (21.25, 12.), (21.25, 16.)]);
                 pen.line((17., 12.), (17., 15.));
             }
-            Self::Bell | Self::BellOff => pen.bell(matches!(self, Self::BellOff)),
+            Self::Activity | Self::Bell | Self::BellOff => pen.bell(matches!(self, Self::BellOff)),
             Self::Feed => {
                 pen.dot(5., 19., 1.6);
                 pen.curve(&arc((5., 19.), 7.5, -90., 0.), false);
@@ -395,7 +395,7 @@ impl Icon {
                 pen.line((16., 3.), (16., 7.));
                 pen.dot(12., 15.5, 1.5);
             }
-            Self::Folder => {
+            Self::Attach | Self::Folder => {
                 pen.shape_r(
                     &[
                         (2.5, 19.5),
@@ -569,7 +569,7 @@ impl Icon {
                     |i| if i == 1 { 2.0 } else { 0.0 },
                 ),
             ],
-            Self::Bell => {
+            Self::Activity => {
                 let mut dome = arc((12., 9.5), 6., 180., 360.);
                 dome.extend([(18., 15.), (6., 15.)]);
                 vec![dome, vec![(6., 14.), (18., 14.), (19.5, 17.), (4.5, 17.)]]
@@ -650,7 +650,7 @@ impl Icon {
                 true,
                 |i| if i < 2 { 2.0 } else { 0.0 },
             )),
-            Self::Bell => {
+            Self::Activity => {
                 let mut clapper = arc((12., 19.), 2.5, 0., 180.);
                 clapper.push((14.5, 19.));
                 fill(&clapper);
