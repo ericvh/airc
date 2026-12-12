@@ -1,7 +1,7 @@
 use super::*;
 use airc_proto::lifecycle::{
     ArchiveBoundary, ArchiveStructuralRange, DeletionClaim, LifecycleApproval, LifecycleApprover,
-    LifecycleAuthorityHead, LifecycleEvidence, LifecycleExchange, LifecycleProof,
+    LifecycleAuthorityHead, LifecycleClaim, LifecycleEvidence, LifecycleExchange, LifecycleProof,
     LifecycleSeatTransfer, LifecycleStatement, SeatTransferStatement,
 };
 use airc_proto::migration::{MigrationHead, MigrationHistory};
@@ -1100,24 +1100,33 @@ fn deletion_claim(
 }
 
 #[when(
-    regex = r"^(\w+) sends (\w+) a signed deletion claim (for another proof|for another endpoint|from the future|that has expired)$"
+    regex = r"^(\w+) sends (\w+) a signed (archive|deletion) claim (for the selected proof|for another proof|for another endpoint|from the future|that has expired)$"
 )]
-fn unrelated_claim(s: &mut Scenario, actor: String, receiver: String, change: String) {
+fn signed_claim(s: &mut Scenario, actor: String, receiver: String, action: String, change: String) {
+    match action.as_str() {
+        "archive" => deliver_claim::<true>(s, &actor, &receiver, &change),
+        "deletion" => deliver_claim::<false>(s, &actor, &receiver, &change),
+        _ => unreachable!(),
+    }
+}
+
+fn deliver_claim<const ARCHIVE: bool>(s: &mut Scenario, actor: &str, receiver: &str, change: &str) {
     let c = s.channel();
     let now = c.world.now_ms;
-    let from = c.participants[&actor].0.clone();
-    let to = c.participants[&receiver].0.clone();
+    let from = c.participants[actor].0.clone();
+    let to = c.participants[receiver].0.clone();
     let node = c.world.node(&to);
     let (_, proof) = node.lifecycle_status(&c.id).unwrap().selected.unwrap();
-    let (secret, signer) = key(&actor);
-    let mut claim = DeletionClaim {
+    let (secret, signer) = key(actor);
+    let mut claim = LifecycleClaim::<ARCHIVE> {
         proof: proof.clone(),
         signer,
         transport: airc_proto::TransportKind::InMemory,
         endpoint: from.0.clone(),
         issued_ms: now,
     };
-    match change.as_str() {
+    match change {
+        "for the selected proof" => {}
         "for another proof" => {
             claim.proof = airc_proto::lifecycle::LifecycleProofRef::new(
                 c.id.clone(),
