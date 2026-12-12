@@ -73,7 +73,7 @@ pub(crate) fn rail(
                 let top = ui.cursor().top();
                 let (badge, response) =
                     ui.allocate_exact_size(Vec2::splat(BRAND_SIZE), Sense::hover());
-                brand(ui, badge);
+                crate::widgets::brand(ui, badge, theme::palette());
                 response.on_hover_text("Agents In Real Conversation");
                 ui.add_space(brand_gap);
                 for (view, icon, label, id, badge) in [
@@ -95,7 +95,7 @@ pub(crate) fn rail(
                         action = Some(RailAction::Scope(view));
                     }
                 }
-                if Icon::Bell
+                if Icon::Activity
                     .destination(
                         ui,
                         Id::unique("rail-activity"),
@@ -179,41 +179,6 @@ pub(crate) fn rail(
         }
     });
     action
-}
-
-/// Paints the bubble of the application's icon over `badge`, in the
-/// accent. `airc-bubble.png` is the bubble cut out of `airc-512.png`,
-/// without the dark square behind it; its mint pixels are moved to the
-/// accent with [`crate::theme::retint`], once per palette generation.
-fn brand(ui: &Ui, badge: Rect) {
-    let id = Id::unique("application-icon");
-    let generation = crate::theme::generation();
-    let texture = ui
-        .data(|data| data.get_temp::<(u64, egui::TextureHandle)>(id))
-        .filter(|(made, _)| *made == generation)
-        .map(|(_, texture)| texture)
-        .or_else(|| {
-            let bytes = include_bytes!("../assets/icon/airc-bubble.png");
-            let mut image = crate::imaging::bundled_png(bytes)?;
-            let source = crate::theme::palette().source;
-            if source != crate::theme::Palette::MINT.source {
-                for pixel in image.pixels_mut() {
-                    *pixel = crate::theme::retint(*pixel, source);
-                }
-            }
-            let texture =
-                ui.ctx()
-                    .load_texture("application icon", image, egui::TextureOptions::LINEAR);
-            ui.data_mut(|data| data.insert_temp(id, (generation, texture.clone())));
-            Some(texture)
-        });
-    match texture {
-        Some(texture) => egui::Image::new((texture.id(), badge.size())).paint_at(ui, badge),
-        None => {
-            ui.painter().rect_filled(badge, 9.0, selected_fill());
-            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, on_selected());
-        }
-    }
 }
 
 /// The local identity's avatar and status, which opens the profile.

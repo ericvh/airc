@@ -116,46 +116,40 @@ impl<'a> Outlined<'a> {
                 ]);
             }
             Icon::Direct => {
-                // The lower balloon sits behind the foreground balloon.
-                fill(&rect(9.5, 8., 21.5, 17.65), accent_fill);
-                fill(&[(16., 17.), (21.5, 16.), (21.5, 21.)], accent_fill);
-                draw(&[
-                    (9.5, 8.),
-                    (21.5, 8.),
-                    (21.5, 20.6),
-                    (17., 17.6),
-                    (9.5, 17.6),
+                self.fill(&rect(3., 4., 21., 16.5), self.accent_fill);
+                self.fill(&[(6., 16.), (6., 20.), (11., 16.)], self.accent_fill);
+                self.draw(&[
+                    (3., 4.),
+                    (21., 4.),
+                    (21., 16.5),
+                    (11., 16.5),
+                    (6., 20.),
+                    (6., 16.5),
+                    (3., 16.5),
                 ]);
-                fill(&rect(2.5, 3.5, 15.5, 13.6), bg);
-                fill(&[(2.5, 12.5), (8., 12.5), (2.5, 17.1)], bg);
-                draw(&[
-                    (2.5, 3.5),
-                    (15.5, 3.5),
-                    (15.5, 13.6),
-                    (7., 13.6),
-                    (2.5, 16.8),
-                ]);
+                for x in [8., 12., 16.] {
+                    self.disk((x, 10.25), 1.15, self.ink);
+                }
             }
             Icon::Unread => {
-                let shape = [
-                    (2.6, 12.9),
-                    (5.7, 4.),
-                    (18.3, 4.),
-                    (21.4, 12.9),
-                    (21.4, 20.),
-                    (2.6, 20.),
-                ];
-                fill(&rect(2.6, 12.7, 21.4, 20.), accent_fill);
-                fill(&[(7.2, 12.2), (16.8, 12.2), (14.7, 15.5), (9.3, 15.5)], bg);
-                draw(&shape);
-                line(&[
-                    (2.6, 12.7),
-                    (7.5, 12.7),
-                    (9.35, 15.35),
-                    (14.65, 15.35),
-                    (16.5, 12.7),
-                    (21.4, 12.7),
-                ]);
+                let body = rect(2.75, 5., 21.25, 19.);
+                let flap = [body[0], (12., 13.), body[1]];
+                self.fill(&body, self.accent_fill);
+                self.fill(&flap, self.bg);
+                self.line(&flap);
+                // The flap reaches the top edge. Paint the frame last so
+                // its inner half survives the background cutout.
+                self.draw(&body);
+            }
+            Icon::Activity => {
+                for (y, x) in [(5., 21.), (12., 17.), (19., 20.)] {
+                    self.disk(
+                        (4.5, y),
+                        2.1,
+                        if y == 5. { self.accent_fill } else { self.ink },
+                    );
+                    self.line(&[(9., y), (x, y)]);
+                }
             }
             Icon::Bell | Icon::BellOff => {
                 let mut points = arc((12., 9.), 6.15, 180., 360.);
@@ -174,39 +168,24 @@ impl<'a> Outlined<'a> {
                 }
             }
             Icon::Bookmark | Icon::BookmarkRemove => {
-                let edge = if size <= 15. { 20.4 } else { 20.65 };
-                fill(&rect(5.25, 3., 18.75, edge), accent_fill);
-                fill(&[(5.25, edge), (12., 16.1), (18.75, edge)], bg);
-                draw(&[
-                    (5.25, 3.),
-                    (18.75, 3.),
-                    (18.75, edge),
-                    (12., 16.1),
-                    (5.25, edge),
+                let notch = 12.75;
+                self.fill(&rect(4.75, 3.5, 19.25, 20.5), self.accent_fill);
+                self.fill(&[(4.75, 20.5), (12., notch), (19.25, 20.5)], self.bg);
+                self.draw(&[
+                    (4.75, 3.5),
+                    (19.25, 3.5),
+                    (19.25, 20.5),
+                    (12., notch),
+                    (4.75, 20.5),
                 ]);
                 if icon == Icon::BookmarkRemove {
-                    line(&[(8.3, 9.), (15.7, 9.)]);
+                    line(&[(8.3, 8.5), (15.7, 8.5)]);
                 }
             }
             Icon::Compose => {
-                line(&[
-                    (12.25, 4.75),
-                    (3., 4.75),
-                    (3., 21.),
-                    (19.25, 21.),
-                    (19.25, 11.75),
-                ]);
-                let pencil = [
-                    (8.05, 15.95),
-                    (9.05, 11.3),
-                    (18.05, 2.3),
-                    (21.7, 5.95),
-                    (12.7, 14.95),
-                ];
-                outline(&pencil);
-                if size > 15. {
-                    line(&[(15.4, 4.95), (19.05, 8.6)]);
-                }
+                self.outline(&rect(3., 3., 21., 21.));
+                self.line(&[(12., 6.75), (12., 17.25)]);
+                self.line(&[(6.75, 12.), (17.25, 12.)]);
             }
             Icon::Lock | Icon::Unlock => {
                 let mut arch = vec![(7.2, 10.)];
@@ -260,6 +239,11 @@ impl<'a> Outlined<'a> {
                 for x in v {
                     line(&[(x, 9.5), (x, 20.8)]);
                 }
+            }
+            Icon::Attach => {
+                // A plus marks attachment as an action, distinct from browsing files.
+                self.line(&[(12., 4.), (12., 20.)]);
+                self.line(&[(4., 12.), (20., 12.)]);
             }
             Icon::Folder => {
                 fill(&rect(2.5, 7., 21.5, 19.6), accent_fill);
@@ -381,14 +365,22 @@ impl<'a> Outlined<'a> {
                     line(&[(x, 3.25), (x, 7.25), (12., 12.), (x, 16.75), (x, 20.75)]);
                 }
             }
-            Icon::Join | Icon::Leave => {
-                let enter = icon == Icon::Join;
-                let x = if enter { 14. } else { 3. };
-                outline(&rect(x, 3.25, x + 7., 20.75));
-                let end = if enter { 14. } else { 21.5 };
-                fill(&rect(end - 6., 8., end - 1., 16.), bg);
-                line(&[(end - 12., 12.), (end, 12.)]);
-                line(&[(end - 5., 7.), (end, 12.), (end - 5., 17.)]);
+            Icon::Join => {
+                line(&[
+                    (6.5, 7.),
+                    (6.5, 3.),
+                    (21., 3.),
+                    (21., 21.),
+                    (6.5, 21.),
+                    (6.5, 17.),
+                ]);
+                line(&[(2., 12.), (15.5, 12.)]);
+                line(&[(11., 7.), (15.5, 12.), (11., 17.)]);
+            }
+            Icon::Leave => {
+                outline(&rect(3., 3.25, 10., 20.75));
+                line(&[(9.5, 12.), (21.5, 12.)]);
+                line(&[(16.5, 7.), (21.5, 12.), (16.5, 17.)]);
             }
             Icon::Person | Icon::PersonAdd | Icon::PersonRemove => {
                 let x = if icon == Icon::Person { 12. } else { 8.75 };
@@ -410,8 +402,9 @@ impl<'a> Outlined<'a> {
                 }
             }
             Icon::Search => {
-                line(&[(14., 14.), (21.6, 21.6)]);
-                self.round((10., 10.), 7.15);
+                line(&[(15., 15.), (21.5, 21.5)]);
+                self.accent_fill = bg;
+                self.round((10., 10.), 7.2);
             }
             Icon::FindInList => {
                 for (y, x) in [(4., 20.), (10.5, 7.), (17., 7.)] {
@@ -569,9 +562,8 @@ impl<'a> Outlined<'a> {
                 }
             }
             Icon::Send => {
-                fill(&[(9.25, 14.75), (20.75, 3.25), (13.75, 21.)], accent_fill);
-                draw(&[(20.75, 3.25), (3., 10.25), (9.25, 14.75), (13.75, 21.)]);
-                line(&[(9.25, 14.75), (20.75, 3.25)]);
+                self.line(&[(3.75, 12.25), (12., 4.), (20.25, 12.25)]);
+                self.line(&[(12., 4.5), (12., 21.)]);
             }
             Icon::Picture => {
                 fill(
@@ -586,17 +578,22 @@ impl<'a> Outlined<'a> {
         }
     }
 
-    fn format(&self, kind: FormatIcon) {
+    fn bold(&self) {
+        for (y, x) in [(7.75, 13.), (16.25, 14.)] {
+            let mut bowl = vec![(6.25, y - 4.25)];
+            bowl.extend(arc((x, y), 4.25, -90., 90.));
+            bowl.push((6.25, y + 4.25));
+            self.outline(&bowl);
+        }
+        self.fill(&rect(5., 2.5, 8., 21.5), self.ink);
+    }
+
+    fn format(mut self, kind: FormatIcon) {
         let line = |ps: &[P]| self.line(ps);
         match kind {
             FormatIcon::Bold => {
-                for (y, x) in [(7.75, 13.), (16.25, 14.)] {
-                    let mut bowl = vec![(6.25, y - 4.25)];
-                    bowl.extend(arc((x, y), 4.25, -90., 90.));
-                    bowl.push((6.25, y + 4.25));
-                    self.outline(&bowl);
-                }
-                self.fill(&rect(5., 2.5, 8., 21.5), self.ink);
+                self.accent_fill = self.bg;
+                self.bold();
             }
             FormatIcon::Italic => {
                 line(&[(10., 3.5), (20., 3.5)]);
@@ -619,13 +616,13 @@ impl<'a> Outlined<'a> {
                 line(&[(2.5, 12.), (21.5, 12.)]);
             }
             FormatIcon::Heading => {
-                for x in [6., 18.] {
+                for x in [5., 13.] {
                     line(&[(x, 3.5), (x, 20.5)]);
-                    for y in [3.5, 20.5] {
-                        line(&[(x - 3., y), (x + 3., y)]);
-                    }
                 }
-                line(&[(6., 12.), (18., 12.)]);
+                line(&[(5., 12.), (13., 12.)]);
+                let mut two = arc((18.75, 12.), 2.8, 190., 375.);
+                two.extend([(16., 20.), (22., 20.)]);
+                line(&two);
             }
             FormatIcon::Link => {
                 for sign in [-1., 1.] {
@@ -635,35 +632,35 @@ impl<'a> Outlined<'a> {
                 line(&[(8., 16.), (16., 8.)]);
             }
             FormatIcon::Ordered => {
-                line(&[(3., 5.5), (5.5, 3.5), (5.5, 9.)]);
-                let mut two = arc((5.3, 15.75), 2.2, 195., 375.);
-                two.extend([(3.25, 20.5), (8.25, 20.5)]);
-                line(&two);
-                for y in [6., 17.5] {
-                    line(&[(11., y), (21.5, y)]);
+                self.line(&[(2., 5.5), (5.5, 3.), (5.5, 10.)]);
+                let mut two = arc((5., 15.7), 2.6, 190., 370.);
+                two.extend([(2.75, 20.75), (8.25, 20.75)]);
+                self.line(&two);
+                for y in [6.5, 17.] {
+                    self.line(&[(11.75, y), (22., y)]);
                 }
             }
             FormatIcon::Bulleted => {
                 for y in [5., 12., 19.] {
-                    self.fill(&rect(2.5, y - 2., 6.5, y + 2.), self.ink);
-                    line(&[(9.5, y), (21.5, y)]);
+                    self.disk((4.5, y), 1.9, self.ink);
+                    self.line(&[(10., y), (21.5, y)]);
                 }
             }
             FormatIcon::Quote => {
-                self.fill(&rect(2.5, 3., 6., 21.), self.accent_fill);
-                for (y, x) in [(5., 21.), (12., 21.), (19., 16.5)] {
-                    line(&[(9., y), (x, y)]);
+                for x in [3., 14.] {
+                    self.fill(&rect(x, 5.5, x + 7., 12.5), self.ink);
+                    self.line(&[(x + 6., 12.), (x + 6., 15.), (x + 1., 19.)]);
                 }
             }
-            FormatIcon::Code | FormatIcon::CodeBlock => {
-                let block = kind == FormatIcon::CodeBlock;
-                let y = if block { 10.5 } else { 12. };
-                line(&[(7.5, y - 5.), (2.5, y), (7.5, y + 5.)]);
-                line(&[(16.5, y - 5.), (21.5, y), (16.5, y + 5.)]);
-                line(&[(14.25, y - 7.5), (9.75, y + 7.5)]);
-                if block {
-                    line(&[(2.75, 21.25), (21.25, 21.25)]);
-                }
+            FormatIcon::Code => {
+                line(&[(7.5, 7.), (2.5, 12.), (7.5, 17.)]);
+                line(&[(16.5, 7.), (21.5, 12.), (16.5, 17.)]);
+                line(&[(14.25, 4.5), (9.75, 19.5)]);
+            }
+            FormatIcon::CodeBlock => {
+                self.draw(&rect(2.25, 4., 21.75, 20.));
+                line(&[(6., 8.), (10., 12.), (6., 16.)]);
+                line(&[(12., 16.), (18., 16.)]);
             }
         }
     }
@@ -752,3 +749,6 @@ impl<'a> Outlined<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod refinement;

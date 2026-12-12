@@ -11,6 +11,7 @@ body {
   color-scheme:dark; --tone:#c8ccff; --wash:#393b54;
 }
 body:has(#pink:checked):has(#accents:not([hidden])) {--tone:#ff9cbd; --wash:#50323e}
+body:has(#mint:checked):has(#accents:not([hidden])) {--tone:#97dbc3; --wash:#273d38}
 header {background:#19191d; border-bottom:1px solid #35353b}
 nav, footer {max-width:1120px; margin:auto; display:flex; gap:14px; padding:12px 24px; flex-wrap:wrap; align-items:center}
 strong {letter-spacing:.02em}
@@ -54,6 +55,7 @@ footer {color:#aeadba; line-height:1.5; padding:16px 24px 32px; font-size:13px}
 <fieldset id="accents" aria-label="Accent">
   <label><input type="radio" name="tone" id="lavender" checked><i style="background:#c8ccff"></i>Lavender</label>
   <label><input type="radio" name="tone" id="pink"><i style="background:#ed79a2"></i>Pink</label>
+  <label hidden><input type="radio" name="tone" id="mint"><i style="background:#97dbc3"></i>Mint</label>
 </fieldset>
 <fieldset aria-label="Display size">
   <label><input type="radio" name="size" id="fit">Fit width</label>
@@ -73,7 +75,7 @@ const page = document.querySelector("#page");
 const previous = document.querySelector("#previous");
 const next = document.querySelector("#next");
 const accents = document.querySelector("#accents");
-const pink = document.querySelector("#pink");
+const tones = Array.from(accents.querySelectorAll("input"));
 const sheet = document.querySelector("#sheet");
 studies.forEach(({title}, i) => {
   const number = String(i+1).padStart(2,"0");
@@ -83,11 +85,13 @@ function show() {
   const {title, pages} = studies[study.selectedIndex];
   const {title: section, images} = pages[page.selectedIndex];
   accents.hidden = images.length === 1;
-  const variant = pink.checked && !accents.hidden ? 1 : 0;
+  tones.forEach((tone, i) => tone.parentElement.hidden = i >= images.length);
+  if (!accents.hidden && tones.findIndex(tone => tone.checked) >= images.length) tones[0].checked = true;
+  const variant = accents.hidden ? 0 : tones.findIndex(tone => tone.checked);
   const {size, data} = images[variant];
   sheet.style.setProperty("--app", size[0]/2+"px");
   [sheet.width, sheet.height] = size;
-  sheet.alt = title + (section ? " · " + section : "") + (accents.hidden ? "" : variant ? " · Pink" : " · Lavender");
+  sheet.alt = title + (section ? " · " + section : "") + (accents.hidden ? "" : " · " + tones[variant].parentElement.textContent.trim());
   sheet.src = "data:image/png;base64,"+data;
 }
 function step(delta) {

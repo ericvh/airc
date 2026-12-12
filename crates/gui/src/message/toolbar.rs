@@ -172,10 +172,10 @@ impl<'a> Toolbar<'a> {
                     } else {
                         format!("React with {emoji}")
                     };
-                    crate::icons::control(ui, bounds, style(&label, mine), |ui, rect, _| {
+                    crate::icons::control(ui, bounds, style(&label, mine), |ui, response, _| {
                         emoji::paint(
                             ui,
-                            Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+                            Rect::from_center_size(response.rect.center(), vec2(18.0, 18.0)),
                             emoji,
                             TEXT,
                         );

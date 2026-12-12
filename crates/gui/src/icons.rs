@@ -147,6 +147,8 @@ glyphs! {
         Unlock,
         ShieldCheck,
         Key,
+        /// The Activity destination in the rail.
+        Activity,
         Bell,
         BellOff,
         Feed,
@@ -174,6 +176,8 @@ glyphs! {
         /// On the button that returns a timeline to its newest message.
         ArrowDown,
         Disclosure(bool) in [(false, "Disclosure(closed)"), (true, "Disclosure(open)")],
+        /// Open the attachment picker.
+        Attach,
         Send,
         /// An image, on the control that attaches one.
         Picture,
@@ -236,8 +240,8 @@ impl Icon {
     }
 
     pub fn control(self, ui: &Ui, rect: Rect, style: Control<'_>) -> Response {
-        control(ui, rect, style, |ui, rect, tones| {
-            self.paint_duotone(ui.painter(), rect.center(), 17.0, tones);
+        control(ui, rect, style, |ui, response, tones| {
+            self.paint_duotone(ui.painter(), response.rect.center(), 17.0, tones);
         })
     }
 
@@ -394,7 +398,7 @@ pub(crate) fn control(
     ui: &Ui,
     rect: Rect,
     style: Control<'_>,
-    glyph: impl FnOnce(&Ui, Rect, Duotone),
+    glyph: impl FnOnce(&Ui, &Response, Duotone),
 ) -> Response {
     let focused = ui.memory(|mem| mem.has_focus(style.id));
     let exposed = style.visible || focused;
@@ -436,7 +440,7 @@ pub(crate) fn control(
         } else {
             TEXT
         };
-        glyph(ui, rect, Duotone::on(color, background));
+        glyph(ui, &response, Duotone::on(color, background));
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)

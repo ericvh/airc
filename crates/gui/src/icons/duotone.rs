@@ -116,7 +116,7 @@ impl Subject {
             Self::Direct => Icon::Direct,
             Self::Unread => Icon::Unread,
             Self::Bookmark => Icon::Bookmark,
-            Self::Bell => Icon::Bell,
+            Self::Bell => Icon::Activity,
             Self::Person => Icon::Person,
             Self::PersonAdd => Icon::PersonAdd,
             Self::ShieldCheck => Icon::ShieldCheck,

@@ -23,11 +23,12 @@ use egui::{
     pos2, vec2,
 };
 
-use super::{FormatIcon, Icon};
+use super::Icon;
 use crate::theme::{
-    ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, PLACEHOLDER, RAIL, SIDEBAR, SURFACE, TEXT,
-    TOOLBAR, accent, selected_fill,
+    ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR,
+    accent, selected_fill,
 };
+use crate::widgets::{ConversationHeader, compose};
 
 pub(crate) const PIXELS_PER_POINT: f32 = 2.0;
 const CELL: Vec2 = vec2(132.0, 150.0);
@@ -302,9 +303,14 @@ fn cell(painter: &Painter, rect: Rect, icon: Icon, name: &str) {
     );
 }
 
+const MESSAGE_TOP: f32 = ConversationHeader::HEIGHT + 20.0;
+
 /// Where the message action bar starts: over the top right of the message.
 fn actions_origin(context: Rect) -> Pos2 {
-    pos2(context.right() - 32.0 - 6.0 * 32.0, context.top() + 64.0)
+    pos2(
+        context.right() - 32.0 - 6.0 * 32.0,
+        context.top() + MESSAGE_TOP,
+    )
 }
 
 /// Glyphs in the places the application uses them, built from its widgets.
@@ -324,7 +330,7 @@ fn in_context(ui: &mut Ui, context: Rect) {
                 (Icon::Home, "Home", 0),
                 (Icon::Direct, "Direct", 3),
                 (Icon::Unread, "Unread", 12),
-                (Icon::Bell, "Activity", 1),
+                (Icon::Activity, "Activity", 1),
                 (Icon::Bookmark, "Later", 0),
             ]
             .into_iter()
@@ -427,38 +433,18 @@ fn in_context(ui: &mut Ui, context: Rect) {
 
     // The conversation: header toolbar, a message with its actions, composer.
     let main = Rect::from_min_max(sidebar.right_top(), area.max);
-    let header = Rect::from_min_size(main.min, vec2(main.width(), 44.0));
-    ui.painter().rect_filled(header, 0.0, TOOLBAR);
-    Icon::Channel.paint(
-        ui.painter(),
-        pos2(header.left() + 20.0, header.center().y),
-        17.0,
-        MUTED,
-    );
-    ui.painter().text(
-        pos2(header.left() + 34.0, header.center().y),
-        Align2::LEFT_CENTER,
-        "general",
-        FontId::proportional(15.0),
-        TEXT,
-    );
-    let tools = Rect::from_min_max(header.min + vec2(150.0, 8.0), header.max - vec2(10.0, 8.0));
-    place(ui, tools, Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (index, (icon, label)) in [
-            (Icon::Details, "Details"),
-            (Icon::Search, "Search"),
-            (Icon::Join, "Join"),
-            (Icon::Compose, "New thread"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            icon.button(ui, Id::unique(("header", index)), label, true, index == 0);
+    place(ui, main, Layout::top_down(Align::Min), |ui| {
+        ConversationHeader {
+            title: "general",
+            icon: Icon::Channel,
+            details_open: Some(true),
+            online: true,
+            ignored: None,
         }
+        .show(ui, |_| {});
     });
 
-    let message = main.min + vec2(20.0, 64.0);
+    let message = main.min + vec2(20.0, MESSAGE_TOP);
     ui.painter().text(
         message,
         Align2::LEFT_TOP,
@@ -532,38 +518,31 @@ fn in_context(ui: &mut Ui, context: Rect) {
     ui.painter().rect_filled(composer, 10.0, SURFACE);
     ui.painter()
         .rect_stroke(composer, 10.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    let id = Id::unique("inspector-composer");
     place(
         ui,
-        composer.shrink2(vec2(8.0, 6.0)),
-        Layout::left_to_right(Align::Min),
+        composer.shrink2(vec2(11., 6.)),
+        Layout::top_down(Align::Min),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (index, (kind, name)) in FormatIcon::sheet().into_iter().enumerate() {
-                Icon::Formatting(kind).button(
-                    ui,
-                    Id::unique(("format", index)),
-                    name,
-                    true,
-                    index == 1,
-                );
-            }
+            compose::formatting_toolbar(ui, id, true);
         },
     );
     ui.painter().text(
         composer.left_center() + vec2(14.0, 6.0),
         Align2::LEFT_CENTER,
-        "Message #general",
+        "The updated icons are ready for review.",
         FontId::proportional(14.0),
-        PLACEHOLDER,
+        TEXT,
     );
     let bottom = Rect::from_min_max(
-        composer.max - vec2(80.0, 36.0),
-        composer.max - vec2(8.0, 6.0),
+        composer.left_bottom() + vec2(11., -36.),
+        composer.max - vec2(10., 6.),
     );
-    place(ui, bottom, Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        Icon::Send.button(ui, Id::unique("send"), "Send", true, true);
-        Icon::Picture.button(ui, Id::unique("attach"), "Attach", true, false);
+    place(ui, bottom, Layout::left_to_right(Align::Center), |ui| {
+        compose::attach_button(ui, id, true);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            compose::send_button(ui, id, true);
+        });
     });
 }
 
