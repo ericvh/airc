@@ -139,6 +139,19 @@ while the pane is open. Closing it leaves the journal and read positions unchang
 | Queue | An outbound packet awaiting local completion, including connection setup and writes. The oldest attempts appear first per endpoint. Select a surplus count to expand the lane. |
 | Peer exchange | One received datagram or completed send attempt for the selected endpoint. Select the count to expand a long lane. Failures appear in the details. |
 
+The legend counts each category across all pages of the current view at
+the selected time. In **Messages**, **Chat**, **Status** and **Forward**
+have separate counts. Each status update counts once, including a clear.
+Click a category to show only that category. Shift-click to add or hide
+categories. For example, Shift-click **Status** while **All** is selected
+to hide status updates. Click **All** or the only selected category to
+reset the filter.
+
+The grid, total and activity strip follow the filter. The legend keeps
+the counts for hidden categories. Selecting a peer or expanding a lane
+limits the counts to that peer or lane. Switching tabs or following a
+link to another view clears the filter.
+
 **Auto size** uses up to 84 large or 180 compact blocks. The newest
 entries replace older ones on screen. Use the page arrows for older entries.
 Selecting a message or journal block holds its page while new entries arrive. Choose the newer

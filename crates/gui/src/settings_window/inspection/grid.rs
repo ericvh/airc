@@ -1,71 +1,14 @@
 //! The grid never allocates one widget per event in the capture.
 use std::cmp::Ordering;
 
-use super::{DaemonPane, Event, Inspector, MessageKind, Position, Size, View};
+use super::{
+    DaemonPane, Inspector, Position, Size, View,
+    legend::{SWATCHES, highlight},
+};
 use crate::theme::{self, TEXT, caption, literal, short};
 use egui::{
-    Align, Color32, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
-    vec2,
+    Align, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-
-/// Activity categories keep the same colours across appearance changes.
-const SWATCHES: [Color32; 4] = [
-    Color32::from_rgb(101, 151, 255),
-    Color32::from_rgb(32, 206, 132),
-    Color32::from_rgb(255, 181, 55),
-    Color32::from_rgb(206, 128, 247),
-];
-
-fn highlight(fill: Color32) -> Color32 {
-    fill.lerp_to_gamma(Color32::WHITE, 0.34)
-}
-
-#[test]
-fn activity_blocks_stand_out_from_empty_slots_and_the_board() {
-    for fill in SWATCHES {
-        let mark = highlight(fill);
-        for background in [theme::SURFACE, theme::BACKGROUND] {
-            assert!(theme::contrast(fill, background) >= 3.0);
-            assert!(theme::contrast(mark, background) >= 3.0);
-        }
-        assert!(theme::luminance(mark) > theme::luminance(fill));
-    }
-}
-
-impl View {
-    fn legend(self) -> [&'static str; 4] {
-        match self {
-            Self::Messages => ["Chat", "Task", "Reaction", "Other"],
-            Self::Journal => ["Received", "Envelope", "Policy", "Other"],
-            Self::Queue | Self::Exchange => ["Envelopes", "Sync", "Fetch", "Other"],
-        }
-    }
-    fn category(self, event: &Event) -> usize {
-        use MessageKind as K;
-        match event {
-            Event::Recorded { kind, .. } if self == Self::Messages => match kind {
-                Some(K::Chat | K::Forward) => 0,
-                Some(K::Request | K::Progress | K::Result | K::Cancel) => 1,
-                Some(K::Reaction) => 2,
-                _ => 3,
-            },
-            Event::Recorded {
-                record, received, ..
-            } => match record.as_str() {
-                "envelope" => usize::from(received.is_none()),
-                "retention" | "subscription" | "renewal" => 2,
-                _ => 3,
-            },
-            Event::Received(p) | Event::Sending(p) => match p.frame.as_str() {
-                "envelopes" => 0,
-                "sync" => 1,
-                "fetch" => 2,
-                _ => 3,
-            },
-            Event::Finished { .. } => 3,
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct Grid {
@@ -274,6 +217,7 @@ impl Inspector {
                 if self.lane.is_some() {
                     if ui.button("All lanes").clicked() {
                         self.reset();
+                        self.reindex();
                     }
                     ui.label(caption(literal(short(&self.peer), false)));
                 } else if self.view == View::Exchange {
@@ -296,7 +240,7 @@ impl Inspector {
                         });
                     if self.peer != previous {
                         self.reset();
-                        self.volumes = self.data.volumes(self.view, &self.peer);
+                        self.reindex();
                     }
                 } else if self.view == View::Queue {
                     ui.label(caption("Oldest first"));
@@ -543,6 +487,7 @@ impl Inspector {
             self.reset();
             self.peer = peer;
             self.lane = Some(lane);
+            self.reindex();
         }
     }
 
@@ -600,14 +545,7 @@ impl Inspector {
                         measure.0, measure.1, measure.2
                     )));
                 }
-                ui.horizontal_wrapped(|ui| {
-                    for (color, name) in SWATCHES.into_iter().zip(self.view.legend()) {
-                        let (box_, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
-                        ui.painter().rect_filled(box_, 2., color);
-                        ui.label(caption(name));
-                        ui.add_space(3.);
-                    }
-                });
+                self.legend_row(ui);
                 ui.separator();
                 if let Some(Page {
                     start,
