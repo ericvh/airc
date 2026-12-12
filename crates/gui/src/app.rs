@@ -28,6 +28,7 @@ mod compose;
 mod connections;
 mod drop;
 mod events;
+mod introductions;
 mod lifecycle;
 mod menu;
 mod mutes;
@@ -114,6 +115,7 @@ struct PendingJump {
 
 #[derive(Default)]
 struct App {
+    introductions: introductions::Panel,
     workspace: Option<Workspace>,
     online: bool,
     connection_error: Option<String>,

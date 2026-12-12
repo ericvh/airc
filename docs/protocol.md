@@ -351,7 +351,26 @@ recipient verifies all three signatures against the saved request and
 negative decision. A receipt reveals neither the opposite key nor the
 reason an uncommitted exchange closed.
 
-No DM or sync frame carries this evidence.
+No DM or sync frame carries this evidence. The [delivery family](../crates/proto/src/introduction/delivery.rs)
+uses tag `00 41 49 52 43 0b`, version 1 and a 64 KiB frame limit.
+A signed, one-minute capability binds the identity's KEM key to a
+live transport endpoint. The daemon checks a signed sync binding for
+that same identity and endpoint and requires an existing direct
+relationship or current group membership. This routine advertisement
+is independent of references. Older peers cannot progress an exchange.
+
+Each control signs its sender, destination, expiry, request digest
+and typed content, then seals the statement to the destination's
+advertised key. Capability and control signatures use separate domains.
+A request can initialise one recipient row. Subsequent controls must
+match the sender and issued leg in the local journal. The coordinator
+forwards only the sealed contact, never the other participant's approval.
+A delivery acknowledgement follows the durable handoff. A separate
+closure acknowledgement only stops retries of the closure. It cannot
+count towards delivery, even after both approvals committed. A retry after
+a lost reply repeats fresh challenges and consent checks. On a detected
+restore the daemon invalidates outstanding approvals and coordinator
+delivery before recording the new restore marker.
 A fresh proof authenticates the coordinator's current response. A
 coordinator restored from a stale backup may have lost a withdrawal.
 

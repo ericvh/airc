@@ -120,6 +120,7 @@ pub(super) fn prepare_core(
     }
     let stored = node.take_stored();
     if restored || marker.restored {
+        close_restored_introductions(&mut journal, &mut node, &me)?;
         web.invalidate_all();
         web.store(&mut journal, &[])?;
         compact.after_restore();
@@ -146,6 +147,8 @@ pub(super) fn prepare_core(
             journal,
             lifecycle_uploads: Default::default(),
             join_observations,
+            introductions: Default::default(),
+            suggestion: None,
             web,
             compact,
             contact_references: Default::default(),
@@ -161,6 +164,33 @@ pub(super) fn prepare_core(
             history_cleanup_retry: None,
         },
     ))
+}
+
+// Run before recording the new restore marker. A retry can safely close
+// rows again after an interruption. No restored approval can sign a release.
+fn close_restored_introductions(
+    journal: &mut Journal,
+    node: &mut Node,
+    actor: &PublicKey,
+) -> Result<(), Error> {
+    use airc_node::introduction::{Action, IntroductionRecord, Response};
+    let mut after = None;
+    loop {
+        let reader = node.introduction_reader(actor)?;
+        let page = journal.introduction_page(&reader, after.as_ref())??;
+        for row in page.records {
+            match row {
+                IntroductionRecord::Coordinator(saved) => {
+                    journal.resume_introduction(node, &saved, Action::Restore, now())??;
+                }
+                IntroductionRecord::Recipient(handle) => {
+                    journal.respond_to_introduction(node, &handle, Response::Restore, now())??;
+                }
+            }
+        }
+        let Some(next) = page.next else { return Ok(()) };
+        after = Some(next);
+    }
 }
 
 /// Restores the thread choices saved by identity, channel, and thread.

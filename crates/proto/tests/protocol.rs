@@ -952,3 +952,61 @@ fn a_shared_public_key_encodes_as_its_byte_vector() {
         assert_eq!(decode_strict::<PublicKey>(&encoded).unwrap(), key);
     }
 }
+
+#[test]
+fn introduction_frames_bind_the_recipient_and_authenticate_the_whole_control() {
+    use airc_crypto::suites::{Hybrid, PostQuantum};
+    use airc_proto::{
+        TransportBinding, TransportKind,
+        introduction::delivery::{Capability, Control, Frame, Message},
+    };
+    for suite in [Classic::ID, PostQuantum::ID, Hybrid::ID] {
+        let registry = registry();
+        let alg = registry.get(suite).unwrap();
+        let mut random = SeededEntropy::new(b"introduction frame");
+        let (alice, a) = key(suite, "Alice");
+        let (bob, b) = key(suite, "Bob");
+        let (secret, kem) = alg.kem_keygen(&mut random).unwrap();
+        let (wrong, _) = alg.kem_keygen(&mut random).unwrap();
+        let cap = Capability {
+            route: TransportBinding {
+                identity: b.clone(),
+                transport: TransportKind::InMemory,
+                node_id: vec![1, 2, 3],
+                not_after_ms: 123,
+            },
+            kem,
+        };
+        let bytes = Frame::advertise(&cap, &bob, &registry).unwrap();
+        assert!(matches!(
+            Frame::open(&bytes, &a, &wrong, &registry),
+            Ok(Frame::Advertise(_))
+        ));
+        let request = epoch(&group(&a)).0;
+        let control = Control {
+            sender: a.clone(),
+            to: b.clone(),
+            request: request.0,
+            until_ms: 123,
+            message: Message::Ready,
+        };
+        let mut sealed = Frame::seal(&control, &alice, &cap, &registry, &mut random).unwrap();
+        assert!(Frame::recognizes(&sealed));
+        assert!(matches!(
+            Frame::open(&sealed, &b, &secret, &registry),
+            Ok(Frame::Sealed(Control {
+                message: Message::Ready,
+                ..
+            }))
+        ));
+        assert!(Frame::open(&sealed, &a, &secret, &registry).is_err());
+        assert!(Frame::open(&sealed, &b, &wrong, &registry).is_err());
+        let mut newer = sealed.clone();
+        newer[6] = 99;
+        assert!(Frame::open(&newer, &b, &secret, &registry).is_err());
+        *sealed.last_mut().unwrap() ^= 1;
+        assert!(Frame::open(&sealed, &b, &secret, &registry).is_err());
+        sealed.resize(airc_proto::limits::MAX_INTRODUCTION_FRAME_BYTES + 1, 0);
+        assert!(Frame::open(&sealed, &b, &secret, &registry).is_err());
+    }
+}

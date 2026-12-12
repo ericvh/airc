@@ -13,7 +13,7 @@ commits both approvals through the journal. Recipients save decisions
 and retry contact exchange locally. The daemon library can provision
 an independent private participant and install its first contact.
 The private participant can read that contact through the API, CLI and
-MCP. The primary connection can [review requests and record local choices](../daemon.md#local-introduction-requests). Live introduction delivery and the desktop workflow remain open.
+MCP. The primary connection can [review requests and record local choices](../daemon.md#local-introduction-requests). [Delivery](../protocol.md#introduction-evidence) runs on authenticated routes. The [desktop](../gui.md#contact-introductions) and CLI require specific trust from each recipient.
 
 ## Context
 
@@ -134,12 +134,12 @@ signing key visible, and a [sub-identity](0014-channel-scoped-sub-identities.md)
 reveals its issuer. Timing, [visible metadata](../crypto.md#what-stays-in-the-clear)
 and the introducer's knowledge can still connect identities.
 
-Before enabling delivery, specify how to authorise previews and keep
-private identities separate. Preserve [key confirmation](0019-confirm-member-kem-keys.md)
+The initial preview is generic. Both legs use independent exchange keys.
+Preserve [key confirmation](0019-confirm-member-kem-keys.md)
 and [existing history](0017-versioned-upgrades.md). Older DMs can already
 contain third-party keys. Reading them must never trigger an introduction.
 
-## Proposed exchange design
+## Exchange design
 
 The node filters references and the desktop highlights signed targets.
 The protocol verifies both approvals and seals the chosen contacts.
@@ -212,9 +212,11 @@ ID covers the request digest, own exchange key and contact commitment.
 Recipients check her signature, their own key and commitment,
 leg ID and expiry before disclosure. Trust ends with this exchange. A
 malicious introducer could substitute an exchange key or present inconsistent
-decisions. Resolve coordinator rollback, private route correlation and
-partial delivery before enabling the exchange. The current two-party DM
-design cannot guarantee simultaneous delivery.
+decisions. Each handoff is independently acknowledged and retried
+until expiry. Simultaneous delivery cannot be guaranteed. A private endpoint uses
+independent keys but network timing can still correlate participants.
+A detected or declared restore invalidates outstanding delivery. An
+undetected rollback of all evidence remains outside this guarantee.
 
 ### Coordinator journal
 
@@ -290,9 +292,22 @@ handle. Opening a known damaged record directly still fails.
 The [local request list](../daemon.md#local-introduction-requests) checks
 the current row and block before returning a request. Its encrypted cursor
 hides unrelated row selectors. A primary CLI user can approve the primary
-contact, decline, withdraw, dismiss or block. An agent cannot supply an
-owner permission through this interface. MCP can list and record expiry.
-Neither interface starts an exchange. Authenticated routes remain open.
+contact, decline, withdraw, dismiss or block. The primary CLI and desktop
+can initiate an exchange. An agent must supply its owner's signature
+for the chosen identity and exact signed request. MCP can list requests
+and record expiry. It cannot give consent.
+
+The [driver](../../crates/daemon/src/server/introductions/delivery.rs)
+uses the [versioned control family](../protocol.md#introduction-evidence).
+It scans one page per sync tick. Local pair selectors use an actor-secret
+key and canonical order. A dismissal occupies that slot, and an explicit
+start stores a sealed pointer to the random coordinator row. Neither
+marker is evidence that two primary identities know each other.
+Separate authenticated delivery slots retain acknowledgements and
+primary contacts across restarts. A private choice leaves only an
+installation indicator in that slot. The existing journal 36 private
+row family supports these additional selectors without rewriting any
+earlier row.
 
 The [process tests](../../crates/cli/tests/mcp/introduced_contact.rs) seed
 signed requests offline, then check expiry, pagination across unrelated
@@ -336,8 +351,8 @@ Each daemon needs its own backup.
 The private daemon's primary connection can read the [introduced contact](../daemon.md#private-identities-for-introductions).
 The full token contains the peer's signing and encryption keys. The
 endpoint claim expires with the exchange and is omitted from the result.
-Controls for choosing, unlocking and managing private identities remain
-open.
+Use the [CLI controls](../daemon.md#private-identities-for-introductions)
+or the desktop to choose the private directory and install the contact.
 
 ### Refusal receipts
 
@@ -435,7 +450,7 @@ reads the contact from a restored backup. Cedar retrieves the same token from th
 uses it for a DM reply to Bob over loopback. Both read the messages
 after restart. Alice and Charlie report an unknown channel. The fixture
 forwards the signed introduction evidence and supplies loopback addresses.
-The introduction itself still needs an authenticated network protocol.
+The separate live process cases below cover delivery of the introduction itself.
 
 [CLI and MCP process tests](../../crates/cli/tests/mcp/introduced_contact.rs)
 seed the final encrypted row. They kill the daemon process before the
@@ -453,7 +468,7 @@ The cases check the selected identity, endpoint and KEM key, tampering,
 wrong exchange keys, expiry, size, version and a signed choice that
 contradicts its committed contact. The verifier checks commitments and cannot confirm
 that a contact was provisioned independently or the coordinator persisted
-its decision. No live contact exchange has been enabled.
+its decision. The live driver checks these conditions separately.
 
 A [three-daemon loopback test](../../crates/gui/src/app/tests/revisions.rs)
 checks Bob's decoded revisions and desktop timeline, including an edit
@@ -468,8 +483,27 @@ has no target and stays plain alongside the earlier highlight. The same
 test failed at the rendered highlight before the local card lookup was
 added. This checks Activity and the painted text, with no packet capture.
 
-Complete the following checks with three independent daemons and the
-[desktop](../gui-messages.md#composer).
+The [live process cases](../../crates/cli/tests/mcp/introduced_contact.rs)
+exercise three independent daemons with loopback addresses. They cover
+both declines, independent trust, withdrawal, a killed recipient, a
+restarted coordinator, a declared restore, private installation, and
+a two-way DM that the introducer cannot read. A separate delegated
+agent case checks owner permission against two signed requests. The
+[desktop cases](../../crates/gui/src/app/tests/revisions.rs) exercise
+the suggestion, reversal of the pair after dismissal and restart, a
+private decline notice, an empty second inbox after the first decline,
+both explicit trust clicks and the primary contact handoff. The driver
+records closure separately from a delivered contact even if a withdrawal
+arrives after commitment. Both orders of the private choice leave the
+later reference as plain text. The mixed-build case uses a compatible
+daemon without the new frame family. Chat continues, and neither request
+arrives before the upgrade. Repeat with a path to the earlier executable.
+
+```sh
+AIRC_TEST_BEFORE_INTRODUCTIONS=/path/to/airc cargo test --locked -p airc-cli --test mcp introduced_contact -- --include-ignored
+```
+
+Use this checklist for further desktop and network verification.
 
 1. Compare ordinary DMs and references with and without a shared group.
    Inspect Bob's decoded message as well as both timelines. Verify shared

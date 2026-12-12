@@ -321,6 +321,12 @@ tools! {
 pub(super) const WITHOUT_TOOL: &[Operation] = {
     use Operation::*;
     &[
+        IntroductionStart,
+        IntroductionActivity,
+        IntroductionEvidence,
+        IntroductionPermit,
+        IntroductionPrivate,
+        IntroductionSuppress,
         IntroductionAccept,
         IntroductionDecline,
         IntroductionDismiss,

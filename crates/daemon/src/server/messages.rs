@@ -235,14 +235,28 @@ impl Shared {
         reply_to: Option<&str>,
         key: Option<&str>,
     ) -> Result<Value, api::Error> {
-        self.write(channel, key, |node, me, id, key, at| {
+        let written = self.write(channel, key, |node, me, id, key, at| {
             let sub = optional_message(sub)?;
             let content = content(body, mentions)?;
             let reply_to = optional_message(reply_to)?;
             let body = Body::Chat { content, reply_to };
             node.author_in(me, id, sub.as_ref(), body, Some(key), at)
                 .map_err(super::node_error)
-        })
+        })?;
+        if self.main == self.me
+            && let Some(id) = crate::text::parse_channel(channel).filter(|id| id.is_direct())
+        {
+            let mut core = self.core();
+            core.suggestion = core.node.direct_peer(&self.main, &id).and_then(|peer| {
+                let mut people = mentions
+                    .iter()
+                    .filter_map(|m| crate::text::parse_identity(m))
+                    .filter(|p| p != &peer && p != &self.main);
+                let first = people.next()?;
+                people.next().is_none().then_some([first, peer])
+            });
+        }
+        Ok(written)
     }
 
     fn message_forward(&self, request: Request) -> Result<Value, api::Error> {

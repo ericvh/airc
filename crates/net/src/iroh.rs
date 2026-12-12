@@ -558,6 +558,7 @@ impl Shared {
             let from = peer_id(&remote);
             let to = peer_id(&shared.endpoint.id());
             let _flow = shared.ingress.open(&from, admission.named());
+            let mut selected = false;
             let mut pacer = ReadPacer::new(shared.limits, Instant::now());
             while let Ok(mut stream) = connection.accept_uni().await {
                 // An oversized, stalled, or interrupted stream is dropped.
@@ -565,6 +566,18 @@ impl Shared {
                 let Ok(Ok(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
                     continue;
                 };
+                // A restarted peer can open a fresh connection before the old
+                // QUIC session times out. Prefer a live return path once it
+                // proves the same peer key. Never displace a different proof.
+                if !selected && let Some(key) = admission.entry.proven_key() {
+                    let mut connections = shared.connections.lock().expect("lock");
+                    if let Some(held) = connections.get_mut(&remote)
+                        && held.proven_key().as_ref() == Some(&key)
+                    {
+                        *held = Arc::clone(&admission.entry);
+                        selected = true;
+                    }
+                }
                 let size = bytes.len() as u64;
                 let datagram = Datagram {
                     from: from.clone(),

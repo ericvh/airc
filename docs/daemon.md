@@ -333,12 +333,17 @@ Invalid settings stop startup.
 
 ### Local introduction requests
 
-The primary connection can inspect requests saved in its journal.
-Live introduction delivery remains disabled. These commands send no
-packets. A decision is local until a driver delivers it.
+On the primary connection, use the full signing identities from verified
+participant records. An introduction lasts 24 hours. The daemon waits for
+both participants to advertise support on existing authenticated routes.
+It asks the first participant privately. Only an explicit approval lets it
+ask the second. No request carries the source conversation or its text.
+A successful local operation records a choice. Check delivery separately.
 
 | Command after `airc contact` | Local operation | Effect |
 |---|---|---|
+| `introduce FIRST SECOND` | `introduction_start` | Queue the pair. Repeating an active pair in either order keeps the original exchange. |
+| `introductions [--after CURSOR]` | `introduction_activity` | Check progress, refusal receipts and delivered contacts. |
 | `requests [--after CURSOR]` | `introduction_requests` | Record expiry and list pending requests and approvals that can still be withdrawn. |
 | `accept REQUEST --trust-introducer IDENTITY` | `introduction_accept` | Choose the primary contact and trust this exact introducer for this request only. |
 | `decline REQUEST` | `introduction_decline` | Store a refusal or withdraw consent before release. |
@@ -348,8 +353,32 @@ packets. A decision is local until a driver delivers it.
 A dishonest introducer could substitute the opposite person's keys.
 Check the full verified introducer identity before accepting. Both
 recipients must separately consent and explicitly trust that introducer.
-The commands cannot issue owner permission for an agent or select a
-private identity. An acceptance cannot replace a private reservation.
+Primary approval cannot replace a private reservation. The generic
+preview discloses no opposite identity. Approval allows the other
+participant to learn the signing key, encryption key and endpoint of
+the chosen identity once both approvals commit.
+
+An agent needs a separate owner signature. Use `airc contact evidence
+REQUEST` on the agent and review the signed request with the owner in
+private. On the owner's daemon, use `airc contact permit EVIDENCE --agent
+AGENT --contact CHOSEN_KEY --trust-introducer IDENTITY`. The operation
+checks the request signature, recipient, introducer and deadline. Pass
+the result as `--permission PERMIT` on the agent's accept command.
+Changing the agent, request or chosen identity invalidates that grant.
+Use `contact prepare-private REQUEST --root DIR` first if the owner needs
+to approve a new private signing key. Preparation alone grants nothing.
+
+For a delivered primary contact, use `airc message dm CONTACT TEXT`. A
+live endpoint is a lookup hint. Use `airc peer lookup ENDPOINT` and
+`airc peer add ADDRESS` if you need a route. If discovery is unavailable,
+exchange current addresses separately. The saved contact outlives its
+endpoint claim. Partial delivery can be retried until the deadline.
+
+Starting with `daemon run --restored` or detecting a restored journal
+closes outstanding introductions before serving. Start a new exchange
+and make both trust choices again. A normal restart retries saved
+decisions. An undetected rollback of every copy of a decision cannot be
+distinguished from the earlier state.
 
 The list returns `requests` with `request`, `introducer`, `expires_ms` and
 `approved` in that order in tab-separated plain mode. `next` and its
@@ -371,8 +400,17 @@ Unix the root must leave room for the directory name (32 hexadecimal
 digits) and `daemon.sock` within the socket path limit.
 The participant has its own state directory, keys, endpoint and blank
 profile. The primary directory stores the reservation in its encrypted
-recipient row. Back up each directory separately. No local API command
-starts this workflow yet.
+recipient row. Back up each directory separately.
+
+Use `airc contact accept REQUEST --trust-introducer IDENTITY --private-root
+DIR` to reserve or reopen the keys and approve their use. Use a separate
+passphrase at the prompt or supply `--private-passphrase-file FILE` for
+unattended use. Keep it available for installation. When `airc contact
+introductions` shows a private handoff, run `airc contact install-private
+REQUEST --root DIR` with the same passphrase. Use the returned state
+directory for the independent daemon. The local operation
+`introduction_private` accepts prepare, accept and install actions.
+Keep the passphrase on the trusted local connection.
 
 Once both recipients have consented and exchanged contacts, the
 installer writes the verified peer contact into the private identity's

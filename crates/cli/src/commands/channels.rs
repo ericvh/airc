@@ -513,12 +513,82 @@ fn guide(command: ChannelGuideCommand, session: &Session) -> Result<Output, Fail
     }
 }
 
-pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Output, Failure> {
+pub(super) fn contact(
+    command: ContactCommand,
+    session: &Session,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
+    use api::PrivateIntroduction;
+    use secrecy::ExposeSecret;
+    let token = |request| {
+        let value = session.call(request)?;
+        let item: api::IntroductionValue = typed(&value)?;
+        Ok(Output::single(
+            value,
+            item.value.clone(),
+            printable(&item.value),
+        ))
+    };
+    let private = |request, root: std::path::PathBuf, file: Option<std::path::PathBuf>, action| {
+        let pass = input.choose(file.as_ref())?;
+        let path = std::path::absolute(root)
+            .map_err(|_| crate::output::failure("invalid_argument", "invalid private root"))?;
+        let root = path
+            .to_str()
+            .ok_or_else(|| {
+                crate::output::failure("invalid_argument", "private root needs a UTF-8 path")
+            })?
+            .to_owned();
+        token(Request::IntroductionPrivate {
+            request,
+            root,
+            passphrase: pass.expose_secret().to_owned(),
+            action,
+        })
+    };
     let save = |request, message: &str| {
         let value = session.call(request)?;
         Ok(Output::single(value, String::new(), message.to_owned()))
     };
     let value = match command {
+        ContactCommand::Introduce { first, second } => {
+            return save(
+                Request::IntroductionStart { first, second },
+                "Introduction queued. Check contact introductions for progress.",
+            );
+        }
+        ContactCommand::Introductions { after } => {
+            let value = session.call(Request::IntroductionActivity { after })?;
+            let page: api::IntroductionActivity = typed(&value)?;
+            let mut lines = Vec::new();
+            for item in page.outgoing {
+                lines.push(format!(
+                    "{}\t{}\t{}",
+                    printable(&item.status),
+                    printable(&item.participants[0]),
+                    printable(&item.participants[1])
+                ));
+            }
+            for (request, status) in page.outcomes {
+                lines.push(format!("{}\t{}", printable(&request), printable(&status)))
+            }
+            for item in page.handoffs {
+                lines.push(if let Some(contact) = item.contact {
+                    format!(
+                        "received\t{}\t{}",
+                        printable(&contact),
+                        printable(&item.endpoint.unwrap_or_default())
+                    )
+                } else {
+                    format!("private\t{}", printable(&item.request))
+                });
+            }
+            if let Some(next) = page.next {
+                lines.push(format!("next\t{}", printable(&next)))
+            }
+            let lines = lines.join("\n");
+            return Ok(Output::single(value, lines.clone(), lines));
+        }
         ContactCommand::Requests { after } => {
             let value = session.call(Request::IntroductionRequests { after })?;
             let page: api::IntroductionPage = typed(&value)?;
@@ -549,7 +619,7 @@ pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Outp
                 Some("No pending introductions on this page."),
             );
             if !page.requests.is_empty() {
-                output.text.push_str("\nThe contact accept command approves sharing your primary contact after both approvals. It cannot replace a reserved private identity. Trust applies only to that request. A dishonest introducer could substitute keys.");
+                output.text.push_str("\nOnly after both approvals will the other participant receive your signing key, encryption key and endpoint. Choose --private-root for a separate identity. Primary approval cannot replace a reserved private identity. Trust applies only to that request. A dishonest introducer could substitute keys.");
             }
             if let Some(next) = page.next {
                 output
@@ -563,13 +633,68 @@ pub(super) fn contact(command: ContactCommand, session: &Session) -> Result<Outp
             }
             return Ok(output);
         }
-        ContactCommand::Accept {
-            request,
+        ContactCommand::Evidence { request } => {
+            return token(Request::IntroductionEvidence { request });
+        }
+        ContactCommand::Permit {
+            evidence,
+            agent,
+            contact,
             trust_introducer,
         } => {
+            return token(Request::IntroductionPermit {
+                evidence,
+                agent,
+                contact,
+                trust_introducer,
+            });
+        }
+        ContactCommand::PreparePrivate {
+            request,
+            root,
+            private_passphrase_file,
+        } => {
+            return private(
+                request,
+                root,
+                private_passphrase_file,
+                PrivateIntroduction::Prepare,
+            );
+        }
+        ContactCommand::InstallPrivate {
+            request,
+            root,
+            private_passphrase_file,
+        } => {
+            return private(
+                request,
+                root,
+                private_passphrase_file,
+                PrivateIntroduction::Install,
+            );
+        }
+        ContactCommand::Accept {
+            request,
+            permission,
+            private_root,
+            private_passphrase_file,
+            trust_introducer,
+        } => {
+            if let Some(root) = private_root {
+                return private(
+                    request,
+                    root,
+                    private_passphrase_file,
+                    PrivateIntroduction::Accept {
+                        trust_introducer,
+                        permission,
+                    },
+                );
+            }
             return save(
                 Request::IntroductionAccept {
                     request,
+                    permission,
                     trust_introducer,
                 },
                 "Primary contact approved locally for this request.",

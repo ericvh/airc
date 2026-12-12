@@ -111,6 +111,12 @@ requests! {
     ChannelJoinStage => [Daemon] handle_join_approval;
     ChannelJoinApproved => [Daemon, local] handle_join_approval;
     ChannelInviteCompact { channel } => [DaemonChannel(channel), local] handle_compact.await;
+    IntroductionStart => [Daemon, local] handle_introduction;
+    IntroductionActivity => [Daemon] handle_introduction;
+    IntroductionEvidence => [Daemon] handle_introduction;
+    IntroductionPermit => [Daemon] handle_introduction;
+    IntroductionPrivate => [Daemon, local] handle_private_introduction.await;
+    IntroductionSuppress => [Daemon, local] handle_introduction;
     IntroductionRequests => [Daemon] handle_introduction;
     IntroductionAccept => [Daemon, local] handle_introduction;
     IntroductionDecline => [Daemon, local] handle_introduction;

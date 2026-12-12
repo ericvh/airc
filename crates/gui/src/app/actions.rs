@@ -24,6 +24,7 @@ use super::writes::PendingWrite;
 use super::{Chat, Picked};
 
 pub(super) enum Action {
+    Introduction(Box<Request>),
     Rail(RailAction),
     Profile(ProfileAction),
     Navigation(NavAction),
@@ -77,6 +78,10 @@ pub(super) enum Action {
 impl Chat {
     pub(super) fn act(&mut self, action: Action) {
         match action {
+            Action::Introduction(request) => self.begin_write(*request, PendingWrite::Introduction),
+            Action::Participant(ParticipantAction::Introduce(first)) => {
+                self.app.introductions.choose(first);
+            }
             Action::Rail(RailAction::Scope(scope)) => {
                 self.app.later.open = false;
                 self.act(Action::CloseActivity);

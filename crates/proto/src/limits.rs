@@ -208,3 +208,6 @@ pub const MAX_REASON_BYTES: usize = 512;
 
 /// Upper bound on each detached introduction payload or committed contact.
 pub const MAX_INTRODUCTION_BYTES: usize = 16 * 1024;
+
+/// One encrypted control including a relay, nested signatures and encapsulation.
+pub const MAX_INTRODUCTION_FRAME_BYTES: usize = 4 * MAX_INTRODUCTION_BYTES;

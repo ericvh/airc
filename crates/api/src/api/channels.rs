@@ -532,3 +532,72 @@ pub struct IntroductionPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
 }
+
+/// One exchange visible to the local introducer.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct OutgoingIntroduction {
+    /// The pair in request order.
+    pub participants: [String; 2],
+    /// Current phase or terminal reason.
+    pub status: String,
+    /// End of the delivery window.
+    pub expires_ms: u64,
+}
+
+/// A completed handoff. Private contacts can only be read in the new directory.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionHandoff {
+    /// Request selector for private installation.
+    pub request: String,
+    /// Full contact for opening a DM as the primary identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+    /// Verified endpoint for that contact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
+/// A bounded page of local exchange activity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema, Default)]
+pub struct IntroductionActivity {
+    /// Most recent confirmed DM reference, when eligible. Never forwarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<[String; 2]>,
+    /// Request selectors and local outcomes for settled or in-flight decisions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<(String, String)>,
+    /// Pending decisions on this page for the primary desktop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<IntroductionRequest>,
+    /// Exchanges started locally.
+    pub outgoing: Vec<OutgoingIntroduction>,
+    /// Contacts received locally.
+    pub handoffs: Vec<IntroductionHandoff>,
+    /// Continuation when the local scan has more rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Separate key reservation, consent and installation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivateIntroduction {
+    /// Reserve a private identity without answering.
+    Prepare,
+    /// Approve this introduction with the reserved identity.
+    Accept {
+        /// Verified introducer trusted only for this exchange.
+        trust_introducer: String,
+        /// Signed owner permission for an agent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<String>,
+    },
+    /// Install the peer's contact in the chosen private directory.
+    Install,
+}
+/// Result of an explicit local introduction operation.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IntroductionValue {
+    /// Signed evidence, permission, private identity or installed directory.
+    pub value: String,
+}

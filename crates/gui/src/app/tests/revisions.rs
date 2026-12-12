@@ -490,6 +490,24 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
         .unwrap()
         .channel;
     let message = a.send(&direct, "Ask @Charlie", &[&charlie_key, &bob_key]);
+    let activity = Request::IntroductionActivity { after: None };
+    let view = |api: &super::fixture::FixtureApi<'_>| {
+        api.call_as::<api::IntroductionActivity>(&activity).unwrap()
+    };
+    assert_eq!(
+        view(&a).suggestion,
+        Some([charlie_key.clone(), bob_key.clone()])
+    );
+    assert!(view(&b).suggestion.is_none() && view(&c).requests.is_empty());
+    let mut suggestion = Screen::new(&alice);
+    suggestion.until("Connected");
+    suggestion.chat.select(Stream::main(direct.clone()));
+    suggestion.until("Request introduction");
+    suggestion.click("Just mention");
+    a.until(&activity, "saved dismissal", |v| {
+        v.get("suggestion").is_none()
+    });
+    drop(suggestion);
     let revisions = Request::MessageRevisions {
         channel: direct.clone(),
         message: message.clone(),
@@ -559,7 +577,7 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     });
     c.call(&Request::Stop).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while c.call(&Request::Status).is_ok() {
+    while airc_api::local::claim_stopped_daemon(&charlie).is_err() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -704,4 +722,121 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
             .iter()
             .any(|item| item.target.message == message || item.target.message == shared)
     );
+    drop(sender);
+    a.call(&Request::Stop).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while airc_api::local::claim_stopped_daemon(&alice).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let a = fixture.start(&alice);
+    let reverse = a
+        .call_as::<api::Channel>(&Request::ChannelDirect {
+            identity: charlie_key.clone(),
+        })
+        .unwrap()
+        .channel;
+    a.send(&reverse, "Ask @Bob", &[&bob_key]);
+    assert!(view(&a).suggestion.is_none());
+    let mut sender = Screen::new(&alice);
+    sender.until("Connected");
+    sender.chat.act(Action::Participant(
+        crate::participant::PaneAction::Introduce(charlie_key),
+    ));
+    sender.until("Choose a participant");
+}
+
+#[test]
+fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
+    let fixture = Fixture::new(4);
+    let alice = fixture.state("alice");
+    let bob = fixture.state("bob");
+    let charlie = fixture.state("charlie");
+    let a = fixture.start(&alice);
+    let b = fixture.start(&bob);
+    let c = fixture.start(&charlie);
+    let key = |who: &super::fixture::FixtureApi<'_>| {
+        who.call_as::<api::Status>(&Request::Status)
+            .unwrap()
+            .identity
+    };
+    let (bob_key, charlie_key) = (key(&b), key(&c));
+    for (name, guest) in [("Bob", &b), ("Charlie", &c)] {
+        let group = a.create(name);
+        a.share(guest, &group);
+        let written = guest.send(&group, "joined", &[]);
+        a.until(
+            &Request::MessageHistory {
+                channel: group,
+                sub: None,
+                before: None,
+                limit: Some(20),
+                include_ignored: false,
+            },
+            "join converged",
+            |v| {
+                v["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|i| i["id"] == written)
+            },
+        );
+    }
+    let direct = a
+        .call_as::<api::Channel>(&Request::ChannelDirect {
+            identity: bob_key.clone(),
+        })
+        .unwrap()
+        .channel;
+    a.send(&direct, "Ask @Charlie", &[&charlie_key]);
+    let mut sender = Screen::new(&alice);
+    sender.until("Connected");
+    sender.chat.select(Stream::main(direct));
+    sender.click("Request introduction");
+    sender.until("Introductions");
+    let list = Request::IntroductionRequests { after: None };
+    let mut declining = Screen::new(&charlie);
+    declining.click("Introductions (1)");
+    declining.click("Decline");
+    sender.until("An introduction was declined.");
+    assert!(
+        b.call_as::<api::IntroductionPage>(&list)
+            .unwrap()
+            .requests
+            .is_empty()
+    );
+    drop(declining);
+    a.call(&Request::IntroductionStart {
+        first: charlie_key,
+        second: bob_key,
+    })
+    .unwrap();
+    let accept = |paths: &airc_daemon::state::Paths, api: &super::fixture::FixtureApi<'_>| {
+        let mut screen = Screen::new(paths);
+        screen.click("Introductions (1)");
+        screen.until("A dishonest introducer could substitute keys.");
+        screen.click("Accept with primary identity");
+        assert_eq!(api.call(&list).unwrap()["requests"][0]["approved"], false);
+        screen.click("Trust this introducer to confirm keys for this exchange only");
+        screen.click("Accept with primary identity");
+        screen.wait_for("approved or already delivered", |s| {
+            let page = s.chat.app.workspace.as_ref()?.introductions.as_ref()?;
+            (page.requests.iter().any(|r| r.approved)
+                || !page.handoffs.is_empty()
+                || !page.outcomes.is_empty())
+            .then_some(())
+        });
+        screen
+    };
+    let mut first = accept(&charlie, &c);
+    let mut second = accept(&bob, &b);
+    first.until("Contact received");
+    second.until("Contact received");
+    second.until("Copy endpoint");
+    second.click("New direct message");
+    second.until("New direct message");
+    for api in [&a, &b, &c] {
+        api.call(&Request::Stop).unwrap();
+    }
 }

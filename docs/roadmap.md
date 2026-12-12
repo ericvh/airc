@@ -6,19 +6,16 @@ their rationale, and the evidence behind them.
 
 ## Recommended next work
 
-Finish archive and deletion cleanup first, then protect third-party
-references in DMs. Continue with MCP delivery and GitLab admission.
-Run [release checks](#updates) alongside this work.
-
-Archive and deletion (0075) proceeds separately. The coordinated work on
-introductions and delivery follows 0078, 0074, then [test coverage](#test-coverage-and-development-tools)
-in the order 0042, 0053, 0045 and 0054.
+Archive and deletion (0075) proceeds separately. The coordinated work
+moves from [private references and introductions](#private-references-and-introductions)
+(0078) to MCP message delivery (0074), then [test coverage](#test-coverage-and-development-tools)
+in the order 0042, 0053, 0045 and 0054. Keep GitLab admission on the
+feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
 The [ADR index](adr/README.md) lists 33 proposals. The plan
-also includes accepted ADR 0078 because private references and
-introductions still need work. Participant impact determines feature priority. For gaps of
+also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
 #### Missing capabilities
@@ -26,7 +23,7 @@ similar impact, finish the work closest to verified completion first.
 | Order | ADR | Impact | Progress | Next milestone |
 |---|---|---|---|---|
 | 1 | [0075 Archive and deletion](adr/0075-owner-channel-archive-and-deletion.md) | **Critical**. Older copies can retain deleted content. | Clients distinguish proof receipt from signed archive and deletion claims. Neither establishes erasure. A [simulated partition](../crates/node/tests/features/sim/lifecycle/partition.feature) verified that a member and mailbox resolve competing archives and prefer deletion with the owner offline. A [former member](../crates/node/tests/features/sim/lifecycle/exchange.feature) at a new simulated endpoint received deletion from a restarted reader with the owner offline. With [key delivery before or after deletion](../crates/node/tests/features/sim/recovery/history.feature), a recovered device refused deleted source history and retained the signed successor delivery through incremental checkpoint replay. Deletion also stopped a multipart import after the first part. The device refused the manifest and all parts before and after journal replay. With both manifests missing, the [restarted daemon](../crates/daemon/tests/backup.rs) removed the deleted group’s intact part even when a damaged part sorted first. Backup resumed after repair and cleanup. With only live imports left, stopped backup identified a truncated part and created no destination until repair. Both running and stopped backups preserved the live group’s part byte for byte. Loopback checks covered archive backfill, restores on both sides of deletion and [mixed-version deletion](adr/0075-owner-channel-archive-and-deletion.md#verification) with either peer upgrading. Loopback tests verified recovery on both sides of tombstone commit and after the purge checkpoint. [Full and compact invitations](adr/0075-owner-channel-archive-and-deletion.md#proof-only-invitations) stayed pending with another holder online until the issuer returned. Deletion cleared join progress and stale records blocked backup. After deletion and restart, the issuer removed the expired compact verifier and served the proof through a second invitation. With the issuer offline, the invitee discarded the expired compact token and retained the pending archive across restart. A CLI backup racing deletion captured the open group or returned a retryable error. A [sponsored mailbox](adr/0075-owner-channel-archive-and-deletion.md#peer-delivery-and-durable-backfill) at its storage ceiling accepted deletion and delivered it after restart with the owner offline. [Daemon check](daemon.md#backup-and-restore) flags ambiguous temporary files for manual review. | Verify deletion after upgrading a peer that predates lifecycle proofs. |
-| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | The [local controls](daemon.md#local-introduction-requests) recover requests and approvals. Verify authenticated delivery, partial delivery, recovery across multiple stale journals and private identity controls before enabling introductions. |
+| 2 | [0078 Private DM references](adr/0078-private-references-and-introductions.md) | **Critical**. Protect third-party identity keys in DMs. | The node filters keys on sends and edits. Both desktops highlighted signed references with the third participant offline. Revocation and ambiguous names kept new references plain. [Recipient journals](adr/0078-private-references-and-introductions.md#recipient-journal) recovered consent and contacts. The chosen identities exchanged simulated DMs in all three suites. A [provisioned private identity](adr/0078-private-references-and-introductions.md#private-identity-provisioning) recovered its peer contact from backup and exchanged DMs over loopback. | [Authenticated exchange and desktop controls](#private-references-and-introductions) passed loopback checks. Continue the coordinated list with 0074. Keep the remaining field checks separate from the 0075 work. |
 | 3 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md) | **High**. Agents need to complete assigned work with MCP alone. | Codex and Claude Code [completed prompted workflows](adr/0074-mcp-message-delivery.md#tool-only-trials) as primary and helper. Neither subscribed to the inbox. Ten [stdio cases](../crates/cli/tests/mcp/inbox_resources.rs) passed, including due reminders across reconnect and separate helper revisions. | Verify autonomous wake-up separately from stdio delivery, including busy and disconnected sessions and thread and identity checks. |
 | 4 | [0071 GitLab admission](adr/0071-company-gitlab-channel-admission.md) | **Medium**. Teams using GitLab need operator review. Ordinary grants and invitations remain available. | Revised workflow implemented in [PR #6](https://github.com/hugoferreira/airc/pull/6). | Integrate the revision and rehearse it on the destination GitLab instance. The earlier live trial covered a different revision. |
 
@@ -439,11 +436,9 @@ messages over simulated sync. Alice and Charlie could not read them.
 The [daemon scenarios](../crates/daemon/tests/features/introduction.feature)
 provisioned a separate protected identity and blank profile for Cedar.
 Bob and Cedar exchanged messages over loopback and read them after a
-restart. The fixture still carries the introduction evidence and supplies
-addresses. [ADR 0078](adr/0078-private-references-and-introductions.md)
-still needs authenticated introduction delivery and recovery when
-multiple backups lose the same withdrawal. The private journal now
-contains the verified peer contact
+restart. This fixture supplies evidence and addresses. The live exchange
+tests below use authenticated network delivery for the introduction.
+The private journal contains the verified peer contact
 before first launch. A retry checks the existing record, and a restored
 backup returned the same [contact](daemon.md#private-identities-for-introductions).
 A [process test](../crates/cli/tests/mcp/introduced_contact.rs) recovered
@@ -465,17 +460,64 @@ an earlier challenge and retaining expiry through a signing hold.
 A late signed withdrawal from either recipient ends future confirmations
 with or without a receipt. Both cases failed before the decision and
 receipt paths shared the same check. A confirmation already
-in flight can still arrive. Simultaneous rollback and a local
-withdrawal lost before anyone else records it remain open.
+in flight can still arrive. A detected or declared restore closes
+outstanding requests, approvals and coordinator delivery before startup.
+The protocol cannot infer a withdrawal if every copy that recorded it
+is silently rolled back.
 
 [Process tests](../crates/cli/tests/mcp/introduced_contact.rs) seed signed
 requests offline. CLI and MCP list pending requests and withdrawable
 approvals. CLI primary acceptance requires the full introducer identity
 for that specific request. Both legs still require explicit trust.
-All four process tests and 12 daemon introduction scenarios passed on
-macOS. They cover helper refusal, expiry, unrelated rows, crash recovery,
-withdrawal, dismissal and blocking. Add live delivery, owner permission
-and private identity controls, suggestions and the desktop workflow.
+The [delivery driver](../crates/daemon/src/server/introductions/delivery.rs)
+and [desktop](gui.md#contact-introductions) were exercised on macOS from
+base `b156befe`. The full workspace test run passed on the initial
+implementation. The second pass incorporated changes through `6123e101`,
+including `b6cafb8d` which rejects silent dismissal after an answer.
+Thirteen introduction process tests passed, including three-daemon
+exchanges, both declines, withdrawal, private installation on either
+leg and a restart of the introducer. In both private cases a later
+DM from Alice to Bob contained Charlie's name with no signed mention or link
+to either identity. A delegated agent with two seeded
+requests needed owner permission for the exact request and contact.
+The refusal test originally stalled after a crash. The transport now
+selects the fresh connection after the same peer key is proved. All 18
+iroh integration tests passed. A declared restore of two participants
+invalidated the outstanding exchange. Bob and Charlie read their new
+DM in both directions. Alice received `unknown_channel`.
+
+The [desktop cases](../crates/gui/src/app/tests/revisions.rs) checked
+suggestion dismissal after restart with the pair reversed, the participant
+picker, a private decline notice with Bob's inbox empty, both disabled
+approvals before explicit trust, both handoffs, the endpoint hint and
+opening the DM composer. A separate watch test covers refresh and
+pagination across unrelated rows. The desktop shows a decline notice
+when the selected page changes. Other pages retain their own status.
+The [frame test](../crates/proto/tests/protocol.rs) rejected tampering,
+wrong keys, versions and oversized frames in all three production suites.
+Review prompted durable acknowledgement and primary-contact storage,
+a bounded pair lookup and explicit restore invalidation. Review also
+found that acknowledgements of closure could look like delivery after
+a late withdrawal. The [regression](../crates/daemon/src/server/introductions/delivery.rs)
+checks both closure receipts and a mixed pair. Only two contact receipts
+count as delivered. Recovery retries cover every page in a scan.
+
+The mixed-build case ran Bob on `0.3.0+g6123e101cc58` without delivery
+frames. Ordinary chat synced both ways. Neither recipient saw a request
+until Bob upgraded. His history survived and the pending exchange
+completed with both trust choices. The integrated workspace passed
+format, lint, build and API schema checks. Targeted reruns covered
+45 runtime, 16 protocol and 12 daemon scenarios, the six desktop checks,
+the introduction processes, the delivery receipt and frame regressions,
+and the transport and MCP suites.
+
+Outstanding field evidence includes packaged desktop interaction,
+packet capture during references, NAT routes and sustained delivery
+under loss. Loopback peers used explicit addresses.
+A primary contact survives the delivery window. Private installation must
+finish before expiry. Delivery is independently retried on each leg and
+cannot guarantee simultaneous receipt. See [ADR 0078](adr/0078-private-references-and-introductions.md#verification)
+for the verification checklist.
 
 ### Open design questions
 

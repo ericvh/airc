@@ -112,6 +112,17 @@ impl Chat {
                 .show(ctx, |ui| self.inspector(ui, &mut actions));
         }
 
+        if self.app.introductions.open
+            && let Some(workspace) = &self.app.workspace
+        {
+            self.app.introductions.show(
+                ctx,
+                workspace,
+                &self.app.names,
+                self.app.online && self.app.pending_write.is_none(),
+                &mut actions,
+            );
+        }
         // Wide and narrow layouts paint the two timelines in opposite orders.
         if self.app.timeline.watched
             && let Some(page) = &self.app.timeline.page
@@ -362,6 +373,20 @@ impl Chat {
                     return;
                 }
                 panels::sidebar_title(ui, self.app.scope);
+                if let Some(page) = self
+                    .app
+                    .workspace
+                    .as_ref()
+                    .and_then(|w| w.introductions.as_ref())
+                    && (self.app.scope == super::Scope::Direct
+                        || !page.requests.is_empty()
+                        || !page.outgoing.is_empty()
+                        || !page.handoffs.is_empty()
+                        || !page.outcomes.is_empty()
+                        || page.next.is_some())
+                {
+                    self.app.introductions.sidebar(ui, page);
+                }
                 if panels::filter_field(
                     ui,
                     &mut self.app.filter,
@@ -684,10 +709,22 @@ impl Chat {
         };
         self.header(ui, &stream, &heading, role, actions);
 
+        let direct_peer = self.app.channel().and_then(|ch| ch.peer.clone());
         Panel::bottom("compose")
             .show_separator_line(false)
             .frame(theme::panel(BACKGROUND, composer::PANE_INSET, 12))
             .show(ui, |ui| {
+                if self.app.online
+                    && let Some(page) = self
+                        .app
+                        .workspace
+                        .as_ref()
+                        .and_then(|w| w.introductions.as_ref())
+                    && let Some(pair) = &page.suggestion
+                    && direct_peer.as_ref() == Some(&pair[1])
+                {
+                    super::introductions::suggest(ui, &self.app.names, pair, actions);
+                }
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
                 } else if group_archived {

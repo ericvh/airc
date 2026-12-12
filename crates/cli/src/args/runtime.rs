@@ -157,7 +157,7 @@ pub(crate) struct DaemonRunArgs {
     /// Exact HTTPS origin serving the WASM client.
     #[arg(long, requires = "web_port")]
     pub(crate) web_origin: Option<String>,
-    /// Start from restored state and invalidate outstanding compact capabilities.
+    /// Start from restored state and invalidate outstanding compact capabilities and introductions.
     #[arg(long)]
     pub(crate) restored: bool,
 }
