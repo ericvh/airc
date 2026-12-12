@@ -1,11 +1,31 @@
 """Deterministic controls for the serialized host adapter."""
 
 import asyncio
+import json
 from dataclasses import replace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from airc_subscription import InboxSubscription, SUBSCRIPTION, URI
 from airc_wake import Binding, ClaudeStream, Codex, Wake
+from isolated_mcp import Registration
+
+
+class RegistrationTests(IsolatedAsyncioTestCase):
+    async def test_early_or_implicit_ack_is_never_forwarded(self):
+        relay = Registration("fixture", {"ack", "read"})
+        relay.calls.append(("send", {}, {}))
+        for name, args in [("ack", {}), ("read", {"ack": True})]:
+            with self.subTest(name=name):
+                frame = {"method": "tools/call", "id": 2,
+                         "params": {"name": name, "arguments": args}}
+                reader = asyncio.StreamReader()
+                reader.feed_data(json.dumps(frame).encode() + b"\n")
+                reader.feed_eof()
+                writer = Mock(drain=AsyncMock())
+                with self.assertRaises(AssertionError):
+                    await relay._pipe(reader, writer, True)
+                writer.write.assert_not_called()
 
 
 class WakeTests(IsolatedAsyncioTestCase):
@@ -154,3 +174,117 @@ class WakeTests(IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await receiver
         self.assertEqual(self.calls, [])
+
+    async def test_subscription_replaces_wait_and_ends_with_registration(self):
+        closed = asyncio.Event()
+        self.current = self.sample(0)
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(0)
+        waiting = asyncio.Event()
+
+        async def updated(pending):
+            self.assertFalse(pending)
+            if not self.signals:
+                self.current = self.sample(1)
+                return
+            waiting.set()
+            await asyncio.Future()
+
+        subscription.wait.side_effect = updated
+        worker = asyncio.create_task(self.wake.run(self.host, subscription, closed=closed))
+        await asyncio.wait_for(waiting.wait(), 1)
+        closed.set()
+        await asyncio.wait_for(worker, 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(self.signals), 1)
+        with self.assertRaises(ConnectionError):
+            await self.wake.run(self.host, subscription, closed=closed)
+
+    async def test_arrival_between_subscription_and_host_check_is_not_backlog(self):
+        self.current = self.sample(1)
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(0)
+        subscription.wait.side_effect = [None, ConnectionError()]
+        with self.assertRaises(ConnectionError):
+            await self.wake.run(self.host, subscription)
+        self.assertEqual(len(self.signals), 1)
+
+    async def test_first_host_sample_after_restart_only_rebaselines(self):
+        self.current = self.sample(7, epoch="restarted")
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(1)
+        subscription.wait.side_effect = [None, ConnectionError()]
+        with self.assertRaises(ConnectionError):
+            await self.wake.run(self.host, subscription)
+        self.assertEqual(self.signals, [])
+
+    async def test_observer_eof_propagates_while_registration_is_live(self):
+        closed = asyncio.Event()
+        self.current = self.sample(0)
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(0)
+        subscription.wait.side_effect = ConnectionError("observer ended")
+        with self.assertRaisesRegex(ConnectionError, "observer ended"):
+            await self.wake.run(self.host, subscription, closed=closed)
+        self.assertEqual(self.signals, [])
+
+    async def test_registration_replaced_during_the_final_check_cannot_signal(self):
+        closed = asyncio.Event()
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(0)
+
+        async def replace_registration(*args, **kwargs):
+            closed.set()
+            return self.sample(1)
+
+        self.host.tool = replace_registration
+        await self.wake.run(self.host, subscription, closed=closed)
+        self.assertEqual(self.signals, [])
+        self.assertFalse(self.host.submissions.locked())
+
+    async def test_wrong_observer_identity_never_arms_the_host(self):
+        subscription = AsyncMock()
+        subscription.tool.return_value = self.sample(0, identity="other")
+        with self.assertRaises(PermissionError):
+            await self.wake.run(self.host, subscription)
+        subscription.wait.assert_not_called()
+        self.assertEqual(self.signals, [])
+
+
+class SubscriptionTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.output = asyncio.StreamReader()
+        self.input = Mock(drain=AsyncMock())
+        self.observer = InboxSubscription(Mock(stdout=self.output, stdin=self.input))
+
+    def frame(self, **frame):
+        self.output.feed_data(json.dumps(frame).encode() + b"\n")
+
+    def update(self, number=2, uri=URI):
+        self.frame(method="notifications/resources/updated",
+                   params={"uri": uri, "_meta": {SUBSCRIPTION: number}})
+
+    async def test_burst_during_snapshot_leaves_one_pending_reread(self):
+        self.frame(id=1, result={"capabilities": {"resources": {"subscribe": True}}})
+        self.frame(method="notifications/subscriptions/acknowledged", params={
+            "_meta": {SUBSCRIPTION: 2}, "notifications": {"resourceSubscriptions": [URI]}})
+        for _ in range(5):
+            self.update()
+        self.frame(id=3, result={"contents": [{"uri": URI, "text": '{"revision":"r1"}'}]})
+        await self.observer.subscribe()
+        await asyncio.wait_for(self.observer.wait(False), 1)
+        self.assertEqual(self.observer.updates, 5)
+        self.assertFalse(self.observer.pending)
+        self.output.feed_eof()
+        with self.assertRaises(ConnectionError):
+            await self.observer.wait(False)
+
+    async def test_different_subscription_and_stream_end_fail_closed(self):
+        self.observer.listener = 2
+        self.update(3)
+        self.update(uri="airc://someone-else/inbox")
+        self.frame(id=2, result={})
+        for _ in range(3):
+            with self.assertRaises(ConnectionError):
+                await self.observer.wait(False)
+        self.assertFalse(self.observer.pending)
