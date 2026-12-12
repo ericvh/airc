@@ -161,7 +161,8 @@ bounded capture. When a selected event expires it can no longer be inspected.
 The strip shows the last 30 seconds of activity, counting submissions for
 Queue. Select an earlier time or use the pause icon on the right to
 inspect that moment. Use the play icon to replay activity until it catches
-up, or select the rightmost bar to return to the present immediately.
+up. To return to live activity immediately, select the rightmost bar or
+press Tab until the strip has focus, then press Enter.
 
 A short send can finish between refreshes. Select it in **Peer exchange** and choose
 **Before send** to see it in the queue. Selecting a packet pauses the

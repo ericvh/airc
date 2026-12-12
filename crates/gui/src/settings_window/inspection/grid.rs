@@ -667,11 +667,29 @@ impl Inspector {
                 rect.y_range(),
                 Stroke::new(2., TEXT),
             );
-            if (response.clicked() || response.dragged())
-                && let Some(pos) = response.interact_pointer_pos()
-            {
-                let seconds = 30 - (((pos.x - rect.left()) / stride) as u64).min(30);
-                self.seek((seconds > 0).then(|| self.data.now.saturating_sub(seconds * 1000)));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    response.enabled(),
+                    "Return to live activity",
+                )
+            });
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    rect.expand(2.),
+                    3.,
+                    Stroke::new(1., TEXT),
+                    StrokeKind::Outside,
+                );
+            }
+            if response.clicked() || response.dragged() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let seconds = 30 - (((pos.x - rect.left()) / stride) as u64).min(30);
+                    self.seek((seconds > 0).then(|| self.data.now.saturating_sub(seconds * 1000)));
+                } else if response.clicked() {
+                    // Keyboard and accessibility activation have no pointer position.
+                    self.seek(None);
+                }
             }
             let at_end = response
                 .hover_pos()
