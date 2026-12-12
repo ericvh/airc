@@ -51,6 +51,7 @@ pub(crate) struct RowLayout<'a> {
     pub max_fence_height: f32,
     pub continued: bool,
     pub zone: &'a TimeZone,
+    pub lease: Option<&'a super::Lease>,
     pub prior_syntax: Option<&'a crate::syntax::Plan>,
 }
 
@@ -97,8 +98,11 @@ impl Row {
         let presentation = kind.presentation();
         let typography = Typography::get(ui.ctx());
         let (author, at, header) = header_layout(ui, message, name, &typography, layout);
-        let reference =
-            (message.refers_to.is_some() || message.notice.is_some()).then(|| kind.reference());
+        let reference = (message.refers_to.is_some() || message.notice.is_some()).then(|| {
+            layout
+                .lease
+                .map_or_else(|| kind.reference(), |l| Reference::Lease(l.jump))
+        });
         let card = matches!(presentation.style, RowStyle::Card);
         let usable = usable_width(layout.width, card);
         let text_width = text_width(usable, layout.docked_thread);
@@ -165,6 +169,7 @@ impl Row {
         Self {
             kind,
             presentation,
+            lease: layout.lease.cloned().map(Box::new),
             mention,
             author,
             at,
@@ -261,6 +266,7 @@ impl Row {
         let mention = Mention::read(ui.ctx(), layout.channel, message);
         let body_changed = changed.body
             || self.body.syntax.changed()
+            || self.lease.as_deref() != layout.lease
             || self.mention != mention
             || (mention.is_some() && self.body.needs_fit(layout.max_fence_height));
         let height = self.height;
@@ -292,6 +298,7 @@ impl Row {
                 - self.mention.as_ref().map_or(self.body.height, |m| {
                     m.height(self.body.height, &typography)
                 });
+            self.lease = layout.lease.cloned().map(Box::new);
             self.mention = mention;
             self.body = body;
         }

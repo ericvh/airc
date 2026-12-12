@@ -181,9 +181,21 @@ impl Typography {
         self.set(FontId::proportional(self.size), color)
     }
 
+    /// Use the same pill for signed mentions and linked participant names.
+    pub(crate) fn mention(&self, style: TextFormat) -> TextFormat {
+        TextFormat {
+            color: crate::theme::on_selected(),
+            background: crate::theme::selected_fill(),
+            background_margin: self.mention_margin(style.font_id.size),
+            background_corner_radius: egui::CornerRadius::same(style.font_id.size as u8),
+            expand_bg: 0.0,
+            ..style
+        }
+    }
+
     /// Centre the pill on the ink of an @name. Its centre sits below
     /// egui's font box centre by a fraction of the face's size.
-    pub(crate) fn mention_margin(&self, size: f32) -> egui::Margin {
+    fn mention_margin(&self, size: f32) -> egui::Margin {
         let shift = match self.font {
             Face::Lato => 0.12,
             Face::Ubuntu => 0.10,

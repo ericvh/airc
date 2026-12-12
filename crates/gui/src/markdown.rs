@@ -962,19 +962,7 @@ impl<'a> Renderer<'a> {
             if found.start > 0 {
                 self.prose(&text[..found.start], style.clone());
             }
-            self.write(
-                &text[found.clone()],
-                TextFormat {
-                    color: theme::on_selected(),
-                    background: theme::selected_fill(),
-                    // Reserve the end caps in the layout so adjacent punctuation
-                    // stays clear, even when the name wraps onto another line.
-                    background_margin: self.typography.mention_margin(style.font_id.size),
-                    background_corner_radius: egui::CornerRadius::same(style.font_id.size as u8),
-                    expand_bg: 0.0,
-                    ..style.clone()
-                },
-            );
+            self.write(&text[found.clone()], self.typography.mention(style.clone()));
             text = &text[found.end..];
         }
         if !text.is_empty() {

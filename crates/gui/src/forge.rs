@@ -154,19 +154,24 @@ impl Forge {
     /// The first reference in `text`.
     pub(crate) fn first(&self, text: &str) -> Option<Reference> {
         // Keep possible repository separators and markers in one token.
-        // Other punctuation, Unicode whitespace, and direction controls break it.
-        let token = |ch: char| {
+        // An en dash is punctuation except in a file's line list. Keep the
+        // original bytes so each link still points at its displayed range.
+        let token = |ch: char, in_lines: bool| {
             ch.is_ascii_alphanumeric()
                 || matches!(ch, '/' | '-' | '_' | '.' | '#' | '!' | '@' | ':')
+                || (in_lines && ch == '–')
         };
         let mut start = 0;
+        let mut in_lines = false;
         for (end, ch) in text
             .char_indices()
             .chain(std::iter::once((text.len(), ' ')))
         {
-            if token(ch) {
+            if token(ch, in_lines) {
+                in_lines |= ch == ':';
                 continue;
             }
+            in_lines = false;
             let word = text[start..end].trim_end_matches(['.', ':', '!']);
             let separate = text[..start]
                 .chars()
@@ -183,7 +188,7 @@ impl Forge {
                     && let Some((file, _)) = word.split_once(':')
                 {
                     while let Some(rest) = text[start + length..].strip_prefix(',') {
-                        let end = rest.find(|ch| !token(ch)).unwrap_or(rest.len());
+                        let end = rest.find(|ch| !token(ch, true)).unwrap_or(rest.len());
                         let range = rest[..end].trim_end_matches(['.', ':', '!']);
                         if rest[end..].starts_with(char::is_alphanumeric)
                             || length + 1 + range.len() > 256
@@ -279,7 +284,7 @@ impl Forge {
                 .ok()
                 .filter(|&n| n > 0 && !s.starts_with('+'))
         };
-        let (start, end) = lines.split_once('-').unwrap_or((lines, lines));
+        let (start, end) = lines.split_once(['-', '–']).unwrap_or((lines, lines));
         let (start, end) = (line(start)?, line(end)?);
         if start > end {
             return None;
@@ -384,6 +389,11 @@ mod tests {
             reference.url,
             "https://forge.example/root/team/nested/work/-/blob/HEAD/src/my_file.rs#L10-24"
         );
+        let mixed = gitlab.first("src/my_file.rs:10–24,30-32,37–41.").unwrap();
+        assert_eq!(mixed.url, reference.url);
+        assert_eq!(mixed.lines.len(), 2);
+        assert!(mixed.lines[0].1.ends_with("#L30-32"));
+        assert!(mixed.lines[1].1.ends_with("#L37-41"));
         let github = Forge::new(&setting(
             Provider::Github,
             "https://github.com",
@@ -409,6 +419,9 @@ mod tests {
             "src/lib.rs:6-2",
             "src/lib.rs:7-",
             "src/lib.rs:8-9-10",
+            "src/lib.rs:6–2",
+            "src/lib.rs:7–",
+            "src/lib.rs:8–9-10",
             "src/lib.rs:9:2",
             "src/lib.rs:4294967296",
         ] {

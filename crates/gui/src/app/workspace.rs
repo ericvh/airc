@@ -272,6 +272,11 @@ impl Chat {
                 }
             }
             people.group = self.app.stream.as_ref().map(|s| s.channel.clone());
+            people.subchannels = group
+                .subchannels
+                .iter()
+                .filter_map(|s| Some((s.path.clone()?, s.id.clone())))
+                .collect();
             people.paths = group
                 .subchannels
                 .iter()

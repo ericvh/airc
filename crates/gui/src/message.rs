@@ -5,6 +5,7 @@ mod body;
 mod details;
 mod kind;
 mod layout;
+mod lease;
 mod mention;
 mod quote;
 mod toolbar;
@@ -16,6 +17,7 @@ use body::BodyLayout;
 use kind::{Kind, Presentation, RowStyle};
 use layout::StaleLayout;
 pub(crate) use layout::{LayoutUpdate, RowLayout};
+pub(crate) use lease::Lease;
 use quote::Quote;
 use toolbar::Toolbar;
 
@@ -183,6 +185,7 @@ impl Revising {
 }
 
 pub(crate) enum Action {
+    Subchannel(crate::daemon::Stream),
     JumpDate(Option<u64>),
     Patch(std::sync::Arc<crate::patch::Diff>),
     PatchAttachment {
@@ -248,6 +251,7 @@ pub(crate) enum Action {
 
 #[derive(Clone, Copy)]
 enum Reference {
+    Lease(&'static str),
     Source,
     Task,
     Footer(&'static str),
@@ -260,6 +264,7 @@ pub(crate) struct Row {
     at: Arc<Galley>,
     body: BodyLayout,
     mention: Option<mention::Mention>,
+    lease: Option<Box<Lease>>,
     stale: StaleLayout,
     /// The author's display name, for initials when it has no picture.
     name: Option<String>,
@@ -311,12 +316,13 @@ fn jump(
     bounds: Rect,
     message: &Message,
     channel: Option<&str>,
-    task: bool,
+    reference: Reference,
 ) -> bool {
-    let label = if task {
-        "View task"
-    } else {
-        "Open source message"
+    let label = match reference {
+        Reference::Task => "View task",
+        Reference::Lease(label) => label,
+        Reference::Source => "Open source message",
+        Reference::Footer(_) => return false,
     };
     let button = ui
         .interact(
@@ -337,7 +343,12 @@ fn jump(
     );
     crate::reference::card::arrow(ui, c, stroke);
     if let (Some(channel), Some(target)) = (channel, &message.refers_to) {
-        crate::reference::local::preview(&button, channel, target, task);
+        crate::reference::local::preview(
+            &button,
+            channel,
+            target,
+            matches!(reference, Reference::Task),
+        );
     } else {
         button.clone().on_hover_text(label);
     }
@@ -605,7 +616,9 @@ impl Row {
             let font = FontId::proportional(typography.label_size());
             let label = theme::single_line(
                 ui,
-                self.presentation.label,
+                self.lease
+                    .as_ref()
+                    .map_or(self.presentation.label, |l| &l.label),
                 font.clone(),
                 self.presentation.tone,
                 (body_right - left - 24.).max(0.),
@@ -618,7 +631,7 @@ impl Row {
                 self.presentation.tone,
             );
             let link_start = x;
-            let can_jump = matches!(self.reference, Some(Reference::Task))
+            let can_jump = matches!(self.reference, Some(Reference::Task | Reference::Lease(_)))
                 || (matches!(self.reference, Some(Reference::Source))
                     && self
                         .mention
@@ -639,17 +652,12 @@ impl Row {
                     .galley(pos2(x, center - size.y / 2.), path, color);
                 x += size.x;
             }
-            if can_jump && let Some(target) = &message.refers_to {
+            if can_jump
+                && let (Some(target), Some(reference)) = (&message.refers_to, self.reference)
+            {
                 let bounds =
                     Rect::from_min_max(pos2(link_start, y), pos2(x + 21., y + height * 0.9));
-                if jump(
-                    ui,
-                    id,
-                    bounds,
-                    message,
-                    channel,
-                    matches!(self.reference, Some(Reference::Task)),
-                ) {
+                if jump(ui, id, bounds, message, channel, reference) {
                     task = Some(Action::Reference { id: target.clone() });
                 }
             }
@@ -666,10 +674,7 @@ impl Row {
                 ),
             );
         }
-        let mut patch_action = self
-            .body
-            .show(ui, id, start, &message.id)
-            .map(Action::Patch);
+        let mut body_action = self.body.show(ui, id, start, &message.id);
 
         let mut action = task
             .or_else(|| direct.then(|| Action::Direct(message.author.clone())))
@@ -780,7 +785,7 @@ impl Row {
             self.attachments
                 .show(ui, pos2(start.x, footer), message, previews)
         {
-            patch_action = Some(match attachment {
+            body_action = Some(match attachment {
                 crate::previews::AttachmentAction::Patch(attachment) => Action::PatchAttachment {
                     message: message.id.clone(),
                     attachment,
@@ -791,7 +796,7 @@ impl Row {
                 },
             });
         }
-        action = patch_action.or(action);
+        action = body_action.or(action);
         if let Some(activity) = &self.activity {
             action = activity
                 .show(

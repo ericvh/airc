@@ -43,11 +43,16 @@ enum Content {
 struct Text {
     galley: Arc<Galley>,
     links: Vec<(Rect, markdown::Link)>,
-    people: Vec<(Rect, String)>,
+    references: Vec<(Rect, Inline)>,
     /// The space before each forge reference and the icon painted there.
     icons: Vec<(Rect, Icon)>,
     /// The space of each checklist mark and the state painted there.
     checks: Vec<(Rect, Option<markdown::CheckState>)>,
+}
+
+enum Inline {
+    Mention(String),
+    Lease(super::lease::Link),
 }
 
 struct Progress {
@@ -174,6 +179,33 @@ impl BodyLayout {
         } else {
             layout.fence_width
         };
+        if let Some(lease) = layout.lease {
+            let mut job = lease.job(typography);
+            job.wrap.max_width = text_width;
+            let mut body = Self::measure(
+                ui,
+                [markdown::Part::Text(markdown::Text {
+                    job,
+                    links: Vec::new(),
+                    checks: Vec::new(),
+                })],
+                text_width,
+                fence_width,
+                layout.max_fence_height,
+                typography,
+                syntax::Plan::default(),
+            );
+            if let Content::Text(text) = &mut body.parts[0].content {
+                for (range, link) in &lease.links {
+                    text.references.extend(
+                        label_rects(&text.galley, range.clone())
+                            .into_iter()
+                            .map(|area| (area, Inline::Lease(link.clone()))),
+                    );
+                }
+            }
+            return body;
+        }
         let (presentation, mut body) = kind.present(message, names);
         if kind == Kind::Mention
             && let Some(mention) = mention
@@ -307,10 +339,10 @@ impl BodyLayout {
                 if let Some(id) = ids.next()
                     && ids.next().is_none()
                 {
-                    text.people.extend(
+                    text.references.extend(
                         label_rects(galley, range)
                             .into_iter()
-                            .map(|area| (area, id.clone())),
+                            .map(|area| (area, Inline::Mention(id.clone()))),
                     );
                 }
             }
@@ -415,8 +447,8 @@ impl BodyLayout {
         id: Id,
         start: Pos2,
         message: &str,
-    ) -> Option<Arc<crate::patch::Diff>> {
-        let mut patch = None;
+    ) -> Option<super::Action> {
+        let mut action = None;
         for (index, part) in self.parts.iter().enumerate() {
             let id = id.with(index);
             let top = start + vec2(0.0, part.top);
@@ -431,17 +463,17 @@ impl BodyLayout {
                 continue;
             }
             match &part.content {
-                Content::Text(text) => text.show(ui, id, top),
+                Content::Text(text) => action = text.show(ui, id, top).or(action),
                 Content::Code(code) => {
                     if let Some(opened) = code.show(ui, id, rect, message) {
-                        patch = Some(opened);
+                        action = Some(super::Action::Patch(opened));
                     }
                 }
                 Content::Table(table) => table.show(ui, id, rect),
                 Content::Progress(progress) => progress.show(ui, rect),
             }
         }
-        patch
+        action
     }
 }
 
@@ -595,14 +627,14 @@ impl Text {
             .collect();
         Self {
             links: link_rects(&galley, text.links),
-            people: Vec::new(),
+            references: Vec::new(),
             icons,
             checks,
             galley,
         }
     }
 
-    fn show(&self, ui: &mut Ui, id: Id, top: Pos2) {
+    fn show(&self, ui: &mut Ui, id: Id, top: Pos2) -> Option<super::Action> {
         let rect = Rect::from_min_size(top, self.galley.size());
         let response = ui.push_id(id, |ui| {
             ui.put(rect, Label::new(self.galley.clone()).selectable(true))
@@ -635,12 +667,20 @@ impl Text {
             let center = pos2(area.right() - size / 2.0, area.center().y);
             checklist::paint(ui.painter(), center, size, *state);
         }
-        for (index, (area, who)) in self.people.iter().enumerate() {
-            let response = ui.interact(
-                area.translate(anchor.to_vec2()),
-                id.with(("mention", index, who)),
-                egui::Sense::click(),
-            );
+        let mut action = None;
+        for (index, (area, target)) in self.references.iter().enumerate() {
+            let area = area.translate(anchor.to_vec2());
+            let who = match target {
+                Inline::Mention(who) => who,
+                Inline::Lease(link) => {
+                    let response =
+                        ui.interact(area, id.with(("lease", index, link)), egui::Sense::click());
+                    action = link.interact(response).or(action);
+                    continue;
+                }
+            };
+            let response =
+                ui.interact(area, id.with(("mention", index, who)), egui::Sense::click());
             crate::reference::hover(&response, |ui| {
                 let people = crate::people::People::get(ui.ctx());
                 crate::participant::glance(ui, who, people.names.get(who).map(String::as_str));
@@ -654,6 +694,7 @@ impl Text {
             );
             link_response(ui, response, link);
         }
+        action
     }
 }
 
@@ -1141,6 +1182,8 @@ mod tests {
         .unwrap();
         let source = "Merged hugoferreira/homebrew-tap#2, see 13f61e9 and `765d0114abcdef1234567890abcdef1234567890`. \
             See `scripts/development-agents/deploy.py:185-201`. \
+            `crates/cli/tests/common/mod.rs:154–160,275–292` reuses `--state-dir`. \
+            In `crates/cli/tests/cli/versions.rs:128,159–186`, see \
             [Changes](https://github.com/hugoferreira/airc/commit/765d0114abcdef1234567890abcdef1234567890#diff-abc).";
         let origin = pos2(12.0, 12.0);
         let mut body = None;
@@ -1224,6 +1267,22 @@ mod tests {
             (
                 shown.find("185-201").unwrap(),
                 "https://github.com/hugoferreira/airc/blob/HEAD/scripts/development-agents/deploy.py#L185-L201",
+            ),
+            (
+                shown.find("154–160").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/common/mod.rs#L154-L160",
+            ),
+            (
+                shown.find("275–292").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/common/mod.rs#L275-L292",
+            ),
+            (
+                shown.find("128,").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/cli/versions.rs#L128",
+            ),
+            (
+                shown.find("159–186").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/cli/versions.rs#L159-L186",
             ),
         ] {
             let (_, label) = glyph_rect(&text.galley, index).unwrap();

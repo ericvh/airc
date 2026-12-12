@@ -74,7 +74,7 @@ impl Kind {
             ),
             Self::Card => Presentation::event("Profile", "Updated profile"),
             Self::Membership => Presentation::event("Membership", "Changed membership"),
-            Self::Contract => Presentation::card("Lease activity", accent(), "Contract updated"),
+            Self::Contract => Presentation::labelled("Lease activity", MUTED, "Contract updated"),
             Self::Quorum => Presentation::card("Quorum activity", accent(), "Quorum state updated"),
             Self::Subchannel => Presentation::event("Sub-channel", "Updated a sub-channel"),
             Self::Mention => {

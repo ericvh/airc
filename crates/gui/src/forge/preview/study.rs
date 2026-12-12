@@ -114,7 +114,7 @@ fn snapshot() -> Snapshot {
 }
 
 // Give each popup its own viewport. Focus opens the same popup as pointer dwell.
-fn capture(label: &str, show: impl Fn(&Response)) -> RgbaImage {
+pub(super) fn capture(label: &str, show: impl Fn(&Response)) -> RgbaImage {
     let popup = Cell::new(None);
     let image = render(vec2(490., 620.), None, |ui| {
         if popup.get().is_none() {
@@ -172,52 +172,60 @@ fn forge() -> Forge {
     .unwrap()
 }
 
+pub(super) fn popup_labels(
+    ctx: &Context,
+    width: f32,
+    events: Vec<egui::Event>,
+    show: impl Fn(&Response),
+) -> std::collections::BTreeMap<String, egui::Pos2> {
+    use egui::{Pos2, RawInput, Rect, epaint::Shape};
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 720.))),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            let link = ui.link("Reference");
+            if ctx.cumulative_frame_nr() == 0 {
+                link.request_focus();
+            }
+            show(&link);
+            if ctx.cumulative_frame_nr() >= 2 {
+                let rect = reference::popup_rect(ctx).unwrap();
+                assert!(
+                    rect.left() >= 0. && rect.right() <= width,
+                    "{width}: {rect:?}"
+                );
+            }
+        },
+    );
+    output.textures_delta.clear();
+    output
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            let Shape::Text(text) = &s.shape else {
+                return None;
+            };
+            let center = text.pos + text.galley.rect.center().to_vec2();
+            s.clip_rect
+                .contains(center)
+                .then(|| (text.galley.text().to_owned(), center))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>()
+}
+
 #[test]
 fn snapshot_footer_expands_in_place_on_narrow_and_wide_windows() {
-    use egui::{Event, PointerButton, Pos2, RawInput, Rect, epaint::Shape};
+    use egui::{Event, PointerButton};
     let url = format!("{PROJECT}/pull/184");
     let target = forge().preview(&url).unwrap();
     for width in [320., 490.] {
         let ctx = Context::default();
         theme::install(&ctx);
         ctx.global_style_mut(|style| style.animation_time = 0.001);
-        let frame = |events| {
-            let mut output = ctx.run_ui(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 720.))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    let link = ui.link("PR");
-                    if ctx.cumulative_frame_nr() == 0 {
-                        link.request_focus();
-                    }
-                    target.hover(&link, &url);
-                    if ctx.cumulative_frame_nr() >= 2 {
-                        let rect = reference::popup_rect(&ctx).unwrap();
-                        assert!(
-                            rect.left() >= 0. && rect.right() <= width,
-                            "{width}: {rect:?}"
-                        );
-                    }
-                },
-            );
-            output.textures_delta.clear();
-            output
-                .shapes
-                .iter()
-                .filter_map(|s| {
-                    let Shape::Text(text) = &s.shape else {
-                        return None;
-                    };
-                    let center = text.pos + text.galley.rect.center().to_vec2();
-                    s.clip_rect
-                        .contains(center)
-                        .then(|| (text.galley.text().to_owned(), center))
-                })
-                .collect::<std::collections::BTreeMap<_, _>>()
-        };
+        let frame = |events| popup_labels(&ctx, width, events, |link| target.hover(link, &url));
         frame(vec![]);
         frame(vec![]);
         let missing = frame(vec![]);
