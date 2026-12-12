@@ -29,7 +29,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
-| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui-settings.md#version-checks), format version 16. In the settings directory, which on Linux is apart from the state directory |
+| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 3, and [desktop settings](gui-settings.md#version-checks), format version 16. In the settings directory, which on Linux is apart from the state directory |
 | `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported, named by its hash: a single file (format version 1) or the manifest of a [multi-part archive](succession.md#multi-part-archives) (format version 2) as `HASH.archive`, and each part imported as `HASH.part`. The daemon imports the archives and manifests again on start, after replaying the journal, then the parts; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
@@ -80,7 +80,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
 - Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–8 `state.json` to version 9. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v8`, respectively. Version 4 of `state.json` adds peer history. Version 5 adds peer authentication pins. Version 6 adds ignores per identity. Version 7 adds an initially empty list of notification mutes per identity. Version 8 stores new Activity reads by identity and channel. When a deletion is reclaimed, the daemon scopes previous Activity marks to the live channels still holding their source entries or certified quorum decisions, and discards unresolved marks. An unresolved mark from a live channel can appear unread if its entry returns later. Version 9 replaces usable full invitations for archived or deleted groups with proof-only verifiers. It drops closed invitations when their original expiry passes.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades a valid version 1 file and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `signing.json` have only had version 1. Version 2 of `daemon.yaml` added `advertise_name`. Version 3 adds `peer_retry_max_secs`. Startup upgrades valid older files and keeps the original bytes as `daemon.yaml.v1` or `daemon.yaml.v2`. Builds supporting only versions 1 or 2 refuse version 3. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui-settings.md#upgrade-history).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory, `.journal-check-*`, whose lock file the check holds; `.journal-check.lock` orders making these directories with removing them. Both lock files have mode 0600. The copy is upgraded, read, and removed. A directory left by a check that was killed is removed by the next check and when the daemon starts. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Text and JSON also [report generic temporary files](#backup-and-restore) for review. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -231,23 +231,25 @@ state directory.
 
 ## Settings
 
-`airc daemon run` reads `daemon.yaml`. The file requires `version: 2`;
-version 1 is upgraded on start. A version 1 file that specifies
-`advertise_name` is refused before upgrade.
+`airc daemon run` reads `daemon.yaml`. The current version is 3.
+Versions 1 and 2 upgrade on start. A file specifying a setting introduced
+after its declared version is refused before upgrade.
 An absent or newer version or an unknown key gives `invalid_settings`.
 An absent file or omitted setting uses the defaults below. Edit the file
 directly or use the desktop client's [Network pane](gui-connections.md#network).
 
 ```yaml
-version: 2
+version: 3
 relays: public            # public, none, or a list of relay URLs
 direct: true              # false: all traffic through relays
 share_known_peers: false
 discover_lan: false
 dns_discovery: null       # DNS zone for endpoint lookups
 advertise_name: false     # send the profile name to connected endpoints
+peer_retry_max_secs: 60   # upper limit for automatic peer dial backoff, minimum 2
 ```
 
+- `peer_retry_max_secs` sets the ceiling for [automatic connection attempts](#peer-retries). Set it in the file or under **Network → Routing → Maximum retry delay** and restart the daemon.
 - An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers`, `--discover-lan`, and `--advertise-name` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
 - A relay URL list must contain at least one URL. An entry that is not an `http` or `https` URL with a host, in the file or in `--relay`, is reported on standard error and used as earlier builds used it; the desktop refuses such an entry in what it saves. A configuration with
   `direct: false` requires a relay and disallows `discover_lan: true`.
@@ -550,7 +552,22 @@ airc daemon check                    # can this build start the daemon?
 
 `--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.
 
-`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM, and as the service also for a replaced program file (see [Program check](#program-check)). Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
+`daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM, and as the service also for a replaced program file (see [Program check](#program-check)).
+
+While active the daemon advances the node every 500 ms and initiates sync
+every 2 s with connected peers. After three quiet maintenance
+rounds it advances the node every 2 s. For connected peers with a recent
+supported sync version, it groups proactive sync with release announcements
+every 6 s. Recovery from a lost datagram can therefore take up to one
+6 s interval before the next scheduled attempt. Connected peers without a
+known supported version, owner routes and sponsored mailbox routes keep
+the 2 s interval.
+
+Incoming datagrams and local requests run as they arrive. A change visible
+to clients restores the fast schedule without moving the next maintenance
+round. Pending joins, key recovery, signing holds, active leases and
+approaching vote or helper deadlines keep the faster cadence. Journal
+writes still precede transmission. See [Idle measurements](#idle-measurements).
 
 `$AIRC_LOG` sets which diagnostics `daemon run` and `mailbox run` write to stderr. It holds comma-separated directives, each a level (`off`, `error`, `warn`, `info`, `debug`, `trace`) or `TARGET=LEVEL`, where `TARGET` is a module path prefix such as `iroh` or `airc_net`. `iroh=warn,airc_net=debug` logs `airc_net` at `debug` and `iroh` at `warn`. Targets that no directive names log at the bare level, else at `warn`. Unset or empty means `warn`. Any other value gives one warning on stderr and `warn`.
 
@@ -564,6 +581,24 @@ account-private state directory.
 `--require-hybrid`, which admits only peer connections that negotiated
 `X25519MLKEM768`. Key exchange group negotiation and `key_exchange` in `airc peer list`
 are described in [Transport keys](crypto.md#transport-keys).
+
+### Peer retries
+
+For a disconnected peer the daemon asks the transport to connect first.
+Concurrent requests share one dial to the same address. After admission the
+transport notifies the daemon, which checks the current connection and
+builds sync frames from the latest channel state. A failed dial queues no
+sync payload. Activity shows frame attempts. The peer list reports
+connection failures.
+
+The automatic retry delay doubles per endpoint from 2 s through 4, 8, 16
+and 32 s to the configured ceiling (60 s by default). The delay is measured
+from the start of each attempt. Retries run on the first 2 s maintenance
+round at or after the deadline, once the previous dial has ended. No
+per-peer timer wakes the daemon. A connection, a newly added address,
+a corrected pin or an explicit mailbox retry resets the backoff. The
+schedule is local to this process. Live delivery can still start a dial
+immediately. Compact invitation exchanges use their own retry schedule.
 
 ### Peer authentication
 
@@ -703,7 +738,7 @@ airc service info
 - `restart` unloads the job and loads the recorded definition again. With none recorded it acts as `start` without options.
 - `stop` and `kill` unload the job, which ends the daemon with SIGTERM, and return once launchd no longer holds it. `stop` also removes both definitions. Both succeed when there is nothing to stop.
 - The JSON result of every verb holds `label`, `state_dir`, `registered` (a definition is in `~/Library/LaunchAgents`), `loaded`, `running`, `pid`, `last_exit`, `plist`, and `log`; every verb but `info` adds `changed`.
-- It also holds `program`, `run_options`, and `network`, read from the definition in `plist`; all are null without a definition. `program` is the program the definition runs; the desktop compares it with the files present to find a moved application. `run_options` is null when the definition does not run `daemon run`. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, `loopback`, and `advertise_name`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, `dns_discovery`, and `advertise_name`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
+- It also holds `program`, `run_options`, and `network`, read from the definition in `plist`; all are null without a definition. `program` is the program the definition runs; the desktop compares it with the files present to find a moved application. `run_options` is null when the definition does not run `daemon run`. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, `loopback`, and `advertise_name`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, `dns_discovery`, `advertise_name`, and `peer_retry_max_secs`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
 - On other systems every verb fails with `service_unsupported`.
 
 ## Update check
@@ -806,7 +841,7 @@ bob$   airc channel join invite:…
 bob$   airc message read ops --wait 30 --ack
 ```
 
-- Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s until it is a member. Alice's daemon writes the grant while it runs.
+- Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s while connected until it is a member. If disconnected, [peer retries](#peer-retries) apply. Alice's daemon writes the grant while it runs.
 - An invitation admits `--uses` identities (default 1) within `--ttl` seconds (default one day). An operator can invite with history from admission. An admin can also invite with full history. Invitation rules are in [Invitations](protocol.md#invitations).
 
 An unused invitation can retrieve a deletion proof only from its issuer.
@@ -1821,6 +1856,54 @@ against a retained proof or a recent completion. Local reclamation
 reports `pending` until the managed state for the group and journal
 reclamation finish. Journal reclamation can include work for another
 group. The status describes this daemon's copy. [ADR 0075](adr/0075-owner-channel-archive-and-deletion.md)
+
+### Idle measurements
+
+A sample from the local daemon with 10 channels and six connected peers
+contained 32,768 activity events over 18 minutes. These included 22,011
+packet observations and 62 journal records. The ring keeps the same history
+and 1,024-event page limit. It shares endpoint labels, stores packet
+headers and lengths, and constructs the API strings on a page read.
+Journal records use a separate allocation.
+
+Release comparison on an Apple M1 Pro, macOS 27.2.1, against `6ef0ba20`.
+Both builds used the same source snapshot apart from the changes under
+test. Process counters came from `proc_pid_rusage` with `RUSAGE_INFO_V4`.
+
+The [idle benchmark](rust-development.md#benchmarks) runs two connected
+loopback daemons in one process with one shared group and no chat messages.
+Sample the process counters between `idle_start` and `idle_end` after 14 s
+of warm-up. Medians of three interleaved 24 s windows per build follow.
+The sync count includes replies from the measured endpoint.
+
+| Idle metric | Baseline | Batched maintenance |
+|---|---:|---:|
+| Sync frames sent by the hub in 24 s | 24 | 8 |
+| Process interrupt wakeups/s | 11.0 | 5.0 |
+| Million retired instructions/s | 2.23 | 1.56 |
+| Million cycles/s | 5.08 | 3.29 |
+| CPU ms/s | 2.01 | 1.26 |
+
+Interrupt wakeups ranged from 258–279 to 115–128 per window. Background
+builds were running. Instruction counts varied from 37–54 million before
+and 36–42 million after. Package idle wakeups were zero in both cases.
+This comparison cannot measure whole-machine sleep or predict traffic
+from remote peers that continue to initiate frequent rounds.
+
+For the activity comparison, replay the 11,317 receives and 10,694 sends
+in order with anonymised endpoints, frame tags, versions and lengths.
+Complete each send immediately. Exclude journal records and packet bodies.
+Measure 60 passes, then read the entire retained ring 25 times. Medians of
+five processes per build follow. Footprint growth starts after loading the
+trace and ends before reading pages.
+
+| Activity metric | Baseline | Compact history |
+|---|---:|---:|
+| Footprint growth | 7.14 MiB | 1.53 MiB |
+| Retired instructions per packet, including send completion | 1,952 | 826 |
+| Cycles per packet, including send completion | 469 | 254 |
+| Retired instructions per event read | 617 | 716 |
+| Cycles per event read | 184 | 153 |
 
 ### Request latency
 

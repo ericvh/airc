@@ -195,6 +195,7 @@ pub fn options(paths: &Paths) -> Options {
         passphrase: None,
         loopback: true,
         advertise_name: false,
+        peer_retry_max_secs: 60,
         restored: false,
         program_check: None,
     }

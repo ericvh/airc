@@ -98,6 +98,9 @@ impl Shared {
                 for peer in self.peers(&core) {
                     // An explicit helper fetch only requests its own channel.
                     if self.me == self.main {
+                        if !self.connected_or_dial(&peer, std::time::Instant::now()) {
+                            continue;
+                        }
                         core.node.sync(&peer, now).map_err(super::node_error)?;
                     }
                     core.node

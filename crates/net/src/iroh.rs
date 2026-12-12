@@ -222,6 +222,19 @@ impl PeerAuth {
     }
 }
 
+#[derive(Default)]
+struct PeerContact {
+    info: Contact,
+    retry: dialing::Retry,
+}
+
+impl PeerContact {
+    fn clear_failure(&mut self) {
+        self.info.clear_failure();
+        self.retry = dialing::Retry::default();
+    }
+}
+
 struct Shared {
     endpoint: Endpoint,
     require_hybrid: bool,
@@ -254,7 +267,8 @@ struct Shared {
     share_known_peers: bool,
     live: Mutex<Live>,
     /// What this endpoint saw of each peer since it was bound.
-    contacts: Mutex<HashMap<EndpointId, Contact>>,
+    // Raw keys allow scheduling checks without decompressing endpoint keys.
+    contacts: Mutex<HashMap<[u8; 32], PeerContact>>,
     compact: Mutex<compact::State>,
     compact_proof_reads: tokio::sync::Semaphore,
 }
@@ -303,19 +317,23 @@ impl Shared {
 
     fn opened(&self, remote: EndpointId) {
         let mut contacts = self.contacts.lock().expect("lock");
-        let contact = contacts.entry(remote).or_default();
-        contact.connected_ms = Some(now_ms());
+        let contact = contacts.entry(*remote.as_bytes()).or_default();
+        contact.info.connected_ms = Some(now_ms());
         contact.clear_failure();
     }
 
     fn closed(&self, remote: EndpointId) {
         let mut contacts = self.contacts.lock().expect("lock");
-        contacts.entry(remote).or_default().connected_ms = Some(now_ms());
+        contacts
+            .entry(*remote.as_bytes())
+            .or_default()
+            .info
+            .connected_ms = Some(now_ms());
     }
 
     fn failed(&self, remote: EndpointId, error: &Error) {
         let mut contacts = self.contacts.lock().expect("lock");
-        let contact = contacts.entry(remote).or_default();
+        let contact = &mut contacts.entry(*remote.as_bytes()).or_default().info;
         contact.failing_since_ms.get_or_insert_with(now_ms);
         contact.failure = Some(error.to_string());
         contact.authentication_failed = error.is_peer_authentication_failure();
@@ -564,7 +582,24 @@ impl Shared {
             .lock()
             .expect("lock")
             .entry(remote)
+            .and_modify(|held| {
+                if held.connection.close_reason().is_some() {
+                    *held = Arc::clone(&admission.entry);
+                }
+            })
             .or_insert_with(|| Arc::clone(&admission.entry));
+        // Publish only after admission and insertion. An incoming connection
+        // can satisfy the request while our outgoing handshake is pending.
+        let ready = self
+            .dialing
+            .lock()
+            .expect("lock")
+            .get_mut(&remote)
+            .and_then(|dial| dial.ready.take());
+        if let Some(ready) = ready {
+            // A full queue is safe: periodic sync also sees the connection.
+            let _ = ready.try_send(peer_id(&remote));
+        }
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             let from = peer_id(&remote);
@@ -828,6 +863,53 @@ impl Transport {
         Ok(())
     }
 
+    /// Returns true when a sync can be built immediately. Otherwise start
+    /// a dial if due and notify the driver on admission. Use the scheduled
+    /// round time for `at` so timer jitter cannot cost a whole retry round.
+    pub fn connect_for_sync(
+        &self,
+        peer: &PeerId,
+        at: Instant,
+        max_secs: u32,
+        ready: &tokio::sync::mpsc::Sender<PeerId>,
+    ) -> bool {
+        // A send can already be dialing. Register the notification on
+        // that dial even when its next retry would not yet be due.
+        if self
+            .shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(peer.0.as_slice())
+            .is_some_and(|contact| !contact.retry.pending && !contact.retry.due(at, max_secs))
+        {
+            return false;
+        }
+        if self.shared.selected(peer).is_some() {
+            return true;
+        }
+        let Ok(remote) = endpoint_id(peer) else {
+            return false;
+        };
+        matches!(
+            self.shared
+                .begin_dial(self.shared.route(remote), Some(ready), at),
+            dialing::DialState::Connected(_)
+        )
+    }
+
+    /// Whether a scheduled sync can start another connection attempt.
+    /// Explicit operations may still dial immediately.
+    #[cfg(feature = "test-utils")]
+    pub fn retry_due(&self, peer: &PeerId, at: Instant, max_secs: u32) -> bool {
+        self.shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get(peer.0.as_slice())
+            .is_none_or(|contact| contact.retry.due(at, max_secs))
+    }
+
     /// Clears dial backoff for a peer without changing its saved routes.
     pub fn retry_peer(&self, peer: &PeerId) {
         if let Ok(id) = endpoint_id(peer) {
@@ -836,7 +918,13 @@ impl Transport {
     }
 
     fn clear_peer_failure(&self, endpoint: &EndpointId) {
-        if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(endpoint) {
+        if let Some(contact) = self
+            .shared
+            .contacts
+            .lock()
+            .expect("lock")
+            .get_mut(endpoint.as_bytes())
+        {
             contact.clear_failure();
         }
     }
@@ -886,7 +974,11 @@ impl Transport {
     /// Endpoints with an open connection.
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");
-        connections.keys().map(peer_id).collect()
+        connections
+            .iter()
+            .filter(|(_, held)| held.connection.close_reason().is_none())
+            .map(|(id, _)| peer_id(id))
+            .collect()
     }
 
     /// What this endpoint saw of a peer since it was bound.
@@ -899,8 +991,7 @@ impl Transport {
             .lock()
             .expect("lock")
             .get(id)
-            .cloned()
-            .unwrap_or_default()
+            .map_or_default(|peer| peer.info.clone())
     }
 
     /// The live connection used for sending to this peer.

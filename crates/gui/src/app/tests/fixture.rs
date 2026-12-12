@@ -86,6 +86,7 @@ impl Fixture {
             passphrase: None,
             loopback: true,
             advertise_name,
+            peer_retry_max_secs: 60,
             restored: false,
             program_check: None,
         };

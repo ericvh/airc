@@ -27,8 +27,7 @@ pub fn is_relay_url(url: &str) -> bool {
 }
 
 /// The settings of `daemon.yaml`: how the daemon reaches peers and whether
-/// it advertises its name. Each key has the meaning of the `airc daemon
-/// run` option of its name, which takes precedence.
+/// it advertises its name. Matching `airc daemon run` options take precedence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Daemon {
@@ -47,6 +46,8 @@ pub struct Daemon {
     pub dns_discovery: Option<String>,
     /// Send the name advertisement frame to connected endpoints.
     pub advertise_name: bool,
+    /// Maximum delay between automatic connection attempts in seconds.
+    pub peer_retry_max_secs: u32,
 }
 
 impl Default for Daemon {
@@ -59,6 +60,7 @@ impl Default for Daemon {
             discover_lan: false,
             dns_discovery: None,
             advertise_name: false,
+            peer_retry_max_secs: 60,
         }
     }
 }
@@ -71,13 +73,20 @@ fn from_version_1(keys: &mut serde_yaml_ng::Mapping) {
     }
 }
 
+/// Version 3 adds a configurable retry ceiling. Missing keys use the default.
+fn from_version_2(keys: &mut serde_yaml_ng::Mapping) {
+    if let Some(max) = keys.get_mut("peer_retry_max_secs") {
+        *max = "peer_retry_max_secs requires version 3".into();
+    }
+}
+
 impl SettingsFile for Daemon {
     /// Version of `daemon.yaml`.
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 
     /// `daemon.yaml` was introduced at version 1; version 2 added
-    /// `advertise_name`.
-    const UPGRADES: &[Upgrade] = &[from_version_1];
+    /// `advertise_name`, version 3 added `peer_retry_max_secs`.
+    const UPGRADES: &[Upgrade] = &[from_version_1, from_version_2];
 
     fn path(paths: &Paths) -> PathBuf {
         paths.settings()
@@ -88,6 +97,9 @@ impl SettingsFile for Daemon {
     }
 
     fn check(&self) -> Result<(), &'static str> {
+        if self.peer_retry_max_secs < 2 {
+            return Err("peer_retry_max_secs must be at least 2");
+        }
         match self {
             Self {
                 relays: Relays::Custom(urls),

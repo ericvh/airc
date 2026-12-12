@@ -5,16 +5,86 @@
 use std::time::Instant;
 
 use airc_crypto::PublicKey;
-use airc_net::Datagram;
+use airc_net::{Datagram, PeerId};
 use airc_node::Node;
 use airc_proto::HistoryAccess;
 
-use super::{Core, Shared, idem, now, profile, text};
+use super::{Core, Shared, TICK, idem, now, profile, text};
+use tokio::time::Instant as Deadline;
 
-/// Ticks between sync rounds with every known peer.
+/// Ticks between maintenance rounds, including active sync.
 const SYNC_EVERY: u32 = 4;
 /// Ticks between writes of when peers were last connected: a minute.
 const RECORD_CONTACTS_EVERY: u32 = 120;
+/// After three unchanged rounds, batch established peers with release announcements.
+const QUIET_ROUNDS: u32 = 3;
+const RELEASE_EVERY: u32 = SYNC_EVERY * 3;
+
+/// Only skip the intervening node ticks. Every maintenance boundary still
+/// runs, so joins, profile publication, signing and cleanup keep their phase.
+pub(super) struct Schedule {
+    ticks: u32,
+    next: Deadline,
+    quiet_rounds: u32,
+}
+
+impl Schedule {
+    pub(super) fn new() -> Self {
+        Self {
+            ticks: 0,
+            next: Deadline::now(),
+            quiet_rounds: 0,
+        }
+    }
+
+    pub(super) fn quiet(&self) -> bool {
+        self.quiet_rounds >= QUIET_ROUNDS
+    }
+
+    pub(super) fn deadline(&self) -> Deadline {
+        if self.quiet() {
+            self.next + TICK * (SYNC_EVERY - 1)
+        } else {
+            self.next
+        }
+    }
+
+    pub(super) fn wake(&mut self, now: Deadline) {
+        // Return to the next half-second boundary without replaying missed
+        // ticks or postponing the maintenance round that was already due.
+        if self.quiet() {
+            for _ in 1..SYNC_EVERY {
+                if self.next >= now {
+                    break;
+                }
+                self.ticks = self.ticks.wrapping_add(1);
+                self.next += TICK;
+            }
+        }
+        self.quiet_rounds = 0;
+    }
+
+    fn advance(&mut self, now: Deadline, active: bool) {
+        let due = self.deadline();
+        self.ticks = self
+            .ticks
+            .wrapping_add(if self.quiet() { SYNC_EVERY } else { 1 });
+        self.next = if due + TICK <= now {
+            now + TICK
+        } else {
+            due + TICK
+        };
+        if active {
+            self.quiet_rounds = 0;
+        } else if self.ticks.is_multiple_of(SYNC_EVERY) {
+            self.quiet_rounds = (self.quiet_rounds + 1).min(QUIET_ROUNDS);
+        }
+    }
+
+    fn full_sync(&self) -> bool {
+        !self.quiet() || self.ticks.is_multiple_of(RELEASE_EVERY)
+    }
+}
 
 /// What clients read from the node apart from channels: version
 /// observations and advertised names. A change moves the change counter.
@@ -52,31 +122,103 @@ impl Shared {
         self.transport.charge(&datagram.from, started.elapsed());
     }
 
-    /// Advances the node for tick number `ticks` and runs the work due at
-    /// it. True after a sync round, when removed helpers are swept.
-    pub(super) fn tick(&self, ticks: u32) -> bool {
+    /// Only a live connection needs a sync frame. The transport can start
+    /// a handshake without asking the node to build or queue any payload.
+    pub(super) fn connected_or_dial(&self, peer: &PeerId, at: Instant) -> bool {
+        self.transport
+            .connect_for_sync(peer, at, self.peer_retry_max_secs, &self.sync_ready)
+    }
+
+    pub(super) fn request_sync(
+        &self,
+        core: &mut Core,
+        peer: &PeerId,
+        at: u64,
+    ) -> airc_node::Result<()> {
+        if self.connected_or_dial(peer, Instant::now()) {
+            core.node.sync(peer, at)?;
+        }
+        Ok(())
+    }
+
+    /// Recheck the live route and proof at delivery. Several completions can
+    /// share one core lock and the event loop's journal flush.
+    pub(super) fn sync_admitted(&self, ready: &mut Vec<PeerId>) {
+        let mut core = self.core();
+        core.node
+            .set_mailbox_peer_keys(self.transport.proven_peer_keys());
+        let at = now();
+        for peer in ready.drain(..) {
+            if self.transport.peer_connection(&peer).is_none() {
+                continue;
+            }
+            if self.owner_only(&core, &peer) {
+                let _ = core.node.sync_owner_contact(&peer, at);
+            } else {
+                let _ = core.node.sync(&peer, at);
+            }
+        }
+    }
+
+    /// Returns true on a maintenance round, when helpers are swept.
+    pub(super) fn tick(&self, schedule: &mut Schedule, changed: bool) -> bool {
         let mut core = self.core();
         let revision = revisions(&core.node);
-        core.node.tick(now());
+        let at = now();
+        let idle_until = at.saturating_add((TICK * SYNC_EVERY).as_millis() as u64);
+        let urgent = core.node.tick_with_idle_deadline(at, idle_until);
         if revisions(&core.node) != revision {
             self.touch();
         }
-        // At most one frame every five seconds per endpoint: a new
-        // connection gets the name within a tick.
-        for peer in self.transport.connected() {
-            core.node.announce_name(&peer, now());
+        let active = changed
+            || urgent
+            || !core.saved.joins.is_empty()
+            || core.compact.pending_channels().next().is_some()
+            || !core.node.pending_records().is_empty();
+        let round = schedule.deadline().into_std();
+        schedule.advance(Deadline::now(), active);
+        let ticks = schedule.ticks;
+        let mut connected = self.transport.connected();
+        for peer in &connected {
+            core.node.announce_name(peer, at);
         }
         let sync = ticks.is_multiple_of(SYNC_EVERY);
         if sync {
-            let mut peers = self.peers(&core);
-            peers.extend(
-                self.transport
-                    .set_mailbox_routes(core.node.sponsored_mailbox_routes()),
-            );
+            connected.sort_unstable();
+            let ready = |peer: &PeerId| {
+                connected.binary_search(peer).is_ok() || self.connected_or_dial(peer, round)
+            };
+            let mut peers = self.peers_with_connections(&core, connected.iter().cloned());
+            let mailboxes = self
+                .transport
+                .set_mailbox_routes(core.node.sponsored_mailbox_routes());
+            peers.extend(mailboxes.iter().cloned());
+            // Route owner-only exchanges before filtering out disconnected
+            // peers, so no endpoint is dialled twice in the same round.
+            let Core {
+                node, owner_routes, ..
+            } = &mut *core;
+            for peer in owner_routes.difference(&peers).filter(|peer| ready(peer)) {
+                let _ = node.sync_owner_contact(peer, at);
+            }
+            // Detached lifecycle claims below also need a live connection.
+            peers.retain(ready);
             core.node
                 .set_mailbox_peer_keys(self.transport.proven_peer_keys());
+            // Keep the normal cadence for discovery, mailbox delivery and
+            // owner exchanges. Inbound rounds are always answered immediately.
             for peer in &peers {
-                let _ = core.node.sync(peer, now());
+                if schedule.full_sync()
+                    || connected.binary_search(peer).is_err()
+                    || !core
+                        .node
+                        .peer_sync_version(peer)
+                        .is_some_and(airc_proto::supports_wire_version)
+                    || core.owner_routes.contains(peer)
+                    || mailboxes.contains(peer)
+                {
+                    let _ = core.node.sync(peer, at);
+                }
             }
             // Repeat detached claims every ten seconds, independently of
             // proof acknowledgements and without signing on peer demand.
@@ -101,19 +243,13 @@ impl Shared {
                     node.send_deletion_claim(&channel, &identity.public, &peers, now());
                 }
             }
-            let Core {
-                node, owner_routes, ..
-            } = &mut *core;
-            for peer in owner_routes.difference(&peers) {
-                let _ = node.sync_owner_contact(peer, now());
-            }
-            self.rejoin(&mut core);
+            self.rejoin(&mut core, round);
             self.forget_join_observations(&mut core);
             core.lifecycle_uploads.expire(Instant::now());
         }
-        if ticks.is_multiple_of(SYNC_EVERY * 3) {
-            for peer in self.transport.connected() {
-                core.node.announce_release(&peer);
+        if ticks.is_multiple_of(RELEASE_EVERY) {
+            for peer in &connected {
+                core.node.announce_release(peer);
             }
             self.tend_successions(&mut core);
             if core
@@ -272,7 +408,7 @@ impl Shared {
 
     /// Repeats the join requests not yet answered and forgets the answered
     /// ones.
-    pub(super) fn rejoin(&self, core: &mut Core) {
+    fn rejoin(&self, core: &mut Core, round: Instant) {
         core.node.reset_invitation_lifecycle_expectations();
         if core.saved.joins.is_empty() {
             return;
@@ -297,14 +433,25 @@ impl Shared {
             {
                 continue;
             }
-            let _ = core.node.request_join_until(
-                &me,
-                &invite.addr.peer,
-                &invite.channel,
-                invite.secret,
-                invite.expires_ms,
-                now(),
-            );
+            if self.connected_or_dial(&invite.addr.peer, round) {
+                let _ = core.node.request_join_until(
+                    &me,
+                    &invite.addr.peer,
+                    &invite.channel,
+                    invite.secret,
+                    invite.expires_ms,
+                    now(),
+                );
+            } else {
+                // A delayed reply to an earlier request still has its
+                // verified issuer route while the invitation is pending.
+                core.node.expect_invitation_lifecycle(
+                    &invite.addr.peer,
+                    &invite.channel,
+                    invite.expires_ms,
+                    now(),
+                );
+            }
             pending.push(token);
         }
         let changed = pending.len() != before;
@@ -312,6 +459,68 @@ impl Shared {
         if changed {
             core.store_saved_or_warn(&self.paths, "pending joins");
             self.touch();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet_schedule() -> Schedule {
+        let mut schedule = Schedule::new();
+        for _ in 0..12 {
+            assert!(!schedule.quiet());
+            schedule.advance(schedule.deadline(), false);
+        }
+        assert!(schedule.quiet());
+        schedule
+    }
+
+    #[test]
+    fn quiet_ticks_keep_maintenance_and_batch_sync_with_releases() {
+        let mut schedule = quiet_schedule();
+        let start = schedule.deadline();
+        for (round, ticks) in [16, 20, 24, 28, 32, 36].into_iter().enumerate() {
+            let due = schedule.deadline();
+            assert_eq!(
+                due,
+                start + std::time::Duration::from_secs(2 * round as u64)
+            );
+            schedule.advance(due, false);
+            assert_eq!(schedule.ticks, ticks);
+            assert_eq!(schedule.full_sync(), ticks == 24 || ticks == 36);
+        }
+    }
+
+    #[test]
+    fn changes_resume_fast_ticks_without_moving_the_next_round() {
+        for elapsed in [0, 1, 499, 500, 501, 1499, 1999, 2000] {
+            let mut schedule = quiet_schedule();
+            let due = schedule.deadline();
+            let changed = due - TICK * SYNC_EVERY + std::time::Duration::from_millis(elapsed);
+            schedule.wake(changed);
+            assert!(!schedule.quiet());
+            assert!((changed..=changed + TICK).contains(&schedule.deadline()));
+            while schedule.ticks < 16 {
+                let next = schedule.deadline();
+                schedule.advance(next, false);
+                if schedule.ticks == 16 {
+                    assert_eq!(next, due);
+                    assert!(schedule.full_sync());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_deadline_or_concurrent_change_overrides_backoff() {
+        let mut schedule = quiet_schedule();
+        for _ in 0..20 {
+            let due = schedule.deadline();
+            schedule.advance(due, true);
+            assert!(schedule.full_sync());
+            assert_eq!(schedule.deadline(), due + TICK);
         }
     }
 }

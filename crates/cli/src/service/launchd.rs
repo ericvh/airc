@@ -531,6 +531,7 @@ impl Service {
             discover_lan,
             dns_discovery,
             advertise_name,
+            peer_retry_max_secs,
         } = settings;
         let relays = match relays {
             airc_net::Relays::Public => json!("public"),
@@ -547,6 +548,7 @@ impl Service {
             "require_peer_auth": options.require_peer_auth,
             "loopback": options.loopback,
             "advertise_name": advertise_name,
+            "peer_retry_max_secs": peer_retry_max_secs,
         }))
     }
 

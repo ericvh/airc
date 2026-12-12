@@ -355,7 +355,9 @@ impl Node {
         }
     }
 
-    pub(super) fn expect_invitation_lifecycle(
+    /// Keeps the issuer route for replies to a pending full invitation
+    /// while the driver waits to retry the connection.
+    pub fn expect_invitation_lifecycle(
         &mut self,
         issuer: &PeerId,
         channel: &ChannelId,

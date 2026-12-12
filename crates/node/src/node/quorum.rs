@@ -14,6 +14,14 @@ use crate::quorum::Evaluation;
 
 const CLOCK_SAMPLE_MS: u64 = 1_000;
 
+fn needs_clock(evaluation: &Evaluation, at: u64) -> bool {
+    let state = &evaluation.state;
+    match state.declaration.kind {
+        QuorumKind::Vote { deadline_ms } => state.outcome.is_none() && at >= deadline_ms,
+        QuorumKind::Leases { .. } => !state.leases.is_empty() || evaluation.waiting_for_lease,
+    }
+}
+
 /// A ballot and the electorate epoch the signer reviewed, if supplied.
 pub struct Ballot<'a> {
     /// Vote declaration.
@@ -291,7 +299,8 @@ impl Node {
         self.write_quorum(me, channel, QuorumOp::Attest(signed), idem, now_ms)
     }
 
-    pub(super) fn coordinate_quorums(&mut self, now_ms: u64) {
+    pub(super) fn coordinate_quorums(&mut self, now_ms: u64, idle_until_ms: u64) -> bool {
+        let mut active = false;
         let registry = self.registry.clone();
         let locals: Vec<_> = self.locals.keys().cloned().collect();
         let channels: Vec<_> = self.lifecycle_open_channels().cloned().collect();
@@ -302,12 +311,16 @@ impl Node {
                 };
                 let evaluations = replica.quorum_state(me, &registry);
                 for evaluation in evaluations {
+                    active |= needs_clock(&evaluation, idle_until_ms)
+                        || evaluation.state.reconfiguring
+                        || !evaluation.state.pending.is_empty();
                     self.publish_quorum_evidence(me, channel, &evaluation, now_ms);
                     self.quorum_vote_and_clock(me, channel, &evaluation, now_ms);
                     self.quorum_renewals(me, channel, &evaluation, now_ms);
                 }
             }
         }
+        active
     }
 
     fn publish_quorum_evidence(
@@ -409,11 +422,7 @@ impl Node {
                 );
             }
         }
-        let need_clock = match state.declaration.kind {
-            QuorumKind::Vote { deadline_ms } => state.outcome.is_none() && now_ms >= deadline_ms,
-            QuorumKind::Leases { .. } => !state.leases.is_empty() || evaluation.waiting_for_lease,
-        };
-        if need_clock
+        if needs_clock(evaluation, now_ms)
             && evaluation
                 .latest_time
                 .get(owner)

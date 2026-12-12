@@ -342,7 +342,11 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
     world.node(b).restored();
     assert_eq!(world.node(b).renewing().count(), 1);
     assert!(world.node(b).take_stored().is_empty());
-    world.node(b).tick(NOW + 500);
+    assert!(
+        world
+            .node(b)
+            .tick_with_idle_deadline(NOW + 500, NOW + 2_500)
+    );
     world.settle();
     world.node(a).tick(NOW + 500);
     world.settle();
@@ -357,6 +361,12 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
     world.settle();
     world.node(a).tick(NOW + 600);
     world.settle();
+    // A retained contract and token counter no longer need fast ticks.
+    assert!(
+        !world
+            .node(a)
+            .tick_with_idle_deadline(NOW + 700, NOW + 2_700)
+    );
     assert!(
         world.node(b).contracts(holder, &channel).unwrap()[0].tokens["worker"]
             .leases

@@ -969,16 +969,30 @@ impl Node {
     ///
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
+        self.tick_with_idle_deadline(now_ms, now_ms);
+    }
+
+    /// Advances the node like [`Self::tick`]. Returns true if pending work
+    /// needs the normal tick interval before the next idle tick at
+    /// `idle_until_ms`. New input can always introduce earlier deadlines.
+    pub fn tick_with_idle_deadline(&mut self, now_ms: u64, idle_until_ms: u64) -> bool {
         self.expire_version_observations(now_ms);
         self.expire_names(now_ms);
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
         self.lifecycle_transfers.expire(now_ms);
-        self.maintain(now_ms);
-        self.expire_subs(now_ms);
-        self.coordinate(now_ms);
-        self.coordinate_quorums(now_ms);
+        // Run every phase, even when an earlier one needs a follow-up.
+        let recovery = self.maintain(now_ms);
+        let subs = self.expire_subs(now_ms, idle_until_ms);
+        let leases = self.coordinate(now_ms);
+        let quorums = self.coordinate_quorums(now_ms, idle_until_ms);
         self.send_pending_notices(now_ms);
+        recovery
+            || subs
+            || leases
+            || quorums
+            || !self.notices.is_empty()
+            || self.signing_hold().is_some()
     }
 }
 

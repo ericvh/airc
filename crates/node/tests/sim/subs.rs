@@ -606,7 +606,13 @@ fn expiry_uses_the_deadline_and_preserves_earlier_messages() {
         .renew_sub(bob, &channel, &renewed, HOUR, key, half)
         .unwrap();
 
-    world.node(b).tick(NOW + HOUR - 1);
+    let expiry = NOW + HOUR;
+    assert!(!world.node(b).tick_with_idle_deadline(half, half + 2_000));
+    assert!(
+        world
+            .node(b)
+            .tick_with_idle_deadline(expiry - 1, expiry + 1_999)
+    );
     world.settle();
     assert!(member(&mut world, a, &channel, &lapsed));
     world.node(b).tick(NOW + HOUR);
@@ -618,7 +624,17 @@ fn expiry_uses_the_deadline_and_preserves_earlier_messages() {
     world.settle();
     assert_eq!(world.chats(a, alice, &channel), ["still here"]);
 
-    world.node(a).tick(half + HOUR + 1_000);
+    let grace = half + HOUR + 30_000;
+    assert!(
+        !world
+            .node(a)
+            .tick_with_idle_deadline(grace - 29_000, grace - 27_000)
+    );
+    assert!(
+        world
+            .node(a)
+            .tick_with_idle_deadline(grace - 1_000, grace + 1_000)
+    );
     world.settle();
     assert!(member(&mut world, b, &channel, &renewed));
     world.node(a).tick(half + HOUR + 30_000);

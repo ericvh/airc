@@ -358,6 +358,7 @@ fn run_daemon(
         discover_lan,
         dns_discovery,
         advertise_name,
+        peer_retry_max_secs,
     } = daemon_settings(paths, args)?;
     let options = Options {
         paths: paths.clone(),
@@ -372,6 +373,7 @@ fn run_daemon(
         passphrase,
         loopback,
         advertise_name,
+        peer_retry_max_secs,
         restored,
         program_check: program,
     };

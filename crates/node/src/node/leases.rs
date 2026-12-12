@@ -213,7 +213,8 @@ impl Node {
     }
 
     /// Plans and writes automatic lease transitions for each local identity.
-    pub(super) fn coordinate(&mut self, now_ms: u64) {
+    pub(super) fn coordinate(&mut self, now_ms: u64) -> bool {
+        let mut active = false;
         let registry = self.registry.clone();
         let locals: Vec<_> = self.locals.keys().cloned().collect();
         let channels: Vec<_> = self.lifecycle_open_channels().cloned().collect();
@@ -244,6 +245,7 @@ impl Node {
                     },
                     |id| replica.entry_ref(id),
                 );
+                active |= plan.active;
                 // A request that is neither waiting nor held is over once
                 // every contract the identity can read is complete.
                 if states.iter().all(|state| state.complete) {
@@ -265,6 +267,7 @@ impl Node {
                 }
             }
         }
+        active
     }
 }
 
@@ -278,6 +281,7 @@ struct LeaseView<'a> {
 
 #[derive(Default)]
 struct LeasePlan {
+    active: bool,
     live_requests: BTreeSet<MsgId>,
     operations: Vec<ContractOp>,
 }
@@ -314,6 +318,8 @@ impl LeaseView<'_> {
             let arbiter = state.declaration.arbiter == *self.identity && state.complete;
             let half = state.declaration.lease_ms / 2;
             for token in state.tokens.values() {
+                // A counter remains after the last lease has ended.
+                plan.active |= !token.leases.is_empty() || !token.waiting.is_empty();
                 let mut holders = Vec::new();
                 for lease in &token.leases {
                     if lease.holder == *self.identity {
