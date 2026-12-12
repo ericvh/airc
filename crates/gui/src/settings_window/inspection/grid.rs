@@ -1,17 +1,41 @@
 //! The grid never allocates one widget per event in the capture.
+use std::cmp::Ordering;
+use std::sync::LazyLock;
+
 use super::{DaemonPane, Event, Inspector, MessageKind, Position, Size, View};
-use crate::theme::{self, TEXT, caption, literal, short};
+use crate::preferences::Accent;
+use crate::theme::{self, Palette, TEXT, caption, literal, short};
 use egui::{
     Align, Color32, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
 
-const COLORS: [Color32; 4] = [
-    Color32::from_rgb(101, 151, 255),
-    Color32::from_rgb(32, 206, 132),
-    Color32::from_rgb(255, 181, 55),
-    Color32::from_rgb(206, 128, 247),
-];
+/// Keep category colours stable across appearance changes. Use the same
+/// Surface and Mark pair as the controls, computed once for the whole grid.
+static SWATCHES: LazyLock<[(Color32, Color32); 4]> = LazyLock::new(|| {
+    [
+        Accent::LAVENDER,
+        Accent::Mint,
+        Accent::Orange,
+        Accent::Graphite,
+    ]
+    .map(|accent| {
+        let [r, g, b] = accent.colour().expect("fixed activity swatch");
+        let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
+        (palette.surface(), palette.accent)
+    })
+});
+
+#[test]
+fn activity_blocks_stand_out_from_empty_slots_and_the_board() {
+    for &(fill, mark) in SWATCHES.iter() {
+        for background in [theme::SURFACE, theme::BACKGROUND] {
+            assert!(theme::contrast(fill, background) >= 3.0);
+            assert!(theme::contrast(mark, background) >= 3.0);
+        }
+        assert!(theme::luminance(mark) > theme::luminance(fill));
+    }
+}
 
 impl View {
     fn legend(self) -> [&'static str; 4] {
@@ -121,8 +145,51 @@ struct Page {
     start: usize,
     stop: usize,
     count: usize,
-    prior: u64,
-    next: u64,
+    prior: Option<u64>,
+    next: Option<u64>,
+}
+
+/// A pair of equal targets. Draw the chevrons about the centre of each
+/// button so their position and weight are independent of the text font.
+fn pager<T>(ui: &mut Ui, previous: Option<T>, next: Option<T>) -> Option<T> {
+    ui.spacing_mut().item_spacing.x = 6.;
+    let mut clicked = None;
+    for (label, direction, target) in [("Previous page", -1., previous), ("Next page", 1., next)] {
+        let response = ui.add_enabled(target.is_some(), |ui: &mut Ui| {
+            ui.allocate_response(vec2(33., 30.), Sense::click())
+        });
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
+        });
+        let (fill, ink) = if !response.enabled() {
+            (theme::SURFACE, theme::PLACEHOLDER)
+        } else if response.is_pointer_button_down_on() || response.has_focus() {
+            (theme::selected_fill(), theme::on_selected())
+        } else if response.hovered() {
+            (theme::BORDER, TEXT)
+        } else {
+            (theme::HOVER, TEXT)
+        };
+        let center = response.rect.center();
+        let dx = direction * 1.75;
+        ui.painter().rect_filled(response.rect, 7., fill);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                center + vec2(-dx, -3.5),
+                center + vec2(dx, 0.),
+                center + vec2(-dx, 3.5),
+            ],
+            Stroke::new(1.5, ink),
+        ));
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(label)
+            .clicked()
+        {
+            clicked = target;
+        }
+    }
+    clicked
 }
 
 impl Inspector {
@@ -135,13 +202,13 @@ impl Inspector {
             Sense::hover(),
         );
         let mut clicked = None;
+        let ring = theme::accent();
         for i in 0..grid.capacity() {
             let origin = rect.min + vec2((i % cols) as f32, (i / cols) as f32) * stride;
             let cell = Rect::from_min_size(origin, vec2(side, side));
             let radius = (side * 0.17).clamp(1., 4.);
             let Some(&seq) = seqs.get(i) else {
-                ui.painter()
-                    .rect_filled(cell, radius, Color32::from_rgb(25, 30, 44));
+                ui.painter().rect_filled(cell, radius, theme::SURFACE);
                 continue;
             };
             let Some(event) = self.data.get(seq) else {
@@ -153,27 +220,28 @@ impl Inspector {
                 Sense::click(),
             );
             let category = self.view.category(&event.event);
-            let color = COLORS[category];
+            let (fill, mark) = SWATCHES[category];
+            let selected = self.position.selected == Some(seq) || response.has_focus();
             ui.painter().rect_filled(
                 cell,
                 radius,
-                if response.hovered() {
-                    color.gamma_multiply(1.15)
+                if selected || response.hovered() {
+                    mark
                 } else {
-                    color
+                    fill
                 },
             );
-            if self.position.selected == Some(seq) || response.has_focus() {
+            if selected {
                 ui.painter().rect_stroke(
                     cell,
                     radius,
-                    Stroke::new(2., Color32::BLACK),
+                    Stroke::new(2., theme::BACKGROUND),
                     StrokeKind::Inside,
                 );
                 ui.painter().rect_stroke(
                     cell.expand(1.),
                     radius,
-                    Stroke::new(1.5, Color32::WHITE),
+                    Stroke::new(1.5, ring),
                     StrokeKind::Middle,
                 );
             }
@@ -297,11 +365,8 @@ impl Inspector {
             }
             .copied();
         }
-        let prior = list[start.saturating_sub(capacity)..]
-            .first()
-            .copied()
-            .unwrap_or_default();
-        let next = list.get(stop).copied().unwrap_or_default();
+        let prior = list[start.saturating_sub(capacity)..start].first().copied();
+        let next = list.get(stop).copied();
         if let Some(seq) = self.blocks(ui, visible, grid) {
             self.position.hold(seq, visible[0], count);
             if self.lane.is_some() {
@@ -402,26 +467,15 @@ impl Inspector {
         }
         if peer_count > 4 {
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(self.queue_page > 0, egui::Button::new("‹"))
-                    .clicked()
-                {
-                    self.queue_page -= 1;
+                let pages = peer_count.div_ceil(4);
+                if let Some(page) = pager(
+                    ui,
+                    self.queue_page.checked_sub(1),
+                    (self.queue_page + 1 < pages).then_some(self.queue_page + 1),
+                ) {
+                    self.queue_page = page;
                 }
-                ui.label(caption(format!(
-                    "Peers {} / {}",
-                    self.queue_page + 1,
-                    peer_count.div_ceil(4)
-                )));
-                if ui
-                    .add_enabled(
-                        (self.queue_page + 1) * 4 < peer_count,
-                        egui::Button::new("›"),
-                    )
-                    .clicked()
-                {
-                    self.queue_page += 1;
-                }
+                ui.label(caption(format!("Peers {} / {pages}", self.queue_page + 1)));
             });
         }
         if total == 0 {
@@ -500,7 +554,7 @@ impl Inspector {
     pub(super) fn board(&mut self, ui: &mut Ui, daemon: &DaemonPane) -> Option<u64> {
         Frame::new()
             .corner_radius(10)
-            .fill(Color32::from_rgb(13, 15, 23))
+            .fill(theme::BACKGROUND)
             .stroke(Stroke::new(1., theme::BORDER))
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
@@ -552,7 +606,7 @@ impl Inspector {
                     )));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    for (color, name) in COLORS.into_iter().zip(self.view.legend()) {
+                    for (&(color, _), name) in SWATCHES.iter().zip(self.view.legend()) {
                         let (box_, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
                         ui.painter().rect_filled(box_, 2., color);
                         ui.label(caption(name));
@@ -569,22 +623,8 @@ impl Inspector {
                 }) = page
                 {
                     ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled(start > 0, egui::Button::new("‹"))
-                            .on_hover_text("Previous page")
-                            .clicked()
-                        {
-                            self.position.hold(prior, prior, count);
-                            if self.lane.is_some() {
-                                self.freeze();
-                            }
-                        }
-                        if ui
-                            .add_enabled(stop < count, egui::Button::new("›"))
-                            .on_hover_text("Next page")
-                            .clicked()
-                        {
-                            self.position.hold(next, next, count);
+                        if let Some(seq) = pager(ui, prior, next) {
+                            self.position.hold(seq, seq, count);
                             if self.lane.is_some() {
                                 self.freeze();
                             }
@@ -648,6 +688,8 @@ impl Inspector {
             let stride = rect.width() / 31.;
             let max = *self.volumes.iter().max().unwrap_or(&0);
             let offset = (self.data.now.saturating_sub(self.at()) / 1000).min(30) as usize;
+            let palette = theme::palette();
+            let bar_fill = palette.surface();
             for (i, &n) in self.volumes.iter().enumerate() {
                 let height = 2. + 22. * (n as f32 / max.max(1) as f32).sqrt();
                 let x = rect.left() + stride * i as f32;
@@ -658,10 +700,10 @@ impl Inspector {
                 ui.painter().rect_filled(
                     bar,
                     1.,
-                    if i + offset <= 30 {
-                        theme::accent()
-                    } else {
-                        theme::BORDER
+                    match (i + offset).cmp(&30) {
+                        Ordering::Less => bar_fill,
+                        Ordering::Equal => palette.accent,
+                        Ordering::Greater => theme::BORDER,
                     },
                 );
             }
@@ -685,5 +727,51 @@ impl Inspector {
                 self.seek(None);
             }
         });
+    }
+}
+
+#[test]
+fn pager_keeps_both_targets_in_place_at_either_end() {
+    use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
+
+    let ctx = Context::default();
+    let frame = |page: usize, events| {
+        let mut clicked = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    clicked = pager(ui, page.checked_sub(1), (page < 1).then_some(page + 1));
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let buttons: Vec<_> = output
+            .shapes
+            .into_iter()
+            .filter_map(|item| match item.shape {
+                Shape::Rect(r) if r.rect.size() == vec2(33., 30.) => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[1].left() - buttons[0].right(), 6.);
+        (buttons, clicked)
+    };
+    let (buttons, _) = frame(0, vec![]);
+    for (page, button, expected) in [(0, 0, None), (0, 1, Some(1)), (1, 1, None), (1, 0, Some(0))] {
+        let pos = buttons[button].center();
+        let press = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert_eq!(frame(page, vec![Event::PointerMoved(pos)]).0, buttons);
+        frame(page, vec![press(true)]);
+        assert_eq!(frame(page, vec![press(false)]).1, expected);
     }
 }
