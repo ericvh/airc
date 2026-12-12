@@ -433,3 +433,32 @@ fn packet_filters_count_pending_sends_and_both_exchange_directions() {
     assert_eq!(inspector.volumes.iter().sum::<usize>(), sent);
     assert!(inspector.legend.counts.iter().sum::<usize>() < totals.iter().sum());
 }
+
+#[test]
+fn tab_and_enter_return_the_activity_timeline_to_live() {
+    use egui::{Context, Key, Modifiers, RawInput};
+
+    let mut inspector = Inspector::sample("messages");
+    inspector.seek(Some(inspector.data.now - 20_000));
+    let ctx = Context::default();
+    ctx.run_ui(RawInput::default(), |ui| inspector.timeline(ui))
+        .textures_delta
+        .clear();
+    for key in [Key::Tab, Key::Enter] {
+        let input = RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| inspector.timeline(ui))
+            .textures_delta
+            .clear();
+    }
+    assert_eq!(inspector.paused, None);
+    assert_eq!(inspector.replay, None);
+}
