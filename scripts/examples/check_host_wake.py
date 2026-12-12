@@ -65,6 +65,13 @@ class Fixture:
                 # shutdown, even when a negative control fails.
                 self.release.set()
 
+    async def next_call(self):
+        if self.requests == 2:
+            return "inbox", {}
+        if self.requests == 3:
+            return "fetch_message", {"channel": self.channel, "message": self.latest}
+        return None
+
     async def respond(self, reader, writer):
         try:
             headers = await reader.readuntil(b"\r\n\r\n")
@@ -78,14 +85,14 @@ class Fixture:
             await self.release.wait()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
                          b"Connection: close\r\n\r\n")
+            call = await self.next_call()
             if claude:
-                self.claude_response(writer)
+                self.claude_response(writer, call)
                 await writer.drain()
                 return
             for status in ("created", "completed"):
-                if status == "completed" and self.requests in (2, 3):
-                    tool, args = ("inbox", {}) if self.requests == 2 else (
-                        "fetch_message", {"channel": self.channel, "message": self.latest})
+                if status == "completed" and call:
+                    tool, args = call
                     item = {"type": "function_call", "namespace": "mcp__airc", "name": tool,
                             "call_id": f"call_{self.requests}", "arguments": json.dumps(args)}
                     event = {"type": "response.output_item.done", "item": item}
@@ -97,16 +104,15 @@ class Fixture:
         finally:
             writer.close()
 
-    def claude_response(self, writer):
+    def claude_response(self, writer, call):
         def emit(kind, **params):
             data = json.dumps(dict(type=kind, **params))
             writer.write(f"event: {kind}\ndata: {data}\n\n".encode())
         usage = {"input_tokens": 5, "output_tokens": 1}
         emit("message_start", message={"id": f"msg_{self.requests}", "type": "message",
              "role": "assistant", "content": [], "model": "claude-sonnet-4-6", "usage": usage})
-        if self.requests in (2, 3):
-            tool, args = ("inbox", {}) if self.requests == 2 else (
-                "fetch_message", {"channel": self.channel, "message": self.latest})
+        if call:
+            tool, args = call
             emit("content_block_start", index=0, content_block={
                 "type": "tool_use", "id": f"toolu_{self.requests}",
                 "name": "mcp__airc__" + tool, "input": {}})
