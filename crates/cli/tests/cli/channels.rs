@@ -3,6 +3,64 @@ use serde_json::Value;
 use std::time::Duration;
 
 #[test]
+fn restarted_member_delivers_deletion_to_a_former_writer() {
+    let (mut owner, mut holder, group) = pair(("delete-owner", "delete-holder"));
+    let mut writer = Party::new("delete-writer");
+    writer.start();
+    crate::common::invite_writer(&owner, &writer, &group);
+    let initial = writer.json(&["daemon", "status"]);
+    let identity = text(&initial, "identity");
+    let endpoint = text(&initial, "endpoint");
+    writer.json(&["message", "send", &group, "Before revocation"]);
+    holder.sees(&group, &["Before revocation"]);
+    writer.stop();
+
+    owner.json(&["channel", "revoke", &group, &identity]);
+    holder.until(&["channel", "members", &group], |status| {
+        status["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["identity"] != identity)
+    });
+    let proof = crate::common::approve_deletion(&mut owner, &group);
+    owner.start();
+    let digest = crate::common::submit_deletion(&owner, &group, &proof);
+    let lifecycle = ["channel", "lifecycle", &group];
+    let connect = |party: &Party, peer: &Party| {
+        let addr = text(&peer.json(&["daemon", "status"]), "addr");
+        party.json(&["peer", "add", &addr]);
+    };
+    connect(&holder, &owner);
+    let applied = holder.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(applied["proof"], digest);
+    owner.stop();
+    holder.stop();
+
+    // Only the restarted holder can supply the proof.
+    writer.start();
+    assert_eq!(writer.json(&lifecycle)["state"], "open");
+    assert_eq!(writer.chats(&group), ["Before revocation"]);
+    holder.start();
+    connect(&writer, &holder);
+    let deleted = writer.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(deleted["state"], "deleted");
+    assert_eq!(deleted["proof"], digest);
+    assert_eq!(
+        writer.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
+    holder.until(&lifecycle, |s| {
+        assert_eq!(s["proof"], digest);
+        ["proof_peers", "deletion_claim_peers"].iter().all(|field| {
+            s[*field]
+                .as_array()
+                .is_some_and(|peers| peers.iter().any(|peer| peer == &endpoint))
+        })
+    });
+}
+
+#[test]
 fn an_operator_invites_and_revokes_ordinary_members() {
     let (alice, operator, channel) = pair(("operator-admin", "operator-member"));
     let mut guest = Party::new("operator-guest");

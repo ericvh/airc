@@ -507,6 +507,16 @@ new endpoint and then a signed deletion claim after the former writer
 purged history. This check uses simulated transport and node checkpoints.
 Run `cargo xtask scenario node former_endpoint` to repeat it.
 
+On loopback, a writer went offline before revocation and deletion.
+A second member learned of the revocation, applied the deletion and
+completed local purge. With both peers stopped, the writer restarted
+at its original endpoint and read its earlier message. The creating
+owner stayed offline. After the second member restarted and reconnected,
+the writer applied the same proof, reported local purge complete and
+refused reads with `deleted_channel`. The second member listed both a
+receipt and a signed deletion claim for the writer's endpoint.
+Run `cargo test --locked -p airc-cli --test cli restarted_member_delivers_deletion_to_a_former_writer`.
+
 In five [partition scenarios](../../crates/node/tests/features/sim/lifecycle/partition.feature),
 a member and a keyless mailbox held different proofs when the owner
 went offline. When two portable archives competed, both holders chose
