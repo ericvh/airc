@@ -52,9 +52,11 @@ class Peer:
         return replies if data is not None else replies[0]["result"]
 
     def start(self):
+        home = self.directory.parent
+        env = dict(ENV, HOME=home, XDG_STATE_HOME=home, APPDATA=home)
         with self.log.open("w") as log:
             self.process = subprocess.Popen(self.command("daemon", "run", "--no-relay", "--loopback"),
-                                            env=ENV, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                                            env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
         def ready():
             require(self.process.poll() is None, "Daemon exited during startup.")

@@ -184,6 +184,7 @@ The documents that state the rules are linked from each section.
 |---|---|---|
 | Node | The state machine that holds replicas and turns datagrams and time into effects; no I/O | `Node` |
 | Daemon | The process that drives a node, holds the keys and journal, and serves the local API | `airc-daemon` |
+| Local daemon registry | The private directory where daemons publish their state paths, identities and process IDs for [local discovery](daemon.md#local-daemon-discovery) | `running-v1`, `airc_api::discovery`, `register_in`, `running_in`, `Options::local_registry` |
 | Daemon activity | Bounded, process-local observations of journal commits and datagram traffic for the primary identity | `DaemonActivity`, `DaemonEvent`, `DaemonEventKind`, `PacketInfo`, `daemon_activity`, `airc daemon activity` |
 | Mailbox | An always-on keyless peer that stores ciphertext for offline members | `airc-mailbox` |
 | Mailbox authorization | A group channel's permission for a mailbox endpoint to store and serve retained envelopes under the channel's transfer rules. It grants no membership or channel keys | `AclOp::Mailbox`, `airc mailbox allow`, `airc mailbox remove` |

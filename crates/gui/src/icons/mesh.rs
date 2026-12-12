@@ -13,11 +13,18 @@ use egui::{
 use super::{
     Duotone, Icon,
     outlined::{Outlined, Surface},
+    settings::Glyph as Destination,
 };
 
 #[derive(Clone, Copy, Hash)]
+pub(super) enum Design {
+    Control(Icon),
+    Destination(Destination),
+}
+
+#[derive(Clone, Copy, Hash)]
 struct Glyph {
-    icon: Icon,
+    design: Design,
     x: OrderedFloat<f32>,
     y: OrderedFloat<f32>,
     size: OrderedFloat<f32>,
@@ -59,12 +66,16 @@ impl ComputerMut<Glyph, Arc<Mesh>> for Triangles {
             drawing: RefCell::new((tessellator, Mesh::default())),
         };
         let center = pos2(glyph.x.0, glyph.y.0);
-        Outlined::new(&surface, center, glyph.size.0, glyph.tones).icon(glyph.icon);
+        let outline = Outlined::new(&surface, center, glyph.size.0, glyph.tones);
+        match glyph.design {
+            Design::Control(icon) => outline.icon(icon),
+            Design::Destination(glyph) => outline.settings(glyph),
+        }
         Arc::new(surface.drawing.into_inner().1)
     }
 }
 
-pub(super) fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, tones: Duotone) {
+pub(super) fn paint(painter: &Painter, design: Design, center: Pos2, size: f32, tones: Duotone) {
     if !painter.is_visible() {
         return;
     }
@@ -72,7 +83,7 @@ pub(super) fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, tone
     let mesh = painter.ctx().memory_mut(|mem| {
         let options = mem.options.tessellation_options;
         let key = Glyph {
-            icon,
+            design,
             x: OrderedFloat(center.x),
             y: OrderedFloat(center.y),
             size: OrderedFloat(size),
@@ -130,6 +141,13 @@ mod tests {
                             Outlined::new(ui.painter(), center, 17., tones).icon(icon);
                         }
                     }
+                    for (glyph, _) in Destination::SHEET {
+                        if cached {
+                            glyph.paint(ui.painter(), center, 17., tones);
+                        } else {
+                            Outlined::new(ui.painter(), center, 17., tones).settings(glyph);
+                        }
+                    }
                 });
                 out.textures_delta.clear();
                 out
@@ -151,7 +169,10 @@ mod tests {
             };
             let initial = meshes(&first);
             let hits = meshes(&second);
-            assert_eq!(initial.len(), Icon::sheet().len());
+            assert_eq!(
+                initial.len(),
+                Icon::sheet().len() + Destination::SHEET.len()
+            );
             assert_eq!(hits.len(), initial.len());
             assert!(initial.iter().zip(&hits).all(|(a, b)| Arc::ptr_eq(a, b)));
             let triangles = |ctx: &Context, out: egui::FullOutput| {

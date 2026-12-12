@@ -641,9 +641,10 @@ whose entries or certified decisions survive in a live channel. Marks with
 no surviving source are discarded. A stopped backup cannot attribute unscoped marks and
 requires a daemon sweep first. Stopped backup admission reads deletion and purge
 metadata under the process lock without restoring replica rows. Running
-backup admission holds the daemon core through the snapshot. A damaged
-archive delays reclamation until its source can be identified or the file
-is removed.
+backup admission holds the daemon core through the snapshot. When the
+journal records a deletion, a damaged archive or part blocks backup until
+its source can be identified or the file is removed. The sweep continues
+with the remaining files.
 
 Desktop settings format 14 records local tombstones and removes local
 countdowns, global legacy mute rules naming the group, and local records
@@ -666,8 +667,17 @@ holding the selected proof after the deletion.
 
 The backup fixture verifies refusal before creating the destination,
 retry after a failed sweep, and retention of the tombstone and unrelated
-history in a running snapshot. It also verifies stopped backup admission
-after reclamation and with a surviving archive part.
+history in a running snapshot. To model an interrupted sweep, the test
+leaves the second part of each of two exports without either manifest.
+The live group’s part sorts first. Stopped backup still refuses the
+snapshot because the second file belongs to the deleted group. The test
+then adds a truncated part that sorts before both files. On restart the
+daemon preserves the truncated part, removes the intact deleted part and
+refuses backup with retryable `history_purge_pending` before creating the
+destination. Restoring the missing bytes identifies the truncated part as
+another part of the deleted group. A retry removes it. The source and both
+running and stopped backups retain the live part byte for byte.
+Run `cargo test --locked -p airc-daemon --test backup running_and_stopped_snapshots_gate_deleted_history` to repeat it.
 [Daemon backup tests](../../crates/daemon/tests/backup.rs)
 
 ### Local archive preparation and proof submission
@@ -778,6 +788,19 @@ and recipient matched. The simulation cannot establish erasure
 of decoded keys or count key unwrap operations. Repeat with
 `cargo xtask scenario node deleted_source_delivery` and
 `cargo xtask scenario node held_source_delivery`.
+
+The [multipart import scenarios](../../crates/node/tests/features/sim/recovery/history.feature)
+start with a recovered device that imported the manifest and the first
+part. The journal contained each signed envelope from that part.
+Without deletion the device resumed the import after journal replay
+and read the message. After deletion the device retained the same
+proof through replay. Attempts to import the manifest,
+the first part and every remaining part returned `DeletedChannel` both
+before and after journal replay. Skipping the manifest check or checking
+deletion only for the first part failed the refusal step. These Node
+scenarios use in-memory records and cannot verify managed file removal.
+Repeat with `cargo xtask scenario node resume_history_archive` and
+`cargo xtask scenario node deleted_source_archive`.
 
 The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
 runs archive and deletion through real commands. The creating owner

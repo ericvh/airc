@@ -1,9 +1,9 @@
 //! Navigation icons for the settings and channel windows.
-use super::{Duotone, outlined::Outlined};
+use super::{Duotone, mesh};
 use egui::{Painter, Pos2};
 
 /// A destination of the settings navigation.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Hash)]
 pub(crate) enum Glyph {
     Profile,
     Status,
@@ -61,6 +61,12 @@ impl Glyph {
 
     /// Draw this destination with the navigation row's outline, fill and background.
     pub(crate) fn paint(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {
-        Outlined::new(painter, center, size, tones).settings(self);
+        mesh::paint(
+            painter,
+            mesh::Design::Destination(self),
+            center,
+            size,
+            tones,
+        );
     }
 }

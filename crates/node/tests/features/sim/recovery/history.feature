@@ -95,3 +95,21 @@ Feature: Channel history after owner recovery
       When the recovered device imports the remaining archive parts
       Then the archive import is complete
       And the recovered device reads "Before the recovery" in the source history
+
+  Rule: A recovered device cannot resume an archive import after source deletion
+
+    @deleted_source_archive
+    Scenario: Deletion interrupts the import after the first part
+      Given a device holds the recovered key for a certified cutover without pinned owner history
+      When the observer creates a multipart history archive for the recovered key
+      And the recovered device imports the archive manifest
+      And the recovered device imports the first archive part
+      Then the archive import is incomplete and adds entries
+
+      When the recovered device records the source deletion
+      Then the recovered device refuses the manifest and all archive parts for the deleted source
+      And the recovered device refuses history requests for "Before the recovery" in the deleted source
+
+      When the recovered device restarts from its journal
+      Then the recovered device refuses the manifest and all archive parts for the deleted source
+      And the recovered device refuses history requests for "Before the recovery" in the deleted source

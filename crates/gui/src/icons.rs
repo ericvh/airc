@@ -219,7 +219,7 @@ impl Icon {
 
     /// Paint the glyph with the outline, fill and cutout colours of its surface.
     pub fn paint_duotone(self, painter: &Painter, center: Pos2, size: f32, tones: Duotone) {
-        mesh::paint(painter, self, center, size, tones);
+        mesh::paint(painter, mesh::Design::Control(self), center, size, tones);
     }
 
     pub fn button(

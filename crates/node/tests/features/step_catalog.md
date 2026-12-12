@@ -346,6 +346,8 @@ remains a separate step.
 | Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
 | Then | `^the recovered device holds the encrypted body of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `the observer delivers the source history keys` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
+| When | `the recovered device records the source deletion` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
+| Then | `the recovered device refuses the manifest and all archive parts for the deleted source` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `^the recovered device records the source deletion (before\|after) the delivery arrives$` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | Then | `^the recovered device refuses history requests for "([^"]+)" in the deleted source$` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | Then | `the recovered device holds the signed delivery in the successor` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |

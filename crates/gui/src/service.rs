@@ -186,7 +186,7 @@ impl DaemonPane {
             mailboxes: Inventory::default(),
             remote: remote.cloned(),
             sheet: None,
-            discovery: connections::Discovery::new(ctx),
+            discovery: connections::Discovery::default(),
             service: None,
             overrides: Overrides::default(),
             network: saved.clone(),

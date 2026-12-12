@@ -31,6 +31,41 @@ fn result(output: &Output) -> Value {
     succeeded(parse_answer(output), output)
 }
 
+#[test]
+fn a_killed_daemons_registration_is_removed_with_its_fixture() {
+    let mut party = Party::new("registry");
+    let home = party.dir.parent().unwrap().join("daemon-home");
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.clone()
+    };
+    let registry = base
+        .join(airc_state::DIRECTORY)
+        .join(airc_api::discovery::DIRECTORY);
+    party.start();
+    common::eventually(
+        "the registry should find the fixture daemon",
+        || {
+            let running = airc_api::discovery::running_in(&registry).unwrap();
+            running.len() == 1 && running[0].directory == party.dir
+        },
+        || format!("{registry:?}"),
+    );
+    party.crash();
+    assert_eq!(std::fs::read_dir(&registry).unwrap().count(), 1);
+    assert!(
+        airc_api::discovery::running_in(&registry)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read_dir(&registry).unwrap().count(), 0);
+    party.start();
+    party.crash();
+    drop(party);
+    assert!(!home.try_exists().unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn state_goes_to_the_platforms_directory() {

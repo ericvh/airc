@@ -1,0 +1,8 @@
+--- a/crates/node/src/node/history_archive.rs
++++ b/crates/node/src/node/history_archive.rs
+@@ -347,5 +347,4 @@
+         let manifest = HistoryManifest::from_bytes(bytes, &self.registry)?;
+         let source = manifest.source().clone();
+-        self.require_not_deleted(&source)?;
+         if let Some(boundary) = manifest.boundary() {
+             let mut known = self.cutovers.known(&source).peekable();

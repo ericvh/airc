@@ -361,6 +361,7 @@ fn run_daemon(
     } = daemon_settings(paths, args)?;
     let options = Options {
         paths: paths.clone(),
+        local_registry: None,
         relays,
         direct,
         require_hybrid,

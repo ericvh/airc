@@ -1594,9 +1594,20 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 A running daemon registers its state directory, primary identity, and process
 ID in the user's `airc/running-v1` directory under the platform state location.
 On macOS this is `~/Library/Application Support/airc/running-v1`. The daemon
-removes its own registration at shutdown. The GUI probes the registered Unix
-sockets or Windows named pipes with a bounded status request and ignores
-unreachable or mismatched records. The registry is per user and is independent
+removes its own registration at shutdown. Before publishing a
+`daemon-locked-…` registration it takes a shared file lock and keeps it
+until shutdown. After a crash the OS releases the lock. The next local
+discovery scan can then take an exclusive lock and remove that record.
+Older clients can still read these files.
+
+On Unix a local scan also removes an older `daemon-…` record if the
+recorded process no longer exists **and** the state directory is missing.
+On Windows it leaves older records alone. Cleanup applies only to private
+regular files with a recognised registration name and valid contents.
+It never removes a daemon's state directory. The GUI probes the registered
+Unix sockets or Windows named pipes with a bounded status request and
+ignores unreachable or mismatched records. A timeout alone never removes
+a registration. The registry is per user and is independent
 of the state directory chosen for an individual daemon. The GUI also accepts
 a manually selected directory. This discovery stays on the current machine;
 `--discover-lan` advertises peer sync addresses.

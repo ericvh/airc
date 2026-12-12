@@ -376,7 +376,7 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         client, text,
     };
     use airc_daemon::state::Saved;
-    use airc_proto::migration::{HistoryArchive, HistoryArchivePart, HistoryManifest};
+    use airc_proto::limits::MIN_HISTORY_ARCHIVE_PART_BYTES;
     use airc_runtime::{LifecycleReceiptOutcome, fixtures};
 
     let directory = common::directory("airc-deletion-backup-");
@@ -398,11 +398,12 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         .create_channel(&owner, "Live", &[], fixtures::retry_key(2), 1)
         .unwrap();
     let proof = fixtures::deletion_proof(&node, &deleted, &keys.identity);
+    // Force the message into a separate part from the channel creation.
     let mut write_event = |channel: &ChannelId, n| {
         node.send(
             &owner,
             channel,
-            Content::text("Activity"),
+            Content::text("A".repeat(MIN_HISTORY_ARCHIVE_PART_BYTES)),
             None,
             fixtures::retry_key(n),
             2,
@@ -415,45 +416,28 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     let scoped_deleted_event = write_event(&deleted, 5);
     let scoped_live_event = write_event(&live, 6);
     let live_lease_end = ended_quorum_activity(&mut node, &owner, &live);
-    let registry = node.registry();
     let recipient = node.kem_key(&owner).unwrap();
-    let archive = |channel: &ChannelId| {
-        HistoryArchive::seal(
-            channel.clone(),
-            &recipient,
-            &[],
-            Vec::new(),
-            registry,
-            &mut OsEntropy,
-        )
-        .unwrap()
-        .to_bytes()
-        .unwrap()
+    let mut export = |channel: &ChannelId, size| {
+        node.history_export_in(&owner, channel, &recipient, size)
+            .unwrap()
     };
-    let deleted_archive = archive(&deleted);
-    let live_archive = archive(&live);
-    let mut parts = HistoryArchivePart::split(&deleted, Vec::new(), 1024, registry).unwrap();
-    let part = parts.pop().unwrap().to_bytes().unwrap();
-    let manifest = HistoryManifest::seal(
-        deleted.clone(),
-        None,
-        &recipient,
-        &[],
-        std::slice::from_ref(&part),
-        registry,
-        &mut OsEntropy,
-    )
-    .unwrap()
-    .to_bytes()
-    .unwrap();
+    let deleted_archive = export(&deleted, None).archive;
+    let live_archive = export(&live, None).archive;
+    let deleted_import = export(&deleted, Some(MIN_HISTORY_ARCHIVE_PART_BYTES));
+    let live_import = export(&live, Some(MIN_HISTORY_ARCHIVE_PART_BYTES));
+    let part = &deleted_import.parts[0];
     let history = source.history_archives();
     fs::create_dir(&history).unwrap();
     fs::write(history.join("deleted.archive"), deleted_archive).unwrap();
-    fs::write(history.join("deleted-manifest.archive"), manifest).unwrap();
-    fs::write(history.join("deleted.part"), &part).unwrap();
+    fs::write(
+        history.join("deleted-manifest.archive"),
+        deleted_import.archive,
+    )
+    .unwrap();
+    fs::write(history.join("deleted.part"), part).unwrap();
     fs::write(history.join("live.archive"), &live_archive).unwrap();
     let stage = history.join(".tmpaBc123");
-    fs::write(&stage, &part).unwrap();
+    fs::write(&stage, part).unwrap();
     let saved_stage = source.dir.join(".airc-daemon-aBc123");
     let desktop_stage = source.dir.join(".airc-desktop-abC987");
     let legacy = source.dir.join(".tmpaBc123");
@@ -739,11 +723,53 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         fs::remove_file(file).unwrap();
     }
 
-    // A managed part may survive by itself after an interrupted sweep.
-    fs::write(history.join("deleted.part"), part).unwrap();
+    // Model an interrupted sweep with only later parts left on disk.
+    // The live part sorts first so admission must look past it.
+    fs::write(history.join("a.part"), &live_import.parts[1]).unwrap();
+    fs::write(history.join("b.part"), &deleted_import.parts[1]).unwrap();
     assert!(matches!(
         backup(&source, &blocked),
         Err(BackupError::PurgePending)
     ));
     assert!(!blocked.exists());
+
+    // The damaged part sorts before both intact parts. A failed sweep
+    // must still remove the identifiable deleted part before repair.
+    let damaged = history.join("0.part");
+    let truncated = &part[..part.len() / 2];
+    fs::write(&damaged, truncated).unwrap();
+    let restarted = common::Daemon::start(&source).await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while history.join("b.part").try_exists().unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the sweep skipped the deleted part after a damaged part");
+    assert_eq!(fs::read(&damaged).unwrap(), truncated);
+    assert_eq!(
+        fs::read(history.join("a.part")).unwrap(),
+        live_import.parts[1]
+    );
+    assert!(matches!(
+        client::call(&source, &request(&blocked)).await,
+        Err(client::Error::Api(error)) if error.code == "history_purge_pending" && error.retryable
+    ));
+    assert!(!blocked.try_exists().unwrap());
+
+    // Repair reveals the deleted source to the next sweep.
+    airc_state::replace(&damaged, part).unwrap();
+    let resumed = directory.path().join("resumed");
+    admitted(resumed.clone()).await;
+    restarted.stop().await;
+    backup(&source, &blocked).unwrap();
+    for dir in [source, Paths::at(resumed), Paths::at(blocked)] {
+        let history = dir.history_archives();
+        assert!(!history.join("0.part").try_exists().unwrap());
+        assert!(!history.join("b.part").try_exists().unwrap());
+        assert_eq!(
+            fs::read(history.join("a.part")).unwrap(),
+            live_import.parts[1]
+        );
+    }
 }

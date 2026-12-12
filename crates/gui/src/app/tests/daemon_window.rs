@@ -199,7 +199,8 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     // Discovery leaves out a daemon that answers its status probe after
     // 450 ms, which a loaded test machine can exceed: probe until found.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !airc_api::discovery::running()
+    let registry = fixture.root.path().join(airc_api::discovery::DIRECTORY);
+    while !airc_api::discovery::running_in(&registry)
         .unwrap()
         .iter()
         .any(|daemon| daemon.directory == second.dir && daemon.identity == second_status.identity)
@@ -1000,13 +1001,12 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
     runtime.block_on(peer.close());
 }
 
-/// Opens the Other daemons pane of the settings window once its rows
-/// stopped moving: they move when the list of local daemons arrives.
+/// Open Other daemons and wait for its rows to settle once the list arrives.
 fn open_daemon_menu(screen: &mut Screen) {
+    screen.click("Other daemons");
     screen.wait_for("the list of local daemons", |screen| {
         (!screen.chat.app.settings.as_ref()?.listing()).then_some(())
     });
-    screen.click("Other daemons");
 }
 
 #[cfg(unix)]
