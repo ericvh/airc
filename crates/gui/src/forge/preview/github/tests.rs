@@ -140,6 +140,10 @@ tree=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 blob=cccccccccccccccccccccccccccccccccccccccc
 if test "$1" = graphql; then
  case "$*" in *'owner=cli -f name=cli -F number=23') ;; *) exit 2;; esac
+ if test -f graphql-rate; then
+  echo '{"errors":[{"type":"RATE_LIMITED"}]}'
+  exit "$(cat graphql-rate)"
+ fi
  head=$sha
  if test -f mismatch; then head=$tree; fi
  echo "{\"data\":{\"repository\":{\"pullRequest\":{\"number\":23,\"state\":\"OPEN\",\"title\":\"A change\",\"reviewDecision\":\"APPROVED\",\"createdAt\":\"now\",\"headRefName\":\"topic\",\"baseRefName\":\"trunk\",\"headRefOid\":\"$sha\",\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"$head\",\"statusCheckRollup\":{\"contexts\":{\"totalCount\":2,\"nodes\":[{\"name\":\"A\",\"conclusion\":\"SUCCESS\"},{\"context\":\"B\",\"state\":\"PENDING\"}]}}}}]}}}}}"
@@ -325,6 +329,52 @@ esac
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
             s.poll();
+        }
+    }
+
+    #[test]
+    fn graphql_rate_limits_keep_the_pull_and_pause_other_requests() {
+        for status in ["1", "0"] {
+            let (dir, program) = fixture();
+            let ctx = Context::default();
+            install(&ctx, Paths::at(dir.path()), Options::default());
+            select(
+                &ctx,
+                DaemonLocation::Local {
+                    directory: dir.path().into(),
+                },
+                "alice",
+            );
+            let handle = session(&ctx).unwrap();
+            let mut s = handle.lock().unwrap();
+            s.save(|o| o.executable = Some(program));
+            s.grant("cli/cli", true);
+            s.start(&ctx, Some(target("pull/23")));
+            finish(&mut s);
+            assert_eq!(s.cache[0].error, None);
+            fs::write(dir.path().join("graphql-rate"), status).unwrap();
+            s.start(&ctx, Some(target("pull/23")));
+            finish(&mut s);
+            assert_eq!(s.cache[0].error, Some(Error::Rate));
+            assert_eq!(
+                s.cache[0].cached.as_ref().unwrap().data.tickets["pull/23"].title,
+                "A change"
+            );
+            s.start(&ctx, Some(target("pull/24")));
+            assert!(s.job.is_none());
+            drop(s);
+            if status == "1"
+                && let Some(path) = std::env::var_os("AIRC_RATE_PREVIEW")
+            {
+                super::super::super::study::capture("cli/cli!23", |response| {
+                    response
+                        .ctx
+                        .data_mut(|d| d.insert_temp(key(), handle.clone()));
+                    target("pull/23").hover(response, "https://github.com/cli/cli/pull/23");
+                })
+                .save(path)
+                .unwrap();
+            }
         }
     }
 

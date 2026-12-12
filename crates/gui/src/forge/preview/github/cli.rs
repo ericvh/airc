@@ -154,11 +154,15 @@ impl<'a> Client<'a> {
         if out.stdout.len() as u64 > MAX {
             return Err(Error::Limit);
         }
-        parse(out.stdout, out.status.success())
+        parse(
+            out.stdout,
+            out.status.success(),
+            args.first() == Some(&"graphql"),
+        )
     }
 }
 
-fn parse(bytes: Vec<u8>, ok: bool) -> Result<Response> {
+fn parse(bytes: Vec<u8>, ok: bool, graphql: bool) -> Result<Response> {
     let (end, offset) = bytes
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -188,6 +192,20 @@ fn parse(bytes: Vec<u8>, ok: bool) -> Result<Response> {
         }
         Some("401" | "403") => return Err(Error::Denied),
         Some("404" | "409" | "422") => return Err(Error::Unavailable),
+        // gh may exit unsuccessfully for a GraphQL error even on HTTP 200.
+        Some("200") if graphql => {
+            let body: Value =
+                serde_json::from_slice(&bytes[end + offset..]).map_err(|_| Error::Invalid)?;
+            if body["errors"]
+                .as_array()
+                .is_some_and(|errors| errors.iter().any(|error| error["type"] == "RATE_LIMITED"))
+            {
+                return Err(Error::Rate);
+            }
+            if !ok {
+                return Err(Error::Invalid);
+            }
+        }
         Some("200") if ok => {}
         Some(s) if s.starts_with('5') => return Err(Error::Offline),
         _ => return Err(Error::Invalid),

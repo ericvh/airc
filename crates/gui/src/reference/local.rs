@@ -259,7 +259,7 @@ fn task_preview(ui: &mut Ui, people: &People, task: &Task) {
         if let Some(ms) = task.deadline_ms {
             byline.push_str(&format!(
                 " · Due {}",
-                theme::time(ms, "%-d %b at %H:%M UTC")
+                theme::time(ms, "%-d %b %Y at %H:%M UTC")
             ));
         }
         ui.label(card::meta(ui, byline));
@@ -349,4 +349,38 @@ pub(crate) fn preview(response: &egui::Response, channel: &str, id: &str, task: 
             }),
         }
     });
+}
+
+#[test]
+fn task_preview_distinguishes_deadlines_a_year_apart() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut request = crate::message::chat_message("task", "rosa");
+    request.kind = MessageKind::Request;
+    request.text = "Check the archive".into();
+    let mut task = Task {
+        task: request.id.clone(),
+        channel: "channel".into(),
+        request,
+        state: airc_api::api::TaskState::Open,
+        progress: 0,
+        latest_progress: None,
+        deadline_ms: None,
+        ended_by: None,
+    };
+    for (ms, expected) in [
+        (1_767_258_000_000, "1 Jan 2026 at 09:00 UTC"),
+        (1_798_794_000_000, "1 Jan 2027 at 09:00 UTC"),
+    ] {
+        task.deadline_ms = Some(ms);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            task_preview(ui, &People::default(), &task);
+        });
+        output.textures_delta.clear();
+        let deadline = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.text().split_once("Due ").map(|(_, date)| date),
+            _ => None,
+        });
+        assert_eq!(deadline, Some(expected));
+    }
 }
