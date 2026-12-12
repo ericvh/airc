@@ -19,6 +19,21 @@ Feature: Local submission of signed channel lifecycle decisions
     And the journal and managed state finish local purge
     And group writes fail with deleted_channel
 
+  Scenario Outline: Pending stream reads end when the group closes
+    Given the primary identity creates the lifecycle group Release
+    And a helper has reader access to the group
+    When the primary identity prepares <decision>
+    And the primary identity uploads and repeats the first proof part
+    And the primary identity opens a sub-channel
+    And clients wait for new messages in the group and sub-channel
+    And the primary identity completes the proof upload
+    Then the message waits end with <error>
+
+    Examples:
+      | decision    | error            |
+      | an archive  | archived_channel |
+      | a deletion  | deleted_channel  |
+
   Scenario: Only the primary can submit and the proof must match the digest and group
     Given the primary identity creates the lifecycle group Release
     When the primary identity prepares a deletion

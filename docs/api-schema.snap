@@ -6553,6 +6553,13 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A tracked channel.",
       "properties": {
+        "archive_proof": {
+          "description": "Digest of the selected signed archive proof. Its presence makes the\ngroup read-only, and a different digest selects a new archive boundary.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "can_cancel_join": {
           "description": "Whether this identity can cancel a saved compact invitation for this channel.",
           "type": "boolean"

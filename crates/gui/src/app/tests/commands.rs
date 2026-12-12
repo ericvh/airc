@@ -425,3 +425,158 @@ fn a_draft_that_starts_with_a_slash_runs_a_command_and_is_not_sent() {
         (last(screen).as_deref() == Some("/nope")).then_some(())
     });
 }
+
+fn submit_lifecycle(
+    daemon: &super::fixture::FixtureApi<'_>,
+    paths: &airc_state::Paths,
+    proposal: api::LifecycleStatement,
+    boundary: Option<&str>,
+) {
+    use airc_api::text;
+    use airc_crypto::Registry;
+    use airc_proto::lifecycle::{
+        ArchiveBoundary, LifecycleApprover, LifecycleAuthorityHead, LifecycleDraft,
+        LifecycleProofRef, LifecycleStatement,
+    };
+
+    let registry = Registry::default();
+    let statement =
+        LifecycleStatement::from_bytes(&text::unhex(&proposal.statement).unwrap(), &registry)
+            .unwrap();
+    let boundary = boundary.map(|boundary| {
+        ArchiveBoundary::from_bytes(
+            &text::unhex(boundary).unwrap(),
+            statement.action(),
+            &registry,
+        )
+        .unwrap()
+    });
+    let genesis = airc_proto::decode_strict(&text::unhex(&proposal.genesis).unwrap()).unwrap();
+    let draft =
+        LifecycleDraft::new(statement, genesis, boundary, vec![], vec![], &registry).unwrap();
+    let secret = Keys::load(paths, None).unwrap().identity;
+    let approval = draft
+        .statement()
+        .endorse(
+            LifecycleApprover::CreatingOwner,
+            LifecycleAuthorityHead::Genesis,
+            &secret,
+            &registry,
+        )
+        .unwrap();
+    let bytes = draft
+        .certify(vec![approval], &registry)
+        .unwrap()
+        .to_bytes(&registry)
+        .unwrap();
+    let reference = LifecycleProofRef::new(
+        text::parse_channel(&proposal.channel).unwrap(),
+        &bytes,
+        &registry,
+    )
+    .unwrap();
+    let submitted: api::LifecycleSubmission = daemon
+        .call_as(&Request::ChannelLifecycleSubmit {
+            channel: proposal.channel,
+            digest: text::hex(&reference.digest.bytes),
+            offset: 0,
+            total_bytes: bytes.len().try_into().unwrap(),
+            part: text::hex(&bytes),
+        })
+        .unwrap();
+    assert_eq!(
+        submitted.disposition,
+        Some(api::LifecycleDisposition::Selected)
+    );
+}
+
+#[test]
+fn signed_closure_replaces_the_desktop_view_with_only_retained_history() {
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("archive-view");
+    let daemon = fixture.start(&paths);
+    let channel = daemon.create("Release record");
+    daemon.send(&channel, "Retained after closure", &[]);
+    let preview: api::ChannelArchivePreview = daemon
+        .call_as(&Request::ChannelArchivePreview {
+            channel: channel.clone(),
+            accept_partial: false,
+            wait_ms: 0,
+        })
+        .unwrap();
+    let late: api::Written = daemon
+        .call_as(&Request::SubchannelCreate {
+            channel: channel.clone(),
+            parent: None,
+            name: "late".into(),
+            description: String::new(),
+            idem: None,
+        })
+        .unwrap();
+    daemon
+        .call(&Request::MessageSend {
+            channel: channel.clone(),
+            sub: Some(late.id.clone()),
+            text: "Excluded after closure".into(),
+            mentions: vec![],
+            reply_to: None,
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Retained after closure");
+    screen.chat.select(Stream {
+        channel: channel.clone(),
+        sub: Some(late.id),
+    });
+    screen.until("Excluded after closure");
+    screen.wait_for("a writable group", |screen| {
+        screen.chat.app.can_write().then_some(())
+    });
+
+    submit_lifecycle(
+        &daemon,
+        &paths,
+        preview.proposal.unwrap(),
+        Some(&preview.boundary),
+    );
+    screen.until("This channel is archived. Its history is read-only.");
+    screen.until("Archives");
+    screen.wait_for("the archived main stream", |screen| {
+        (screen.chat.app.stream.as_ref() == Some(&Stream::main(channel.clone()))).then_some(())
+    });
+    assert!(!screen.chat.app.can_write());
+    screen.until("Retained after closure");
+    screen.click_control(Id::unique(panels::CHANNEL_SECTION));
+    screen.paint(Vec::new());
+    assert!(screen.labels.iter().any(|(label, _)| label == "Archives"));
+    assert!(
+        screen
+            .labels
+            .iter()
+            .any(|(label, at)| { label == "Release record" && (65.0..300.0).contains(&at.x) })
+    );
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Excluded after closure"))
+    );
+
+    let proposal = daemon
+        .call_as(&Request::ChannelDeletePrepare {
+            channel: channel.clone(),
+        })
+        .unwrap();
+    submit_lifecycle(&daemon, &paths, proposal, None);
+    screen.wait_for("the deleted stream to close", |screen| {
+        screen.chat.app.stream.is_none().then_some(())
+    });
+    assert!(screen.chat.app.timeline.page.is_none());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, _)| label.contains("Retained after closure"))
+    );
+}

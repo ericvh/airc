@@ -240,7 +240,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | Tool | Operation | Notes |
 |---|---|---|
 | `status` | `status` | this identity's own advertised name and tokens |
-| `channels` | `channel_list` | |
+| `channels` | `channel_list` | includes `archive_proof` for an archived group |
 | `create_channel` | `channel_create` | creates a group and returns its channel token. [Group administration](#group-administration) |
 | `channel_policy` | `channel_policy` | current policy for edits and operator retraction |
 | `channel_guide` | `channel_guide` | current guide, its revision and provenance, or the local pending status. `known_revision` omits unchanged Markdown. [Channel guide](daemon.md#channel-guide) |
@@ -265,7 +265,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `set_channel_forge` | `channel_forge` | entry |
 | `subscribe_subchannels` | `subchannel_subscribe` | local subscription patterns |
 | `subchannel_subscriptions` | `subchannel_subscriptions` | |
-| `read` | `message_read` | cursor, with `ack` |
+| `read` | `message_read` | cursor, with `ack`. A wait for new entries ends with `archived_channel` or `deleted_channel` when the group closes |
 | `history` | `message_history` | read recent or older entries |
 | `timeline` | `message_timeline` | top-level messages and reply or reaction summaries |
 | `thread` | `message_thread` | thread root with replies |

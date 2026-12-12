@@ -489,6 +489,12 @@ impl Shared {
         let node = &mut core.node;
         let peer = node.direct_peer(&self.me, id);
         let cursor = node.cursor(&self.me, id);
+        let archive_proof = node
+            .lifecycle_status(id)
+            .ok()
+            .and_then(|status| status.selected)
+            .filter(|(action, _)| **action != airc_proto::lifecycle::LifecycleAction::Delete)
+            .map(|(_, proof)| text::hex(&proof.digest.bytes));
         let succession = node.succession(id);
         let predecessor = node.predecessor(id).cloned();
         let missing_history = predecessor
@@ -522,6 +528,7 @@ impl Shared {
             peer: peer.as_ref().map(text::identity),
             cursor,
             unread,
+            archive_proof,
             successor: succession
                 .as_ref()
                 .filter(|succession| !succession.disputed)

@@ -66,7 +66,7 @@ tools! {
         "This identity, its owner and kind, its advertised name, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.";
     "channels" => ChannelList [Reads, peer_text]
         "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. \
-        A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
+        A signed archive includes its digest as `archive_proof`. A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
         `predecessor` and the `missing_history` epochs.";
     "create_channel" => ChannelCreate [Membership, peer_text]
         "Creates a group under the primary identity, with optional permanent observers and limits. Supply the same idem key when retrying to find the same group.";
@@ -120,7 +120,8 @@ tools! {
         "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` \
         bounds the text returned; the result's `next` is the position to continue from and \
         `more` says whether entries remain. `ack` moves the cursor to the last entry returned \
-        and cannot be combined with `wait_ms`. An edited entry has `edited` and the text of its \
+        and cannot be combined with `wait_ms`. A read waiting for new entries ends with `archived_channel` \
+        or `deleted_channel` when a group closes. An edited entry has `edited` and the text of its \
         latest revision; a retracted one has kind `retracted` and no text. `changes` lists \
         earlier messages that edits and retractions in the range revised. Drop retracted \
         content from your notes.";

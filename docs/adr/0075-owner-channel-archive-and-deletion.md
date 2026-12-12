@@ -27,9 +27,11 @@ prepares deletion statements, submits detached proofs, and reports the
 selected decision and local purge. The CLI and MCP use those operations
 for drafts and signed proof submission. The stopped-state CLI supports
 creating-owner and permanent-observer approval of an exact draft,
-standalone approval files, and proof assembly. Desktop integration,
-terminal wait results, proactive SSH client cache cleanup, and abandoned
-staging files outside the history directory remain open.
+standalone approval files, and proof assembly. Stream waits return the
+selected archive or deletion, and the desktop lists archives separately
+with read-only history. The desktop preview and proof submission,
+forwarded-original cache invalidation, proactive SSH client cache cleanup,
+and abandoned staging files outside the history directory remain open.
 
 ## Context
 
@@ -649,6 +651,12 @@ runs archive and deletion through real commands. It assembles an archive
 with the creating owner, collects deletion approvals from the owner and
 an independent offline observer, resumes an MCP upload from the CLI,
 and checks the decision after a daemon restart.
+The [local socket feature](../../crates/daemon/tests/features/local-requests/lifecycle.feature)
+checks that a signed closure wakes pending group reads, including a
+bound helper and a sub-channel outside the archive boundary.
+The headless desktop test uses a real daemon and verifies that an open
+sub-channel outside the cut falls back to the retained archive history
+and that the selected group closes on deletion.
 
 Verify these cases before release.
 

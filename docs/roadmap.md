@@ -31,7 +31,9 @@ compact invitations can retrieve proofs from their issuer after a closure.
 The CLI and MCP prepare drafts, submit signed proofs, and report the
 local decision and purge through the same daemon operations. The CLI
 also signs approvals in stopped state directories and assembles proofs
-from collected approvals. Desktop integration, terminal wait results,
+from collected approvals. Stream waits end on signed closure. The desktop
+lists readable archives separately and disables their composer. Desktop
+preview and proof submission, forwarded-original cache invalidation,
 proactive SSH client cache cleanup, and abandoned staging files outside
 the history directory remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)

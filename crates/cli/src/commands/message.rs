@@ -872,11 +872,7 @@ fn follow(
                 return Ok(CommandOutput::Streamed(ExitCode::SUCCESS));
             }
         }
-        if let Some(last) = messages.items.last() {
-            after = Some(last.position);
-        } else if after.is_none() {
-            after = Some(messages.cursor);
-        }
+        after = Some(messages.next);
     }
 }
 

@@ -268,6 +268,9 @@ impl Chat {
     }
 
     fn invite_role(&self) -> Option<Role> {
+        if self.app.archived() {
+            return None;
+        }
         self.app
             .group
             .as_ref()?

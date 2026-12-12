@@ -1332,7 +1332,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
-| `archived_channel` | A durable archive has closed the group to new writes and admissions | No |
+| `archived_channel` | A durable archive has ended waits for new entries and closed the group to new writes and admissions | No |
 | `deleted_channel` | A durable deletion has retired the group | No |
 | `guide_revision_changed` | The guide differs from the supplied expected revision. Read the current guide before retrying | No |
 | `unsupported_daemon` | The client detected a daemon that does not implement the requested guide operation | No |
@@ -1547,6 +1547,11 @@ the assembled binary proof with `--proof FILE` and the exact `ch:…` token
 with `--confirm`. The command checks the action and group before submitting
 the proof through one daemon connection. `--plain` prints the group token.
 `airc channel lifecycle` reports the durable decision and local purge.
+`channel_list` includes the selected `archive_proof` digest for archived groups. A stream read waiting for new entries
+returns `archived_channel` once it has no more entries to return from
+the selected boundary. A read of a deleted group returns
+`deleted_channel`. These results also end `airc message read --follow`.
+Read retained archive history without waiting.
 
 These requests require the daemon's primary identity. The group argument
 accepts a tracked name or a channel token. Use the exact token to inspect

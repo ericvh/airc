@@ -623,6 +623,7 @@ impl Chat {
 
         let sub = self.app.subchannel();
         let archived = sub.is_some_and(|sub| sub.archived);
+        let group_archived = self.app.archived();
         let people = self.app.people();
         let member = self
             .app
@@ -659,6 +660,8 @@ impl Chat {
             .show(ui, |ui| {
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
+                } else if group_archived {
+                    "This channel is archived."
                 } else if archived {
                     "This sub-channel is archived."
                 } else if role == Some(Role::Reader) {
@@ -843,6 +846,7 @@ impl Chat {
             .filter(|(_, items)| !items.is_empty());
         let can_resend = self.app.online
             && self.app.pending_write.is_none()
+            && !self.app.archived()
             && !matches!(boundary, crate::succession::Boundary::Disputed);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(19, 6))
@@ -986,7 +990,8 @@ impl Chat {
             return;
         }
         ui.separator();
-        if role.is_some_and(|role| role.manages_channel())
+        if !self.app.archived()
+            && role.is_some_and(|role| role.manages_channel())
             && Icon::PersonAdd
                 .menu_item(ui, "Invite participants…")
                 .clicked()

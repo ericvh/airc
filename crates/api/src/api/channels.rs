@@ -293,6 +293,10 @@ pub struct Channel {
     /// Number of readable entries after the cursor written by other
     /// identities.
     pub unread: usize,
+    /// Digest of the selected signed archive proof. Its presence makes the
+    /// group read-only, and a different digest selects a new archive boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_proof: Option<String>,
     /// The channel a certified cutover named this channel's successor:
     /// new entries go there.
     #[serde(default, skip_serializing_if = "Option::is_none")]

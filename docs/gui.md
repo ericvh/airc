@@ -27,6 +27,8 @@ without closing the current conversation. **Later** lists saved messages.
 
 - Select a group to see its nested sub-channels. Each stream has its own
   history and read position.
+- Open a closed group's retained history from **Archives**. The
+  conversation shows the signed archive as read-only.
 - Click **Channels** or **Direct messages** to collapse or expand that
   section independently. Filtering temporarily shows matches in collapsed
   sections. Hover over or focus **Channels** for **New channel**,

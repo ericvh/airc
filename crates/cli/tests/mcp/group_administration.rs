@@ -201,6 +201,7 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         "channel",
     );
     let group = group_token.as_str();
+    let retained = party.json(&["message", "send", group, "Retained in the archive"]);
     let draft_file = party.dir.join("archive-draft.json");
     let preview = party.json(&[
         "channel",
@@ -285,6 +286,41 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         admin.call("channel_lifecycle_status", json!({"channel":group}))["state"],
         "archived"
     );
+
+    let listed = admin.call("channels", json!({}));
+    assert_eq!(
+        listed["channels"][0]["archive_proof"],
+        applied["status"]["proof"]
+    );
+    party
+        .assert(&["channel", "list"], None)
+        .success()
+        .stdout(predicates::str::contains(format!("{group}  archived")))
+        .stderr("");
+    let page = party.json(&["message", "read", group, "--ack"]);
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == retained["id"])
+    );
+    assert_eq!(
+        party.error(&["message", "read", group, "--wait", "60"]),
+        ("archived_channel".into(), 1)
+    );
+    assert_eq!(
+        admin.fails("read", json!({"channel":group, "wait_ms":60_000})),
+        "archived_channel"
+    );
+    party
+        .assert(
+            &["message", "read", group, "--follow", "--after", "0"],
+            None,
+        )
+        .code(1)
+        .stdout(predicates::str::contains("Retained in the archive"))
+        .stderr(predicates::str::contains("archived"));
 
     let draft = admin.call("channel_delete_prepare", json!({"channel":group}));
     let wrong_group = party.json(&["channel", "create", "Other lifecycle group"]);
@@ -415,6 +451,10 @@ fn cli_and_mcp_use_the_same_durable_channel_lifecycle_workflow() {
         assert_eq!(applied["disposition"], "selected");
         assert_eq!(applied["status"]["state"], "deleted");
     }
+    assert_eq!(
+        admin.fails("read", json!({"channel":group, "wait_ms":60_000})),
+        "deleted_channel"
+    );
     assert_eq!(admin.close(), 0);
     party.stop();
     party.start();

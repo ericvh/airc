@@ -338,6 +338,7 @@ mod tests {
             unread: 0,
             successor: None,
             predecessor: None,
+            archive_proof: None,
             succession_disputed: false,
             missing_history: None,
             forge,

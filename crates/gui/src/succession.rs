@@ -14,6 +14,11 @@ use airc_api::api;
 /// The boundary bar of an open channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Boundary {
+    /// A signed archive keeps the history read-only at its boundary.
+    Archived {
+        /// The certified continuation, if this daemon has it.
+        successor: Option<String>,
+    },
     /// The channel is a source whose undisputed successor this daemon
     /// tracks: it takes no new messages, and sends go to the successor.
     Continued {
@@ -42,6 +47,15 @@ pub(crate) enum Boundary {
 impl Boundary {
     /// The boundary bar of `channel`, if it has one.
     pub fn of(channel: &api::Channel, channels: &[api::Channel]) -> Option<Self> {
+        if channel.archive_proof.is_some() {
+            let successor = channel
+                .successor
+                .as_ref()
+                .filter(|_| !channel.succession_disputed)
+                .filter(|id| channels.iter().any(|held| &held.channel == *id))
+                .cloned();
+            return Some(Self::Archived { successor });
+        }
         if channel.succession_disputed {
             return Some(Self::Disputed);
         }
@@ -85,6 +99,9 @@ impl Boundary {
     /// The text of the bar.
     pub fn text(&self) -> String {
         match self {
+            Self::Archived { .. } => {
+                "This channel is archived. Its history is read-only.".to_owned()
+            }
             Self::Continued { .. } => "This conversation continues after a certified boundary. \
                                        Messages you send here go to the continuation."
                 .to_owned(),
@@ -108,9 +125,12 @@ impl Boundary {
     /// The label of the bar's link and the channel it opens.
     pub fn link(&self) -> Option<(&'static str, &str)> {
         match self {
-            Self::Continued { successor } => Some(("Open the continuation", successor)),
+            Self::Archived {
+                successor: Some(successor),
+            }
+            | Self::Continued { successor } => Some(("Open the continuation", successor)),
             Self::Continues { predecessor, .. } => Some(("Show earlier history", predecessor)),
-            Self::Moving { .. } | Self::Disputed => None,
+            Self::Archived { successor: None } | Self::Moving { .. } | Self::Disputed => None,
         }
     }
 }
@@ -122,7 +142,7 @@ pub(crate) fn listed_under_successor(channels: &[api::Channel]) -> HashSet<Strin
     let tracked: HashSet<&str> = channels.iter().map(|c| c.channel.as_str()).collect();
     channels
         .iter()
-        .filter(|c| !c.succession_disputed)
+        .filter(|c| !c.succession_disputed && c.archive_proof.is_none())
         .filter(|c| c.successor.as_deref().is_some_and(|s| tracked.contains(s)))
         .map(|c| c.channel.clone())
         .collect()
@@ -138,7 +158,7 @@ pub(crate) fn conversation(channels: &[api::Channel], channel: &str) -> String {
         let next = channels
             .iter()
             .find(|c| c.channel == current)
-            .filter(|c| !c.succession_disputed)
+            .filter(|c| !c.succession_disputed && c.archive_proof.is_none())
             .and_then(|c| c.successor.as_ref())
             .filter(|s| channels.iter().any(|held| &&held.channel == s));
         match next {
@@ -155,10 +175,17 @@ pub(crate) fn destination(channels: &[api::Channel], channel: &str) -> Option<St
     let Some(held) = channels.iter().find(|c| c.channel == channel) else {
         return Some(channel.to_owned());
     };
-    Boundary::of(held, channels).map_or_else(
+    let destination = Boundary::of(held, channels).map_or_else(
         || Some(channel.to_owned()),
         |boundary| boundary.destination(channel),
-    )
+    )?;
+    if channels
+        .iter()
+        .any(|held| held.channel == destination && held.archive_proof.is_some())
+    {
+        return None;
+    }
+    Some(destination)
 }
 
 #[cfg(test)]
@@ -178,6 +205,7 @@ mod tests {
             unread: 0,
             successor: None,
             predecessor: None,
+            archive_proof: None,
             succession_disputed: false,
             missing_history: None,
             forge: None,

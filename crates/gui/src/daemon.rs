@@ -34,6 +34,7 @@ impl Stream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PageKey {
     pub stream: Stream,
+    pub archive_proof: Option<String>,
     pub anchor: Anchor,
     pub include_ignored: bool,
 }
@@ -194,7 +195,7 @@ pub(crate) enum Query {
     /// Reads the message of a countdown that ended: channel and message.
     Countdown(String, String),
     /// Reads the revisions of a chat message: channel and message.
-    Revisions(String, String),
+    Revisions(PageKey, String),
     /// Fetches the avatar with this token from an identity's card.
     Avatar(AvatarRequest),
     /// Reads the cards of the other members of these direct channels, by
@@ -252,7 +253,7 @@ pub(crate) enum Event {
     Countdown(String, String, Option<Box<api::Message>>),
     /// The daemon has retired the countdown's channel.
     CountdownDeleted(String),
-    Revisions(Result<api::Revisions, Error>),
+    Revisions(PageKey, Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
     Preview(
@@ -787,9 +788,13 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::MembershipRevocationPlan(identity, result)
         }
-        Query::Revisions(channel, message) => Event::Revisions(
-            connection.call(|c| c.call_as(&Request::MessageRevisions { channel, message })),
-        ),
+        Query::Revisions(key, message) => {
+            let request = Request::MessageRevisions {
+                channel: key.stream.channel.clone(),
+                message,
+            };
+            Event::Revisions(key, connection.call(|client| client.call_as(&request)))
+        }
         Query::ActivityRead(event) => {
             let result = connection.call(|c| {
                 c.call_as(&Request::ActivityRead {

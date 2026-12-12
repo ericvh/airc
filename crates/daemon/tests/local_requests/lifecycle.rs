@@ -32,6 +32,9 @@ struct Lifecycle {
     draft: Option<LifecycleStatement>,
     preview: Option<api::ChannelArchivePreview>,
     error: Option<api::Error>,
+    wait_helper: Option<String>,
+    subchannel: Option<String>,
+    pending_reads: Vec<(Socket, bool)>,
 }
 
 impl Lifecycle {
@@ -388,3 +391,60 @@ const FEATURES: &str = concat!(
     "/tests/features/local-requests/lifecycle.feature"
 );
 cucumber::step_usage_test!(Lifecycle, FEATURES);
+
+#[given("a helper has reader access to the group")]
+async fn wait_helper(s: &mut Lifecycle) {
+    s.wait_helper = Some(s.local.admit(&s.channel, "reader").await.identity);
+}
+
+#[when("the primary identity opens a sub-channel")]
+async fn late_subchannel(s: &mut Lifecycle) {
+    let written: api::Written = s
+        .local
+        .primary(json!({
+            "op": "subchannel_create",
+            "channel": s.channel,
+            "name": "late",
+        }))
+        .await;
+    s.subchannel = Some(written.id);
+}
+
+#[when("clients wait for new messages in the group and sub-channel")]
+async fn wait_for_messages(s: &mut Lifecycle) {
+    let subchannel = s.subchannel.as_deref().unwrap();
+    let helper = s.wait_helper.as_deref().unwrap();
+    for (sub, helper) in [
+        (None, None),
+        (Some(subchannel), None),
+        (None, Some(helper)),
+        (Some(subchannel), Some(helper)),
+    ] {
+        let mut socket = Socket::connect(&s.local.running().paths).await;
+        if let Some(helper) = helper {
+            socket.bind(helper).await;
+        }
+        let request = json!({"op": "message_read", "channel": s.channel, "sub": sub});
+        let page: api::Messages =
+            serde_json::from_value(socket.call(request.clone()).await.unwrap()).unwrap();
+        assert!(!page.more);
+        let mut wait = request;
+        wait["after"] = json!(page.next);
+        wait["wait_ms"] = json!(60_000);
+        socket.send(wait).await;
+        socket.assert_pending().await;
+        s.pending_reads.push((socket, helper.is_some()));
+    }
+}
+
+#[then(regex = r"^the message waits end with (\w+)$")]
+async fn terminal_reads(s: &mut Lifecycle, code: String) {
+    for (mut socket, bound) in s.pending_reads.drain(..) {
+        let error = socket.reply().await.unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(!error.retryable);
+        if bound && code == "deleted_channel" {
+            socket.assert_closed().await;
+        }
+    }
+}

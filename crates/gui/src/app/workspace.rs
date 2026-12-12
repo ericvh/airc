@@ -20,13 +20,19 @@ use super::{App, Chat, JumpSource, PendingJump, actions::Action, writes::Pending
 
 impl Chat {
     pub(super) fn select(&mut self, stream: Stream) {
-        if self.app.stream.as_ref() == Some(&stream) {
+        self.set_stream(Some(stream));
+    }
+
+    pub(super) fn set_stream(&mut self, stream: Option<Stream>) {
+        if self.app.stream == stream {
             return;
         }
-        let same_group = self.app.in_channel(&stream.channel);
+        let same_group = stream
+            .as_ref()
+            .is_some_and(|stream| self.app.in_channel(&stream.channel));
         self.app.pending_jump = None;
         self.app.held_unread = None;
-        self.app.stream = Some(stream);
+        self.app.stream = stream;
         self.app.thread = None;
         self.app.anchor = Anchor::Latest;
         self.app.newer = false;
@@ -35,6 +41,7 @@ impl Chat {
         self.app.timeline.reset(true);
         self.page_poll.invalidate();
         if !same_group {
+            self.app.channel_window = None;
             self.app.inspector.reveal_task(None);
             self.app.group = None;
             self.app.group_error = None;
@@ -397,17 +404,17 @@ impl App {
         crate::succession::destination(channels, channel)
     }
 
+    pub(super) fn archived(&self) -> bool {
+        self.channel()
+            .is_some_and(|channel| channel.archive_proof.is_some())
+    }
+
     pub(super) fn can_write(&self) -> bool {
-        if self
-            .boundary()
-            .is_some_and(|boundary| !boundary.accepts_messages())
-        {
-            return false;
-        }
         self.online
             && self.stream.as_ref().is_some_and(|stream| {
                 let sub = self.subchannel();
-                (stream.sub.is_none() || sub.is_some_and(|sub| !sub.archived))
+                self.send_channel(&stream.channel).is_some()
+                    && (stream.sub.is_none() || sub.is_some_and(|sub| !sub.archived))
                     && (!self.is_group()
                         || self.group.as_ref().is_some_and(|group| {
                             group
@@ -421,6 +428,9 @@ impl App {
     /// Whether the reader may edit its chat messages here, and whether it
     /// may retract other members' as a moderator: [`message::Revising::of`].
     pub(super) fn revise_permissions(&self) -> message::Revising {
+        if self.archived() {
+            return message::Revising::default();
+        }
         let group = self.group.as_ref();
         message::Revising::of(
             self.is_group(),

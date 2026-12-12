@@ -499,8 +499,8 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Revisions(id)) => {
-                if let Some(stream) = &self.app.stream {
-                    self.lookup(Query::Revisions(stream.channel.clone(), id));
+                if let Some(key) = self.app.page_key() {
+                    self.lookup(Query::Revisions(key, id));
                 }
             }
             Action::Message(message::Action::Watch { id, watch }) => {

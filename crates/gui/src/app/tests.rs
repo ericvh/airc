@@ -106,6 +106,7 @@ fn ignored_chat_uses_settings_and_contextual_header_controls() {
     screen.until("An ignored message");
     let revealed = screen.chat.app.timeline.page.clone().unwrap();
     let revealed_key = PageKey {
+        archive_proof: None,
         stream: Stream::main(channel.clone()),
         anchor: Anchor::Latest,
         include_ignored: true,
