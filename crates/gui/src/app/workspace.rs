@@ -359,6 +359,7 @@ impl App {
             .zip(self.group.as_ref())
             .map(|(stream, group)| (stream.channel.as_str(), group.subchannels.as_slice()));
         if crate::forge::Links::new(channels, group).store(ctx) {
+            crate::forge::preview::github::invalidate(ctx);
             self.mark_timeline_layout(crate::message::LayoutUpdate::Forge);
         }
     }

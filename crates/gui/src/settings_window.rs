@@ -74,6 +74,8 @@ pub(crate) enum Pane {
     Notifications,
     /// What leaves this device and what the system is given.
     Privacy,
+    /// Reader-controlled GitHub CLI previews.
+    Integrations,
     /// The shortcuts of the desktop commands.
     Keyboard,
     /// The state of the attached daemon, its service, and its facts.
@@ -110,6 +112,7 @@ impl Pane {
                 Self::Messages,
                 Self::Notifications,
                 Self::Privacy,
+                Self::Integrations,
                 Self::Keyboard,
             ],
         ),
@@ -136,6 +139,7 @@ impl Pane {
             Self::Messages => "Messages",
             Self::Notifications => "Notifications",
             Self::Privacy => "Privacy",
+            Self::Integrations => "Integrations",
             Self::Keyboard => "Keyboard shortcuts",
             Self::Daemon => "Daemon",
             Self::DaemonActivity => "Daemon activity",
@@ -156,6 +160,7 @@ impl Pane {
             Self::Messages => Glyph::Messages,
             Self::Notifications => Glyph::Notifications,
             Self::Privacy => Glyph::Privacy,
+            Self::Integrations => Glyph::Forge,
             Self::Keyboard => Glyph::Keyboard,
             Self::Daemon => Glyph::Daemon,
             Self::DaemonActivity => Glyph::DaemonActivity,
@@ -439,7 +444,7 @@ impl SettingsWindow {
         let headings = Pane::GROUPS.len() as f32 * (heading + gap + spacing);
         let tall = ((height - head - headings) / count as f32 - spacing)
             .floor()
-            .clamp(19., tall);
+            .clamp(18., tall);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), head), Sense::click());
         let avatar =
@@ -643,6 +648,7 @@ impl SettingsWindow {
                 self.ignored_chat(ui, workspace, shown, actions)
             }
             (Pane::Profile | Pane::Status | Pane::Identity | Pane::IgnoredChat, ..) => {}
+            (Pane::Integrations, ..) => crate::forge::preview::github::settings(ui),
             (Pane::DaemonActivity, ..) => {
                 self.inspection
                     .get_or_insert_default()
@@ -764,7 +770,7 @@ pub(crate) fn destination(
 /// window draws it closer, so that every destination stays in view.
 pub(crate) fn navigation_metrics(height: f32) -> (f32, f32, f32) {
     if height < ROOMY {
-        (32.0, 19.0, 2.0)
+        (30.0, 18.0, 2.0)
     } else {
         (40.0, 28.0, 8.0)
     }

@@ -123,14 +123,36 @@ choose **Preview** from the reference menu. Clicking the reference still opens i
   **Show more** for long messages. When the message is missing, **Load
   message** asks for that message without subscribing or moving the
   sub-channel's read cursor.
-- For file lines, commits, branches, issues and change requests, AiRC
-  uses a snapshot you choose. Hovering makes no network requests.
-  A file location without a revision uses the captured default branch.
+- For file lines, commits, branches, issues and change requests, choose
+  [GitHub previews](#github-previews) or a [private snapshot](#making-a-private-snapshot).
   **Open this revision** pins the destination to the displayed commit.
-  For a cached commit, branch, issue or change request, click **Local
-  snapshot** or the cache time in the footer to see the full destination,
-  snapshot date, individual checks when available and controls to replace
-  or forget the snapshot.
+  Click **GitHub**, **Local snapshot** or the cache time in the footer
+  to see the full destination, date, individual checks and controls.
+
+#### GitHub previews
+
+1. Install [GitHub CLI](https://cli.github.com/) and sign in with
+   `gh auth login`. Under **Settings → Integrations**, check the detected
+   executable. To override it, enter its absolute path and click **Save
+   path**. Save an empty path to restore discovery.
+2. **Check account** asks github.com for the active GitHub login.
+   Enter `owner/repository` and choose **Enable previews**, or use the
+   enable link in a GitHub preview. This allows reads for that project
+   across channels on this daemon and AiRC identity. GitHub sees the
+   references requested and the time. Other repositories remain offline.
+3. Pause over a link or focus it. A bare file location uses the default
+   branch at the time of the lookup. Check the displayed commit before
+   relying on the line numbers. GitHub cannot resolve unpublished work.
+   Open the footer to **Refresh now**. Settings also lets you refresh the
+   most recently checked reference for each enabled repository.
+
+AiRC uses the active GitHub CLI account. It caches previews in memory,
+refreshes stale cards while open and labels outdated results when offline.
+Files over 512 KiB, binary files and large repository trees that exceed
+the response limit can be unavailable.
+**Disconnect** stops the integration for this repository and clears its
+cached previews. This leaves your GitHub CLI login in place. For GitLab,
+custom hosts or offline access, use a private snapshot.
 
 #### Making a private snapshot
 

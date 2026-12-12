@@ -221,6 +221,7 @@ impl Chat {
     ) -> Self {
         crate::syntax::prewarm();
         settings.typography.store(ctx);
+        crate::forge::preview::github::install(ctx, paths.clone(), settings.github.clone());
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);
         let mut app = App::default();
@@ -297,6 +298,7 @@ impl Chat {
         self.visible = visible;
         if !visible {
             crate::reference::local::clear(&self.ctx);
+            crate::forge::preview::github::hide(&self.ctx);
         }
         if let Some(worker) = &self.worker {
             for sender in [&worker.commands, &worker.lookups] {

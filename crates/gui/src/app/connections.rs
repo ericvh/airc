@@ -220,6 +220,7 @@ impl Chat {
         crate::forward::clear(&self.ctx);
         crate::reference::local::clear(&self.ctx);
         crate::forge::preview::clear(&self.ctx);
+        crate::forge::preview::github::invalidate(&self.ctx);
         crate::later::Saved::clear(&self.ctx);
         crate::people::People::default().store(&self.ctx);
         self.ctx.memory_mut(|memory| {

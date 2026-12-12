@@ -91,7 +91,10 @@ fn settings_inspector() {
     let mailboxes = sample_mailboxes();
     logicraft_ui::set_accent(crate::accent::controls(crate::theme::palette()));
     let activity = std::env::var("AIRC_SETTINGS_ACTIVITY").ok();
-    let panes: Vec<Pane> = if activity.is_some() {
+    let integrations = std::env::var_os("AIRC_SETTINGS_INTEGRATIONS").is_some();
+    let panes: Vec<Pane> = if integrations {
+        vec![Pane::Integrations]
+    } else if activity.is_some() {
         vec![Pane::DaemonActivity]
     } else {
         Pane::GROUPS
@@ -99,7 +102,7 @@ fn settings_inspector() {
             .flat_map(|(_, panes)| panes.iter().copied())
             .collect()
     };
-    let columns = if activity.is_some() { 1 } else { COLUMNS };
+    let columns = if panes.len() == 1 { 1 } else { COLUMNS };
     let scale = crate::icons::inspector::PIXELS_PER_POINT;
     let (width, height) = ((FRAME.x * scale) as u32, (FRAME.y * scale) as u32);
     let lines = (panes.len() as u32).div_ceil(columns);
@@ -119,6 +122,13 @@ fn settings_inspector() {
                 .rect_filled(Rect::from_min_size(Pos2::ZERO, FRAME), 0.0, BACKGROUND);
             let mut window = window.borrow_mut();
             let window = window.get_or_insert_with(|| {
+                if pane == Pane::Integrations {
+                    crate::forge::preview::github::sample(
+                        &ctx,
+                        &paths,
+                        &workspace.identity.identity,
+                    );
+                }
                 let mut daemon = crate::service::DaemonPane::new(&ctx, &paths, &paths.dir, None);
                 daemon.show_sample(mailboxes.clone());
                 let mut settings = SettingsWindow::new(pane, Some(&workspace), daemon);

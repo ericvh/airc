@@ -557,6 +557,7 @@ Device preferences take effect immediately and stay in `gui.yaml`.
 | **Messages** | Whether Enter or Command/Ctrl+Enter sends, and up to three quick reactions (👀 and 👍 by default). |
 | **Notifications** | **Do not disturb** and [Import legacy mutes](#import-legacy-mutes). |
 | **Privacy** | Choose whether to download pictures, show message text in notifications or [check for updates](#update-check). For local daemons, review name advertising and change it under **Network**. |
+| **Integrations** | [GitHub previews](gui-messages.md#github-previews), CLI location, account check and repository permissions. |
 | **Keyboard shortcuts** | Read-only list of composer keys and shortcuts from the application menu command table. |
 
 #### Connections
