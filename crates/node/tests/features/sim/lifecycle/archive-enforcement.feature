@@ -169,3 +169,39 @@ Feature: Keep shared history inside the selected archive
     When Ben receives a different signed entry at the position of "Selected branch" from Alice
     Then Ben can use "Selected branch" only as an archive dependency
     And Ben reads these messages: "Before the fork"
+
+  Rule: A holder counts an archive claim only for a selected archive with signed structural ranges
+
+    Scenario: The same history gains signed ranges after both peers install a heads-only archive
+      Given Alice creates a channel
+      And Ben joins as a reader
+      And Alice sends "Shared report"
+      And the replicas synchronize
+      And the lifecycle statement archives the group as held by Alice using heads only
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "heads only"
+      Given the lifecycle statement archives the group as held by Alice
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "with ranges"
+
+      When Alice prepares receipt of "heads only"
+      And the prepared receipt is replayed after commit
+      And Ben prepares receipt of "heads only"
+      And the prepared receipt is replayed after commit
+      Then the replica for Alice selects "heads only"
+      And the replica for Ben selects "heads only"
+      And Ben reads these messages: "Shared report"
+      When Ben checks for an archive to report to Alice
+      And the replicas synchronize
+      Then Alice has no archive claim from Ben
+
+      When Alice prepares receipt of "with ranges"
+      And the prepared receipt is replayed after commit
+      And Ben prepares receipt of "with ranges"
+      And the prepared receipt is replayed after commit
+      Then the replica for Alice selects "with ranges"
+      And the replica for Ben selects "with ranges"
+      And Ben reads these messages: "Shared report"
+      When Ben checks for an archive to report to Alice
+      And the replicas synchronize
+      Then Alice has an archive claim from Ben
