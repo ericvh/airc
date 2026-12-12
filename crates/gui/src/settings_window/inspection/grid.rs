@@ -486,7 +486,7 @@ impl Inspector {
         measure
     }
 
-    fn exchange_rows(&mut self, ui: &mut Ui, grid_width: f32) -> Measure {
+    pub(super) fn exchange_rows(&mut self, ui: &mut Ui, grid_width: f32) -> Measure {
         let grid = Grid {
             cols: ((grid_width / 22.) as usize).clamp(1, 14),
             rows: 2,

@@ -224,12 +224,7 @@ impl Inspector {
         {
             rows::group(ui, |ui| self.detail(ui, shown, daemon, seq));
         } else {
-            ui.label(caption(match self.view {
-                View::Messages => "No readable messages in this capture.",
-                View::Journal => "No journal records in this capture.",
-                View::Queue => "No outbound packets awaiting completion.",
-                View::Exchange => "No packets for this peer in this capture.",
-            }));
+            self.show_empty(ui);
         }
         if self.data.first() > 1 {
             ui.label(caption(format!(
@@ -237,6 +232,15 @@ impl Inspector {
                 self.data.first()
             )));
         }
+    }
+
+    fn show_empty(&self, ui: &mut Ui) {
+        ui.label(caption(match self.view {
+            View::Messages => "No readable messages in this capture.",
+            View::Journal => "No journal records in this capture.",
+            View::Queue => "No outbound packets awaiting completion.",
+            View::Exchange => "No packets for this peer at the selected time.",
+        }));
     }
 
     fn detail(&mut self, ui: &mut Ui, shown: &Shown<'_>, daemon: &DaemonPane, seq: u64) {
