@@ -20,9 +20,10 @@ access after journal purge. The journal removes retired replica history
 and restarts reclamation when interrupted. The daemon sweeps imported
 archives, manifests and parts, helper records, and channel-indexed
 preferences. Running and stopped backups check this reclamation before
-copying. Activity reads are scoped by channel. Invitation replies,
-desktop state and its inclusion in backups, abandoned staging files
-outside the history directory, and client integration remain open.
+copying. Activity reads are scoped by channel. The daemon purges local
+desktop countdowns and legacy mutes. Invitation replies, proactive
+SSH client cache cleanup, abandoned staging files outside the history
+directory, and client integration remain open.
 
 ## Context
 
@@ -519,6 +520,14 @@ backup admission holds the daemon core through the snapshot. A damaged
 archive delays reclamation until its source can be identified or the file
 is removed.
 
+Desktop settings format 14 records local tombstones and removes local
+countdowns, global legacy mute rules naming the group, and local records
+of handled mutes. The sweep retries when another process holds the
+settings writer lock. Desktop countdown lookups stop a watch when the
+daemon reports deletion. Backups check the exact desktop settings bytes
+they write. SSH countdowns and SSH mute import records retain their
+target scope.
+
 The backup fixture verifies refusal before creating the destination,
 retry after a failed sweep, and retention of the tombstone and unrelated
 history in a running snapshot. It also verifies stopped backup admission
@@ -535,9 +544,10 @@ loss on replicas that apply it before learning of a key retirement.
 
 A partitioned replica continues with its last known state until it
 receives the proof. Modified clients can ignore it indefinitely. History
-already copied into external backups, pre-upgrade journal and saved-state copies retained
-under [ADR 0017](0017-versioned-upgrades.md), filesystem snapshots, exports,
-downloads, forwarded copies, and agent state remains outside this purge.
+already copied into external backups, pre-upgrade journal, saved-state,
+and desktop settings copies retained under [ADR 0017](0017-versioned-upgrades.md),
+filesystem snapshots, exports, downloads, forwarded copies, and agent state
+remains outside this purge.
 Legacy wrapped keys retained in successor envelopes are also outside the
 purge. AiRC can verify removal of the data in scope from its managed live
 files after cleanup. It cannot attest to physical erasure or discover

@@ -101,6 +101,12 @@ impl Chat {
         true
     }
 
+    pub(super) fn reload_legacy_mutes(&mut self, settings: &Settings) {
+        self.mutes.legacy.clone_from(&settings.muted);
+        self.mutes.imports.clone_from(&settings.mute_imports);
+        self.refresh_mutes();
+    }
+
     fn refresh_mutes(&mut self) {
         let next = self.mutes.effective();
         if self.app.muted != next {
@@ -126,13 +132,20 @@ impl Chat {
             ),
             Policy::Legacy => {
                 let mut kept = None;
+                let mut deleted = false;
                 match Settings::update(&self.paths, |settings| {
-                    settings.muted.set(stream, active);
+                    deleted = active && settings.local_channel_deleted(&stream.channel);
+                    if !deleted {
+                        settings.muted.set(stream, active);
+                    }
                     kept = Some(settings.muted.clone());
                 }) {
                     Ok(()) => {
                         self.mutes.legacy = kept.expect("settings were updated");
                         self.refresh_mutes();
+                        if deleted {
+                            self.app.note = Some(("This group has been deleted.".to_owned(), true));
+                        }
                     }
                     Err(error) => {
                         self.app.note = Some((

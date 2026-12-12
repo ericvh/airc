@@ -472,6 +472,56 @@ fn an_out_of_view_countdown_ends_according_to_its_revised_message() {
 }
 
 #[test]
+fn a_deleted_countdown_rejects_an_older_activity_page_before_settings_are_updated() {
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let friend = fixture.state("friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let shared = owner_api.create("Shared");
+    owner_api.share(&friend_api, &shared);
+    let identity = Keys::public(&owner).unwrap().identity.to_string();
+    let text = crate::countdown::message(airc_api::text::now_ms() + 60_000, "shared countdown");
+    mention(&friend_api, &owner_api, &identity, &shared, &text);
+    let page: api::ActivityPage = owner_api
+        .call_as(&Request::ActivityList {
+            include_mutes: true,
+            kind: None,
+            unread_only: true,
+            query: None,
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.chat.select_mute_target(&identity);
+    screen
+        .chat
+        .handle(Event::Alerts(identity.clone(), Ok(page.clone())));
+    assert_eq!(screen.chat.countdowns.running().len(), 1);
+
+    let alternate_spelling = format!(
+        "ch:{}",
+        shared.strip_prefix("ch:").unwrap().to_ascii_uppercase()
+    );
+    screen
+        .chat
+        .handle(Event::CountdownDeleted(alternate_spelling));
+    assert!(screen.chat.channel_deleted(&shared));
+    assert!(screen.chat.countdowns.running().is_empty());
+    screen.chat.handle(Event::Alerts(identity, Ok(page)));
+    assert!(screen.chat.channel_deleted(&shared));
+    assert!(screen.chat.countdowns.running().is_empty());
+    assert!(
+        Settings::load(&owner)
+            .unwrap()
+            .deleted_local_channels
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_countdown_notifies_its_author_and_the_members_it_addresses_when_it_ends() {
     let fixture = Fixture::new(2);
     let owner = fixture.state("owner");

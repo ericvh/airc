@@ -26,10 +26,6 @@ const STATE_FILES: [&str; 7] = [
     "signing.json",
 ];
 
-/// Settings files, copied from the settings directory into the backup, so
-/// that the backup used as a state directory finds them.
-const SETTINGS_FILES: [&str; 2] = ["daemon.yaml", "gui.yaml"];
-
 /// What [`backup`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backup {
@@ -105,7 +101,7 @@ pub fn backup(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
     };
     let (deleted, pending) = Journal::inspect_history_purge(paths)?;
     check_purge(paths, pending, &deleted)?;
-    copy_snapshot(paths, to)
+    copy_snapshot(paths, to, &deleted)
 }
 
 /// Refuses admission while a committed deletion still has managed state.
@@ -133,16 +129,46 @@ pub(crate) fn check_purge(
     Ok(())
 }
 
+/// Records deleted channel IDs in the desktop settings and purges their local records.
+pub(crate) fn reclaim_desktop(
+    paths: &Paths,
+    deleted: &BTreeSet<ChannelId>,
+) -> Result<(), state::Error> {
+    let tokens = deleted.iter().map(crate::text::channel).collect();
+    airc_state::settings::desktop::reclaim(paths, &tokens, |token| is_deleted(deleted, token))
+}
+
+fn is_deleted(deleted: &BTreeSet<ChannelId>, token: &str) -> bool {
+    crate::text::parse_channel(token).is_some_and(|channel| deleted.contains(&channel))
+}
+
 /// Copies a snapshot after admission, while the caller holds the state lock.
-pub(crate) fn copy_snapshot(paths: &Paths, to: &Path) -> Result<Backup, BackupError> {
+pub(crate) fn copy_snapshot(
+    paths: &Paths,
+    to: &Path,
+    deleted: &BTreeSet<ChannelId>,
+) -> Result<Backup, BackupError> {
+    use airc_state::settings::desktop;
+    let desktop = match desktop::snapshot(paths, !deleted.is_empty(), |token| {
+        is_deleted(deleted, token)
+    })? {
+        desktop::Snapshot::Ready(bytes) => bytes,
+        desktop::Snapshot::Pending => return Err(BackupError::PurgePending),
+    };
     prepare(to)?;
     let mut files = Vec::new();
     for name in STATE_FILES {
         copy_file(&paths.dir.join(name), &to.join(name), name, &mut files)?;
     }
-    let settings = [paths.settings(), paths.gui_settings()];
-    for (from, name) in settings.iter().zip(SETTINGS_FILES) {
-        copy_file(from, &to.join(name), name, &mut files)?;
+    copy_file(
+        &paths.settings(),
+        &to.join("daemon.yaml"),
+        "daemon.yaml",
+        &mut files,
+    )?;
+    if let Some(bytes) = desktop {
+        state::replace(&to.join("gui.yaml"), &bytes)?;
+        files.push("gui.yaml".to_owned());
     }
     copy_archives(&paths.history_archives(), &to.join("history"), &mut files)?;
     let journal = paths.journal();

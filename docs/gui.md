@@ -27,7 +27,7 @@ the file when a preference changes in the
 [settings window](#settings-window).
 
 ```yaml
-version: 13
+version: 14
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -107,6 +107,13 @@ The client checks `gui.yaml` before opening its window.
 | An older version, back to 1 | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
+
+- Version 14 records local group tombstones in `deleted_local_channels`.
+  The daemon removes those groups' local countdowns and legacy mute rules.
+  The desktop applies the markers to running countdowns and to new saves.
+  SSH countdowns and their mute import records keep their own target scope.
+  A legacy mute shared by all desktop connections is removed when its group
+  is deleted locally. The version 13 upgrade copy is kept as `gui.yaml.v13`.
 
 - Version 13 remembers handled legacy notification mutes by daemon location
   and identity. Version 12 keeps its original `muted` rules as local fallback

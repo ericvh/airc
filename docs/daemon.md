@@ -172,6 +172,8 @@ Two procedures give a consistent copy:
   directory. The command returns `history_purge_pending` while a deletion
   still has journal or managed-file reclamation due. A running snapshot
   can return `backup_pending` while a local update awaits journal commit.
+  The desktop settings are checked before the destination is created. The
+  copy uses the exact bytes checked at admission.
   Both errors are retryable and leave the destination untouched. A
   nonempty destination gives `invalid_argument`, and a state directory
   without keys gives `not_initialized`. An I/O failure during copying can

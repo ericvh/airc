@@ -404,7 +404,7 @@ impl Shared {
     async fn backup_to(self: &Arc<Self>, to: std::path::PathBuf) -> Result<Value, api::Error> {
         let shared = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
-            let core = shared.core();
+            let mut core = shared.core();
             if core.journal_failed {
                 return Err(super::journal_failed());
             }
@@ -422,8 +422,13 @@ impl Shared {
                     "another local update is waiting for the journal",
                 ));
             }
-            let backup = crate::backup::copy_snapshot(&shared.paths, &to)
-                .map_err(crate::BackupError::api)?;
+            let backup =
+                crate::backup::copy_snapshot(&shared.paths, &to, &deleted).map_err(|error| {
+                    if matches!(error, crate::BackupError::PurgePending) {
+                        core.reclaimed_history.clear();
+                    }
+                    error.api()
+                })?;
             result(api::Backup {
                 dir: backup.dir.display().to_string(),
                 files: backup.files,

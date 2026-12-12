@@ -250,6 +250,8 @@ pub(crate) enum Event {
     Original(crate::forward::Key, Result<Box<api::Message>, Error>),
     /// The current local view of a countdown's message, if readable.
     Countdown(String, String, Option<Box<api::Message>>),
+    /// The daemon has retired the countdown's channel.
+    CountdownDeleted(String),
     Revisions(Result<api::Revisions, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
     DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
@@ -760,8 +762,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::Countdown(channel, message) => {
             // A stream read projects effective edits and retracted placeholders.
-            let read = connection
-                .call(|client| context(client, &channel, &message, Some(0), true))
+            let result =
+                connection.call(|client| context(client, &channel, &message, Some(0), true));
+            if matches!(&result, Err(Error::Api(error)) if error.code == "deleted_channel") {
+                return Event::CountdownDeleted(channel);
+            }
+            let read = result
                 .ok()
                 .and_then(|context| {
                     context

@@ -229,12 +229,12 @@ struct Core {
 
 impl Core {
     /// Retries filesystem reclamation for tombstones after they are journaled.
-    fn reclaim_history(&mut self, paths: &Paths) {
+    fn reclaim_history(&mut self, paths: &Paths) -> bool {
         if self
             .history_cleanup_retry
             .is_some_and(|when| Instant::now() < when)
         {
-            return;
+            return false;
         }
         let deleted: BTreeSet<_> = self
             .node
@@ -243,7 +243,7 @@ impl Core {
             .cloned()
             .collect();
         if deleted.is_empty() {
-            return;
+            return false;
         }
         let files = crate::history_files::remove_deleted(&paths.history_archives(), &deleted);
         let mut saved = self.saved.clone();
@@ -252,12 +252,15 @@ impl Core {
         let saved = self.replace_saved(paths, saved);
         let helpers = self.store.retry_removals(paths);
         let signing = state::signing::record(paths, &self.node, &mut self.signing_recorded);
-        if let Err(error) = files.and(saved).and(helpers).and(signing) {
+        let desktop = crate::backup::reclaim_desktop(paths, &deleted);
+        if let Err(error) = files.and(saved).and(helpers).and(signing).and(desktop) {
             tracing::warn!(%error, "deleted channel files are pending reclamation");
             self.history_cleanup_retry = Some(Instant::now() + Duration::from_secs(5));
+            false
         } else {
             self.reclaimed_history.extend(deleted);
             self.history_cleanup_retry = None;
+            true
         }
     }
 
@@ -682,7 +685,9 @@ impl Shared {
             {
                 core.history_export = None;
             }
-            core.reclaim_history(&self.paths);
+            if core.reclaim_history(&self.paths) {
+                self.touch();
+            }
             core.node.take_outbound()
         };
         self.outbox

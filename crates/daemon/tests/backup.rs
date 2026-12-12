@@ -509,6 +509,30 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     saved
         .cursors
         .extend([(deleted_token.clone(), 2), (live_token.clone(), 1)]);
+    let original_gui = serde_json::to_vec(&serde_json::json!({
+        "version": 13,
+        "countdowns": [
+            {"at_ms": 60000, "channel": deleted_token, "text": "retired countdown"},
+            {"at_ms": 60001, "channel": live_token, "text": "live countdown"},
+            {"at_ms": 60002, "text": "personal countdown"}
+        ],
+        "muted": [{"channel": deleted_token}, {"channel": live_token}],
+        "mute_imports": [
+            {
+                "target": {"location": {"kind": "local", "directory": source.dir}, "identity": "local"},
+                "handled": [{"channel": deleted_token}, {"channel": live_token}]
+            },
+            {
+                "target": {"location": {"kind": "ssh", "host": "peer", "socket": "daemon.sock"}, "identity": "remote"},
+                "handled": [{"channel": deleted_token}]
+            }
+        ],
+        "remote_countdowns": {
+            "remote": [{"at_ms": 60003, "channel": deleted_token, "text": "remote countdown"}]
+        }
+    })).unwrap();
+    fs::write(source.gui_settings(), &original_gui).unwrap();
+
     let actor = text::identity(&owner);
     saved.activity_reads.insert(
         actor.clone(),
@@ -548,7 +572,15 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     assert!(error.retryable);
     assert!(!blocked.exists());
 
+    let desktop_lock = airc_state::upgrade::lock(&source.dir.join("gui.yaml.lock")).unwrap();
     let daemon = common::Daemon::start(&source).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        client::call(&source, &Request::Status),
+    )
+    .await
+    .expect("the desktop writer does not block the daemon")
+    .unwrap();
     assert!(matches!(
         backup(&source, &blocked),
         Err(BackupError::Running)
@@ -565,6 +597,7 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     }
     assert!(!blocked.exists());
     fs::remove_file(unreadable).unwrap();
+    drop(desktop_lock);
     let recovered = directory.path().join("recovered");
     let reply = tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
@@ -600,6 +633,45 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         fs::read(restored.history_archives().join("live.archive")).unwrap(),
         live_archive
     );
+    let desktop = fs::read_to_string(restored.gui_settings()).unwrap();
+    assert!(desktop.contains("version: 14"));
+    assert!(desktop.contains("deleted_local_channels:"));
+    assert!(!desktop.contains("retired countdown"));
+    for text in ["live countdown", "personal countdown", "remote countdown"] {
+        assert!(desktop.contains(text), "{text}");
+    }
+    assert_eq!(desktop, fs::read_to_string(source.gui_settings()).unwrap());
+    let settings: airc_state::settings::Mapping = airc_state::settings::inspect(
+        &restored.gui_settings(),
+        airc_state::settings::desktop::VERSION,
+        airc_state::settings::desktop::UPGRADES,
+    )
+    .unwrap();
+    assert_eq!(settings["muted"].as_sequence().unwrap().len(), 1);
+    assert_eq!(
+        settings["muted"][0]["channel"].as_str(),
+        Some(live_token.as_str())
+    );
+    assert_eq!(
+        settings["mute_imports"][0]["handled"]
+            .as_sequence()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        settings["mute_imports"][0]["handled"][0]["channel"].as_str(),
+        Some(live_token.as_str())
+    );
+    assert_eq!(
+        settings["mute_imports"][1]["handled"][0]["channel"].as_str(),
+        Some(deleted_token.as_str())
+    );
+    assert_eq!(
+        fs::read(source.dir.join("gui.yaml.v13")).unwrap(),
+        original_gui
+    );
+    assert!(!restored.dir.join("gui.yaml.v13").exists());
     let restored_saved = Saved::load(&restored).unwrap();
     assert_eq!(restored_saved.channels.as_slice(), [live_token.as_str()]);
     assert_eq!(restored_saved.cursors.get(&live_token), Some(&1));
@@ -617,6 +689,16 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         Journal::inspect_history_purge(&restored).unwrap(),
         (BTreeSet::from([deleted]), false),
     );
+    let countdown_context = Request::MessageContext {
+        include_ignored: true,
+        channel: deleted_token.clone(),
+        message: scoped_deleted_event,
+        radius: Some(0),
+    };
+    match client::call(&source, &countdown_context).await.unwrap_err() {
+        client::Error::Api(error) => assert_eq!(error.code, "deleted_channel"),
+        error => panic!("expected the deleted group refusal, got {error}"),
+    }
     let ignore = Request::IgnoreSet {
         scope: api::IgnoreScope::Identity {
             identity: text::identity(&owner),
@@ -642,6 +724,15 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
     ));
     assert!(!blocked.exists());
     restored_saved.store(&source).unwrap();
+
+    // A stopped backup checks the exact desktop settings it would write.
+    fs::write(source.gui_settings(), original_gui).unwrap();
+    assert!(matches!(
+        backup(&source, &blocked),
+        Err(BackupError::PurgePending)
+    ));
+    assert!(!blocked.exists());
+    fs::write(source.gui_settings(), desktop).unwrap();
 
     // A managed part may survive by itself after an interrupted sweep.
     fs::write(history.join("deleted.part"), part).unwrap();

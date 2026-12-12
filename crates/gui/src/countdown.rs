@@ -230,6 +230,15 @@ impl Watch {
         self.counted.retain(|(counted, _)| counted != countdown);
     }
 
+    /// Forgets live and ending countdowns of the retired local groups.
+    pub(crate) fn forget_channels(&mut self, is_deleted: impl Fn(&str) -> bool) {
+        let keep = |(countdown, _): &(Countdown, bool)| {
+            !countdown.channel.as_deref().is_some_and(&is_deleted)
+        };
+        self.counted.retain(keep);
+        self.ending.retain(keep);
+    }
+
     /// The channel and message of each countdown started here that has a
     /// message.
     pub(crate) fn sent(&self) -> Vec<(String, String)> {
