@@ -465,15 +465,23 @@ mod tests {
         )
         .unwrap();
         let diff = Arc::new(diff);
-        let sheet = crate::icons::inspector::render(vec2(760.0, 360.0), None, |ui| {
+        let size = vec2(760.0, 360.0);
+        let sheet = crate::icons::inspector::render(size, None, |ui| {
+            // Capture the modal after its opening transition.
+            ui.ctx().all_styles_mut(|style| style.animation_time = 0.0);
+            ui.painter()
+                .rect_filled(Rect::from_min_size(egui::Pos2::ZERO, size), 0., BACKGROUND);
             Pane::new(None, Some(Ok(Arc::clone(&diff)))).show(ui.ctx());
         });
-        let path = std::env::var_os("AIRC_PATCH").map_or_else(
-            || std::env::temp_dir().join("airc-patch.png"),
-            std::path::PathBuf::from,
+        crate::visual_study::reference(
+            &sheet,
+            "AIRC_PATCH",
+            "airc-patch.png",
+            15,
+            "Patch review",
+            "Patch pane    /    File selection and line changes",
+            "MINT",
         );
-        sheet.save(&path).expect("write the sample");
-        println!("patch sample: {}", path.display());
     }
 
     #[test]

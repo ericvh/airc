@@ -1,0 +1,537 @@
+# Desktop development
+
+[Desktop guide](gui.md) · [Source map](architecture.md#desktop-client) · [Settings format](gui-settings.md) · [Test commands](rust-development.md#test-suites)
+
+| Task | Reference |
+|---|---|
+| Check the appearance of a change | [Visual studies](#visual-studies), [window inspectors](#window-inspectors), [accent colour](#accent-colour), [glyphs](#glyphs) |
+| Trace a repaint or layout change | [Rendering](#rendering), [frame diagnostics](#frame-diagnostics), [daemon watches](#daemon-watches) |
+| Compare performance | [Timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
+| Build the app and disk image | [macOS packaging](#macos-application-and-disk-image), [release procedure](release.md) |
+
+## Visual studies
+
+Use the same layout for every visual study. Generate the complete gallery
+from the repository root with Python 3 and the workspace Rust toolchain.
+
+```sh
+python3 scripts/visual-studies.py
+```
+
+Open `target/visual-studies/index.html`. The gallery embeds all the PNGs
+and works offline. **App size** maps one application point to one CSS pixel
+at 100% browser zoom. The renderer samples two pixels per point. **2×**
+shows those pixels individually. **Fit width** reduces wide sheets to fit
+the window. Switching accents keeps the same position on the sheet.
+
+| Studies | What to inspect |
+|---|---|
+| 01 · [Outlined duotone](../crates/gui/src/icons/outline_study.rs) | Current glyphs beside a test-only proposal, then the same designs in controls and settings |
+| 02–04 · [Style, shade and context](../crates/gui/src/icons/duotone.rs) | Outline, tint, solid and line treatments, fill strength and legibility on different surfaces |
+| 05–07 · [Rail selection, state pairs and contrast](../crates/gui/src/icons/duotone.rs) | Eleven selection treatments, the change from idle to selected and the measured contrast ratios |
+| 08–10 · [Glyph inventory](#glyph-sheet), [two-tone navigation](#two-tone-glyphs) and [accent tones](#regenerate-the-tones-board) | The current glyphs, states and colour roles |
+| 11–15 · [Window inspectors](#window-inspectors), [checklist and diff](../crates/gui/src/message/body.rs) and [patch review](../crates/gui/src/patch/pane.rs) | Current application layouts at their native sizes |
+
+Use `--output PATH` to choose another directory. Pass `--gallery-only` to
+rebuild the HTML from an existing set of PNGs. The individual inspector
+commands below still write the unframed images used in the manual.
+
+### Add a visual study
+
+1. Keep the renderer in an ignored test beside the component. Use the
+   [shared study layout](../crates/gui/src/visual_study.rs) for the study
+   number, title, question or scope, theme, accent and scale.
+2. Put the baseline first and keep the same letter for each variant
+   throughout the sheet. Compare the same content at actual application
+   sizes. Include an enlarged view where fine detail matters. The
+   [icon grid](../crates/gui/src/icons/study.rs) shows 48 pt detail and
+   13 pt inline, 15 pt sidebar, 16 pt menu, 17 pt toolbar and 21 pt rail
+   samples. A size column tests every glyph at that size.
+3. Use `Study::write` to follow the main comparison with labelled examples
+   in context, relevant states or measurements. End with a short note on
+   what to check. Use `Study::both` to compare mint and pink. For a
+   single current-state capture, use `visual_study::reference` to keep the
+   original size and omit the variant key.
+4. Register the test, filename stem and title in the
+   [generator](../scripts/visual-studies.py) in sheet order. Set the
+   suffixes to `BOTH` for a mint and pink pair. Regenerate the gallery and
+   check the result at app size. Keep the source in the repository and the
+   generated review files in the output directory.
+
+The outlined comparison also runs on its own.
+
+```sh
+cargo test -p airc-gui --lib outlined_comparison -- --ignored --nocapture
+```
+
+The test writes `airc-icons.png` and `airc-icons-pink.png` to `AIRC_BOARDS`
+or to `airc-boards` under the system temporary directory.
+
+## Window inspectors
+
+Run the inspectors from the repository root. Replace the corresponding
+sheet when a pane changes.
+
+### Channel window
+
+The channel inspector renders the window once per pane to a PNG, with a
+sample group and without a daemon (`AIRC_CHANNEL` names the file).
+[`images/channel.png`](images/channel.png) is that sheet at half size,
+reduced to 256 colours.
+
+```sh
+AIRC_CHANNEL="$PWD/docs/images/channel.png" cargo test -p airc-gui --lib channel_inspector -- --ignored --nocapture
+```
+
+### Settings window
+
+The window sizes itself to the available viewport, up to 800 by 620
+points, and keeps that size across panes. In a viewport too short for the
+navigation at its full size the navigation is drawn closer, so every pane
+stays in view at the smallest window. Long panes scroll.
+
+The settings inspector renders the window once per pane to a PNG, with a
+sample identity, sample mailbox registrations, and without a daemon
+(`AIRC_SETTINGS` names the file). [`images/settings.png`](images/settings.png)
+is that sheet at half size, reduced to 256 colours.
+
+```sh
+AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib settings_inspector -- --ignored --nocapture
+```
+
+## Accent colour
+
+[Appearance](gui.md#accent-colour) sets `preferences.accent` in `gui.yaml`.
+The named swatches show mint and the eight dark-appearance accents from
+macOS System Settings. The accent applies to selection fills, marks,
+links, toggles, badges, primary buttons, rail glyphs and the rail logo.
+The Dock and bundle icons stay green.
+
+### Contrast rules
+
+`theme::Tone` sets a fixed relative luminance for each use of the accent.
+Equal luminance gives equal CIE lightness across hues.
+
+| Tone | Use | Contrast | Luminance, L\* |
+|---|---|---|---|
+| Wash | Selected row or pill background | 1.4:1 against the lightest supporting panel and 9.3:1 with white text | 0.046, 26 |
+| Surface | Active switch, chosen segment, primary button and two-tone glyph details | Lightest tone that keeps 4.6:1 with white | 0.178, 49 |
+| Mark | Text, links, marks and count badges with dark text | 7:1 against Wash or higher against other panels | 0.625, 83 |
+
+Scale the linear channels together to preserve chromaticity. If the most
+saturated form cannot reach the target, mix it with white. For Wash,
+move halfway towards grey at that luminance to give panels a subtle tint.
+Vivid accents retain more colour in Surface and Mark. Mint keeps the
+earlier accent and selection fill, within 2.5 lightness units of Mark
+and Wash. Banners, saved marks and dark text on the accent keep the
+brightness of their mint counterparts and take the chosen hue.
+
+Tests check luminance for every named accent and several custom ones,
+4.5:1 text contrast on each fill and 3:1 Surface contrast against the
+sidebar, surface, toolbar and rail.
+
+### Apply the palette
+
+- On macOS **System** reads `NSColor.controlAccentColor` at launch and
+  on focus. Other platforms use mint.
+- An accent change triggers timeline layout and syntax highlighting
+  in the new palette.
+- `logicraft-ui` receives the mark and selection fill via `set_accent`
+  as tint and fill. Mint keeps the library's own colours.
+- `widgets::segments` adapts tabs and segmented controls from `logicraft-ui`.
+  The frame supplies the only border. The selected segment uses Surface.
+
+### Regenerate the tones board
+
+After changing a tone or named accent, replace [the board](images/tones.png).
+It shows measured lightness and example uses on both the sidebar and a panel.
+
+```sh
+AIRC_TONES="$PWD/docs/images/tones.png" cargo test -p airc-gui --lib accent_tones_board -- --ignored
+```
+
+![Wash, Surface and Mark for each named accent, with examples of controls, badges and links](images/tones.png)
+
+## Glyphs
+
+[icons.rs](../crates/gui/src/icons.rs) draws glyph outlines on a 24-unit
+grid with rounded caps and corners.
+
+Menus use glyphs for distinct actions such as copying an identity, opening a
+folder, or opening the calendar. Date and reminder presets and option lists
+such as roles, reasons, and filenames use text. The forward destination
+picker marks conversation types when both groups and direct conversations
+are listed. The macOS menu bar uses SF Symbols in selected command groups.
+[Apple's menu guidelines](https://developer.apple.com/design/human-interface-guidelines/menus)
+
+### Glyph sheet
+
+The glyph inspector renders every glyph to a PNG with the application's
+painter, tessellator, theme, fonts and widgets.
+
+```sh
+cargo test -p airc-gui --lib glyph_inspector -- --ignored --nocapture
+```
+
+The inspector renders each glyph at 72 points over its design grid and
+at 13, 17 and 21 points. A panel shows the rail, sidebar rows, header
+toolbar, message actions with one hovered control, menu, caption and
+composer.
+
+- `AIRC_GLYPHS` sets the output path. The default is `airc-glyphs.png`
+  in the temporary directory.
+- `AIRC_GLYPHS_FILTER` selects glyphs whose names contain the given text.
+- The `glyphs!` macro lists all `Icon` and `FormatIcon` variants automatically.
+  `glyphs_stay_inside_their_square` checks their drawing bounds.
+
+Regenerate [the sheet](images/glyphs.png) after changing a glyph.
+
+```sh
+AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
+```
+
+![Desktop glyphs on the design grid, at three sizes and in context](images/glyphs.png)
+
+### Two-tone glyphs
+
+The rail and the settings and channel navigation use a filled body with
+[Surface](#contrast-rules) details. The details keep their colour in
+every state.
+
+| State | Body | Background |
+|---|---|---|
+| Idle | Label colour | Panel |
+| Hovered | White | Panel |
+| Selected | White | Wash pill |
+| Disabled | Outline | Panel |
+
+Count badges use the accent with bold dark text. A rail-coloured ring
+separates each badge from its glyph. The pill is at least 16 points
+wide and expands with the count. Counts above nine display as **9+**.
+Home, Direct, Unread, Bell (Activity), Bookmark, Person, Join and Compose
+support `Icon::paint_duotone`. Other icons use their outlines.
+
+Regenerate [the 256-colour sheet](images/duotone.png) after changing a
+two-tone glyph. It shows each at 48 points and at its actual size in
+mint and pink.
+
+```sh
+AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone_inspector -- --ignored
+```
+
+![Two-tone glyphs at 48 points and in idle, hovered and selected states](images/duotone.png)
+
+The [design study](../crates/gui/src/icons/duotone.rs) separates secondary
+regions from primary details. It compares outline, tint, solid and line
+styles, shade strengths across states and eleven ways to indicate a
+selection. The boards show WCAG contrast ratios for each pair of tones.
+The test `rail_bodies_stand_out_from_what_they_sit_on` checks the
+contrast limits of the historical Lift treatment (I) in mint. The current
+rail uses the body and detail colours described above.
+
+```sh
+cargo test -p airc-gui --lib duotone -- --ignored
+```
+
+`AIRC_BOARDS` sets the output directory (default `airc-boards` in the
+temporary directory).
+
+## Rendering
+
+Worker threads send local API requests. The workspace applies completed
+requests before painting each frame. The timeline requests pages of up to
+80 entries and fetches older pages on demand. [Desktop architecture](architecture.md#desktop-client)
+
+### Row layout
+
+The timeline derives grouping when a page arrives, then indexes row heights
+and measures the visible rows plus a small overscan. It caches text layout
+for the current page, width, and pixel scale. A refreshed page drops layouts
+for entries whose content or grouping changed, and for entries that disappeared.
+A saved mark, activity footer, or forwarded preview refreshes only the
+affected part of its row. Card name changes refresh the headers, mention
+formatting, membership lines, and activity labels that use the changed name.
+An author's first card in a channel (`first_card`) has the row **Joined the
+channel**, and a card that changes the display name (`renamed_from`) a row
+that names both. A card that keeps the name has no row.
+When syntax highlighting is ready, the affected body layout is rebuilt.
+The existing image textures and preview measurements remain available as rows
+move through the viewport.
+Egui's eased scroll animation drives jumps and its smoothed scroll input
+drives wheel scrolling.
+
+A view at the end of a stream stays at the end when entries arrive. Before it
+draws a new page, the client measures the rows the end shows and places the
+view at the new end, so an entry leaving the top of the page does not shift
+the view for a frame.
+A decoded preview draws at its fitted size as soon as it arrives. A row
+already on screen keeps its placeholder space until it leaves the viewport.
+When the row compacts, the timeline corrects the viewport before painting
+and carries wheel or scrollbar movement forward.
+
+### Highlighting and image caches
+
+At startup the background worker loads the bundled
+grammars while idle and primes matching rules for Rust, Python, JavaScript,
+and JSON. It gives queued messages priority between grammars. The first
+block of each language gets extra time for grammar setup. Completed
+highlighting is cached in memory by language and code text. Past 128
+blocks, the least recently laid out completed block leaves the cache.
+
+Inline and viewer textures share a session-local memory cache. It retains
+up to 48 entries and 96 MiB of texture pixels, keeps the open image
+available, and evicts the least recently used entries as needed. Reopening
+an image while its texture is cached reuses the prepared pixels. The
+client keeps recently measured preview sizes separately so a texture
+eviction leaves the row's height intact. The daemon stores the original
+attachment under the channel's retention rules.
+
+### Frame diagnostics
+
+The desktop tests run without a display. The headless build uses the same
+egui fonts and exercises panels and message controls against local daemons.
+[Test commands](rust-development.md#test-suites)
+
+With `AIRC_GUI_FRAMES` set in its environment, the client prints to stderr,
+every ten seconds, the number of frames it drew and the source locations
+that asked for them most. With `AIRC_GUI_FRAMES=verbose` it also prints each
+frame with its causes. The client repaints on demand.
+
+### Native windows
+
+macOS uses Metal (wgpu) with a frame latency of one. Other platforms
+use OpenGL. Vertical sync paces presentation. The UI thread begins
+drawing when the backend requests a frame.
+
+Avoid nested event loops during a frame. Blocking file and message
+dialogs, `NSAlert` `runModal` and programmatic context menus can cause
+winit on macOS to handle a second event during the frame and abort.
+`picker::Pending` opens file and folder choosers as sheets and reads
+the result on a later frame. Use asynchronous or sheet APIs for other
+native UI.
+
+### Daemon watches
+
+One thread waits on the daemon's change counter (`changes`). When it
+advances, workers refresh visible views over one persistent connection
+per view. They wake the window only if a result changes. Frames do no
+polling.
+
+- Without a change, workers refresh the workspace every 15 seconds and
+  other views every 30 seconds to pick up time-dependent changes.
+- When the window is minimized or occluded, only unread Activity stays
+  active for [notifications](gui.md#notifications). Other watches resume
+  and refresh when the window becomes visible.
+
+## Performance measurements
+
+The measurements below describe the builds and workloads listed in each
+section. The timeline benchmark measures CPU work. The native probes
+measure application frame intervals. Neither measures GPU presentation.
+
+### Timeline profile
+
+The timeline profile compares eager layout with the viewport cache. It drives
+an 80-entry page of mixed message kinds and lengths at 780 × 525 points,
+with 12 warm-up frames and three 240-frame runs per mode. The timings include
+egui layout and CPU tessellation.
+
+```sh
+cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture
+```
+
+On an Apple M1 Pro (arm64 macOS 27.2.1, rustc 1.100.1, release profile,
+base `ecb8aee` with the grouped-timeline changes), the following ranges were measured.
+
+| Mode | Row layouts per run | p50 | p95 |
+|---|---:|---:|---:|
+| Eager | 19,200 | 0.086–0.089 ms | 0.094–0.257 ms |
+| Viewport cache | 60 | 0.038 ms | 0.098–0.100 ms |
+
+Later measurements on arm64 macOS 27.2.1 with rustc 1.100.1 used the
+same viewport cache. `AIRC_PROFILE_REVISED` edits one quarter of the page
+and retracts one eighth.
+
+| Build | Row layouts per run | Cached p50 | Cached p95 |
+|---|---:|---:|---:|
+| `b2de462`, three runs | 58 | 0.042 ms | 0.191–0.206 ms |
+| `b4dbe4c` | 75 | 0.047–0.048 ms | 0.229–0.245 ms |
+| `b4dbe4c` with `AIRC_PROFILE_REVISED` | — | 0.049–0.050 ms | 0.214–0.243 ms |
+
+Cached edit marks and retraction placeholders added no measurable frame
+time. Eager layout took p50 0.544–0.560 ms at both `b4dbe4c` and `bf40301`.
+
+#### Changes in eager layout time
+
+A first-parent bisect from `ecb8aee` (eager p50 0.094 ms) to `bf40301`
+found two increases in desktop code. The egui 0.38 upgrade (`4f7d419`)
+left the time unchanged.
+
+| Commit | Eager p50 | Cause, from `sample` of the eager workload |
+|---|---:|---|
+| `61228c7` | 0.091 ms | |
+| `66c9065`, monospaced identifiers in text | 0.175–0.200 ms | `identifiers::append` scans each row's text and tests every word |
+| `4f7d419`, egui 0.38 | 0.194–0.195 ms | |
+| `8ada2cb`, Lato at a measure | 0.526–0.535 ms | `Typography::column`, called by each row's layout, asks egui for the width of 77 glyphs. Resolving the face for each glyph accounted for 54% of main-thread samples |
+
+#### Layout and parsing optimizations
+
+The comparison at `03a098f` used three interleaved runs per build on
+arm64 macOS 27.2.1 with rustc 1.100.1.
+
+| Build | Eager p50 | Viewport cache p50 |
+|---|---:|---:|
+| `03a098f` | 0.547–0.606 ms | 0.047–0.065 ms |
+| Column advance kept in the context per face, size, and scale | 0.219–0.231 ms | 0.048–0.060 ms |
+| Identifier scan by byte, prose words rejected without the full test | 0.191–0.202 ms | 0.048–0.055 ms |
+
+The rest of the gap to 0.094 ms was the identifier scan (about a quarter of
+the eager frame), the escape pass, and the wider markdown layout of
+`66c9065`.
+
+At `97f6688`, `samply` of the eager workload put 26% of the samples in
+`identifiers::append` (21% in its own byte loop), 18% in the markdown
+renderer, 7% in the escape pass, 15% in tessellation, and 14% in egui's
+galley cache. The next comparison used three interleaved runs per build on
+arm64 macOS 27.2.1 with rustc 1.100.1 (load average 11–55).
+
+| Build | Eager p50 | Viewport cache p50 |
+|---|---:|---:|
+| `97f6688` | 0.196–0.207 ms | 0.046–0.051 ms |
+| Borrow unchanged escaped text. The identifier scan classifies bytes by table and tests only words with a colon, a digit, or 16 hex digits | 0.161–0.167 ms | 0.048–0.051 ms |
+| The printable test of the escape pass without short-circuits, compiled to vector compares | 0.145–0.154 ms | 0.047–0.051 ms |
+| Parsed body parts kept per message text | 0.113–0.116 ms | 0.046–0.050 ms |
+
+With `AIRC_PROFILE_REVISED`, eager p50 was 0.114–0.115 ms. The parts of a
+message body (escaped, scanned, and parsed into layout jobs) are kept by
+their text, kind of row, addressed names, forge settings, and typography,
+and reused at any width. A body with a highlighted code block is laid out
+anew, since its highlighting arrives later. A row laid out again, after a
+change of width or an invalidation, then lays out galleys only. An
+identifier scan that updated the word state by masks instead of branching
+at each word boundary was slower (0.155–0.158 ms) and was not kept.
+
+In the eager row layout that remains, the header takes about a third
+of the time to format timestamps and build default preferences per row.
+This profile installs no preferences. Galley layout and egui's hashing of
+layout jobs take most of the body's share.
+
+In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
+text layout hashing, and tessellation among the active stacks. A printable
+ASCII fast path avoids the escape pass for ordinary text, and cached galleys
+reuse the escaped layout as rows re-enter view. The benchmark measures CPU
+frame work for a synthetic conversation. It excludes daemon round trips and
+GPU presentation.
+
+### Metal pacing
+
+A native Metal probe drove the timeline in both directions through 36
+synthetic 3840 × 2160 image attachments. The release build injected one
+36-point wheel event per frame for 420 frames after 45 warm-up frames.
+With the UI-thread sleep in `2129854`, two runs measured median frame
+intervals of 9.21–9.28 ms and 6–18 intervals over 12 ms per run. With
+Metal pacing alone, medians were 8.32–8.33 ms and 0–5 intervals were
+over 12 ms. These are application frame-start intervals on arm64 macOS
+27.2.1 with rustc 1.100.1.
+
+### Native scroll profile with author changes
+
+An optimized native Metal probe compared `97c0999` with targeted row
+invalidation on an Apple M1 Pro running arm64 macOS 27.2.1 and rustc 1.100.1.
+A loopback daemon served four delegated identities that alternated across 36
+messages with Rust and Python code blocks and 3840 × 2160 PNG attachments.
+The 1180 × 780 point window ran at 2× scale. Each run injected one 108-point
+wheel event per frame, with 480 warm-up and 480 measured frames and a change
+of direction every 240 frames. Each workload ran twice with the build order
+reversed on the second repeat. The update workloads either toggled an
+offscreen saved mark or changed display names, with 20 daemon writes per run.
+
+| Workload | UI p95 before (ms) | UI p95 after (ms) | Frame interval p95 before (ms) | Frame interval p95 after (ms) |
+|---|---:|---:|---:|---:|
+| Scroll with alternating authors | 0.738–1.285 | 1.132–1.213 | 9.572–11.018 | 9.755–10.707 |
+| Scroll with offscreen saved-mark changes | 1.259–1.412 | 0.171–0.875 | 9.543–9.703 | 8.659–9.041 |
+| Scroll with live display-name changes | 1.159–1.587 | 0.596–1.050 | 9.397–9.816 | 8.649–9.354 |
+
+UI timings cover `Chat::show` through paint-shape generation. Frame intervals
+measure time between application frame starts and exclude direct measurement
+of GPU presentation. Both builds showed all four authors and all 20 revised
+names in each profile run. Painted content varied under the same scroll
+input. During the profile runs, code blocks were present in 371–375 of 480
+frames before the change and all 480 after it. The steady scroll measurements
+varied between repeats.
+
+### Image preview profile
+
+```sh
+cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture
+```
+
+The workload uses synthetic screenshots with pane boundaries and fine edges.
+It measures decoding and preparing texture pixels on the CPU, excluding
+daemon requests and GPU uploads. Measurements are from arm64 macOS 27.2.1
+with rustc 1.100.1 and the default desktop features. Each case has one warm-up
+and 30 measured runs. The baseline uses `e97e193` with the profiling harness.
+The optimized column shows the range across two runs of the workload.
+
+| Image | Target | Baseline p50 / p95 | Optimized p50 / p95 |
+|---|---|---:|---:|
+| PNG 1024 × 576 | Inline | 10.10 / 12.32 ms | 1.03–1.05 / 1.33–1.34 ms |
+| PNG 3840 × 2160 | Inline | 43.96 / 46.37 ms | 12.14–12.31 / 12.96–13.58 ms |
+| JPEG 3840 × 2160 | Inline | 52.28 / 53.35 ms | 20.84–20.91 / 21.31–22.31 ms |
+| PNG 3840 × 2160 | Viewer | 141.39 / 145.01 ms | 9.17–9.31 / 9.83–10.45 ms |
+| PNG 7979 × 2298 | Viewer | 145.48 / 146.90 ms | 34.63–34.77 / 35.84–37.15 ms |
+
+## macOS application and disk image
+
+```sh
+scripts/package-macos.sh                     # ad hoc signatures
+scripts/package-macos.sh --sign              # Developer ID, notarized when credentials are set
+```
+
+Packaging requires an Apple silicon Mac, the `aarch64-apple-darwin` target,
+Xcode command line tools and Python 3. The deployment target and
+`LSMinimumSystemVersion` are macOS 11.0. The script builds the release
+client and command without installing anything with Cargo.
+
+| Output under `target/macos` | Contents |
+|---|---|
+| `AiRC.app` | Bundle assembled from `scripts/macos/Info.plist.in` |
+| `AiRC-VERSION-macos-aarch64.dmg` | Application disk image |
+| `airc-VERSION-macos-aarch64.zip` | Command alone |
+
+`Contents/MacOS` holds `airc-gui` beside `airc`. The client name avoids
+a collision between `AiRC` and `airc` on case-insensitive volumes.
+[Installing the bundled command](gui-connections.md#how-the-macos-bundle-installs-the-command)
+
+### Signing and notarization
+
+- Without `--sign`, every program has an ad hoc signature, and other machines
+  block the first launch of a downloaded copy. See
+  [Opening an unsigned build](gui.md#opening-an-unsigned-build). `--sign` signs the command, the bundle, and
+  the image with the hardened runtime and a secure timestamp, using
+  `AIRC_SIGNING_IDENTITY` or else the keychain's first "Developer ID
+  Application" identity. The programs need no entitlements.
+- With `--sign`, `notarytool` notarizes when `APPLE_KEYCHAIN_PROFILE`, or
+  `APPLE_API_KEY`, `APPLE_API_ISSUER`, and `APPLE_API_KEY_PATH`, or
+  `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are set. The app is
+  notarized and stapled before the image is made, so a copy dragged to
+  `/Applications` opens offline. Then the image is notarized and stapled,
+  and the zip is notarized. A rejection prints Apple's log. Stapling and
+  its validation are retried. `spctl` assesses the image and the app on it.
+
+### Disk image checks and icon
+
+- The image's window shows `README.txt` under the icons, with the install
+  steps and the [first-launch steps](gui.md#opening-an-unsigned-build).
+- `dmgbuild`, pinned by hash in `scripts/macos/dmg-requirements.txt` and
+  installed into `target/dmg-venv`, writes the image's window layout from
+  `scripts/macos/dmg/settings.py`. No Finder session or Automation
+  permission is needed.
+- Before signing the image, the script mounts it and checks the
+  `Applications` link, the window layout, `Info.plist`, the icon, that the
+  binaries contain only arm64, the bundle's signature, and that each program answers
+  `--version` with its own name.
+- The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
+  `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
+  draws both. The shapes and colours are constants at its top. It needs
+  `rsvg-convert`, `iconutil`, Pillow, and NumPy.

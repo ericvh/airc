@@ -97,10 +97,15 @@ impl Duotone {
     /// Details in `primary` over a body of the accent laid on `background`
     /// at `strength`, for the study boards.
     #[cfg(test)]
-    pub(crate) fn accent(primary: Color32, background: Color32, strength: f32) -> Self {
+    pub(crate) fn accent(
+        palette: crate::theme::Palette,
+        primary: Color32,
+        background: Color32,
+        strength: f32,
+    ) -> Self {
         Self {
             primary,
-            secondary: background.lerp_to_gamma(accent(), strength),
+            secondary: background.lerp_to_gamma(palette.accent, strength),
             background,
         }
     }
@@ -1457,6 +1462,12 @@ pub(crate) mod checklist;
 
 #[cfg(test)]
 pub(crate) mod inspector;
+
+#[cfg(test)]
+mod outline_study;
+
+#[cfg(test)]
+mod study;
 
 #[cfg(test)]
 mod duotone;

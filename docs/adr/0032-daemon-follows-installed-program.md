@@ -8,7 +8,7 @@ service daemon with status 75, `restart_needed` in `daemon status`, and the
 desktop client's copy of its bundled command at launch and before a start
 or restart, in both cases only when the bundled build is not older than
 the installed one. The desktop client shows `restart_needed` in its
-[daemon window](../gui.md#daemon-window). The manual checks with Homebrew
+[Daemon pane](../gui-connections.md#manage-the-macos-service). The manual checks with Homebrew
 and a restart by launchd itself have not been run; see
 [Verification](#verification).
 
@@ -28,7 +28,7 @@ from, then names another build.
 - A service started by the desktop client names `~/.local/bin/airc`. The
   desktop client replaces that file with its bundled command, by one
   rename, only before it starts or restarts the daemon. A running daemon is left alone.
-  [Daemon window](../gui.md#daemon-window)
+  [Bundled command installation](../gui-connections.md#how-the-macos-bundle-installs-the-command)
 - launchd starts the daemon again when it exits with a failure status, at
   most once in 10 s. A service daemon cannot prompt: protected keys need a
   passphrase file or the credential store, so a restart needs no user.
