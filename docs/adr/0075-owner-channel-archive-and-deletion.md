@@ -666,8 +666,13 @@ holding the selected proof after the deletion.
 
 The backup fixture verifies refusal before creating the destination,
 retry after a failed sweep, and retention of the tombstone and unrelated
-history in a running snapshot. It also verifies stopped backup admission
-after reclamation and with a surviving archive part.
+history in a running snapshot. To model an interrupted sweep, the test
+leaves the second part of each of two exports without either manifest.
+The live group’s part sorts first. Stopped backup still refuses the
+snapshot because the second file belongs to the deleted group. After
+restart the daemon removes that file. The source and both running and
+stopped backups retain the live part byte for byte.
+Run `cargo test --locked -p airc-daemon --test backup running_and_stopped_snapshots_gate_deleted_history` to repeat it.
 [Daemon backup tests](../../crates/daemon/tests/backup.rs)
 
 ### Local archive preparation and proof submission
