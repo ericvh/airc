@@ -265,6 +265,7 @@ mod launchd {
             info["network"],
             serde_json::json!({
                 "relays": "none",
+                "peer_retry_max_secs": 60,
                 "direct": true,
                 "share_known_peers": false,
                 "discover_lan": false,

@@ -256,8 +256,7 @@ impl Shared {
                 at,
             )
             .map_err(super::node_error)?;
-        core.node
-            .sync(&invite.addr.peer, now())
+        self.request_sync(&mut core, &invite.addr.peer, now())
             .map_err(super::node_error)?;
         result(self.channel_info(&mut core, &invite.channel))
     }
@@ -325,7 +324,8 @@ impl Shared {
             core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
         }
         for peer in self.peers(&core) {
-            core.node.sync(&peer, now()).map_err(super::node_error)?;
+            self.request_sync(&mut core, &peer, now())
+                .map_err(super::node_error)?;
         }
         result(self.channel_info(&mut core, &id))
     }

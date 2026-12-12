@@ -81,8 +81,7 @@ impl Shared {
                 self.transport
                     .add_peer(&parsed)
                     .map_err(|_| api::Error::argument("address"))?;
-                core.node
-                    .sync(&parsed.peer, now())
+                self.request_sync(&mut core, &parsed.peer, now())
                     .map_err(super::node_error)?;
                 let lookup = NameLookup::new(&mut core);
                 result(self.peer(&mut core, &lookup, &parsed.peer, Some(addr), Vec::new()))
@@ -163,6 +162,7 @@ impl Shared {
                     }
                 }
                 self.install_pins(&core);
+                self.transport.retry_peer(&id);
                 result(api::PeerPin { peer, key })
             }
             Request::PeerUnpin { peer } => {
@@ -179,6 +179,9 @@ impl Shared {
                     removed |= removed_compact;
                 }
                 self.install_pins(&core);
+                if removed {
+                    self.transport.retry_peer(&id);
+                }
                 Ok(json!({ "peer": text::peer(&id), "removed": removed }))
             }
             Request::PeerAuthShow => result(self.peer_auth_key()),
@@ -349,9 +352,16 @@ impl Shared {
     /// Endpoints used for ordinary channel sync and fetches. Pairing alone
     /// does not turn an endpoint into a channel peer.
     pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
-        let mut peers: BTreeSet<PeerId> = self
-            .transport
-            .connected()
+        self.peers_with_connections(core, self.transport.connected())
+    }
+
+    /// Uses the same connection snapshot for the whole maintenance round.
+    pub(super) fn peers_with_connections(
+        &self,
+        core: &Core,
+        connected: impl IntoIterator<Item = PeerId>,
+    ) -> BTreeSet<PeerId> {
+        let mut peers: BTreeSet<PeerId> = connected
             .into_iter()
             .filter(|peer| !self.owner_only(core, peer))
             .collect();

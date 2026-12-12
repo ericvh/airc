@@ -194,7 +194,7 @@ impl Shared {
                 return preview_out(&core, id, &preview, accept_partial);
             }
             for peer in self.peers(&core) {
-                let _ = core.node.sync(&peer, now());
+                let _ = self.request_sync(&mut core, &peer, now());
             }
             if wait.is_zero() {
                 return preview_out(&core, id, &preview, accept_partial);

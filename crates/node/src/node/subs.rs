@@ -314,7 +314,8 @@ impl Node {
     /// ended. The issuer acts at the end time. Other authorized members act
     /// [`SUB_REMOVAL_GRACE_MS`] later, so that an absent issuer does not
     /// keep a sub-identity in the channel.
-    pub(super) fn expire_subs(&mut self, now_ms: u64) {
+    pub(super) fn expire_subs(&mut self, now_ms: u64, idle_until_ms: u64) -> bool {
+        let mut active = false;
         let channels: Vec<ChannelId> = self.lifecycle_open_channels().cloned().collect();
         let locals: Vec<PublicKey> = self.locals.keys().cloned().collect();
         for channel in channels {
@@ -326,9 +327,12 @@ impl Node {
                     continue;
                 };
                 if end > now_ms {
+                    active |= end <= idle_until_ms;
                     continue;
                 }
-                let late = end.saturating_add(SUB_REMOVAL_GRACE_MS) <= now_ms;
+                let grace = end.saturating_add(SUB_REMOVAL_GRACE_MS);
+                let late = grace <= now_ms;
+                active |= !late && grace <= idle_until_ms;
                 let Some(replica) = self.channels.get_mut(&channel) else {
                     continue;
                 };
@@ -346,6 +350,7 @@ impl Node {
                 let Some(remover) = remover else {
                     continue;
                 };
+                active = true;
                 let Ok(idem) = self.random_idem() else {
                     continue;
                 };
@@ -353,5 +358,6 @@ impl Node {
                 let _ = self.revoke(&remover, &channel, identity, idem, now_ms);
             }
         }
+        active
     }
 }

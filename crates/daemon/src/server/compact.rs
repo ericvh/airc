@@ -839,7 +839,8 @@ impl Shared {
             core.join_observations
                 .update_compact(&id, expires_ms, CompactStage::AWAITING_GRANT);
         self.commit_compact_observation(&mut core, state, observation)?;
-        core.node.sync(&address.peer, now()).map_err(node_error)?;
+        self.request_sync(&mut core, &address.peer, now())
+            .map_err(node_error)?;
         result(self.channel_info(&mut core, &id))
     }
 

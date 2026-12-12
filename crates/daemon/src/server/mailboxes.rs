@@ -36,8 +36,7 @@ impl Shared {
         self.transport.retry_peer(&endpoint);
         core.node
             .set_mailbox_peer_keys(self.transport.proven_peer_keys());
-        core.node
-            .sync(&endpoint, now())
+        self.request_sync(&mut core, &endpoint, now())
             .map_err(super::node_error)?;
         Ok(json!({}))
     }

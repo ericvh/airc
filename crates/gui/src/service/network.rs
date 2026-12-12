@@ -33,6 +33,7 @@ pub(super) struct Network {
     pub dns_discovery: String,
     /// Send the profile name to connected endpoints.
     pub advertise_name: bool,
+    pub peer_retry_max_secs: u32,
 }
 
 impl Network {
@@ -50,6 +51,7 @@ impl Network {
             discover_lan: daemon.discover_lan,
             dns_discovery: daemon.dns_discovery.clone().unwrap_or_default(),
             advertise_name: daemon.advertise_name,
+            peer_retry_max_secs: daemon.peer_retry_max_secs,
         }
     }
 
@@ -67,6 +69,7 @@ impl Network {
             discover_lan: self.discover_lan,
             dns_discovery: (!zone.is_empty()).then(|| zone.to_owned()),
             advertise_name: self.advertise_name,
+            peer_retry_max_secs: self.peer_retry_max_secs,
         }
     }
 
@@ -121,6 +124,9 @@ impl Network {
         }
         if self.dns_discovery.trim() != other.dns_discovery.trim() {
             names.push("DNS discovery zone");
+        }
+        if self.peer_retry_max_secs != other.peer_retry_max_secs {
+            names.push("Maximum retry delay");
         }
         if self.advertise_name != other.advertise_name {
             names.push("Advertise my name");
@@ -349,6 +355,20 @@ impl DaemonPane {
                 "When off, all traffic passes through relays.",
                 self.overrides.direct(),
                 &mut self.network.direct,
+            );
+            rule(ui);
+            wide_row(
+                ui,
+                "Maximum retry delay",
+                "After a failed connection, the delay doubles from 2 seconds up to this limit.",
+                100.0,
+                |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.network.peer_retry_max_secs)
+                            .range(2..=u32::MAX)
+                            .suffix(" s"),
+                    );
+                },
             );
             if let Some(problem) = problem {
                 widgets::banner(ui, Tone::Error, |ui| {
@@ -595,6 +615,7 @@ mod tests {
                 share_known_peers: true,
                 dns_discovery: Some("discovery.example.org".into()),
                 advertise_name: true,
+                peer_retry_max_secs: 120,
                 ..Daemon::default()
             },
         ] {

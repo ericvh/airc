@@ -16,7 +16,7 @@ Feature: Saving daemon settings
         | <option>      | <value>      |
       And the saved settings document contains:
         | option  | value |
-        | version | 2     |
+        | version | 3     |
 
       Examples:
         | option            | value                 |
@@ -26,6 +26,7 @@ Feature: Saving daemon settings
         | direct            | false                 |
         | discover_lan      | true                  |
         | share_known_peers | true                  |
+        | peer_retry_max_secs | 15                    |
 
     Scenario: Custom relays are saved as a YAML list
       Given the operator sets these daemon settings:
@@ -34,7 +35,7 @@ Feature: Saving daemon settings
       When the operator saves the daemon settings
       Then the saved settings document starts with:
         """
-        version: 2
+        version: 3
         relays:
         - https://a.example
         """
@@ -44,7 +45,7 @@ Feature: Saving daemon settings
     Scenario: Direct-only settings keep name advertisement until explicitly disabled
       Given the daemon settings file contains:
         """
-        version: 2
+        version: 3
         advertise_name: true
         direct: false
         """
@@ -80,7 +81,7 @@ Feature: Saving daemon settings
       Given the daemon settings file contains:
         """
         # keep this comment
-        version: 2
+        version: 3
         relays: none
         """
       And the settings file uses CRLF line endings

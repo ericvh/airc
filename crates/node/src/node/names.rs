@@ -280,10 +280,10 @@ impl Node {
     /// no name is advertised or a frame went to it less than five seconds
     /// ago. True when queued.
     pub fn announce_name(&mut self, peer: &PeerId, now_ms: u64) -> bool {
-        let Some(frame) = self.names.own.as_ref().map(|(_, frame)| frame.clone()) else {
+        let Some((_, frame)) = &self.names.own else {
             return false;
         };
-        let names = &mut self.names;
+        let names = &self.names;
         if names
             .sent
             .get(peer)
@@ -292,7 +292,8 @@ impl Node {
         {
             return false;
         }
-        names.sent.insert(peer.clone(), now_ms);
+        let frame = frame.clone();
+        self.names.sent.insert(peer.clone(), now_ms);
         self.send_bytes(peer, frame);
         true
     }

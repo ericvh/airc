@@ -5,17 +5,51 @@ use airc_net::PeerId;
 use airc_node::Stored;
 use airc_proto::MsgId;
 use api::{DaemonActivity, DaemonEvent, DaemonEventKind as Event, PacketInfo};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 const CAPACITY: usize = 32_768;
 const PAGE: usize = 1024;
 
+// Only keep a small working set of formatted endpoints. Even under churn,
+// old events own their labels and the index cannot grow with uptime.
+const PEERS: usize = 64;
+
+struct Packet {
+    peer: Arc<str>,
+    bytes: usize,
+    version: Option<u8>,
+    tag: Option<u8>,
+}
+
+enum Entry {
+    Received(Packet),
+    Sending(Packet),
+    Finished { sending: u64, success: bool },
+    // Only journal records need the full variable-sized API representation.
+    Recorded(Box<Event>),
+}
+
+impl Entry {
+    fn event(&self) -> Event {
+        match self {
+            Self::Received(packet) => Event::Received(packet.info()),
+            Self::Sending(packet) => Event::Sending(packet.info()),
+            Self::Finished { sending, success } => Event::Finished {
+                sending: *sending,
+                success: *success,
+            },
+            Self::Recorded(record) => record.as_ref().clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Ring {
     latest: u64,
-    events: VecDeque<DaemonEvent>,
+    events: VecDeque<(u64, Entry)>,
+    peers: BTreeMap<PeerId, Arc<str>>,
     // The event loop flushes after each receipt. A local request can
     // drain the same batch first, while holding the same core lock.
     receipt: Option<(Range<usize>, u64)>,
@@ -34,19 +68,8 @@ impl Inspection {
         }
     }
 
-    fn push(&self, event: Event) -> u64 {
-        let mut ring = self.ring.lock().expect("activity");
-        ring.latest += 1;
-        let sequence = ring.latest;
-        if ring.events.len() == CAPACITY {
-            ring.events.pop_front();
-        }
-        ring.events.push_back(DaemonEvent {
-            sequence,
-            at_ms: now(),
-            event,
-        });
-        sequence
+    fn push(&self, entry: Entry) -> u64 {
+        self.ring.lock().expect("activity").push(entry)
     }
 
     pub(super) fn page(&self, after: u64) -> DaemonActivity {
@@ -58,19 +81,33 @@ impl Inspection {
             now_ms: now(),
             dropped_through,
             latest: ring.latest,
-            events: ring.events.range(offset..).take(PAGE).cloned().collect(),
+            events: ring
+                .events
+                .range(offset..)
+                .take(PAGE)
+                .enumerate()
+                .map(|(index, (at_ms, entry))| DaemonEvent {
+                    sequence: dropped_through + (offset + index) as u64 + 1,
+                    at_ms: *at_ms,
+                    event: entry.event(),
+                })
+                .collect(),
         }
     }
 
     pub(super) fn received(&self, peer: &PeerId, bytes: &[u8], records: Range<usize>) {
-        let sequence = self.push(Event::Received(packet(peer, bytes)));
+        let mut ring = self.ring.lock().expect("activity");
+        let packet = ring.packet(peer, bytes);
+        let sequence = ring.push(Entry::Received(packet));
         if !records.is_empty() {
-            self.ring.lock().expect("activity").receipt = Some((records, sequence));
+            ring.receipt = Some((records, sequence));
         }
     }
 
     pub(super) fn sending(self: &Arc<Self>, peer: &PeerId, bytes: &[u8]) -> Attempt {
-        let sending = self.push(Event::Sending(packet(peer, bytes)));
+        let mut ring = self.ring.lock().expect("activity");
+        let packet = ring.packet(peer, bytes);
+        let sending = ring.push(Entry::Sending(packet));
         Attempt {
             inspection: self.clone(),
             sending,
@@ -93,34 +130,65 @@ impl Attempt {
 }
 impl Drop for Attempt {
     fn drop(&mut self) {
-        self.inspection.push(Event::Finished {
+        self.inspection.push(Entry::Finished {
             sending: self.sending,
             success: self.success,
         });
     }
 }
 
-// Only read the version and postcard variant tag. A receive is not
-// evidence that a packet validated. Do not decode a second untrusted body.
-fn packet(peer: &PeerId, bytes: &[u8]) -> PacketInfo {
-    let version = bytes
-        .first()
-        .copied()
-        .filter(|v| airc_proto::supports_wire_version(*v));
-    let frame = match (version, bytes.get(1)) {
-        (Some(_), Some(0)) => "sync",
-        (Some(_), Some(1)) => "envelopes",
-        (Some(_), Some(2)) => "fork",
-        (Some(_), Some(3)) => "join",
-        (Some(_), Some(4)) => "fetch",
-        (Some(_), Some(5)) => "history",
-        _ => "other",
-    };
-    PacketInfo {
-        peer: text::peer(peer),
-        bytes: bytes.len(),
-        frame: frame.into(),
-        version,
+impl Ring {
+    fn push(&mut self, entry: Entry) -> u64 {
+        self.latest += 1;
+        if self.events.len() == CAPACITY {
+            self.events.pop_front();
+        }
+        self.events.push_back((now(), entry));
+        self.latest
+    }
+
+    // Read only the header. A receive is not evidence of validation.
+    fn packet(&mut self, peer: &PeerId, bytes: &[u8]) -> Packet {
+        let label = match self.peers.get(peer) {
+            Some(label) => Arc::clone(label),
+            None => {
+                if self.peers.len() == PEERS {
+                    self.peers.clear();
+                }
+                let label: Arc<str> = text::peer(peer).into();
+                self.peers.insert(peer.clone(), Arc::clone(&label));
+                label
+            }
+        };
+        Packet {
+            peer: label,
+            bytes: bytes.len(),
+            version: bytes.first().copied(),
+            tag: bytes.get(1).copied(),
+        }
+    }
+}
+
+impl Packet {
+    fn info(&self) -> PacketInfo {
+        let version = self
+            .version
+            .filter(|v| airc_proto::supports_wire_version(*v));
+        let frame = match (version, self.tag) {
+            (Some(_), Some(0)) => "sync",
+            (Some(_), Some(1)) => "envelopes",
+            (Some(_), Some(2)) => "fork",
+            (Some(_), Some(3)) => "join",
+            (Some(_), Some(4)) => "fetch",
+            (Some(_), Some(5)) => "history",
+            _ => "other",
+        };
+        PacketInfo {
+            peer: self.peer.to_string(),
+            bytes: self.bytes,
+            frame: frame.into(),
+            version,
+        }
     }
 }
 
@@ -184,13 +252,14 @@ impl Shared {
                     _ => "other",
                 }
             };
-            self.inspection.push(Event::Recorded {
-                record: label.into(),
-                channel,
-                message,
-                kind,
-                received,
-            });
+            self.inspection
+                .push(Entry::Recorded(Box::new(Event::Recorded {
+                    record: label.into(),
+                    channel,
+                    message,
+                    kind,
+                    received,
+                })));
         }
     }
 }
@@ -202,7 +271,7 @@ mod tests {
     fn bounded_pages_keep_the_newest_events_and_report_loss() {
         let capture = Inspection::new();
         for sending in 1..=CAPACITY + 7 {
-            capture.push(Event::Finished {
+            capture.push(Entry::Finished {
                 sending: sending as u64,
                 success: true,
             });
@@ -214,6 +283,32 @@ mod tests {
         let cursor = first.events.last().unwrap().sequence;
         assert_eq!(capture.page(cursor).events[0].sequence, cursor + 1);
         assert!(capture.page(first.latest).events.is_empty());
+    }
+
+    #[test]
+    fn packet_labels_survive_peer_churn_and_short_headers() {
+        let capture = Inspection::new();
+        let peer = PeerId(vec![0; 32]);
+        let bytes = airc_proto::Wire::Envelopes(vec![]).to_bytes().unwrap();
+        capture.received(&peer, &bytes, 1..3);
+        capture.received(&peer, &bytes[..1], 0..0);
+        capture.received(&peer, &[], 0..0);
+        capture.received(&peer, &[255, 0], 0..0);
+        for i in 1..=PEERS {
+            capture.received(&PeerId(vec![i as u8; 32]), &bytes, 0..0);
+        }
+        let page = capture.page(0);
+        for (index, event) in page.events[..4].iter().enumerate() {
+            let Event::Received(packet) = &event.event else {
+                panic!("expected packet")
+            };
+            assert_eq!(packet.peer, text::peer(&peer));
+            assert_eq!(packet.version, (index < 2).then_some(bytes[0]));
+            assert_eq!(packet.frame, if index == 0 { "envelopes" } else { "other" });
+        }
+        let ring = capture.ring.lock().unwrap();
+        assert!(ring.peers.len() <= PEERS);
+        assert_eq!(ring.receipt, Some((1..3, 1)));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use airc_net::{Config, Relays};
 use airc_node::{Item, Node, OutboundDatagram, ReadableStream};
 use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 
 use crate::driver::{self, Outbox};
 
@@ -74,7 +74,7 @@ pub(crate) fn stopped_invitation_reclamation_pending(
         || join::State::stopped_reclamation_pending(paths, deleted)?)
 }
 
-/// How often the node is advanced.
+/// How often the node is advanced while active.
 const TICK: Duration = Duration::from_millis(500);
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
@@ -126,6 +126,8 @@ pub struct Options {
     /// name to each connected endpoint: `advertise_name` in `daemon.yaml`
     /// or `--advertise-name`.
     pub advertise_name: bool,
+    /// Ceiling in seconds for automatic retries of disconnected peers.
+    pub peer_retry_max_secs: u32,
     /// Treat this startup as a restore when invalidating compact capabilities.
     pub restored: bool,
     /// Follow the program file and restart when it is replaced. `None`
@@ -382,6 +384,8 @@ struct Inner {
     main: PublicKey,
     /// Whether to send the name advertisement frame to connected endpoints.
     advertise_name: bool,
+    peer_retry_max_secs: u32,
+    sync_ready: mpsc::Sender<PeerId>,
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
     changed: watch::Sender<u64>,
@@ -915,6 +919,8 @@ pub async fn run_with_browser(
     core.advertise_name(&me, advertise_name);
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let (accepted, mut restart_needed) = watch::channel(None);
+    let sync_capacity = airc_net::Limits::default().max_connections;
+    let (sync_ready, mut admitted) = mpsc::channel(sync_capacity);
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
@@ -928,6 +934,8 @@ pub async fn run_with_browser(
             passphrase,
             main: me,
             advertise_name,
+            peer_retry_max_secs: options.peer_retry_max_secs,
+            sync_ready,
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
@@ -964,8 +972,11 @@ pub async fn run_with_browser(
     let browser = web::start(browser, &shared).await.map_err(Error::Socket)?;
     ready();
 
-    let mut timer = tokio::time::interval(TICK);
-    let mut ticks = 0u32;
+    let mut connected = Vec::new();
+    let mut schedule = background::Schedule::new();
+    let mut changes = shared.changed.subscribe();
+    let timer = tokio::time::sleep_until(schedule.deadline());
+    tokio::pin!(timer);
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
     // Local connections are accepted apart from the loop, so that a busy
     // loop delays no connection, and within the budget of ADR 0003.
@@ -990,14 +1001,24 @@ pub async fn run_with_browser(
                 }
                 None => break,
             },
+            _ = admitted.recv_many(&mut connected, sync_capacity) => {
+                shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
+                shared.sync_admitted(&mut connected);
+            }
             Some(exchange) = compact_requests.recv() => {
                 shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
                 shared.receive_compact(exchange);
             },
-            _ = timer.tick() => {
-                ticks += 1;
-                sweep_helpers = shared.tick(ticks);
-                if ticks.is_multiple_of(4) {
+            _ = changes.changed(), if schedule.quiet() => {
+                schedule.wake(tokio::time::Instant::now());
+                timer.as_mut().reset(schedule.deadline());
+                continue;
+            }
+            _ = &mut timer => {
+                let changed = changes.borrow_and_update().has_changed();
+                sweep_helpers = shared.tick(&mut schedule, changed);
+                timer.as_mut().reset(schedule.deadline());
+                if sweep_helpers {
                     shared.retry_compact();
                 }
             }

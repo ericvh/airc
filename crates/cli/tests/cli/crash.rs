@@ -88,6 +88,7 @@ async fn daemon_stops_at_the_requested_journal_boundary() {
             passphrase: None,
             loopback: direct,
             advertise_name: false,
+            peer_retry_max_secs: 60,
             restored: false,
             program_check: None,
         },

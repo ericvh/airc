@@ -24,13 +24,14 @@ struct Settings {
 /// Use an independent baseline when comparing all the settings that read back.
 fn defaults() -> Daemon {
     Daemon {
-        version: 2,
+        version: 3,
         relays: Relays::Public,
         direct: true,
         share_known_peers: false,
         discover_lan: false,
         dns_discovery: None,
         advertise_name: false,
+        peer_retry_max_secs: 60,
     }
 }
 
@@ -87,6 +88,7 @@ fn setting(values: &mut Daemon, key: &str, value: &str) {
             values.dns_discovery = (value != "null").then(|| value.to_owned());
         }
         "advertise_name" => values.advertise_name = value.parse().unwrap(),
+        "peer_retry_max_secs" => values.peer_retry_max_secs = value.parse().unwrap(),
         _ => panic!("unknown daemon setting: {key}"),
     }
 }
