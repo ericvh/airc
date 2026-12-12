@@ -489,7 +489,7 @@ mod tests {
             ] {
                 assert!(f.preview(&bad).is_none());
             }
-            let reference = f.first("src/main.rs:4-12,29,31-35").unwrap();
+            let reference = f.first("src/main.rs:4–12,29,31-35,41–46").unwrap();
             let ranges = std::iter::once(reference.url)
                 .chain(reference.lines.into_iter().map(|(_, url)| url))
                 .map(|url| {
@@ -506,7 +506,7 @@ mod tests {
                     (first, last)
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(ranges, [(4, 12), (29, 29), (31, 35)]);
+            assert_eq!(ranges, [(4, 12), (29, 29), (31, 35), (41, 46)]);
         }
     }
     #[test]

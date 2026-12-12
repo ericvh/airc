@@ -1182,6 +1182,8 @@ mod tests {
         .unwrap();
         let source = "Merged hugoferreira/homebrew-tap#2, see 13f61e9 and `765d0114abcdef1234567890abcdef1234567890`. \
             See `scripts/development-agents/deploy.py:185-201`. \
+            `crates/cli/tests/common/mod.rs:154–160,275–292` reuses `--state-dir`. \
+            In `crates/cli/tests/cli/versions.rs:128,159–186`, see \
             [Changes](https://github.com/hugoferreira/airc/commit/765d0114abcdef1234567890abcdef1234567890#diff-abc).";
         let origin = pos2(12.0, 12.0);
         let mut body = None;
@@ -1265,6 +1267,22 @@ mod tests {
             (
                 shown.find("185-201").unwrap(),
                 "https://github.com/hugoferreira/airc/blob/HEAD/scripts/development-agents/deploy.py#L185-L201",
+            ),
+            (
+                shown.find("154–160").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/common/mod.rs#L154-L160",
+            ),
+            (
+                shown.find("275–292").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/common/mod.rs#L275-L292",
+            ),
+            (
+                shown.find("128,").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/cli/versions.rs#L128",
+            ),
+            (
+                shown.find("159–186").unwrap(),
+                "https://github.com/hugoferreira/airc/blob/HEAD/crates/cli/tests/cli/versions.rs#L159-L186",
             ),
         ] {
             let (_, label) = glyph_rect(&text.galley, index).unwrap();
