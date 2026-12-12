@@ -3,8 +3,8 @@
 ## Status
 
 Proposed on 2026-12-12. The component measurements below exist. The
-end-to-end attachment benchmark and the follow-up measurements are pending.
-The order applies to performance work only.
+short-contact catch-up baseline, scheduling changes, and end-to-end
+attachment benchmark are pending. The order applies to performance work only.
 
 ## Context
 
@@ -38,7 +38,69 @@ Each participating process accounts for its own work.
 Use focused benchmarks to explain a cost observed in that workflow. Repeat
 the complete operation to decide whether to keep a change.
 
-### First workload — send and retrieve an attachment
+### First workload — catch up during a 30-second connection
+
+Measure how much of a recent conversation a returning participant can read
+during a brief connection. The current [sync response](../protocol.md#sync)
+prioritises conflicting heads. When more than 256 positions are missing,
+[selection starts at the beginning of the log](../../crates/node/src/channel/replication.rs),
+where older history and attachment pieces can fill the response.
+
+1. Seed a hybrid channel with a returning member, more than 256 eligible
+   missing envelopes in a requested page, older history and attachment
+   pieces, a missed key rotation, and a recent conversation under the new
+   epoch. Record the recent message IDs in the fixture. Start the clock
+   when the route becomes available and cut it after 30 seconds. Run with
+   a member as the source and with an authorised keyless mailbox as the
+   only reachable source. Give the fixture link a reproducible byte rate
+   that prevents the full backlog from fitting in the window.
+2. Record time to the first readable recent message and the count of
+   fixture messages readable through the recipient's local API at cutoff.
+   Count attempts with zero readable messages and measure bytes transferred
+   during the window. On a later reconnect, verify that the backlog converges
+   and the recipient can retrieve and verify attachments. Compare the
+   baseline and candidate with the same fixture, route, and budget.
+3. After measuring the baseline, test a bounded share of the response for
+   recent entries and the dependencies needed to read them. Preserve fork
+   evidence priority and send the required membership, key, and author-log
+   records ahead of dependent entries. Give eligible older history and
+   attachment pieces a share of successive responses so repeated reconnects
+   continue to make progress.
+
+Start with existing sync frames and envelope metadata. A keyless mailbox
+can use encoded size as a scheduling hint while carrying the same encrypted
+envelopes. Preserve membership, subscription, history, retention, and
+retraction rules when choosing entries. Leave
+[rarest-first scheduling](../adr-review.md#bittorrent-techniques-applicable-to-these-findings)
+for a follow-up after measuring this workload.
+
+#### Batch by encoded size and priority
+
+[Sync already packs](../../crates/node/src/node/sync.rs) up to eight signed
+envelopes into a datagram, within a 2 MiB limit and with one peer proof
+requirement per batch. Each [iroh datagram](../../crates/net/src/iroh.rs)
+uses a QUIC stream. The receiver reads each stream in full before taking
+the next on that connection, so bulk already submitted can delay a newly
+ready priority batch.
+
+- Compare the current batching with priority ordering alone, then try
+  priority ordering with soft targets of 64 and 128 KiB per data batch.
+  Count encoded bytes including signatures and framing. Batch entries
+  at the same priority and proof requirement, and dispatch a ready
+  priority batch without waiting for it to fill. Send a valid envelope
+  above the soft target by itself within the existing hard limits.
+- Bound the bulk bytes offered per peer before the sender can reconsider
+  priority. At each boundary, give ready fork evidence, dependencies, and
+  recent entries their turn while reserving progress for bulk. Keep the
+  peer proof and send revocation checks on each batch. On reconnect, use
+  the peer's next summary to select what remains missing.
+- Measure readable messages at cutoff, encoded bytes, datagram and stream
+  counts, p99 local request latency during catch-up, and time to drain
+  the backlog. Inject a new message once bulk transfer has started to
+  measure whether it gets through before cutoff. Use the results to set
+  the byte targets.
+
+### Second workload — send and retrieve an attachment
 
 The [client](../../crates/api/src/attachment.rs) expands a 4 MiB file into
 8 MiB of hexadecimal text. The [request writer](../../crates/api/src/client.rs)
@@ -49,7 +111,7 @@ then builds a JSON value and serialises it into a line buffer. The
 stream entry. [Retrieval](../daemon.md#attachments) crosses the local API
 as hexadecimal again. These sizes describe representations. Peak live
 memory, bytes sent between peers and the cost of each copy need measurement.
-The known expansion and bounded input make this a reproducible first case.
+The known expansion and bounded input make the copy costs reproducible.
 
 For the first copy reduction experiment, use peak combined physical
 footprint during a 4 MiB transfer as the primary metric. Track elapsed time
@@ -151,15 +213,15 @@ requires a protocol decision.
 
 | Order | Workload | Comparison and result to record |
 |---|---|---|
-| 2 | [Desktop refresh](../../crates/gui/src/daemon.rs) | Compare idle, one visible change and bursts across many channels and authors. Count API calls, bytes and unchanged views rebuilt per change. Measure wakeups while minimised and time to the presented frame while visible. Repeat with [activity inspection](0083-daemon-activity-observability.md) closed, live and replaying a full capture. |
-| 2 | Composer and image display | Time typing, pasting and mention completion in long drafts through presentation. Separate verified image retrieval, texture upload and first visible preview. Compare cold and warm caches. |
-| 3 | [Search](../../crates/daemon/src/server/search.rs) and history | Vary history depth and sub-channel count. Compare absent, rare and frequent Unicode matches at a fixed result limit. Count entries scanned, lock time and concurrent read latency. Check ordering, omissions, ignored and retracted content, and participant scope. |
-| 4 | Message submission and fan-out | Trace submission through durable local write, peer read and desktop presentation. Separate lock wait from hold time. Compare direct and [relayed routes](../network-test.md), loss and reconnects under load. Measure receive and tick delays during compaction. |
-| 4 | [Coordination](../coordination.md) and membership | Measure contended leases, votes and queue progress. At 10,000 ACL operations compare sequential and branching histories for classic and hybrid channels. Isolate ancestry memory and replay time as required by the [library review](../roadmap.md#library-and-performance-review). |
-| 5 | [Mailbox](../mailbox.md#storage-ceiling), [journal](../rust-development.md#journal-indexes-and-row-layout) and long sessions | Sustain forwarding and catch-up near the storage ceiling. Cycle disconnects, subscriptions and transfers. Track oldest queued work, database and WAL growth across compactions, post-quantum storage, retained memory, idle CPU, wakeups and energy after each drain. |
-| 6 | Startup and shutdown | Compare fresh and populated state with cold and warm caches. Separate key loading, replay, discovery and subscription from time to first interaction. Exclude human prompt time. Time durable shutdown and verify restart. |
-| 6 | CLI, [MCP](../mcp.md) and [forge](../forge.md) | Compare equivalent direct API calls, CLI invocations and persistent MCP sessions with concurrent subscriptions. Account for process startup, schema and JSON work. Use a local fixture for forge polling and preview cache hits and misses. |
-| 6 | [Browser](../browser.md) | Measure WebSocket receipt through Wasm processing and paint, memory after repeated refreshes, and catch-up after a background tab resumes. |
+| 3 | [Desktop refresh](../../crates/gui/src/daemon.rs) | Compare idle, one visible change and bursts across many channels and authors. Count API calls, bytes and unchanged views rebuilt per change. Measure wakeups while minimised and time to the presented frame while visible. Repeat with [activity inspection](0083-daemon-activity-observability.md) closed, live and replaying a full capture. |
+| 3 | Composer and image display | Time typing, pasting and mention completion in long drafts through presentation. Separate verified image retrieval, texture upload and first visible preview. Compare cold and warm caches. |
+| 4 | [Search](../../crates/daemon/src/server/search.rs) and history | Vary history depth and sub-channel count. Compare absent, rare and frequent Unicode matches at a fixed result limit. Count entries scanned, lock time and concurrent read latency. Check ordering, omissions, ignored and retracted content, and participant scope. |
+| 5 | Message submission and fan-out | Trace submission through durable local write, peer read and desktop presentation. Separate lock wait from hold time. Compare direct and [relayed routes](../network-test.md), loss and reconnects under load. Measure receive and tick delays during compaction. |
+| 5 | [Coordination](../coordination.md) and membership | Measure contended leases, votes and queue progress. At 10,000 ACL operations compare sequential and branching histories for classic and hybrid channels. Isolate ancestry memory and replay time as required by the [library review](../roadmap.md#library-and-performance-review). |
+| 6 | [Mailbox](../mailbox.md#storage-ceiling), [journal](../rust-development.md#journal-indexes-and-row-layout) and long sessions | Sustain forwarding and catch-up near the storage ceiling. Cycle disconnects, subscriptions and transfers. Track oldest queued work, database and WAL growth across compactions, post-quantum storage, retained memory, idle CPU, wakeups and energy after each drain. |
+| 7 | Startup and shutdown | Compare fresh and populated state with cold and warm caches. Separate key loading, replay, discovery and subscription from time to first interaction. Exclude human prompt time. Time durable shutdown and verify restart. |
+| 7 | CLI, [MCP](../mcp.md) and [forge](../forge.md) | Compare equivalent direct API calls, CLI invocations and persistent MCP sessions with concurrent subscriptions. Account for process startup, schema and JSON work. Use a local fixture for forge polling and preview cache hits and misses. |
+| 7 | [Browser](../browser.md) | Measure WebSocket receipt through Wasm processing and paint, memory after repeated refreshes, and catch-up after a background tab resumes. |
 
 ## Consequences
 
@@ -172,6 +234,15 @@ regression. The relative costs of these workflows remain unknown.
 
 ## Verification
 
+Use the [node simulator](../../crates/node/tests/sim.rs) to exercise the
+scheduling policy across repeated partitions, including a missed key
+rotation and conflicting heads. Check that old history still advances
+and that both mixed-version directions converge. Measure the 30-second
+workload with release daemons through the local API over a controlled
+link. Repeat on an iroh relay and through a restarted mailbox. Record
+connection setup as part of the elapsed time and note when it consumes
+most of the window.
+
 Existing checks cover retry and restart, MCP retrieval and checkpoint
 preservation. Run them alongside any attachment change.
 
@@ -181,7 +252,7 @@ cargo test --locked -p airc-cli --test mcp tools_write_and_read_a_verified_attac
 cargo test --locked -p airc-node --test sim a_checkpoint_preserves_attachments_without_exposing_the_plaintext_digest
 ```
 
-Add the first workload as an ignored release benchmark alongside the
+Add the attachment workload as an ignored release benchmark alongside the
 [CLI process tests](../../crates/cli/tests/cli/attachments.rs). Check that
 an input one byte over the limit fails, retries preserve the message ID,
 missing pieces yield no partial file and restart preserves verified bytes.

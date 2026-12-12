@@ -50,9 +50,7 @@ pub(super) enum Action {
     MarkActivityRead(String),
     Finder(FinderAction),
     Later(LaterAction),
-    Earlier,
     FirstUnread,
-    Newer,
     Latest,
     Composer(Destination, composer::Action),
     Ack(Stream, u64),
@@ -382,28 +380,11 @@ impl Chat {
                     }
                 }
             }
-            Action::Earlier => {
-                if let Some(position) = self
-                    .app
-                    .timeline
-                    .page
-                    .as_ref()
-                    .and_then(|p| p.items.first())
-                    .map(|m| m.position)
-                {
-                    self.history(Anchor::Before(position));
-                }
+            Action::Message(message::Action::Earlier(position)) => {
+                self.history(Anchor::Before(position));
             }
-            Action::Newer => {
-                if let Some(last) = self
-                    .app
-                    .timeline
-                    .page
-                    .as_ref()
-                    .and_then(|page| page.items.last())
-                {
-                    self.history(Anchor::After(last.position));
-                }
+            Action::Message(message::Action::Newer(position)) => {
+                self.history(Anchor::After(position));
             }
             Action::Latest => {
                 self.app.pending_jump = None;

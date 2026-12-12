@@ -223,7 +223,7 @@ fn reading_a_thread_clears_trailing_replies_without_skipping_another_thread() {
         (screen.chat.app.activity.unread() == 0).then_some(())
     });
     assert_eq!(screen.chat.app.channel().unwrap().unread, 1);
-    screen.click("Back to latest");
+    screen.click_control(egui::Id::unique("conversation-latest"));
     unread(&mut screen, 0);
 
     reply(&second, "Elsewhere");

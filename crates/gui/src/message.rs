@@ -187,6 +187,8 @@ impl Revising {
 pub(crate) enum Action {
     Subchannel(crate::daemon::Stream),
     JumpDate(Option<u64>),
+    Earlier(u64),
+    Newer(u64),
     Patch(std::sync::Arc<crate::patch::Diff>),
     PatchAttachment {
         message: String,

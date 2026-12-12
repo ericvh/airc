@@ -124,7 +124,6 @@ struct App {
     include_ignored: bool,
     ignores: Option<Result<airc_api::api::Ignores, crate::settings_window::IgnoreListError>>,
     ignore_owners: Option<Result<Vec<airc_api::api::OwnerHistory>, String>>,
-    newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
     references: Option<std::sync::Arc<crate::daemon::References>>,

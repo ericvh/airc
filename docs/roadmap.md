@@ -16,7 +16,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 35 proposals. The plan
+The [ADR index](adr/README.md) lists 36 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -65,11 +65,16 @@ and queue pressure using the existing capture. For historical monitoring,
 verify scraping the pinned iroh relay, then add the mailbox storage
 exporter and rehearse both targets in Grafana.
 
-[ADR 0084](adr/0084-end-to-end-performance.md) proposes an order for
-performance measurements. Start with attachment upload through verified
-retrieval on a second peer. Measure peak and retained memory alongside
-delivery time for concurrent text messages. The proposal is unranked
-among feature work.
+[ADR 0084](adr/0084-end-to-end-performance.md) puts
+[short-contact catch-up](adr/0084-end-to-end-performance.md#first-workload--catch-up-during-a-30-second-connection)
+first among performance workloads. Measure how quickly recent messages
+become readable and how many arrive in a 30-second connection, then check
+that later reconnects finish the backlog. Follow with attachment upload
+through verified retrieval on a second peer.
+
+[ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
+scrolling through conversations and threads. Verify that loading either
+end preserves the visible message and the read cursor. It is unranked.
 
 #### Implemented proposals awaiting review
 

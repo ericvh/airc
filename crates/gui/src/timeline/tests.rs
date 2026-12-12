@@ -160,6 +160,124 @@ fn read_through(count: u64, cursor: u64) -> HistoryPage {
     }
 }
 
+fn history_timeline() -> Timeline {
+    let mut page = read_through(2, 2);
+    page.older = true;
+    for (item, (author, text)) in page.items.iter_mut().zip([
+        ("Rosa", "Yes, the release notes are ready."),
+        ("Hugo", "Can we publish the update today?"),
+    ]) {
+        item.kind = MessageKind::Chat;
+        item.author = author.into();
+        item.text = text.into();
+        item.refers_to = None;
+    }
+    // The answer arrived before the question on this device.
+    page.items[0].timestamp_ms += 60_000;
+    let mut timeline = Timeline {
+        newer: true,
+        ..Default::default()
+    };
+    timeline.accept(page);
+    timeline
+}
+
+#[test]
+fn history_links_follow_read_positions_even_when_display_order_is_reversed() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = history_timeline();
+    assert_eq!(timeline.order, [1, 0]);
+    let mut draw = |events| {
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                action = timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+            },
+        );
+        output.textures_delta.clear();
+        (output, action)
+    };
+    let (output, _) = draw(Vec::new());
+    let mut click = |label: &str| {
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![Event::PointerMoved(pos), button(true)]);
+        draw(vec![button(false)]).1
+    };
+    assert!(matches!(
+        click("Earlier messages"),
+        Some(Action::Earlier(1))
+    ));
+    assert!(matches!(click("Newer messages"), Some(Action::Newer(2))));
+    timeline.reset(true);
+    assert!(!timeline.newer);
+}
+
+#[test]
+fn page_links_scroll_with_their_respective_ends() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = history_timeline();
+    timeline.accept(fixture(30));
+    let links = |timeline: &mut Timeline, frame| {
+        let output = draw(&ctx, timeline, frame, 0., None);
+        ["Earlier messages", "Newer messages"].map(|label| {
+            output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label),
+            )
+        })
+    };
+    assert_eq!(links(&mut timeline, 0), [false, true]);
+    timeline.next_offset = Some(timeline.row_top(12));
+    assert_eq!(links(&mut timeline, 1), [false, false]);
+    timeline.next_offset = Some(0.);
+    assert_eq!(links(&mut timeline, 2), [true, false]);
+}
+
+#[test]
+#[ignore = "renders conversation history controls"]
+fn render_history_controls() {
+    let image = crate::icons::inspector::render(vec2(460., 310.), None, |ui| {
+        egui::CentralPanel::default()
+            .frame(theme::panel(theme::BACKGROUND, 0, 0))
+            .show(ui, |ui| {
+                crate::widgets::ConversationHeader {
+                    title: "releases",
+                    icon: crate::icons::Icon::Channel,
+                    details_open: Some(false),
+                    history: true,
+                    online: true,
+                    ignored: None,
+                }
+                .show(ui, |_| {});
+                let mut timeline = history_timeline();
+                timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+            });
+    });
+    image
+        .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
+        .unwrap();
+}
+
 #[test]
 fn jump_and_addressed_highlights_expire_without_changing_the_menu_target() {
     let ctx = Context::default();

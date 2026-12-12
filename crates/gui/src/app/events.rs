@@ -460,7 +460,6 @@ impl Chat {
                 match result {
                     Ok(page) => {
                         self.app.page_error = None;
-                        self.app.newer = page.newer;
                         if let Anchor::Detached(target) = &self.app.anchor {
                             let target = target.clone();
                             if let Some(root) = page
@@ -475,9 +474,9 @@ impl Chat {
                                 return;
                             }
                             self.history(Anchor::Around(target.clone()));
-                            self.app.newer = page.newer;
                             self.app.timeline.jump_to(target);
                         }
+                        self.app.timeline.newer = self.app.anchor != Anchor::Latest && page.newer;
                         let activity = page.activity;
                         let page = page.history;
                         if key.anchor == Anchor::Latest
@@ -1018,7 +1017,7 @@ impl Chat {
                             } else {
                                 Anchor::Around(target.message.clone())
                             });
-                            self.app.newer = context.newer;
+                            self.app.timeline.newer = context.newer;
                             self.app
                                 .timeline
                                 .accept_with_activity(context.page, context.activity);

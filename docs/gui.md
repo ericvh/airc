@@ -189,9 +189,11 @@ highlight. It clears within two seconds of appearing in the focused window.
 | **Conversation → Mark as Read** | On the latest page, marks the stream read through its newest entry, including replies in closed threads. In history, advances only through the loaded conversation and thread pages. |
 | **More actions → Mark unread** (`message unread`) on a connected timeline row | Moves the cursor just before that entry and holds it there until you open another conversation or mark the latest page as read. |
 
-Use **Load earlier messages**, **Newer** or **Back to latest** to browse
-history. On the latest page a down arrow appears once the newest message
-is entirely out of view. Click it to return to that message.
+At the top or bottom of a page, choose **Earlier messages** or **Newer
+messages** to move one page at a time. In history, choose **Latest** in
+the title bar to resume following the conversation. On narrow panes
+only its down arrow appears. On the live page a floating down arrow
+returns you to the newest message once it is entirely out of view.
 
 ### Unread divider and message order
 
