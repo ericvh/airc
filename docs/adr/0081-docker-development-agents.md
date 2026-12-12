@@ -237,6 +237,9 @@ and pull requests. Keep group conversations and task text out of GitHub.
    before sending. Recover by branch and exact head after lost responses.
    Preserve the submitted commit while the writer works on independent
    tasks. Only its author can advance that branch, by fast-forward.
+   The author supplies a [public description](../../scripts/development-agents/README.md#write-a-pull-request-for-a-maintainer)
+   of the problem, change, verification and any limits. Keep manual edits
+   when the author revises the code.
 2. Request review on the submitted head. A new head needs a new signed
    decision. A reaction, message from another identity or approval of a
    previous head cannot release a change. Keep the PR open for revisions.
@@ -244,6 +247,10 @@ and pull requests. Keep group conversations and task text out of GitHub.
    independent work proceed. Combine clean changes mechanically. Route
    conflicts and test failures back to the author with the affected
    revision. Resolve semantic conflicts with the relevant authors.
+   If the same checks failed on the original base and pass on current
+   master, the writer can merge master into the branch automatically.
+   Require a clean checkout and an identical binary diff against the
+   new base. Repeat review and checks on the resulting head.
 4. Test the candidate against current master in an isolated worker.
    Recheck both tips and the publication fence before updating master.
    If the base moves, rebuild the candidate without forcing the author
@@ -491,6 +498,12 @@ review retention before explicitly removing volumes. Follow the daemon's
   submitted the [shared patch repair](https://github.com/hugoferreira/airc/pull/15)
   separately. All 173 patches applied and the targeted mutation still
   failed the two expected scenarios. A checksum verified source restoration.
+- The PR snapshot still named an older base after master advanced.
+  The integrator now checks the named master ref against an independent
+  Git fetch, then tests the combined tree and checks both tips again.
+  The integrator [merged PR 15](https://github.com/hugoferreira/airc/commit/2cb11693f7b68385b19eda17dbbc1a71c3daace7)
+  and signed the result. The writers refreshed PRs 12, 13, 14 and 16
+  against that commit. Each retained its patch and returned to review.
 
 ### Remaining checks
 

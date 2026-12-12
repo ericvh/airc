@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import deploy
 import integration
@@ -57,6 +57,90 @@ class Trial(unittest.TestCase):
             service={"review": True, "end": self.end, "observed": "c" * 40, "reviews": []},
         )
 
+    def test_public_pr_summary_uses_explicit_fields_only(self):
+        public = {
+            "problem": "A stale hover can show the wrong branch tip.",
+            "change": "Invalidate the preview on the first reply.",
+            "verification": "All eight preview tests passed.",
+            "limits": "Offline tests only.",
+        }
+        result = {"pr": public, "checks": ["private log"], "reports": ["internal ID"]}
+        body = pulls.description(result)
+        for line in public.values():
+            self.assertIn(line, body)
+        self.assertIn("## Verification", body)
+        self.assertNotIn("private log", body)
+        self.assertNotIn("internal ID", body)
+        self.assertIn("verification", pulls.instructions(self.s))
+        self.assertIsNone(pulls.description({}))
+        for bad in (
+            None,
+            "ok",
+            "a" * 701,
+            "Check /Users/test/work",
+            "@maintainer please",
+            "See msg:private",
+            "token " + "a" * 40,
+            "line one\nline two",
+        ):
+            self.assertIsNone(pulls.description({"pr": dict(public, problem=bad)}))
+
+    def test_invalid_summary_preserves_work_without_publication(self):
+        integration.migrate(self.s, self.trial, {})
+        with tempfile.TemporaryDirectory() as d, patch("deploy.publication") as publish:
+            with self.assertRaises(pulls.Retry):
+                pulls.submit(Path(d), self.s, Mock(), {})
+            publish.assert_not_called()
+            self.assertTrue(self.s["service"]["again"])
+            self.assertIn("missing or invalid", pulls.instructions(self.s))
+
+    def test_draft_revision_and_manual_edits(self):
+        s = self.s
+        integration.migrate(s, self.trial, {})
+        s.update(base=self.item["base"])
+        head = self.item["head"]
+        topic = {"repo": {"full_name": deploy.PROJECT}, "ref": self.item["ref"], "sha": head}
+        row = {"state": "open", "number": 42, "head": topic, "base": dict(topic, ref="master")}
+        for current in (None, "old", "edited by maintainer", "updated"):
+            item = dict(self.item, pushed=head, body="updated", previous_body="old")
+            if current is None:
+                item.pop("number")
+                item.pop("previous_body")
+            s["service"]["submitting"] = item
+            with (
+                tempfile.TemporaryDirectory() as d,
+                patch("pulls.delivery.permitted"),
+                patch("pulls.lookup", return_value=dict(row, body=current) if current else None),
+                patch("pulls.api", return_value=dict(row, body="updated")) as api,
+                patch("pulls.worker", side_effect=[s["base"], ""]),
+                patch("pulls.r.checkpoint", return_value="saved"),
+                patch("pulls.p.agent", return_value={"id": "notice"}),
+            ):
+                mirror = Mock()
+                mirror.git.return_value = "Refresh the branch preview"
+                pulls.finish(Path(d), s, mirror)
+                if current is None:
+                    self.assertTrue(api.call_args.args[1]["draft"])
+                    self.assertEqual(api.call_args.args[1]["body"], "updated")
+                elif current == "old":
+                    api.assert_called_once_with("pulls/42", {"body": "updated"}, method="PATCH")
+                else:
+                    api.assert_not_called()
+
+    def test_only_a_shared_failure_fixed_on_master_qualifies(self):
+        green = {"patches": "success"}
+        red = {"patches": "failure"}
+        for states, expected in (
+            ([green, red, red], True),
+            ([green, red, green], False),
+            ([green, red, {}], False),
+            ([red], False),
+            ([green, {**red, "extra": "failure"}], False),
+            ([None], None),
+        ):
+            with patch("pulls.outcomes", side_effect=states):
+                self.assertIs(pulls.shared_failure(self.item, "c" * 40), expected)
+
     def test_author_has_no_master_path(self):
         integration.migrate(self.s, self.trial, {"daemon": "new"})
         self.assertEqual(self.s["push_target"], "topic")
@@ -75,6 +159,26 @@ class Trial(unittest.TestCase):
                 )
         integration.migrate(self.reviewer, self.trial, {})
         self.assertFalse(self.reviewer["push_approved"])
+
+    def test_pr_snapshot_can_lag_the_verified_live_target(self):
+        live = "c" * 40
+        mirror = Mock()
+        mirror.observe.return_value = live
+        row = {
+            "base": {
+                "ref": "master",
+                "repo": {"full_name": deploy.PROJECT},
+                "sha": self.item["base"],
+            }
+        }
+        ref = {"ref": "refs/heads/master", "object": {"type": "commit", "sha": live}}
+        with patch("pulls.api", return_value=ref):
+            self.assertEqual(integration.live_base(mirror, row), live)
+            ref["object"]["sha"] = "d" * 40
+            self.assertIsNone(integration.live_base(mirror, row))
+            row["base"]["ref"] = "other"
+            with self.assertRaises(RuntimeError):
+                integration.live_base(mirror, row)
 
     def test_no_wider_deadline_active_turn_or_dm(self):
         for change in (
@@ -269,6 +373,40 @@ class Trial(unittest.TestCase):
                 tip = commit("other", "other")
                 git("push", "-q", url, "master")
                 self.assertEqual(mirror.observe(), tip)
+                old = dict(
+                    self.item,
+                    ref=ref,
+                    head=updated,
+                    base=base,
+                    author="writer",
+                    links=[],
+                    state="failed",
+                    report="old",
+                    body="Description",
+                )
+                writer = dict(self.s, base=base, checkpoint="saved")
+                o = writer["service"]
+                o.update(revising=updated, pulls=[old])
+                with (
+                    patch("pulls.worker", side_effect=[base, "", base, ""]),
+                    patch("pulls.r.checkpoint", return_value="saved"),
+                    patch("pulls.shared_failure", return_value=True),
+                    patch("pulls.lookup", return_value={"number": 42, "state": "open"}),
+                    patch("pulls.delivery.permitted"),
+                    patch("pulls.p.agent", return_value={"id": "new"}),
+                ):
+                    self.assertTrue(pulls.refresh_failed(root, writer, mirror, tip))
+                fresh = next(iter(pulls.latest(writer)))
+                self.assertNotIn("report", fresh)
+                self.assertEqual(fresh["state"], "review")
+                self.assertEqual(fresh["body"], "Description")
+                self.assertNotIn("revising", o)
+                self.assertEqual(fresh["head"], mirror.observe(ref))
+                self.assertEqual(
+                    mirror.git("show", "-s", "--format=%P", fresh["head"]), updated + " " + tip
+                )
+                self.assertEqual(mirror.observe(), tip)
+                updated = fresh["head"]
                 candidate = integration.candidate(
                     mirror, {"ref": ref, "head": updated, "number": 42}, tip
                 )

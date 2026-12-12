@@ -322,6 +322,37 @@ to exercise staged images in a disposable group before handover.
 The [local Git tests](test_pulls.py) exercise branch ownership, review
 binding, stale bases, queue order, lost responses and merge publication.
 
+### Write a pull request for a maintainer
+
+Use the commit subject as the title. Name the effect, such as
+`Refresh branch previews when a thread gets its first reply`. Assume
+the reader has the diff and has never seen the conversation.
+
+In each `ready` result include a `pr` object. Each field is one public
+paragraph of 10 to 700 printable characters. For example, a test-only
+change could include this object.
+
+```json
+{
+  "problem": "A member restoring an old journal can miss the first offer to recover a direct channel. The old test always delivered that offer.",
+  "change": "The simulation drops the first offer, verifies that the channel is still absent and delivers the next response. The member must recover the original message. Production code is unchanged.",
+  "verification": "The direct_restore scenario passed. Changing the retry timer made it fail.",
+  "limits": "The simulation covers a single lost response."
+}
+```
+
+Describe what changed and why. Explain any trade-off that a reviewer
+should weigh. For a regression test, say which faulty behaviour it
+catches. Name the checks that actually ran and their results. Use the
+optional `limits` field for relevant gaps. Omit it when there are none.
+Keep private messages, local paths, logs and credentials out of the
+description. GitHub already shows the commit history and check status.
+
+The launcher requests a corrected summary before publication if the
+fields are missing or invalid. On a revision, describe the full change.
+The launcher updates its own previous text only if the current body
+still matches it. A refresh with an identical patch keeps the body.
+
 ### Start a new time grant
 
 Use `airc-dev extend NAME --approve codex --until UNIX_SECONDS --handover FILE`

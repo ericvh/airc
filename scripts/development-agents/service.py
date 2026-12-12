@@ -598,6 +598,14 @@ def cycle(d, s, mirror):
                 raise
             chat_only = True
     tip = o.get("remote", s["base"])
+    if (
+        s.get("pr_trial")
+        and not o["review"]
+        and not chat_only
+        and o.get("revising")
+        and pulls.refresh_failed(d, s, mirror, tip)
+    ):
+        return 1
     push = (o["observed"], tip) if o["review"] and o["observed"] != tip else None
     trigger = (
         events

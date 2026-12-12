@@ -423,6 +423,23 @@ def verify_merge(d, s, mirror, item, job):
     return True
 
 
+def live_base(mirror, row):
+    """The PR base SHA may describe an earlier snapshot. Read the named branch itself."""
+    require(
+        row["base"]["ref"] == "master" and row["base"]["repo"]["full_name"] == deploy.PROJECT,
+        "Unexpected merge target",
+    )
+    base = mirror.observe()
+    pointer = pulls.api("git/ref/heads/master")
+    if (
+        pointer["ref"] != "refs/heads/master"
+        or pointer["object"]["type"] != "commit"
+        or pointer["object"]["sha"] != base
+    ):
+        return None
+    return base
+
+
 def integrate(d, s, mirror, name, item, job):
     if job.get("candidate") and verify_merge(d, s, mirror, item, job):
         return True
@@ -437,8 +454,8 @@ def integrate(d, s, mirror, name, item, job):
         pulls.active(d, s)
         r.run("gh", "pr", "ready", str(item["number"]), "--repo", deploy.PROJECT)
         return False
-    base = mirror.observe()
-    if row["base"]["sha"] != base or row.get("mergeable") is not True:
+    base = live_base(mirror, row)
+    if not base or row.get("mergeable") is not True:
         return False
     paths = mirror.git("diff", "--name-only", item["base"], item["head"]).splitlines()
     item["code"] = any(
@@ -501,9 +518,9 @@ def integrate(d, s, mirror, name, item, job):
                 row["state"] != "open"
                 or row["draft"]
                 or row.get("mergeable_state") != "clean"
-                or row["base"]["sha"] != base
+                or row.get("mergeable") is not True
                 or checks(item) != "passed"
-                or mirror.observe() != base
+                or live_base(mirror, row) != base
             ):
                 return False
             require(coordination.verify(s, slot["counter"]), "Expired merge lease")

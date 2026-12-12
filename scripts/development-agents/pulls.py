@@ -49,7 +49,10 @@ def validate(row, item):
 
 def lookup(item):
     if item.get("number"):
-        return validate(api(f"pulls/{item['number']}"), item)
+        row = api(f"pulls/{item['number']}")
+        if item.get("previous") and row["head"]["sha"] == item["previous"]:
+            raise Retry("Awaiting updated PR head")
+        return validate(row, item)
     rows = api("pulls?state=all&head=hugoferreira:" + item["ref"])
     require(len(rows) <= 1, "Ambiguous topic")
     return validate(rows[0], item) if rows else None
@@ -65,6 +68,49 @@ def active(d, s):
     )
 
 
+def description(result):
+    """Only the writer's explicit public summary is eligible for the PR body."""
+    fields = result.get("pr")
+    if not isinstance(fields, dict):
+        return None
+    parts = [fields.get(k) for k in ("problem", "change", "verification")]
+    if fields.get("limits"):
+        parts.append(fields["limits"])
+    for part in parts:
+        if not isinstance(part, str) or not 10 <= len(part.strip()) <= 700:
+            return None
+        if not part.isprintable() or re.search(
+            r"@|://|\]\(|[<>]|\b(?:msg|peer|channel):|(?:^|[\s`])(?:~?/|[A-Za-z]:\\)"
+            r"|[a-f0-9]{32}|\b(?:gh[pousr]_|github_pat_|sk-|Bearer\s|-----BEGIN )",
+            part,
+            re.IGNORECASE,
+        ):
+            return None
+    problem, change, verification, *limits = (part.strip() for part in parts)
+    return "\n\n".join(
+        [
+            problem,
+            change,
+            "## Verification",
+            verification,
+            *limits,
+            "Submitted by an AiRC development agent.",
+        ]
+    )
+
+
+def revision(old, base, head):
+    """Keep the PR identity and repair links. Each new head starts its own review."""
+    return dict(
+        {k: old[k] for k in ("number", "ref", "author", "links")},
+        previous=old["head"],
+        base=base,
+        head=head,
+        started=time.time(),
+        state="review",
+    )
+
+
 def submit(d, s, mirror, result):
     o = s["service"]
     active(d, s)
@@ -72,6 +118,12 @@ def submit(d, s, mirror, result):
         s["push_approved"] and s["push_target"] == "topic" and not s.get("integrator"),
         "Topic grant required",
     )
+    body = description(result)
+    if not body:
+        o.update(again=True, rewrite_pr=True)
+        save(d, s)
+        raise Retry("Write a public PR summary for the retained commit")
+    o.pop("rewrite_pr", None)
     head, data = deploy.publication(s)
     require(head == result["head"] and result["checks"], "Unverified HEAD")
     prior = o.get("revising")
@@ -79,13 +131,13 @@ def submit(d, s, mirror, result):
         old = next(x for x in o["pulls"] if x["head"] == prior)
         require(lookup(old)["state"] == "open", "PR closed")
         worker(s, "git", "merge-base", "--is-ancestor", prior, head)
-        item = dict(old, previous=prior)
-        item.pop("notice", None)
+        item = revision(old, s["base"], head)
+        item["previous_body"] = old.get("body")
     else:
         links = delivery.handoffs(s, result.get("reports", []), mirror)
         require(not o["watch_authors"] or links, "No signed repair report")
         item = {"ref": s["branch"] + "-" + head[:12], "links": links, "author": s["identity"]}
-    item.update(base=s["base"], head=head, checks=result["checks"], started=time.time())
+    item.update(base=s["base"], head=head, checks=result["checks"], started=time.time(), body=body)
     o["submitting"] = item
     save(d, s)
     finish(d, s, mirror, data)
@@ -106,12 +158,18 @@ def finish(d, s, mirror, data=None):
         actual = current.split()[0] if current else ""
         if actual != head:
             require(actual == item.get("previous", ""), "Unexpected existing topic")
+            if data is None and item.get("refresh"):
+                data = refresh_bundle(mirror, item)
             if data is None:
                 checked, data = deploy.publication(s)
                 require(checked == head, "Unconfirmed checkout changed")
             active(d, s)
             try:
-                deploy.push(dict(s, push_target=ref, previous_topic_head=actual), head, data)
+                deploy.push(
+                    dict(s, base=item["base"], push_target=ref, previous_topic_head=actual),
+                    head,
+                    data,
+                )
             except RuntimeError:
                 raise Retry("Rechecking topic publication") from None
         require(mirror.observe(ref) == head, "Topic changed after push")
@@ -130,12 +188,17 @@ def finish(d, s, mirror, data=None):
                     "base": "master",
                     "draft": True,
                     "title": title,
-                    "body": f"Submitted by an AiRC development agent.\n\nTested commit `{head}`. Independent review and integration checks pending.",
+                    "body": item["body"],
                 },
             ),
             item,
         )
     require(row["state"] == "open", "Topic closed")
+    previous = item.get("previous_body")
+    if previous and row.get("body") == previous and previous != item["body"]:
+        active(d, s)
+        validate(api(f"pulls/{row['number']}", {"body": item["body"]}, method="PATCH"), item)
+    item.pop("previous_body", None)
     item["number"] = row["number"]
     save(d, s)
     active(d, s)
@@ -163,8 +226,11 @@ def finish(d, s, mirror, data=None):
         worker(s, "git", "-c", "core.hooksPath=/dev/null", "switch", "-C", s["branch"], s["base"])
     s["checkpoint"] = r.checkpoint(s)
     o.setdefault("pulls", []).append(item)
-    for key in ("revising", "submitting", "retained"):
-        o.pop(key, None)
+    o.pop("submitting")
+    if o.get("revising") == item.get("previous"):
+        o.pop("revising", None)
+    if not item.get("refresh"):
+        o.pop("retained", None)
     o.update(again=True, last_head=head, recovering=False)
     save(d, s)
 
@@ -264,6 +330,117 @@ def update(d, s):
     return changed
 
 
+def outcomes(head):
+    runs = api(f"commits/{head}/check-runs?per_page=100")
+    rows = runs["check_runs"]
+    if runs["total_count"] != len(rows) or any(v["status"] != "completed" for v in rows):
+        return None
+    results = {v["name"]: v["conclusion"] for v in rows}
+    return results if len(results) == len(rows) else {}
+
+
+def shared_failure(old, base):
+    """Retry only failures present on both the topic and its old base, now green."""
+    current = outcomes(base)
+    if current is None:
+        return None
+    if not current or any(x not in ("success", "skipped", "neutral") for x in current.values()):
+        return False
+    topic = outcomes(old["head"])
+    if not topic:
+        return False
+    failed = {k for k, v in topic.items() if v not in ("success", "skipped", "neutral")}
+    if not failed or any(topic[k] != "failure" or current.get(k) != "success" for k in failed):
+        return False
+    prior = outcomes(old["base"]) or {}
+    return all(prior.get(k) == "failure" for k in failed)
+
+
+def refresh_commit(mirror, old, base):
+    """Merge a repaired master into the topic only for a byte-identical patch."""
+    head = old["head"]
+    if not mirror.contains(base, old["base"]) or mirror.contains(base, head):
+        return None
+    try:
+        tree = mirror.git("merge-tree", "--write-tree", head, base)
+    except RuntimeError:
+        return None
+    diff = ("diff", "--no-textconv", "--no-ext-diff", "--full-index", "--binary")
+    patch = mirror.git(*diff, old["base"], head, binary=True)
+    if not patch or mirror.git(*diff, base, tree, binary=True) != patch:
+        return None
+    return mirror.git(
+        "-c",
+        "user.name=AiRC development",
+        "-c",
+        "user.email=airc-dev@example.invalid",
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-p",
+        base,
+        "-m",
+        f"Merge master into PR #{old['number']} to retest the unchanged patch",
+    )
+
+
+def refresh_bundle(mirror, item):
+    ref = "refs/airc/" + item["head"]
+    data = mirror.git("bundle", "create", "-", item["base"] + ".." + ref, binary=True)
+    require(0 < len(data) < 64 * 1024**2, "Invalid refresh bundle")
+    return data
+
+
+def refresh_failed(d, s, mirror, base):
+    o = s["service"]
+    old = next((x for x in latest(s) if x["head"] == o.get("revising")), None)
+    if (
+        not old
+        or old.get("state") != "failed"
+        or not old.get("report")
+        or base == old["base"]
+        or old.get("refresh_checked") == base
+        or o.get("submitting")
+        or o.get("rewrite_pr")
+        or o.get("retained")
+        or not s.get("push_approved")
+        or s.get("push_target") != "topic"
+    ):
+        return False
+    active(d, s)
+    if (
+        worker(s, "git", "rev-parse", "HEAD") != s["base"]
+        or worker(s, "git", "status", "--porcelain")
+        or r.checkpoint(s) != s["checkpoint"]
+    ):
+        return False
+    if old.get("next_refresh", 0) > time.time():
+        return False
+    shared = shared_failure(old, base)
+    if shared is None:
+        old["next_refresh"] = time.time() + 90
+        return False
+    if not shared:
+        old["refresh_checked"] = base
+        return False
+    if lookup(old)["state"] != "open" or mirror.observe(old["ref"]) != old["head"]:
+        return False
+    head = refresh_commit(mirror, old, base)
+    if not head:
+        old["refresh_checked"] = base
+        return False
+    mirror.git("update-ref", "refs/airc/" + head, head)
+    item = revision(old, base, head)
+    item.update(refresh=True, checks=["Unchanged topic diff against repaired master"])
+    if old.get("body"):
+        item["body"] = old["body"]
+    o["submitting"] = item
+    save(d, s)
+    finish(d, s, mirror)
+    return True
+
+
 def prepare_revision(s, mirror):
     o = s["service"]
     old = o.get("revising")
@@ -292,6 +469,17 @@ to its author. Do not approve incomplete reviews. The integrator tests approved 
     return f"""The PR trial replaces all previous publication instructions. No publication lease for authors.
 Return ready for one clean tested increment. The host pushes your topic, opens a draft PR
 and requests review. Never push or merge to master yourself. Do not duplicate submitted work.
+Every ready JSON result must include a public pr object with short, single-line paragraphs.
+Write for a maintainer who has never seen this conversation. Use these string fields:
+- problem: Who encounters what behaviour, under which conditions, and why does it matter?
+- change: Explain the mechanism, scope and trade-offs. For test-only changes describe the
+  scenario, the regression it would catch and whether production behaviour changes.
+- verification: Name the specific test or command and observed result, consistent with checks.
+- limits (optional): State relevant gaps, skipped checks or remaining risk.
+Describe the entire current diff on revisions. Avoid generic summaries, queue status, hashes,
+URLs, mentions, private conversations, identifiers, credentials, logs and local paths.
+Use 10 to 700 printable characters per field. Use backticks for repository paths and symbols.
+{"Your last PR summary was missing or invalid. Reuse the retained work and correct it." if o.get("rewrite_pr") else ""}
 Check PR handoffs in code-review. Answer findings on your own PRs. Active PRs {json.dumps(active_items)}.
 Recent outcomes {json.dumps(items[-4:])}. Revision requested for {o.get("revising")}.
 If revising, inspect the signed report and integrate that exact previous topic head into your
