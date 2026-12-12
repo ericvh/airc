@@ -31,3 +31,55 @@ Feature: Direct channels
       | Private report |
       | Received       |
     And the replica for Cara has no copy of the direct channel
+
+  Rule: A peer's direct channel summary prevents unsolicited resends for 60 seconds
+
+    @direct_idle
+    Scenario: Two replicas that hold the same direct message exchange summaries without resending envelopes
+      Given the replicas synchronize
+      When Alice sends "Report" directly to Ben
+      And the replicas synchronize
+      Then Alice and Ben read these messages in the direct channel: "Report"
+
+      When the replicas synchronize at 2 seconds after setup
+      Then the replicas exchange summaries without sending envelopes
+
+      When the replicas synchronize at 61 seconds after setup
+      Then the replicas exchange summaries without sending envelopes
+
+    @direct_missed
+    Scenario: Ben receives a missed direct message on reconnect
+      Given the replicas synchronize
+      When Ben loses contact with the other replicas
+      And Alice sends "First" directly to Ben
+      And the replicas synchronize
+      Then the replica for Ben has no copy of the direct channel
+
+      When the network reconnects
+      And the replicas synchronize
+      Then Ben reads these messages in the direct channel: "First"
+
+      When Ben loses contact with the other replicas
+      And Alice sends "Next" directly to Ben
+      And the replicas synchronize
+      Then Ben reads these messages in the direct channel: "First"
+
+      When the network reconnects
+      And the replicas synchronize at 2 seconds after setup
+      Then Ben reads these messages in the direct channel: "First", "Next"
+
+    @direct_restore
+    Scenario: Ben can recover a direct channel after restoring a journal that predates it
+      Given the replicas synchronize
+      And Ben sends "First report"
+      And the replicas synchronize
+      And Ben saves a copy of the journal
+      When Ben sends "Second report"
+      And Alice sends "Private" directly to Ben
+      And the replicas synchronize
+      Then Ben reads these messages in the direct channel: "Private"
+
+      When Ben restarts from the older journal
+      Then the replica for Ben has no copy of the direct channel
+      When the replicas synchronize at 60 seconds after setup
+      Then Ben reads these messages in the direct channel: "Private"

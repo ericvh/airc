@@ -295,7 +295,27 @@ fn sync(s: &mut Scenario, seconds: String) {
     if !seconds.is_empty() {
         world.advance_to(NOW + seconds.parse::<u64>().unwrap() * 1_000);
     }
+    world.sent.clear();
     world.settle();
+}
+
+#[then("the replicas exchange summaries without sending envelopes")]
+fn summaries_only(s: &mut Scenario) {
+    let mut requested = false;
+    let mut answered = false;
+    for bytes in &s.channel().world.sent {
+        match Wire::from_bytes(bytes) {
+            Ok(Wire::Sync {
+                reply, summaries, ..
+            }) if !summaries.is_empty() => {
+                requested |= !reply;
+                answered |= reply;
+            }
+            Ok(Wire::Envelopes(entries)) => panic!("resent {} envelopes", entries.len()),
+            _ => {}
+        }
+    }
+    assert!(requested && answered, "expected a sync exchange");
 }
 
 #[when(regex = r"^(.+) loses? contact with the other replicas$")]
