@@ -29,6 +29,12 @@ const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     value BLOB NOT NULL
 ) STRICT;";
 
+// SQLite specialises a bare LIMIT parameter and recompiles the cached
+// statement after bindings are cleared. The limit is already a u16.
+const PRIVATE_PAGE: &str = "SELECT key, CASE WHEN length(value) <= ?4 THEN value END
+    FROM private_state WHERE key > ?1 AND length(key) = ?2
+    ORDER BY key LIMIT CAST(?3 AS INTEGER)";
+
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
 /// every database written since this version stays readable.
@@ -418,11 +424,8 @@ pub fn read_private(path: &Path, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
 
 fn private_value(connection: &Connection, key: &[u8]) -> rusqlite::Result<Option<Vec<u8>>> {
     connection
-        .query_row(
-            "SELECT value FROM private_state WHERE key = ?1",
-            [key],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT value FROM private_state WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))
         .optional()
 }
 
@@ -437,14 +440,14 @@ fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error
             .map_err(sqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
     };
-    let compressed: Option<Vec<u8>> = connection
+    // Decode while SQLite still owns the blob so the compressed checkpoint
+    // never needs a second allocation.
+    let checkpoint = connection
         .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
-            row.get(0)
+            Ok(zstd::decode_all(row.get_ref(0)?.as_blob()?))
         })
         .optional()
-        .map_err(sqlite)?;
-    let checkpoint = compressed
-        .map(|bytes| zstd::decode_all(bytes.as_slice()))
+        .map_err(sqlite)?
         .transpose()
         .map_err(|error| Error::Damaged {
             path: path.to_owned(),
@@ -514,14 +517,25 @@ impl Log {
         }
         let mut connection = connect(path, true).map_err(sqlite)?;
         // A file that is no database fails here.
-        if let Some(found) = format_version(&connection).map_err(sqlite)? {
+        let version = format_version(&connection).map_err(sqlite)?;
+        if let Some(found) = version {
             check_version(path, found, VERSION..=VERSION)?;
+        }
+        // Setting either persistent pragma to its existing value still
+        // writes the header page and forces a durable commit on reopen.
+        const INCREMENTAL: u32 = 2;
+        let vacuum: u32 = connection
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .map_err(sqlite)?;
+        if vacuum != INCREMENTAL {
+            connection
+                .execute_batch("PRAGMA auto_vacuum = INCREMENTAL")
+                .map_err(sqlite)?;
         }
         // A commit returns once the record is on the device.
         connection
             .execute_batch(&format!(
-                "PRAGMA auto_vacuum = INCREMENTAL;
-                 PRAGMA journal_mode = WAL;
+                "PRAGMA journal_mode = WAL;
                  PRAGMA journal_size_limit = {WAL_LIMIT};
                  PRAGMA synchronous = FULL;
                  PRAGMA secure_delete = ON;
@@ -537,9 +551,22 @@ impl Log {
                      position INTEGER PRIMARY KEY AUTOINCREMENT,
                      record BLOB NOT NULL
                  ) STRICT;
-                 {PRIVATE_TABLE}
-                 PRAGMA user_version = {VERSION};"
+                 {PRIVATE_TABLE}"
             ))
+            .map_err(sqlite)?;
+        if version.is_none() {
+            connection
+                .pragma_update(None, "user_version", VERSION)
+                .map_err(sqlite)?;
+        }
+        // The integrity check and sequential scan stream historical pages
+        // that the node will hold in memory. Limit SQLite's cache to 256 KiB
+        // during startup, then restore its usual budget for writes.
+        let normal_cache: i32 = connection
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .map_err(sqlite)?;
+        connection
+            .pragma_update(None, "cache_size", -256)
             .map_err(sqlite)?;
         quick_check(&connection, path)?;
         let transaction = connection.transaction().map_err(sqlite)?;
@@ -547,16 +574,22 @@ impl Log {
             checkpoint,
             records,
         } = read_head(&transaction, path)?;
-        let rows = {
+        let mut rows = {
             let mut statement = transaction
-                .prepare("SELECT key, value FROM rows ORDER BY key")
+                .prepare("SELECT key, value FROM rows")
                 .map_err(sqlite)?;
             let rows = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .query_map([], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get(1)?)))
                 .map_err(sqlite)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
         };
         transaction.commit().map_err(sqlite)?;
+        connection
+            .pragma_update(None, "cache_size", normal_cache)
+            .map_err(sqlite)?;
+        // Scan sequentially instead of seeking from the index into the table
+        // for every entry. Sort the unique keys after releasing the snapshot.
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let log = Self {
             path: path.to_owned(),
             connection,
@@ -583,10 +616,14 @@ impl Log {
         records: impl IntoIterator<Item = &'a [u8]>,
         private: impl IntoIterator<Item = Change<'state>>,
     ) -> Result<(), Error> {
-        let path = self.path.clone();
-        let sqlite = sqlite_at(&path);
+        let sqlite = sqlite_at(&self.path);
+        let mut records = records.into_iter().peekable();
+        let mut private = private.into_iter().peekable();
+        if records.peek().is_none() && private.peek().is_none() {
+            return Ok(());
+        }
         let transaction = self.connection.transaction().map_err(&sqlite)?;
-        {
+        if records.peek().is_some() {
             let mut insert = transaction
                 .prepare_cached("INSERT INTO records (record) VALUES (?1)")
                 .map_err(&sqlite)?;
@@ -596,14 +633,17 @@ impl Log {
         }
         for change in private {
             match change {
-                Change::Put(key, value) => transaction.execute(
-                    "INSERT INTO private_state (key, value) VALUES (?1, ?2)
+                Change::Put(key, value) => transaction
+                    .prepare_cached(
+                        "INSERT INTO private_state (key, value) VALUES (?1, ?2)
                      ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    [key, value],
-                ),
-                Change::Delete(key) => {
-                    transaction.execute("DELETE FROM private_state WHERE key = ?1", [key])
-                }
+                    )
+                    .map_err(sqlite)?
+                    .execute([key, value]),
+                Change::Delete(key) => transaction
+                    .prepare_cached("DELETE FROM private_state WHERE key = ?1")
+                    .map_err(sqlite)?
+                    .execute([key]),
             }
             .map_err(&sqlite)?;
         }
@@ -642,26 +682,32 @@ impl Log {
         let Some(value) = value else {
             return self
                 .connection
-                .query_row(
+                .prepare_cached(
                     "SELECT (SELECT value FROM private_state WHERE key = ?1) IS ?2
                  AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?3)",
-                    [Some(key), expected, unless],
-                    |row| row.get(0),
                 )
+                .map_err(sqlite)?
+                .query_row([Some(key), expected, unless], |row| row.get(0))
                 .map_err(sqlite);
         };
         let changed = match expected {
-            Some(old) => self.connection.execute(
-                "UPDATE private_state SET value = ?2 WHERE key = ?1 AND value = ?3
+            Some(old) => self
+                .connection
+                .prepare_cached(
+                    "UPDATE private_state SET value = ?2 WHERE key = ?1 AND value = ?3
                  AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?4)",
-                [Some(key), Some(value), Some(old), unless],
-            ),
-            None => self.connection.execute(
-                "INSERT INTO private_state (key, value) SELECT ?1, ?2
+                )
+                .map_err(sqlite)?
+                .execute([Some(key), Some(value), Some(old), unless]),
+            None => self
+                .connection
+                .prepare_cached(
+                    "INSERT INTO private_state (key, value) SELECT ?1, ?2
                  WHERE NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?3)
                  ON CONFLICT(key) DO NOTHING",
-                [Some(key), Some(value), unless],
-            ),
+                )
+                .map_err(sqlite)?
+                .execute([Some(key), Some(value), unless]),
         }
         .map_err(sqlite)?;
         Ok(changed == 1)
@@ -680,11 +726,7 @@ impl Log {
         let sqlite = sqlite_at(&self.path);
         let mut statement = self
             .connection
-            .prepare_cached(
-                "SELECT key, CASE WHEN length(value) <= ?4 THEN value END
-             FROM private_state WHERE key > ?1 AND length(key) = ?2
-             ORDER BY key LIMIT ?3",
-            )
+            .prepare_cached(PRIVATE_PAGE)
             .map_err(sqlite)?;
         let lower = after.map_or(&[][..], |key| &key[..]);
         let width = i64::try_from(WIDTH).unwrap_or(i64::MAX);
@@ -709,9 +751,8 @@ impl Log {
         bytes: &[u8],
         changes: impl IntoIterator<Item = Change<'a>>,
     ) -> Result<(), Error> {
-        let path = self.path.clone();
-        let sqlite = sqlite_at(&path);
-        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(io_at(&path))?;
+        let sqlite = sqlite_at(&self.path);
+        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(io_at(&self.path))?;
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         transaction
             .execute(

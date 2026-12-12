@@ -75,6 +75,9 @@ with a link to the Rust binding for each runner.
 | When | `^the driver records up to one before the (minimum\|proportional) checkpoint interval$` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `all messages since the checkpoint remain in the tail` | [Runtime](../behaviour/journal/history.rs) |
 | When | `the driver records one more chat` | [Runtime](../behaviour/journal/history.rs) |
+| When | `SQLite refuses to clear the tail on the next chat` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the driver reports the checkpoint failure` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `reopening recovers the preceding checkpoint and tail` | [Runtime](../behaviour/journal/history.rs) |
 | When | `a reader blocks compaction of a new checkpoint` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `background compaction eventually truncates the WAL after the reader leaves` | [Runtime](../behaviour/journal/history.rs) |
 

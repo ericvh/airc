@@ -256,8 +256,11 @@ next sync exchange repairs it.
 
 ## Checkpoints
 
-A daemon and a mailbox write a SQLite checkpoint once the journal tail
-holds 256 records or one sixteenth of the entries held, whichever is more.
+A daemon and a mailbox write a SQLite checkpoint when the tail including
+the current event reaches 256 records or one sixteenth of the entries held,
+whichever is more. The driver commits the event directly in that checkpoint.
+If SQLite rolls back the transaction, the previous checkpoint and tail
+remain intact. The driver stops before sending.
 Both also checkpoint when a retention cutoff changes or the node asks for
 compaction, so that pruned entries leave the journal. One driver,
 `airc_runtime::driver`, records and sends for both.

@@ -144,6 +144,13 @@ pub(super) mod entries {
 }
 
 impl Channel {
+    /// The checkpoint already contains the arrival order. Size the entry
+    /// index once before filling it from separately stored rows.
+    pub(crate) fn reserve_checkpoint_entries(&mut self) {
+        self.entries
+            .reserve(self.order.len().saturating_sub(self.entries.len()));
+    }
+
     /// Checkpoint rows can arrive in any order, including inside a version 3 snapshot.
     pub(crate) fn restore_arrival_order(&mut self) {
         for (index, id) in self.order.iter().enumerate() {

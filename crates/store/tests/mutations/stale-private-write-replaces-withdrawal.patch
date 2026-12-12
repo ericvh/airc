@@ -1,9 +1,9 @@
 --- a/crates/store/src/lib.rs
 +++ b/crates/store/src/lib.rs
-@@ -637,5 +637,5 @@
-         let changed = match expected {
-             Some(old) => self.connection.execute(
--                "UPDATE private_state SET value = ?2 WHERE key = ?1 AND value = ?3
-+                "UPDATE private_state SET value = ?2 WHERE key = ?1 AND ?3 IS NOT NULL
+@@ -680,5 +680,5 @@
+                 .connection
+                 .prepare_cached(
+-                    "UPDATE private_state SET value = ?2 WHERE key = ?1 AND value = ?3
++                    "UPDATE private_state SET value = ?2 WHERE key = ?1 AND ?3 IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?4)",
-                 [Some(key), Some(value), Some(old), unless],
+                 )

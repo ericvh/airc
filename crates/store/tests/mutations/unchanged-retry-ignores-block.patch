@@ -1,9 +1,9 @@
 --- a/crates/store/src/lib.rs
 +++ b/crates/store/src/lib.rs
-@@ -632,5 +632,5 @@
-                 .query_row(
+@@ -670,5 +670,5 @@
+                 .prepare_cached(
                      "SELECT (SELECT value FROM private_state WHERE key = ?1) IS ?2
 -                 AND NOT EXISTS (SELECT 1 FROM private_state WHERE key = ?3)",
 +                 AND (?3 IS NULL OR ?3 IS NOT NULL)",
-                     [Some(key), expected, unless],
-                     |row| row.get(0),
+                 )
+                 .map_err(sqlite)?

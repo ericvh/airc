@@ -28,6 +28,18 @@ pub struct JournalContents {
     pub records: Vec<Stored>,
 }
 
+impl JournalContents {
+    /// Replay the checkpoint and tail, then release the encoded rows before
+    /// the driver starts serving. A mailbox can otherwise retain them until
+    /// the end of its long-running task.
+    pub fn restore(self, node: &mut Node) -> airc_node::Result<()> {
+        node.restore_journal(self.checkpoint.as_ref(), self.records)?;
+        drop(self.checkpoint);
+        node.restored();
+        Ok(())
+    }
+}
+
 /// The result of checking a proof and committing any receipt evidence.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LifecycleReceiptOutcome {
@@ -646,16 +658,19 @@ impl Journal {
 
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
-        if self.checkpoint_due(node) {
+        if self.checkpoint_due_after(node, 0) {
             self.checkpoint(node)?;
         }
         Ok(())
     }
 
-    /// Whether the tail holds the larger of [`CHECKPOINT_INTERVAL`] records
-    /// and one [`CHECKPOINT_FRACTION`]th of the entries `node` holds.
-    fn checkpoint_due(&self, node: &Node) -> bool {
-        self.tail_len >= CHECKPOINT_INTERVAL.max(node.held_entries() / CHECKPOINT_FRACTION)
+    /// Whether the tail including this event reaches the larger of the
+    /// minimum interval and the proportional interval.
+    pub(crate) fn checkpoint_due_after(&self, node: &Node, additional: usize) -> bool {
+        // Most driver events append nothing. Avoid walking every channel
+        // until the tail can possibly qualify for a checkpoint.
+        let len = self.tail_len.saturating_add(additional);
+        len >= CHECKPOINT_INTERVAL && len >= node.held_entries() / CHECKPOINT_FRACTION
     }
 
     /// Writes a checkpoint that subsumes all records in the tail: the
@@ -1250,9 +1265,8 @@ mod tests {
                 1 + sent,
             )
             .unwrap();
-            journal.append(&node.take_stored()).unwrap();
-            peak.observe(JournalSizes::read(&paths));
-            if journal.checkpoint_due(&node) {
+            let records = node.take_stored();
+            if journal.checkpoint_due_after(&node, records.len()) {
                 let start = Instant::now();
                 let changes = node.checkpoint_changes().unwrap();
                 journal.write_checkpoint(&mut node, &changes).unwrap();
@@ -1266,6 +1280,9 @@ mod tests {
                 checkpoints += 1;
                 peak.observe(JournalSizes::read(&paths));
                 journal.compact().unwrap();
+                peak.observe(JournalSizes::read(&paths));
+            } else {
+                journal.append(&records).unwrap();
                 peak.observe(JournalSizes::read(&paths));
             }
         }
@@ -1335,8 +1352,12 @@ mod tests {
                 )
                 .unwrap();
                 let start = Instant::now();
-                journal.append(&node.take_stored()).unwrap();
-                journal.checkpoint_if_due(&mut node).unwrap();
+                let records = node.take_stored();
+                if journal.checkpoint_due_after(&node, records.len()) {
+                    journal.checkpoint(&mut node).unwrap();
+                } else {
+                    journal.append(&records).unwrap();
+                }
                 let compacting = Instant::now();
                 if background {
                     journal.compact_if_due();

@@ -18,6 +18,42 @@ fn live_reader(path: &Path) -> Connection {
     reader
 }
 
+#[test]
+fn reopening_a_current_journal_does_not_commit_header_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let (mut writer, _) = Log::open(&path).unwrap();
+    writer.append([b"entry".as_slice()]).unwrap();
+    let version = || scalar::<i64>(&writer.connection, "PRAGMA data_version");
+    let before = version();
+    let (reopened, contents) = Log::open(&path).unwrap();
+    assert_eq!(contents.records, [b"entry".as_slice()]);
+    assert_eq!(version(), before);
+    assert_eq!(
+        scalar::<i32>(&reopened.connection, "PRAGMA cache_size"),
+        scalar::<i32>(&Connection::open(&path).unwrap(), "PRAGMA cache_size")
+    );
+    assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA auto_vacuum"), 2);
+    assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA synchronous"), 2);
+    assert_eq!(
+        scalar::<u32>(&reopened.connection, "PRAGMA secure_delete"),
+        1
+    );
+}
+
+#[test]
+fn private_pages_reuse_one_query_plan() {
+    use rusqlite::StatementStatus;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (log, _) = Log::open(&dir.path().join("journal.db")).unwrap();
+    log.private_page::<48>(None, 32, 65536).unwrap();
+    log.private_page(Some(&[1; 48]), 16, 4096).unwrap();
+    let cached = log.connection.prepare_cached(PRIVATE_PAGE).unwrap();
+    assert_eq!(cached.get_status(StatementStatus::Run), 2);
+    assert_eq!(cached.get_status(StatementStatus::RePrepare), 0);
+}
+
 /// Compaction does not wait for the busy timeout that writes use, and puts
 /// it back after a refusal. The busy timeout is a setting of the private
 /// connection that no caller can set, so this stays in Rust. The feature

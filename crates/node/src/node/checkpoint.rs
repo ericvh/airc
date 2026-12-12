@@ -569,6 +569,9 @@ impl Node {
         if self.mailbox && (!migrations.is_empty() || !cutovers.is_empty()) {
             return Err(incompatible().into());
         }
+        for replica in snapshot.channels.values_mut() {
+            replica.reserve_checkpoint_entries();
+        }
         for (key, value) in &checkpoint.rows {
             let (id, entry) = decode_row(key, value)?;
             let replica = snapshot

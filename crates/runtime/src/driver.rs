@@ -35,8 +35,9 @@ pub fn now_ms() -> u64 {
 /// Records `stored`, what the node stored since the last call, then
 /// compacts the journal when due. A retention change or a compaction
 /// request from the node writes a full checkpoint, so that pruned entries
-/// leave the journal. Otherwise the entries are appended and a checkpoint is
-/// written when due. Received lifecycle decisions are committed after these
+/// leave the journal. When a checkpoint is due it already includes this
+/// event, so commit it instead of first appending a tail that it immediately
+/// deletes. Received lifecycle decisions are committed after these
 /// records and applied before the driver sends anything.
 ///
 /// An error means an entry may be unrecorded. The caller sends nothing
@@ -50,11 +51,13 @@ pub fn record(
     let retention_changed = stored
         .iter()
         .any(|entry| matches!(entry, Stored::Retention { .. }));
-    if node.take_compaction_request() || retention_changed {
+    if node.take_compaction_request()
+        || retention_changed
+        || journal.checkpoint_due_after(node, stored.len())
+    {
         journal.checkpoint(node)?;
-    } else {
+    } else if !stored.is_empty() {
         journal.append(stored)?;
-        journal.checkpoint_if_due(node)?;
     }
     while let Some((channel, proof)) = node.take_lifecycle_candidate() {
         journal.record_lifecycle_receipt(node, &channel, &proof)?;

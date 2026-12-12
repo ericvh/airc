@@ -276,6 +276,52 @@ table, and reading 2.3–3.5 times, at under 1% of the time.
 A Time Machine backup or other system activity shares the cores during a
 run. Repeat each measurement and compare runs made in the same conditions.
 
+### Journal replay and writes
+
+The baseline was `f088c1ad` on an Apple M1 Pro, macOS 27.2.1, arm64,
+Rust 1.100.1, release profile, `airc-runtime` with `test-utils` for seeded
+entropy. A temporary probe used a SQLite backup of the default daemon's
+version 36 journal. The checkpoint held 2,559 rows and 656,271 bytes of
+uncompressed state. Two tail records brought the restored count to 2,561.
+The probe loaded no identity keys. The private table was empty.
+
+For each process, start from a fresh disposable copy of the same backup.
+Warm the file with `Log::open`. Measure process PMU deltas around each loop,
+excluding preparation. Interleave baseline and candidate in A/B/B/A order
+four times. Values below are medians per operation across eight processes
+per build. Cycle ranges are the smallest and largest process results.
+
+| Operation per process | Retired instructions before → after | Cycles before → after (range) |
+|---|---:|---:|
+| Open and drop the journal, 20 times | 35.16M → 34.88M | 14.35M (13.3–15.5) → 12.81M (12.3–13.2) |
+| Open, replay into a fresh node and drop, 10 times with a second connection open | 83.17M → 82.66M | 27.81M (27.4–28.4) → 26.56M (26.3–26.8) |
+| Driver event with no records, 200,000 times | 837 → 364 | 154 (154–155) → 62 (61–63) |
+| Private key miss, 3,000 times | 25.62k → 17.74k | 6.69k (6.57–6.96) → 5.14k (5.04–5.24) |
+| First private page, 48-byte keys, limit 32, 3,000 times | 103.8k → 18.48k | 23.03k (22.6–28.9) → 5.39k (5.31–5.48) |
+
+Opening the journal took 4.82 → 4.21 ms. Replay alone varied from the
+combined result, with 52.57M → 52.10M instructions and 14.14M → 14.44M
+cycles. In separate fresh processes holding the journal and restored node,
+physical footprint after replay was 20.15 MiB (19.92–20.77) → 17.96 MiB
+(17.81–18.31). This measures neither peak memory nor a running daemon.
+The startup scan uses a 256 KiB SQLite page cache, then restores the
+connection's normal budget. The driver releases the encoded checkpoint
+after replay. The private page query keeps one plan across limit changes.
+Check the SQLite recompile counter with
+`cargo test --locked -p airc-store --lib private_pages_reuse_one_query_plan`.
+
+To isolate redundant writes, repeat the two existing records on a scratch
+copy with an unchanged restored node. Include compaction in the measured
+driver call. Preload 255 records outside the interval and time the last
+record 12 times per process. Median instructions stayed at 25.72M and
+cycles moved from 7.64M to 7.38M with overlapping ranges. For a single
+batch of 256 repeated records from an empty tail, 15 times per process,
+instructions fell from 36.08M to 14.87M and cycles from 9.95M to 4.24M.
+This isolates the avoided append and deletion. It excludes adding 256
+distinct entries to the replica. Ordinary single appends and 128-record
+appends showed no clear improvement. Check recovery at both thresholds
+and rollback on a failed checkpoint with `cargo xtask scenario runtime-journal restart`.
+
 ### Connected transport
 
 The loopback benchmark runs a hub and 16 peers in one process on two

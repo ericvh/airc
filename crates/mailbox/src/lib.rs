@@ -245,8 +245,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         TransportKind::Iroh,
         Box::new(OsEntropy),
     );
-    node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
-    node.restored();
+    contents.restore(&mut node)?;
     node.set_mailbox_key(peer_auth_key.clone());
     if options.channels.is_empty() {
         node.set_mailbox_seeds(options.peers.iter().map(|addr| addr.peer.clone()).collect());

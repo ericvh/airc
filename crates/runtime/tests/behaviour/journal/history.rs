@@ -377,7 +377,54 @@ fn next(w: &mut Disk) {
     let h = w.history.as_mut().unwrap();
     let seq = h.node.held_entries() as u64 + 1;
     send(&mut h.node, &seeded_node(SEED).1, &h.channel, seq);
+    // This event crosses the interval. The checkpoint alone must persist
+    // it, even when an unnecessary intermediate append would fail.
+    rusqlite::Connection::open(w.paths.journal())
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_append BEFORE INSERT ON records
+             BEGIN SELECT RAISE(ABORT, 'unexpected tail append'); END",
+        )
+        .unwrap();
     flush(w.journal.as_mut().unwrap(), &mut h.node);
+    let (_, contents) = Journal::open(&w.paths).unwrap();
+    let (mut reopened, _) = seeded_node(SEED);
+    contents.restore(&mut reopened).unwrap();
+    assert_eq!(reopened.held(&h.channel), h.node.held(&h.channel));
+}
+
+#[when("SQLite refuses to clear the tail on the next chat")]
+fn refuse_checkpoint(w: &mut Disk) {
+    w.contents = Some(Journal::open(&w.paths).unwrap().1);
+    // Fail after writing the checkpoint state and rows, before commit.
+    rusqlite::Connection::open(w.paths.journal())
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_checkpoint BEFORE DELETE ON records
+             BEGIN SELECT RAISE(ABORT, 'refused checkpoint'); END",
+        )
+        .unwrap();
+    let h = w.history.as_mut().unwrap();
+    let seq = h.node.held_entries() as u64 + 1;
+    send(&mut h.node, &seeded_node(SEED).1, &h.channel, seq);
+    let stored = h.node.take_stored();
+    w.failure = driver::record(w.journal.as_mut().unwrap(), &mut h.node, &stored).err();
+}
+
+#[then("the driver reports the checkpoint failure")]
+fn checkpoint_failure(w: &mut Disk) {
+    assert!(
+        matches!(&w.failure, Some(Error::Store(error)) if error.to_string().contains("refused checkpoint"))
+    );
+}
+
+#[then("reopening recovers the preceding checkpoint and tail")]
+fn recovered_after_refusal(w: &mut Disk) {
+    drop(w.journal.take());
+    let before = w.contents.take().unwrap();
+    let (_, after) = Journal::open(&w.paths).unwrap();
+    assert_eq!(after.checkpoint, before.checkpoint);
+    assert_eq!(after.records, before.records);
 }
 
 #[when("a reader blocks compaction of a new checkpoint")]
