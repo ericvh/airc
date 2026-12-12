@@ -146,13 +146,17 @@ choose **Preview** from the reference menu. Clicking the reference still opens i
    Open the footer to **Refresh now**. Settings also lets you refresh the
    most recently checked reference for each enabled repository.
 
+While a preview loads or if it fails, the arrow opens the reference on
+GitHub. Hover over the arrow to inspect the full URL. **Retry** repeats
+a failed lookup when GitHub requests are available.
+
 AiRC uses the active GitHub CLI account. It caches previews in memory,
 refreshes stale cards while open and labels outdated results when offline.
 Files over 512 KiB, binary files and large repository trees that exceed
 the response limit can be unavailable.
-**Disconnect** stops the integration for this repository and clears its
-cached previews. This leaves your GitHub CLI login in place. For GitLab,
-custom hosts or offline access, use a private snapshot.
+**Disconnect** in **Settings → Integrations** stops previews for this
+repository and clears its cache. This leaves your GitHub CLI login in
+place. For GitLab, custom hosts or offline access, use a private snapshot.
 
 #### Making a private snapshot
 

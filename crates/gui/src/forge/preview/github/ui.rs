@@ -4,7 +4,7 @@ use super::{Item, Target, cli, session, valid};
 use crate::{
     reference::card,
     settings_window::rows,
-    theme::{caption, literal},
+    theme::{accent, caption, literal},
 };
 use egui::{TextEdit, Ui};
 use std::{path::PathBuf, time::Instant};
@@ -174,6 +174,58 @@ pub(in crate::forge::preview) fn offer(ui: &mut Ui, target: &Target) {
     }
 }
 
+// Keep the same two rows while a request is in flight and after a failure.
+fn pending(
+    ui: &mut Ui,
+    target: &Target,
+    url: &str,
+    error: Option<cli::Error>,
+    can_retry: bool,
+) -> bool {
+    let mut retry = false;
+    card::body(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.;
+        ui.horizontal_top(|ui| {
+            let size = egui::Vec2::splat(20.);
+            let width = (ui.available_width() - size.x - ui.spacing().item_spacing.x).max(1.);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.horizontal_wrapped(|ui| target.title(ui));
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(15. + ui.spacing().item_spacing.x);
+                    let status = match error {
+                        None => "Loading from GitHub…",
+                        Some(cli::Error::Unavailable) => "Preview unavailable for this account.",
+                        Some(e) => e.message(),
+                    };
+                    ui.label(card::meta(ui, status));
+                    if can_retry && error.is_some_and(|e| e != cli::Error::Missing) {
+                        retry = ui.link(card::meta(ui, "Retry").color(accent())).clicked();
+                    }
+                });
+            });
+            let (rect, open) = ui.allocate_exact_size(size, egui::Sense::click());
+            open.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Link, true, "Open on GitHub")
+            });
+            let weight = if open.hovered() || open.has_focus() {
+                1.7
+            } else {
+                1.2
+            };
+            card::arrow(ui, rect.center(), egui::Stroke::new(weight, accent()));
+            if open
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Open on GitHub\n{}", literal(url, false)))
+                .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        });
+    });
+    retry
+}
+
 pub(in crate::forge::preview) fn show(ui: &mut Ui, target: &Target, url: &str) -> bool {
     let Some(repo) = target.repository() else {
         return false;
@@ -205,42 +257,41 @@ pub(in crate::forge::preview) fn show(ui: &mut Ui, target: &Target, url: &str) -
     if s.program.is_none() {
         error = Some(cli::Error::Missing);
     }
+    let ready = s.job.is_none() && s.retry.is_none_or(|at| at <= now);
+    let Some(data) = data else {
+        if s.job
+            .as_ref()
+            .is_some_and(|job| job.target.as_ref() == Some(&key))
+        {
+            error = None;
+        }
+        if pending(ui, target, url, error, ready) {
+            s.start(ui.ctx(), Some(key));
+        }
+        return true;
+    };
     let file = matches!(target.item, Item::File { .. });
-    let result = data
-        .as_ref()
-        .map(|snapshot| snapshot.show(ui, &target.item, url));
-    if data.is_none() && !file {
-        target.summary_header(ui);
-    }
-    if matches!(result, Some(Ok(false))) && !due && error.is_none() {
+    let result = data.show(ui, &target.item, url);
+    if matches!(result, Ok(false)) && !due && error.is_none() {
         return true;
     }
     let details = |ui: &mut Ui| {
-        if let Some(Err(reason)) = result {
+        if let Err(reason) = result {
             ui.label(reason);
         }
         if let Some(e) = error {
-            if data.is_some() {
-                ui.strong("Outdated preview");
-            }
+            ui.strong("Outdated preview");
             ui.label(caption(e.message()));
         } else if due {
-            ui.label(caption(if data.is_some() {
-                "Refreshing GitHub preview…"
-            } else {
-                "Loading from GitHub…"
-            }));
+            ui.label(caption("Refreshing GitHub preview…"));
         }
-        if !file && let Some(data) = &data {
+        if !file {
             data.snapshot_details(ui, &target.item);
         }
         ui.label(caption(format!("Open {}", literal(url, false))));
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(
-                    s.job.is_none() && s.retry.is_none_or(|at| at <= now),
-                    egui::Link::new("Refresh now"),
-                )
+                .add_enabled(ready, egui::Link::new("Refresh now"))
                 .clicked()
             {
                 s.start(ui.ctx(), Some(key));

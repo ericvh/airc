@@ -40,19 +40,35 @@ fn ticket_label(id: &str) -> (Icon, String) {
 }
 
 impl Target {
+    pub(super) fn title(&self, ui: &mut Ui) {
+        let (icon, title) = match &self.item {
+            Item::Commit(_) => (Icon::Commit, "Commit".into()),
+            Item::Branch(branch) => (Icon::Branch, plain(branch)),
+            Item::Ticket(id) => ticket_label(id),
+            Item::File {
+                path, first, last, ..
+            } => {
+                let name = plain(path.rsplit('/').next().unwrap_or(path));
+                let lines = if first == last {
+                    first.to_string()
+                } else {
+                    format!("{first}–{last}")
+                };
+                (crate::forge::Kind::File.icon(), format!("{name}:{lines}"))
+            }
+        };
+        card::icon(ui, icon);
+        ui.label(card::bold(title));
+        if let Item::Commit(id) = &self.item {
+            ui.label(card::code(ui, &id[..id.len().min(10)]))
+                .on_hover_text(id);
+        }
+        ui.label(meta(ui, project(&self.project)));
+    }
+
     // The destination is still useful when no local snapshot covers the target.
     pub(super) fn summary_header(&self, ui: &mut Ui) {
-        card::header(ui, |ui| {
-            let (icon, title) = match &self.item {
-                Item::Commit(id) => (Icon::Commit, format!("Commit {}", &id[..id.len().min(10)])),
-                Item::Branch(branch) => (Icon::Branch, plain(branch)),
-                Item::Ticket(id) => ticket_label(id),
-                Item::File { .. } => return,
-            };
-            card::icon(ui, icon);
-            ui.label(card::bold(title));
-            ui.label(meta(ui, project(&self.project)));
-        });
+        card::header(ui, |ui| self.title(ui));
     }
 }
 

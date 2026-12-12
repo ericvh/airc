@@ -13,6 +13,59 @@ fn target(route: &str) -> Target {
 }
 
 #[test]
+fn unavailable_commit_keeps_the_popup_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let hash = "64f18e8a6eb4344e0964fab79a6c6715bc782506";
+    let mut t = target(&format!("commit/{hash}"));
+    t.project = "https://github.com/hugoferreira/airc".into();
+    let url = format!("{}/commit/{hash}", t.project);
+    let show_hover = |response: &egui::Response| {
+        let ctx = &response.ctx;
+        sample(ctx, &Paths::at(dir.path()), "reader");
+        session(ctx)
+            .unwrap()
+            .lock()
+            .unwrap()
+            .cache
+            .push_back(Entry {
+                key: t.clone(),
+                cached: None,
+                error: Some(Error::Unavailable),
+                next: Instant::now() + Duration::from_secs(30),
+                refresh_on_entry: false,
+            });
+        t.hover(response, &url);
+        if ctx.content_rect().width() >= 490.
+            && let Some(rect) = crate::reference::popup_rect(ctx)
+        {
+            assert!(rect.height() < 90., "{rect:?}");
+        }
+    };
+    for width in [320., 490.] {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.001);
+        let frame = || super::super::study::popup_labels(&ctx, width, vec![], show_hover);
+        frame();
+        frame();
+        let labels = frame();
+        for expected in ["Commit", &hash[..10], "hugoferreira/airc", "Retry"] {
+            assert!(labels.contains_key(expected), "{labels:?}");
+        }
+        assert!(
+            !labels
+                .keys()
+                .any(|s| s.contains("https://") || s.contains("Disconnect"))
+        );
+    }
+    if let Some(path) = std::env::var_os("AIRC_UNAVAILABLE_PREVIEW") {
+        super::super::study::capture(&hash[..10], show_hover)
+            .save(path)
+            .unwrap();
+    }
+}
+
+#[test]
 fn only_the_exact_github_origin_and_valid_project_are_eligible() {
     let mut t = target("commit/abcdef1");
     assert_eq!(t.repository(), Some("cli/cli"));
