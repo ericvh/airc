@@ -93,3 +93,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0075](0075-owner-channel-archive-and-deletion.md) | Let the creating owner archive or delete a group channel | Proposed |
 | [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Accepted |
 | [0077](0077-canonical-journal-fixtures.md) | Reuse canonical journal fixtures across tests and desktop sessions | Proposed |
+| [0078](0078-private-references-and-introductions.md) | Keep DM references private and require consent for introductions | Accepted |

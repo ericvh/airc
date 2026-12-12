@@ -350,6 +350,14 @@ name signed by the identity.
 The two-build loopback test in [row 30](#architecture-decision-review)
 verified sync in both directions with a build that predates the name frame.
 
+### Private references and introductions
+
+[ADR 0078](adr/0078-private-references-and-introductions.md) is accepted
+and unimplemented. Keep third-party references in DMs private and offer
+introductions using local evidence. Define the exchange protocol, durable
+consent and private identities before implementing the two-party approval
+flow.
+
 ### Open design questions
 
 - The desktop exposes helper creation, renewal, and removal.
