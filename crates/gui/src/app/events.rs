@@ -365,6 +365,11 @@ impl Chat {
                             self.ignores_poll.invalidate();
                         }
                         if self.app.workspace.is_none() {
+                            crate::forge::preview::github::select(
+                                &self.ctx,
+                                self.location(),
+                                &workspace.identity.identity,
+                            );
                             self.select_mute_target(&workspace.identity.identity);
                             self.restore_drafts(&workspace.identity.identity);
                         }
@@ -475,6 +480,18 @@ impl Chat {
                         }
                         let activity = page.activity;
                         let page = page.history;
+                        if key.anchor == Anchor::Latest
+                            && let Some(last) = page.items.last()
+                            && self
+                                .app
+                                .timeline
+                                .page
+                                .as_ref()
+                                .and_then(|p| p.items.last())
+                                .is_some_and(|old| old.position < last.position)
+                        {
+                            crate::forge::preview::github::activity(&self.ctx, &key.stream);
+                        }
                         if self.countdowns.follow(&page.items) {
                             self.save_countdowns();
                         }

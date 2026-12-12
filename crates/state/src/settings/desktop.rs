@@ -11,7 +11,7 @@ use super::{
 use crate::{Error, Paths, files, io_at, staging};
 
 /// Current version of `gui.yaml`.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 
 const KEEP: Upgrade = |_| {};
 
@@ -38,6 +38,7 @@ pub const UPGRADES: &[Upgrade] = &[
     KEEP,
     KEEP,
     KEEP,
+    KEEP, // Optional GitHub preview preferences.
 ];
 
 /// Records local tombstones and removes the desktop records whose channel

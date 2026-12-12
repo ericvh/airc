@@ -1,4 +1,4 @@
-//! Read-only forge cards. Only the user-selected snapshot supplies metadata.
+//! Read-only forge cards shared by GitHub and offline snapshots.
 
 use super::{Item, Snapshot, Target, Ticket, date, hash, plain};
 use crate::{
@@ -72,7 +72,7 @@ fn snapshot_link(ui: &mut Ui, url: &str, label: &str) -> bool {
     let response = ui.link(galley);
     if response
         .on_hover_text(format!(
-            "Snapshot details and controls\n{}",
+            "Preview details and controls\n{}",
             theme::literal(url, false)
         ))
         .clicked()
@@ -158,7 +158,7 @@ impl Snapshot {
                     if let Some(n) = c.removed {
                         ui.label(meta(ui, format!("−{n}")).color(theme::ERROR));
                     }
-                    expanded = snapshot_link(ui, url, "Local snapshot");
+                    expanded = snapshot_link(ui, url, self.source());
                 });
             }
             Item::Branch(branch) => {
@@ -198,7 +198,7 @@ impl Snapshot {
                         ui.label(meta(ui, format!("·  {d} behind")));
                         ui.label(card::code(ui, plain(&self.default)).color(MUTED));
                     }
-                    expanded = snapshot_link(ui, url, "Local snapshot");
+                    expanded = snapshot_link(ui, url, self.source());
                 });
             }
             Item::Ticket(id) => {
@@ -225,6 +225,9 @@ impl Snapshot {
                             card::code(ui, format!("{} → {}", plain(source), plain(target)))
                                 .color(PROSE),
                         );
+                    }
+                    if let Some(review) = &t.review {
+                        ui.label(meta(ui, review));
                     }
                     if !t.description.is_empty() {
                         card::prose(ui, plain(&t.description), false);
@@ -254,7 +257,7 @@ impl Snapshot {
     pub(super) fn snapshot_details(&self, ui: &mut Ui, item: &Item) {
         ui.label(meta(
             ui,
-            format!("Local snapshot · {}", date(&self.captured)),
+            format!("{} · {}", self.source(), date(&self.captured)),
         ));
         if let Item::Ticket(id) = item
             && !id.starts_with("issues/")

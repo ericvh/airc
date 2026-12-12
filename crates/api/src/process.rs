@@ -75,9 +75,20 @@ fn take(bytes: &Collected) -> Vec<u8> {
 /// ended if that is later, and the output is what was read by then. Without
 /// a limit it waits until the pipes close, which can be never.
 pub fn collect_within(
+    child: Child,
+    limit: Option<Duration>,
+    max_bytes: u64,
+) -> io::Result<Option<Output>> {
+    collect_cancellable(child, limit, max_bytes, || false)
+}
+
+/// Like [`collect_within`], also stopping and reaping the child when
+/// `cancelled` returns true during the wait. Cancellation returns `None`.
+pub fn collect_cancellable(
     mut child: Child,
     limit: Option<Duration>,
     max_bytes: u64,
+    cancelled: impl Fn() -> bool,
 ) -> io::Result<Option<Output>> {
     let (done, finished) = mpsc::channel::<()>();
     let stdout = spawn_reader(child.stdout.take(), max_bytes, done.clone());
@@ -87,7 +98,7 @@ pub fn collect_within(
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        if cancelled() || deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let _ = child.kill();
             let _ = child.wait();
             return Ok(None);

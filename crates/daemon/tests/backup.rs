@@ -602,7 +602,10 @@ async fn running_and_stopped_snapshots_gate_deleted_history() {
         live_archive
     );
     let desktop = fs::read_to_string(restored.gui_settings()).unwrap();
-    assert!(desktop.contains("version: 15"));
+    assert!(desktop.contains(&format!(
+        "version: {}",
+        airc_state::settings::desktop::VERSION
+    )));
     assert!(desktop.contains("deleted_local_channels:"));
     assert!(!desktop.contains("retired countdown"));
     for text in ["live countdown", "personal countdown", "remote countdown"] {

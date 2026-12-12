@@ -40,8 +40,9 @@ repository root. Links use the default branch at the time you open them,
 so line numbers can shift as the file changes.
 
 The desktop draws an icon before each reference. It builds the destination
-locally and opens it in the browser when clicked. It does not contact the
-forge to display a reference.
+locally and opens it in the browser when clicked. The reader can enable
+[GitHub previews](gui-messages.md#github-previews) per repository using
+the local GitHub CLI. The channel setting alone makes no network requests.
 
 Messages shown outside their channel, in the activity and saved lists,
 use the channel's setting and the settings of the open channel's

@@ -1,7 +1,7 @@
-//! Read-only, reader-selected indexes. A reference can only select a key
-//! inside the index. Neither a URL nor a path in chat reaches the filesystem.
+//! Read-only projections from GitHub or an offline snapshot chosen by the reader.
 
 mod excerpt;
+pub(crate) mod github;
 #[cfg(test)]
 mod study;
 mod summary;
@@ -113,8 +113,10 @@ impl Forge {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Snapshot {
+    #[serde(skip)]
+    remote: bool,
     version: u32,
     project: String,
     provider: String,
@@ -128,7 +130,7 @@ struct Snapshot {
     tickets: BTreeMap<String, Ticket>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Commit {
     unique: usize,
     subject: String,
@@ -139,15 +141,17 @@ struct Commit {
     removed: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Branch {
     tip: String,
     ahead: Option<usize>,
     behind: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Ticket {
+    #[serde(skip)]
+    review: Option<String>,
     title: String,
     author: String,
     state: String,
@@ -160,6 +164,14 @@ struct Ticket {
 }
 
 impl Snapshot {
+    fn source(&self) -> &'static str {
+        if self.remote {
+            "GitHub"
+        } else {
+            "Local snapshot"
+        }
+    }
+
     fn load(file: &std::path::Path, target: &Target) -> Result<Self, &'static str> {
         use std::io::Read;
         const LIMIT: u64 = 32 << 20;
@@ -266,7 +278,8 @@ impl Snapshot {
             _ => return self.summary(ui, item, url),
         }
         ui.label(caption(format!(
-            "Local snapshot · {}",
+            "{} · {}",
+            self.source(),
             date(&self.captured)
         )));
         Ok(true)
@@ -311,6 +324,7 @@ pub(crate) fn clear(ctx: &Context) {
 }
 
 pub(crate) fn poll(ctx: &Context) {
+    github::finish_frame(ctx);
     let Some(slot) = ctx.data(|d| d.get_temp::<Slot>(key())) else {
         return;
     };
@@ -353,6 +367,9 @@ impl Target {
             response,
             layout,
             |ui| {
+                if github::show(ui, self, url) {
+                    return;
+                }
                 let slot = index(ui.ctx());
                 let (data, error, busy) = {
                     let state = slot.lock().unwrap();
@@ -391,6 +408,7 @@ impl Target {
                     }
                     ui.label(caption(format!("Open {}", literal(url, false))));
                     if !busy {
+                        github::offer(ui, self);
                         ui.horizontal_wrapped(|ui| {
                             if ui
                                 .link(if data.is_some() {

@@ -23,6 +23,9 @@ pub struct Settings {
     pub window: Window,
     /// Clock, send key, and pictures.
     pub preferences: Preferences,
+    /// GitHub CLI and the reader's explicit repository permissions.
+    #[serde(skip_serializing_if = "crate::forge::preview::github::Options::is_empty")]
+    pub(crate) github: crate::forge::preview::github::Options,
     /// Fonts, sizes, and spacing of text.
     pub typography: Typography,
     /// Other local daemon state directories selected from this launcher's window.
@@ -630,13 +633,29 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_v15_leaves_github_previews_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::at(directory.path());
+        let before = "version: 15\npreferences:\n  pictures: false\n";
+        std::fs::write(paths.gui_settings(), before).unwrap();
+        let settings = Settings::open(&paths).unwrap();
+        assert_eq!(settings.version, Version(Settings::VERSION));
+        assert!(!settings.preferences.pictures);
+        assert!(settings.github.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(paths.dir.join("gui.yaml.v15")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
     fn upgrading_v14_keeps_remote_countdowns_until_the_pinned_daemon_confirms_deletion() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::at(directory.path());
         let before = "version: 14\nremote_countdowns:\n  alice:\n    - at_ms: 60000\n      channel: ch:old\n";
         std::fs::write(paths.gui_settings(), before).unwrap();
         let mut settings = Settings::open(&paths).unwrap();
-        assert_eq!(settings.version, Version(15));
+        assert_eq!(settings.version, Version(Settings::VERSION));
         assert_eq!(
             std::fs::read_to_string(paths.dir.join("gui.yaml.v14")).unwrap(),
             before

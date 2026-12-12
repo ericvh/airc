@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-12. The desktop has a local implementation under review.
+Proposed on 2026-12-12. The desktop implements offline previews and opt-in GitHub synchronisation. Verification continues.
 The [interactive prototype](../prototypes/reference-previews.html) uses
 sample data. Open it locally and hover over or focus the references.
 Activating a reference in the prototype shows the example in place.
@@ -37,7 +37,7 @@ interaction and retain their own rules for resolving the target.
    for commands, fenced code and unrelated links.
 2. Prefer an exact commit identified by a recognised GitHub or GitLab
    file permalink on the configured forge. For a bare location, use a
-   snapshot of the repository's default branch and label it with the
+   resolved revision of the repository's default branch and label it with the
    branch, resolved commit and snapshot time. State that the review
    revision is unknown. Never infer a commit from adjacent prose, a
    task, the checked-out branch or a commit's position in a message.
@@ -126,20 +126,50 @@ access change, expiry and daemon or identity switch. An unavailable
 target must not reveal hidden text, authors or membership.
 
 Keep [ADR 0057](0057-file-path-tokens.md)'s rule for plain path tokens.
-Only a recognised forge reference is eligible for source lookup. Start
-with a read-only index of committed Git objects from a repository the
-reader explicitly associates with that forge and project. Build the index
-under reader control. Hover can query the index by commit and validated
-repository-relative path. It cannot probe working files, follow symlinks
-or submodules, run repository code or cause an implicit fetch.
+Only a recognised forge reference is eligible for source lookup. A local
+snapshot can lag behind the forge. For GitHub projects the reader enables,
+use GitHub as the source of current data. Keep the offline importer for
+other projects and for readers who choose local operation.
 
-By default, no hover makes a network request. A later remote provider
-requires a separate opt-in by the reader per identity, origin and
-repository. Explain that requests disclose the viewed target and time.
-Changing the channel forge cannot transfer consent. Use only that
-provider's read operations. Keep credentials out of messages, preview
-content and logs. Do not reuse the [bridge](0023-forge-bridge.md)'s
-authority. With no source, show the existing destination or local summary.
+### GitHub synchronisation
+
+- Start with no network access. In **Settings → Integrations**, show the
+  discovered GitHub CLI path and allow an absolute executable path. An
+  explicit path takes precedence. **Check account** asks GitHub for the
+  current login. Enable individual repositories there or in a preview.
+  Store permission in [desktop settings](../gui-settings.md) for the
+  daemon location, AiRC identity and exact project on `https://github.com`.
+  A channel setting cannot grant permission. Explain that GitHub learns
+  which targets are read and when. Changing forge origin or repository
+  cannot transfer consent. Custom hosts and GitLab keep offline previews.
+- Use the local reader's [GitHub CLI](https://cli.github.com/manual/gh_api)
+  with a fixed host, REST GETs and one fixed read-only GraphQL query.
+  Pass separate arguments. Keep authentication in `gh`. Never use the
+  bridge credentials, start an interactive login, interpret chat as a
+  command, change the working tree or fetch Git refs into a checkout.
+  Suppress raw diagnostics. Read the account on refresh and clear
+  cached results when a different account or access denial is observed.
+- Resolve a moving file reference through the current default branch.
+  Read the Git tree at the returned commit and accept only an exact,
+  regular blob. Never follow symlinks or submodules. A pinned commit
+  must match. Read commit statistics, branch tips and divergence, issue
+  details, and pull request reviews and check results on demand. Match
+  checks to the returned head. A missing result never implies success.
+- Keep at most 24 projections in memory. Share one file across line
+  selections. While a card is open, refresh moving branches, default
+  branch files, short hashes and pull requests after 30 seconds and
+  issues after 60 seconds. Recheck pinned files and full hashes after
+  ten minutes to limit stale access. After the current conversation
+  advances, check its configured repository's moving branch and file
+  references on the next hover. This coalesces bridge pushes without
+  interpreting chat text or polling GitHub after each message.
+- Use conditional GETs for issues, commits and the default branch of
+  a file. Reuse the previous projection on HTTP 304. Display cached
+  content during a refresh and mark stale results after a transient
+  failure. Drop unavailable results. Support **Refresh now** and
+  **Disconnect**. Disconnect cancels remaining steps and discards late
+  responses. Clear cached data on context changes. No remote failure
+  silently substitutes a local file or a different revision.
 
 Bound work off the UI thread. Reuse the [code highlighter](0022-bounded-code-and-patch-previews.md)
 and its plain-text fallback. Cap an excerpt at 16 KiB and 200 lines,
@@ -150,9 +180,16 @@ viewer, daemon, source context and provider. Key code by repository,
 resolved commit and path. Select ranges from that object. Date mutable
 metadata, invalidate changed snapshots and never prefetch a timeline.
 
+Limit each GitHub subprocess to nine seconds and 4 MiB per output stream,
+and a lookup to twenty seconds. Preview regular text blobs up to 512 KiB.
+A recursive tree too large to resolve within these limits leaves the file
+unavailable. Show the aggregate result when a pull request has more than
+ten check contexts.
+
 ## Consequences
 
-A reader can inspect a reference without leaving the discussion. An
+A reader can inspect a reference without leaving the discussion.
+GitHub previews require an authenticated local CLI and repository access. An
 offline participant may see only the destination, particularly for an
 unpublished commit or uncached issue. An unpinned excerpt cannot establish
 what the reviewer saw. The first increment needs no new message format.
@@ -176,7 +213,8 @@ placement and data access are outside that prototype.
 The desktop now renders these references with a shared preview overlay and
 a [private snapshot](../gui-messages.md#making-a-private-snapshot) chosen
 by the reader. The exporter reads committed objects. Optional ticket
-summaries come from a local JSON file. The desktop does not contact a forge.
+summaries in this offline mode come from a local JSON file.
+The separate GitHub provider uses the same desktop cards.
 
 On 2026-12-12, headless desktop tests exercised pointer dwell, keyboard
 focus inside the preview, Escape, switching away and returning, and
@@ -190,6 +228,15 @@ branch movement, exclusion of working changes and symbolic links,
 binary fallback and ahead/behind counts. Tests also exercised both
 providers' URL formats, disjoint ranges, abbreviated hashes, missing
 revisions and repository mismatch.
+
+On 2026-12-12, the [GitHub preview tests](../../crates/gui/src/forge/preview/github/tests.rs)
+ran an executable fixture with simulated API responses. They exercised
+repository permissions, settings persistence, branch invalidation, pinned
+commit mismatches, symlink exclusion, review and check association,
+conditional refresh, logout, stale data, rate limiting and cancellation.
+The opt-in `public_github_smoke` test read a file, an abbreviated commit,
+a branch, an issue and a pull request from the public `cli/cli` project
+with GitHub CLI 2.107.0. Private repository access was not exercised.
 
 Before acceptance, verify the following in the desktop.
 
