@@ -11,6 +11,7 @@
 //! | `signing.json` | Where the journal last ran and the own positions recorded outside it (ADR 0037) |
 //! | `daemon.sock` | The local API, while the daemon runs |
 
+mod lifecycle;
 mod migration;
 mod profile;
 mod saved;
@@ -21,6 +22,7 @@ pub use airc_keys::{Keys, PublicKeys};
 pub use airc_runtime::{Journal, JournalContents, Rehearsal};
 pub(crate) use airc_state::io_at;
 pub use airc_state::{Error, Paths, create_state_dir, replace, upgrade};
+pub use lifecycle::approve_lifecycle;
 pub use migration::MigrationAuthority;
 pub use profile::{Profile, Published};
 pub(crate) use saved::PreparedSaved;

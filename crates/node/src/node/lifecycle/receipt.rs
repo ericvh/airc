@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::{Digest, PublicKey, Registry};
+use airc_crypto::{Digest, PublicKey, Registry, SecretKey};
 use airc_proto::lifecycle::{
-    LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleProof,
-    LifecycleSeatTransfer, SeatTransferStatement,
+    LifecycleApproval, LifecycleApprover, LifecycleAuthorityHead, LifecycleDraft,
+    LifecycleEvidence, LifecycleProof, LifecycleSeatTransfer, SeatTransferStatement,
 };
 use airc_proto::owner::VerifiedOwnerHistory;
-use airc_proto::{ChannelId, Error as ProtocolError, Signable};
+use airc_proto::{ChannelId, Error as ProtocolError, Signable, Signed};
 
 use super::durable::{Learned, LearnedSeats};
 use super::purge::PurgedGroup;
@@ -66,8 +66,21 @@ impl Node {
             .or_else(|_| self.contacts.lifecycle_owner_history(scoped, owner, None))
             .ok()
             .flatten();
-        let signers = SignerEvidence::new(&self.contacts, scoped, proof, history);
-        let seats = SeatEvidence::new(group, &held, proof, &self.registry, learned, signers);
+        let signers = SignerEvidence::new(
+            &self.contacts,
+            scoped,
+            &proof.evidence().genesis.creator,
+            owner,
+            history,
+        );
+        let seats = SeatEvidence::new(
+            group,
+            &held,
+            &proof.evidence().seat_transfers,
+            &self.registry,
+            learned,
+            signers,
+        );
         let originals: BTreeSet<_> = proof
             .evidence()
             .seat_transfers
@@ -86,6 +99,62 @@ impl Node {
         expected: &ChannelId,
         proof: &LifecycleProof,
     ) -> crate::Result<()> {
+        self.check_lifecycle_authorities(
+            expected,
+            proof.evidence(),
+            proof.creating_owner(),
+            proof.creating_owner_history(),
+            proof.approvals(),
+        )
+    }
+
+    /// Endorses the exact draft as one required authority, after checking
+    /// held owner and seat evidence and this group's signing hold. An
+    /// offline signer can approve a detached boundary supplied by a replica.
+    pub fn approve_lifecycle_draft(
+        &mut self,
+        draft: &LifecycleDraft,
+        observer: Option<&PublicKey>,
+        secret: &SecretKey,
+    ) -> crate::Result<Signed<LifecycleApproval>> {
+        let statement = draft.statement();
+        let channel = statement.channel();
+        let signer = self.registry.get(secret.suite)?.sig_public(secret)?;
+        let mut claims = draft
+            .authorities()
+            .iter()
+            .filter(|approval| approval.signer() == &signer);
+        let claim = if let Some(observer) = observer {
+            claims.find(|approval| matches!(approval.approver(), LifecycleApprover::Observer(original) if original == observer))
+        } else {
+            // The creating owner's approval sorts before observer seats.
+            claims.next()
+        }.ok_or(Error::UnavailableSigner)?;
+        self.check_signing_hold(&signer, channel)?;
+        self.check_lifecycle_authorities(
+            channel,
+            draft.evidence(),
+            draft.creating_owner(),
+            draft.creating_owner_history(),
+            draft.authorities(),
+        )?;
+        if let Some(boundary) = &draft.evidence().boundary {
+            self.require_not_deleted(channel)?;
+            if self.channels.contains_key(channel) {
+                self.verify_archive_boundary(statement, boundary)?;
+            }
+        }
+        Ok(Signed::seal(claim, secret, &self.registry)?)
+    }
+
+    fn check_lifecycle_authorities(
+        &mut self,
+        expected: &ChannelId,
+        evidence: &LifecycleEvidence,
+        owner: &PublicKey,
+        supplied_history: Option<&VerifiedOwnerHistory>,
+        approvals: &[LifecycleApproval],
+    ) -> crate::Result<()> {
         let (group, rotations) = seat_history(
             self.channels
                 .get_mut(expected)
@@ -94,25 +163,20 @@ impl Node {
         );
         let received = self.lifecycle.group(expected);
         let scoped = received.map(|group| &group.owners);
-        let owner = proof.creating_owner();
-        let history =
-            self.contacts
-                .lifecycle_owner_history(scoped, owner, proof.creating_owner_history())?;
-        let (creating_owner, observers) = proof
-            .approvals()
-            .split_first()
-            .expect("proof has owner approval");
-        let signers = SignerEvidence::new(&self.contacts, scoped, proof, history);
+        let history = self
+            .contacts
+            .lifecycle_owner_history(scoped, owner, supplied_history)?;
+        let (creating_owner, observers) = approvals.split_first().expect("expected owner approval");
+        let creator = &evidence.genesis.creator;
+        let signers = SignerEvidence::new(&self.contacts, scoped, creator, owner, history);
         let seats = SeatEvidence::new(
             group,
             &rotations,
-            proof,
+            &evidence.seat_transfers,
             &self.registry,
             received.map(|group| &group.seats),
             signers,
         );
-
-        let creator = &proof.evidence().genesis.creator;
         let creator_tip = if creator == owner {
             let by_owner_history = matches!(
                 creating_owner.head(),
@@ -131,8 +195,7 @@ impl Node {
                 return Err(Error::UnavailableSigner);
             }
         }
-        if proof
-            .approvals()
+        if approvals
             .iter()
             .any(|approval| !signers.accepts(approval.signer()))
         {
@@ -174,15 +237,15 @@ impl<'a> SignerEvidence<'a> {
     fn new(
         contacts: &'a Contacts,
         scoped: Option<&'a Contacts>,
-        proof: &'a LifecycleProof,
+        creator: &'a PublicKey,
+        owner: &PublicKey,
         history: Option<&'a VerifiedOwnerHistory>,
     ) -> Self {
-        let creator = &proof.evidence().genesis.creator;
         Self {
             contacts,
             scoped,
             history,
-            self_owned_creator: (creator == proof.creating_owner()).then_some(creator),
+            self_owned_creator: (creator == owner).then_some(creator),
         }
     }
 
@@ -237,7 +300,7 @@ impl<'a> SeatEvidence<'a> {
     fn new(
         group: SeatHistory<'a>,
         held: &'a Rotations,
-        proof: &'a LifecycleProof,
+        transfers: &'a [LifecycleSeatTransfer],
         registry: &'a Registry,
         learned: Option<&'a LearnedSeats>,
         signers: SignerEvidence<'a>,
@@ -249,9 +312,7 @@ impl<'a> SeatEvidence<'a> {
             signers,
             held,
             held_successors: held.values().map(|(successor, _)| successor).collect(),
-            supplied: proof
-                .evidence()
-                .seat_transfers
+            supplied: transfers
                 .iter()
                 .map(|transfer| {
                     let statement = transfer.statement();

@@ -412,7 +412,8 @@ The lifecycle tools use the same signed statements and proofs as the CLI.
 The preview and status tools require the primary identity. Proof
 submission requires the exact group token and the group-administration
 connection. The final part can make the group read-only or start local
-purge under a signed deletion. [Lifecycle requests](daemon.md#channel-lifecycle-requests)
+purge under a signed deletion. Authorities sign with the stopped-state
+CLI and hand back the signed files for submission. [Lifecycle requests](daemon.md#channel-lifecycle-requests)
 
 ### Operations kept in the CLI and local clients
 

@@ -29,9 +29,11 @@ routing. The daemon removes managed history files and channel-indexed
 preferences. Backups check that reclamation before copying. Full and
 compact invitations can retrieve proofs from their issuer after a closure.
 The CLI and MCP prepare drafts, submit signed proofs, and report the
-local decision and purge through the same daemon operations. Client
-signing and desktop integration, proactive SSH client cache cleanup,
-and abandoned staging files outside the history directory remain open.
+local decision and purge through the same daemon operations. The CLI
+also signs approvals in stopped state directories and assembles proofs
+from collected approvals. Desktop integration, terminal wait results,
+proactive SSH client cache cleanup, and abandoned staging files outside
+the history directory remain open.
 The accepted [channel guide ADR](adr/0073-channel-guides.md)
 covers staged MCP admission, delayed control keys, mixed builds, and
 guide refresh after context compaction in Codex and Claude Code.

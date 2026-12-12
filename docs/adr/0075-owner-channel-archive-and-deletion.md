@@ -25,9 +25,11 @@ desktop countdowns and legacy mutes. Full and compact invitations give
 proof-only access after closure. The local API previews archives,
 prepares deletion statements, submits detached proofs, and reports the
 selected decision and local purge. The CLI and MCP use those operations
-for draft and signed proof files. Client signing and desktop integration,
-proactive SSH client cache cleanup, and abandoned staging files outside
-the history directory remain open.
+for drafts and signed proof submission. The stopped-state CLI supports
+creating-owner and permanent-observer approval of an exact draft,
+standalone approval files, and proof assembly. Desktop integration,
+terminal wait results, proactive SSH client cache cleanup, and abandoned
+staging files outside the history directory remain open.
 
 ## Context
 
@@ -641,6 +643,12 @@ signed ranges invalidates the proof.
 The Protocol, Node, Runtime, Daemon, and Mailbox suites and strict Clippy
 passed. Two further mutations failed the checks for portable proof
 precedence and structural role authority.
+
+The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
+runs archive and deletion through real commands. It assembles an archive
+with the creating owner, collects deletion approvals from the owner and
+an independent offline observer, resumes an MCP upload from the CLI,
+and checks the decision after a daemon restart.
 
 Verify these cases before release.
 

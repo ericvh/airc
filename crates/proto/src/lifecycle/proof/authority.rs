@@ -28,16 +28,66 @@ pub(super) fn verify(
     canonical: bool,
     registry: &Registry,
 ) -> Result<Verified> {
-    let observers = if statement.action() == &LifecycleAction::Delete {
-        evidence.genesis.observers.as_slice()
-    } else {
-        &[]
-    };
-    if evidence.approvals.len() != 1 + observers.len() {
+    if evidence.approvals.len() != 1 + required_observers(statement, evidence).len() {
         return Err(Error::Invalid(
             "lifecycle proof needs every required approval",
         ));
     }
+    let Expected {
+        mut seats,
+        owner_history,
+    } = resolve(statement, evidence, owner, canonical, registry)?;
+    let mut approvals = Vec::with_capacity(evidence.approvals.len());
+    for signed in std::mem::take(&mut evidence.approvals) {
+        let approval = statement.check_approval(&signed, registry)?;
+        let (signer, head) = seats.remove(approval.approver()).ok_or(Error::Invalid(
+            "lifecycle approval names an unrequired or already approved authority",
+        ))?;
+        if approval.signer() != &signer || approval.head() != &head {
+            return Err(Error::Invalid(
+                "lifecycle approval does not match its authority path",
+            ));
+        }
+        approvals.push((approval, signed));
+    }
+    if canonical {
+        if !approvals.is_sorted_by(|left, right| left.0.approver() < right.0.approver()) {
+            return Err(Error::NonCanonical);
+        }
+    } else {
+        approvals.sort_unstable_by(|left, right| left.0.approver().cmp(right.0.approver()));
+    }
+    let (approvals, signatures) = approvals.into_iter().unzip();
+    evidence.approvals = signatures;
+    Ok(Verified {
+        approvals,
+        owner_history,
+    })
+}
+
+pub(super) struct Expected {
+    pub(super) seats: BTreeMap<LifecycleApprover, (PublicKey, LifecycleAuthorityHead)>,
+    pub(super) owner_history: Option<VerifiedOwnerHistory>,
+}
+
+fn required_observers<'a>(
+    statement: &LifecycleStatement,
+    evidence: &'a LifecycleEvidence,
+) -> &'a [crate::Observer] {
+    if statement.action() == &LifecycleAction::Delete {
+        evidence.genesis.observers.as_slice()
+    } else {
+        &[]
+    }
+}
+
+pub(super) fn resolve(
+    statement: &LifecycleStatement,
+    evidence: &mut LifecycleEvidence,
+    owner: &PublicKey,
+    canonical: bool,
+    registry: &Registry,
+) -> Result<Expected> {
     check_max(
         "lifecycle seat transfers",
         limits::MAX_LIFECYCLE_SEAT_TRANSFERS,
@@ -105,7 +155,7 @@ pub(super) fn verify(
         }
     }
     seats.insert(LifecycleApprover::CreatingOwner, creating_owner);
-    for observer in observers {
+    for observer in required_observers(statement, evidence) {
         seats.insert(
             LifecycleApprover::Observer(observer.identity.clone()),
             paths.follow(&observer.identity, registry)?,
@@ -117,30 +167,8 @@ pub(super) fn verify(
         ));
     }
 
-    let mut approvals = Vec::with_capacity(evidence.approvals.len());
-    for signed in std::mem::take(&mut evidence.approvals) {
-        let approval = statement.check_approval(&signed, registry)?;
-        let (signer, head) = seats.remove(approval.approver()).ok_or(Error::Invalid(
-            "lifecycle approval names an unrequired or already approved authority",
-        ))?;
-        if approval.signer() != &signer || approval.head() != &head {
-            return Err(Error::Invalid(
-                "lifecycle approval does not match its authority path",
-            ));
-        }
-        approvals.push((approval, signed));
-    }
-    if canonical {
-        if !approvals.is_sorted_by(|left, right| left.0.approver() < right.0.approver()) {
-            return Err(Error::NonCanonical);
-        }
-    } else {
-        approvals.sort_unstable_by(|left, right| left.0.approver().cmp(right.0.approver()));
-    }
-    let (approvals, signatures) = approvals.into_iter().unzip();
-    evidence.approvals = signatures;
-    Ok(Verified {
-        approvals,
+    Ok(Expected {
+        seats,
         owner_history,
     })
 }

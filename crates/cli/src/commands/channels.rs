@@ -4,14 +4,20 @@ use airc_api::api::{self, Request};
 use airc_api::text;
 use serde_json::Value;
 
-use super::Session;
+use super::{Passphrases, Session};
 use crate::args::{ChannelCommand, ChannelGuideCommand, ContactCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
 
-pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
+pub(super) fn execute(
+    command: ChannelCommand,
+    session: &Session,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
     match command {
+        ChannelCommand::LifecycleApprove(args) => super::lifecycle::approve(session, input, args),
+        ChannelCommand::LifecycleCertify(args) => super::lifecycle::certify(args),
         ChannelCommand::Archive {
             channel,
             accept_partial,

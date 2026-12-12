@@ -515,6 +515,15 @@ impl Saved {
         });
     }
 
+    /// Tracks channels saved by the daemon before replaying the journal.
+    pub(crate) fn track_channels(&self, node: &mut airc_node::Node) {
+        for token in &self.channels {
+            if let Some(channel) = crate::text::parse_channel(token) {
+                node.join(&channel);
+            }
+        }
+    }
+
     /// Reads `state.json` without replacing it. Empty if the file does not exist.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
         Ok(Self::prepare(paths)?.saved)

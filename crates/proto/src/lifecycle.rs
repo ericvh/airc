@@ -18,12 +18,15 @@ mod transfer;
 
 pub use archive::{ArchiveBoundary, ArchiveStructuralRange};
 pub use exchange::{LifecycleExchange, LifecycleProofRef};
-pub use proof::{LifecycleEvidence, LifecycleProof};
+pub use proof::{LifecycleDraft, LifecycleEvidence, LifecycleProof};
 pub use transfer::{LifecycleSeatTransfer, SeatTransferStatement};
 
 const STATEMENT_DOMAIN: &str = "airc/channel-lifecycle-statement/v1";
 detached! {
     STATEMENT: "channel lifecycle statement", 1, limits::MAX_LIFECYCLE_STATEMENT_BYTES;
+}
+detached! {
+    APPROVAL: "channel lifecycle approval", 1, limits::MAX_LIFECYCLE_APPROVAL_FILE_BYTES;
 }
 
 /// A transition of the group named by a lifecycle statement.
@@ -253,7 +256,7 @@ pub enum LifecycleAuthorityHead {
     SeatTransfer(Digest),
 }
 
-/// One signed endorsement of a lifecycle statement by a claimed authority.
+/// The payload signed by a lifecycle authority over an exact statement.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct LifecycleApproval {
     statement: Digest,
@@ -263,6 +266,16 @@ pub struct LifecycleApproval {
 }
 
 impl LifecycleApproval {
+    /// Encodes a signed endorsement as a versioned file.
+    pub fn to_file(signed: &Signed<Self>) -> Result<Vec<u8>> {
+        APPROVAL.encode(signed)
+    }
+
+    /// Reads the exact signed endorsement for later statement verification.
+    pub fn from_file(bytes: &[u8]) -> Result<Signed<Self>> {
+        APPROVAL.decode(bytes)
+    }
+
     /// The authority that the signer claims.
     pub fn approver(&self) -> &LifecycleApprover {
         &self.approver

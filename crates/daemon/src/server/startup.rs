@@ -68,11 +68,7 @@ pub(super) fn prepare_core(
             held.insert(public, sub);
         }
     }
-    for token in &saved.current().channels {
-        if let Some(id) = text::parse_channel(token) {
-            node.join(&id);
-        }
-    }
+    saved.current().track_channels(&mut node);
     node.restore_journal(contents.checkpoint.as_ref(), contents.records)?;
     node.restored();
     crate::history_files::restore(paths, &mut node);

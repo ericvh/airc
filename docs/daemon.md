@@ -896,6 +896,8 @@ shapes used by JSON clients.
 | `channel forge CHANNEL [--sub SUBCHANNEL] (--github REPO \| --gitlab REPO [--url URL] \| --clear)` | As an admin, set or clear the forge whose references the channel's messages link. See [forge.md](forge.md) |
 | `channel archive CHANNEL [--accept-partial] [--wait-ms MS] [--out FILE]` | Preview an archive and prepare its exact boundary for signing |
 | `channel delete CHANNEL [--out FILE]` | Prepare the exact group deletion statement for approval |
+| `channel lifecycle-approve archive\|delete --draft FILE --confirm CHANNEL_TOKEN --to FILE [--complete]` | Sign an approval with a stopped identity. With `--complete`, write the assembled proof |
+| `channel lifecycle-certify --draft FILE --approval FILE... --to FILE` | Assemble and verify a proof from existing approvals |
 | `channel archive\|delete CHANNEL --proof FILE --confirm CHANNEL_TOKEN` | Submit a matching signed proof. Use `--proof -` to read its binary bytes from stdin |
 | `channel lifecycle CHANNEL` | Report the selected archive or deletion and local purge state |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
@@ -1281,6 +1283,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `channel direct` | channel |
 | `channel migrate` | successor, or `-` while cutovers dispute it |
 | `channel archive`, `channel delete`, `channel lifecycle` | exact channel token |
+| `channel lifecycle-approve`, `channel lifecycle-certify` | output file path |
 | `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery` | owner ID |
 | `owner endorse` | signer |
 | `owner submit` | owner ID |
@@ -1539,7 +1542,7 @@ for the host's responsibility when giving a helper access.
 `airc channel archive` previews the held history and `airc channel delete`
 prepares an unsigned statement. Both can write a JSON file with
 `--out FILE`. A partial preview also needs `--accept-partial` to include
-the statement for the signing authorities. Supply
+the statement for the signing authorities. Submit
 the assembled binary proof with `--proof FILE` and the exact `ch:…` token
 with `--confirm`. The command checks the action and group before submitting
 the proof through one daemon connection. `--plain` prints the group token.
@@ -1550,6 +1553,45 @@ accepts a tracked name or a channel token. Use the exact token to inspect
 a purged tombstone. Requesting a draft or submitting proof bytes conveys
 no signing authority. The daemon checks the latest verified creating
 owner and permanent observer evidence before selecting a decision.
+
+For an archive, prepare the draft on a replica. Give it to the creating
+owner, who runs the approval command with their daemon stopped. Take the
+proof back to the replica to apply it. An owner who tracks the group
+must have the history included in the draft. If their replica lacks
+that history, catch up or prepare a new draft from the owner's held
+history before signing. An offline owner with no replica can sign the
+boundary prepared by a trusted replica. In the examples, `"$group"` is
+the exact `ch:…` token.
+
+```sh
+airc channel archive "$group" --out archive.json
+airc channel lifecycle-approve archive --draft archive.json --confirm "$group" --complete --to archive.proof
+airc channel archive "$group" --proof archive.proof --confirm "$group"
+```
+
+For deletion, give the same draft to the creating owner and every permanent
+observer. Each signs with their daemon stopped and returns an approval file.
+Repeat `--approval` for every signature when assembling the proof. Any
+holder of the draft and approvals can assemble it without private keys.
+
+```sh
+airc channel delete "$group" --out delete.json
+airc channel lifecycle-approve delete --draft delete.json --confirm "$group" --to owner.approval
+airc channel lifecycle-approve delete --draft delete.json --confirm "$group" --to observer.approval
+airc channel lifecycle-certify --draft delete.json --approval owner.approval --approval observer.approval --to delete.proof
+airc channel delete "$group" --proof delete.proof --confirm "$group"
+```
+
+For a group with no permanent observers, the owner can use `--complete`
+as in the archive example. An authority can also combine their signature
+with other approval files by using `--complete` and repeating `--approval`.
+Pass `--observer` with the original identity to select a specific observer
+seat. If authority has changed, pass the creating owner's authenticated
+history through repeatable `--owner-record FILE` in chain order and any
+detached seat transfers through repeatable `--seat-transfer FILE` for both
+approval and assembly. Detached seat transfers must already have been
+prepared and signed by the two keys in the transfer. Approval and proof outputs require new files.
+`--plain` prints the output file path for approval and assembly.
 
 | Operation | Result |
 |---|---|

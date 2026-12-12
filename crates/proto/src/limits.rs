@@ -40,6 +40,8 @@ pub const MAX_SCOPE_CHANNELS: usize = 64;
 pub const MAX_LIFECYCLE_STATEMENT_BYTES: usize = 1024;
 /// Maximum signed payload size of one lifecycle approval.
 pub const MAX_LIFECYCLE_APPROVAL_BYTES: usize = 8 * 1024;
+/// Largest detached lifecycle approval file including its signature.
+pub const MAX_LIFECYCLE_APPROVAL_FILE_BYTES: usize = 2 * MAX_LIFECYCLE_APPROVAL_BYTES;
 /// Maximum encoded size of a detached lifecycle transfer with both signatures.
 pub const MAX_LIFECYCLE_TRANSFER_BYTES: usize = 32 * 1024;
 /// Most detached seat transfers in a group lifecycle proof.

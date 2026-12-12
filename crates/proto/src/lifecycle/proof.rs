@@ -32,6 +32,103 @@ pub struct LifecycleEvidence {
     pub owner_history: Vec<OwnerRecord>,
 }
 
+/// An exact lifecycle statement and the portable authority paths used to
+/// prepare its approvals. A local signer also verifies what its replica knows.
+pub struct LifecycleDraft {
+    statement: LifecycleStatement,
+    evidence: LifecycleEvidence,
+    creating_owner: PublicKey,
+    authorities: Vec<LifecycleApproval>,
+    owner_history: Option<VerifiedOwnerHistory>,
+}
+
+impl LifecycleDraft {
+    /// Validates a draft's genesis, archive boundary, and authority paths.
+    pub fn new(
+        statement: LifecycleStatement,
+        genesis: Genesis,
+        boundary: Option<ArchiveBoundary>,
+        seat_transfers: Vec<LifecycleSeatTransfer>,
+        owner_history: Vec<OwnerRecord>,
+        registry: &Registry,
+    ) -> Result<Self> {
+        let creating_owner = check_genesis(&statement, &genesis, registry)?;
+        check_boundary(&statement, &genesis, boundary.as_ref(), registry)?;
+        let mut evidence = LifecycleEvidence {
+            genesis,
+            boundary,
+            seat_transfers,
+            owner_history,
+            approvals: Vec::new(),
+        };
+        let expected =
+            authority::resolve(&statement, &mut evidence, &creating_owner, false, registry)?;
+        let commitment = statement.commitment(registry)?;
+        let authorities: Vec<_> = expected
+            .seats
+            .into_iter()
+            .map(|(approver, (signer, head))| LifecycleApproval {
+                statement: commitment.clone(),
+                approver,
+                head,
+                signer,
+            })
+            .collect();
+        // Reserve space for the required approval files. An embedded
+        // approval uses at most the bytes of its detached form, including
+        // the sequence prefix (the number of authorities fits one byte).
+        let unsigned = crate::encoding::Detached {
+            max: PROOF.max - authorities.len() * limits::MAX_LIFECYCLE_APPROVAL_FILE_BYTES,
+            ..PROOF
+        };
+        with_encoding(&statement, &evidence, registry, |encoding| {
+            unsigned.check_size(encoding)
+        })?;
+        Ok(Self {
+            statement,
+            evidence,
+            creating_owner,
+            authorities,
+            owner_history: expected.owner_history,
+        })
+    }
+
+    /// The exact group and decision being approved.
+    pub fn statement(&self) -> &LifecycleStatement {
+        &self.statement
+    }
+
+    /// The unsigned evidence needed by the signers and by the final proof.
+    pub fn evidence(&self) -> &LifecycleEvidence {
+        &self.evidence
+    }
+
+    /// The original root accountable for the group's creator.
+    pub fn creating_owner(&self) -> &PublicKey {
+        &self.creating_owner
+    }
+
+    /// The unsigned approval payloads required by the portable authority paths.
+    pub fn authorities(&self) -> &[LifecycleApproval] {
+        &self.authorities
+    }
+
+    /// Verified owner history supplied for the genesis owner.
+    pub fn creating_owner_history(&self) -> Option<&VerifiedOwnerHistory> {
+        self.owner_history.as_ref()
+    }
+
+    /// Assembles all required approvals into a portable lifecycle proof.
+    pub fn certify(
+        mut self,
+        approvals: Vec<Signed<LifecycleApproval>>,
+        registry: &Registry,
+    ) -> Result<LifecycleProof> {
+        self.evidence.approvals = approvals;
+        LifecycleProof::new(self.statement, self.evidence, registry)
+    }
+}
+
 /// A lifecycle decision verified against its detached evidence. A recipient
 /// compares the claimed authority with its latest trusted evidence before
 /// accepting the decision. Archive ancestry requires the replica's logs.
@@ -64,7 +161,9 @@ impl LifecycleProof {
     ) -> Result<Self> {
         let creating_owner = check_genesis(&statement, &evidence.genesis, registry)?;
         let proof = Self::verify(statement, evidence, creating_owner, false, registry)?;
-        proof.with_encoding(registry, |encoding| PROOF.check_size(encoding))?;
+        with_encoding(&proof.statement, &proof.evidence, registry, |encoding| {
+            PROOF.check_size(encoding)
+        })?;
         Ok(proof)
     }
 
@@ -138,44 +237,8 @@ impl LifecycleProof {
 
     /// Encodes the proof with its version byte and bounded evidence.
     pub fn to_bytes(&self, registry: &Registry) -> Result<Vec<u8>> {
-        self.with_encoding(registry, |encoding| PROOF.encode(encoding))
-    }
-
-    fn with_encoding<T>(
-        &self,
-        registry: &Registry,
-        use_encoding: impl FnOnce(&Encoding<'_>) -> Result<T>,
-    ) -> Result<T> {
-        let evidence = &self.evidence;
-        let statement = self.statement.to_bytes(registry)?;
-        let genesis = encode(&evidence.genesis)?;
-        check_max(
-            "lifecycle genesis",
-            limits::MAX_ENVELOPE_BYTES,
-            genesis.len(),
-        )?;
-        let boundary = evidence
-            .boundary
-            .as_ref()
-            .map(ArchiveBoundary::to_bytes)
-            .transpose()?;
-        let transfers: Vec<_> = evidence
-            .seat_transfers
-            .iter()
-            .map(LifecycleSeatTransfer::to_bytes)
-            .collect::<Result<_>>()?;
-        let history: Vec<_> = evidence
-            .owner_history
-            .iter()
-            .map(OwnerRecord::to_bytes)
-            .collect::<Result<_>>()?;
-        use_encoding(&Encoding {
-            statement: &statement,
-            genesis: &genesis,
-            boundary: boundary.as_deref(),
-            approvals: &evidence.approvals,
-            seat_transfers: &transfers.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-            owner_history: &history.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        with_encoding(&self.statement, &self.evidence, registry, |encoding| {
+            PROOF.encode(encoding)
         })
     }
 
@@ -212,30 +275,12 @@ impl LifecycleProof {
         canonical: bool,
         registry: &Registry,
     ) -> Result<Self> {
-        match (statement.action(), &evidence.boundary) {
-            (
-                LifecycleAction::Archive { .. }
-                | LifecycleAction::ArchiveWithStructuralRanges { .. },
-                Some(boundary),
-            ) => {
-                statement.check_archive_boundary(boundary, registry)?;
-                if boundary.is_structural(&evidence.genesis.creator, 0)
-                    || !boundary
-                        .history()
-                        .heads()
-                        .iter()
-                        .any(|head| head.author == evidence.genesis.creator)
-                {
-                    return Err(Error::Invalid("archive boundary requires the genesis"));
-                }
-            }
-            (LifecycleAction::Delete, None) => {}
-            _ => {
-                return Err(Error::Invalid(
-                    "lifecycle proof has the wrong boundary evidence",
-                ));
-            }
-        }
+        check_boundary(
+            &statement,
+            &evidence.genesis,
+            evidence.boundary.as_ref(),
+            registry,
+        )?;
         let verified = authority::verify(
             &statement,
             &mut evidence,
@@ -250,6 +295,76 @@ impl LifecycleProof {
             verified,
         })
     }
+}
+
+fn check_boundary(
+    statement: &LifecycleStatement,
+    genesis: &Genesis,
+    evidence: Option<&ArchiveBoundary>,
+    registry: &Registry,
+) -> Result<()> {
+    match (statement.action(), evidence) {
+        (
+            LifecycleAction::Archive { .. } | LifecycleAction::ArchiveWithStructuralRanges { .. },
+            Some(boundary),
+        ) => {
+            statement.check_archive_boundary(boundary, registry)?;
+            if boundary.is_structural(&genesis.creator, 0)
+                || !boundary
+                    .history()
+                    .heads()
+                    .iter()
+                    .any(|head| head.author == genesis.creator)
+            {
+                return Err(Error::Invalid("archive boundary requires the genesis"));
+            }
+        }
+        (LifecycleAction::Delete, None) => {}
+        _ => {
+            return Err(Error::Invalid(
+                "lifecycle proof has the wrong boundary evidence",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn with_encoding<T>(
+    statement: &LifecycleStatement,
+    evidence: &LifecycleEvidence,
+    registry: &Registry,
+    use_encoding: impl FnOnce(&Encoding<'_>) -> Result<T>,
+) -> Result<T> {
+    let statement = statement.to_bytes(registry)?;
+    let genesis = encode(&evidence.genesis)?;
+    check_max(
+        "lifecycle genesis",
+        limits::MAX_ENVELOPE_BYTES,
+        genesis.len(),
+    )?;
+    let boundary = evidence
+        .boundary
+        .as_ref()
+        .map(ArchiveBoundary::to_bytes)
+        .transpose()?;
+    let transfers: Vec<_> = evidence
+        .seat_transfers
+        .iter()
+        .map(LifecycleSeatTransfer::to_bytes)
+        .collect::<Result<_>>()?;
+    let history: Vec<_> = evidence
+        .owner_history
+        .iter()
+        .map(OwnerRecord::to_bytes)
+        .collect::<Result<_>>()?;
+    use_encoding(&Encoding {
+        statement: &statement,
+        genesis: &genesis,
+        boundary: boundary.as_deref(),
+        approvals: &evidence.approvals,
+        seat_transfers: &transfers.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        owner_history: &history.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    })
 }
 
 fn check_genesis(
