@@ -137,7 +137,8 @@ starts at login. **Stop…** asks for confirmation and explains what stops.
 
 | Action | Command and effect |
 |---|---|
-| **Start** | `airc service start` |
+| **Start** with no saved service | `airc service start` registers the daemon for login. |
+| **Start** a stopped service | `airc service restart` reuses the saved command, launch options and login setting. |
 | **Restart** a service | `airc service restart` |
 | **Restart** a daemon started outside the service | `airc daemon stop` then `airc service start`. The new service loses the previous launch options. |
 | **Stop…** | `airc daemon stop`. A registered service starts again at the next login. |
@@ -153,6 +154,17 @@ daemon is left running and the window shows why. The check cannot test
 operations that need secret keys. If the service then fails to start,
 for example because a passphrase file is missing, the daemon stays
 stopped and the window shows why.
+
+On macOS a client built from source also checks for an update at launch
+and before **Start** or **Restart**. If the saved service points to
+`~/.local/bin/airc`, AiRC can replace that file with the `airc` beside
+`airc-gui`. The command must report the same full build version as the
+client, pass `daemon check` for this state folder and be at least as
+recent as the installed release. This uses the [same install lock and
+atomic replacement](#how-the-macos-bundle-installs-the-command) as the
+bundle. The source build leaves symbolic links and other service paths
+alone. A running service picks up the replacement automatically. A
+stopped service stays stopped until started.
 
 If the registered executable no longer exists, **Start** registers the
 service again with `airc service stop` followed by `airc service start`.

@@ -8,7 +8,7 @@
 body {
   margin:0; display:flex; flex-direction:column; height:100dvh;
   background:#101013; color:#ededf1; font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  color-scheme:dark; --tone:#97dbc3; --wash:#273d38;
+  color-scheme:dark; --tone:#c8ccff; --wash:#393b54;
 }
 body:has(#pink:checked):has(#accents:not([hidden])) {--tone:#ff9cbd; --wash:#50323e}
 header {background:#19191d; border-bottom:1px solid #35353b}
@@ -52,7 +52,7 @@ footer {color:#aeadba; line-height:1.5; padding:16px 24px 32px; font-size:13px}
   <button id="next" aria-label="Next icon group">→</button>
 </div>
 <fieldset id="accents" aria-label="Accent">
-  <label><input type="radio" name="tone" checked><i style="background:#97dbc3"></i>Mint</label>
+  <label><input type="radio" name="tone" id="lavender" checked><i style="background:#c8ccff"></i>Lavender</label>
   <label><input type="radio" name="tone" id="pink"><i style="background:#ed79a2"></i>Pink</label>
 </fieldset>
 <fieldset aria-label="Display size">
@@ -87,7 +87,7 @@ function show() {
   const {size, data} = images[variant];
   sheet.style.setProperty("--app", size[0]/2+"px");
   [sheet.width, sheet.height] = size;
-  sheet.alt = title + (section ? " · " + section : "") + (accents.hidden ? "" : variant ? " · Pink" : " · Mint");
+  sheet.alt = title + (section ? " · " + section : "") + (accents.hidden ? "" : variant ? " · Pink" : " · Lavender");
   sheet.src = "data:image/png;base64,"+data;
 }
 function step(delta) {

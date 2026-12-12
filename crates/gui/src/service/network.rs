@@ -422,8 +422,6 @@ impl DaemonPane {
             Job::Restart
         } else if status.is_some() {
             Job::Adopt
-        } else if self.service.as_ref().is_some_and(super::Service::stale) {
-            Job::Reinstall
         } else {
             Job::Start
         };

@@ -14,7 +14,7 @@ use crate::theme::{MUTED, TEXT, caption};
 use crate::widgets;
 
 /// Width the accent swatches take.
-const SWATCHES: f32 = 330.0;
+const SWATCHES: f32 = 368.0;
 
 /// The name of the Command key, for which the fonts hold no glyph.
 const COMMAND: &str = if cfg!(target_os = "macos") {
@@ -55,11 +55,11 @@ pub(super) fn appearance(ui: &mut Ui, next: &mut Preferences) {
     });
 }
 
-/// The named accents in one line, the system's where the platform has
-/// one, then any colour.
+/// Let the swatches wrap before they run into the label on a narrow window.
 fn accent(ui: &mut Ui, accent: &mut Accent) {
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    let layout = Layout::right_to_left(Align::Center).with_main_wrap(true);
+    ui.with_layout(layout, |ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
         let mut rgb = match *accent {
             Accent::Custom(rgb) => rgb,
             other => other.colour().unwrap_or([52, 120, 246]),
@@ -77,7 +77,7 @@ fn accent(ui: &mut Ui, accent: &mut Accent) {
         {
             *accent = Accent::System;
         }
-        for named in Accent::NAMED.into_iter().rev() {
+        for named in Accent::swatches().rev() {
             // The colour as chosen: the tones the interface draws it in
             // differ in lightness and would not tell two accents apart as
             // well.
@@ -88,6 +88,33 @@ fn accent(ui: &mut Ui, accent: &mut Accent) {
             }
         }
     });
+}
+
+#[test]
+fn accent_swatches_fit_the_control_column() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    for width in [240.0, SWATCHES] {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(width);
+            ui.set_height(0.0);
+            let left = ui.max_rect().left();
+            accent(ui, &mut Accent::default());
+            assert!(ui.min_rect().left() >= left);
+            assert_eq!(ui.min_rect().height() < 44.0, width == SWATCHES);
+        });
+        output.textures_delta.clear();
+        let colours: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Circle(circle) if circle.radius == 7.0 => Some(circle.fill),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(colours.len(), Accent::swatches().count());
+        assert!(colours.contains(&crate::theme::Palette::default().source));
+    }
 }
 
 /// A round swatch of `colour`, ringed when `selected`.

@@ -480,7 +480,7 @@ mod tests {
             15,
             "Patch review",
             "Patch pane    /    File selection and line changes",
-            "MINT",
+            "LAVENDER",
         );
     }
 

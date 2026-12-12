@@ -29,7 +29,7 @@ preferences:
   do_not_disturb: false          # true shows no desktop notifications
   notification_content: full     # or generic for "New message" only
   update_check: true             # check for new releases daily, absent until answered
-  accent: mint                   # blue, purple, pink, red, orange, yellow, green, graphite, system, or "#rrggbb"
+  accent: "#454b83"              # Lavender. Quote custom hex colours.
 typography:
   font: lato          # or ubuntu, egui's own face
   size: 15.0          # message text in points, 10 to 28
@@ -38,6 +38,11 @@ typography:
   message_gap: 8.0    # points between messages of one author, 0 to 32
   group_gap: 14.0     # points above an author's first message, 0 to 48
 ```
+
+If `accent` is absent, AiRC uses Lavender (`"#454b83"`). The other swatches
+use `mint`, `blue`, `purple`, `pink`, `red`, `orange`, `yellow`, `green` and
+`graphite`. Use `system` to follow macOS or a quoted `"#rrggbb"` value to
+choose a custom colour.
 
 ## Typography
 
@@ -130,7 +135,7 @@ version before the upgrade. New fields take their defaults.
 | 13 | Track handled legacy notification mutes by daemon location and identity. Keep the version 12 rules as a local fallback. Upgrading sends no rules. |
 | 12 | Store `remote_countdowns` by pinned SSH identity. Version 11 had no daemon identity, so its countdowns stay in the local list. |
 | 11 | Keep running `countdowns` started in this client. |
-| 10 | Add `preferences.accent` (default `mint`). Drop `typography.measure` because rows wrap to a fraction of the available width. |
+| 10 | Add `preferences.accent` (originally `mint`). Drop `typography.measure` because rows wrap to a fraction of the available width. |
 | 9 | Add `preferences.notification_content` (default `full`). |
 | 8 | Add `preferences.update_check` and `update_checked_ms`. |
 | 7 | Add `preferences.do_not_disturb` and `muted`. |

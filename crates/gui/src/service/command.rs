@@ -9,7 +9,7 @@ use airc_api::process::output_within;
 use airc_state::Paths;
 use airc_state::files::same_bytes;
 
-use super::{Failure, Job, Keys, SERVICE, Suite};
+use super::{Failure, Job, Keys, SERVICE, Service, Suite};
 
 /// File name of the command.
 const NAME: &str = if cfg!(windows) { "airc.exe" } else { "airc" };
@@ -30,13 +30,19 @@ fn limit(args: &[&str]) -> Option<Duration> {
     (!args.contains(&"--credential-store")).then_some(INVOKE_LIMIT)
 }
 
+/// The command beside this executable, if present.
+fn beside() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let command = exe.parent()?.join(NAME);
+    command.is_file().then_some(command)
+}
+
 /// The command an application bundle holds beside this executable.
 fn bundled() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let in_bundle = dir.ends_with("Contents/MacOS");
-    let command = dir.join(NAME);
-    (in_bundle && command.is_file()).then_some(command)
+    beside().filter(|path| {
+        path.parent()
+            .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+    })
 }
 
 /// Where the bundled command is installed: `~/.local/bin/airc`.
@@ -54,9 +60,6 @@ pub(super) fn tool() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(NAME)));
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let known = [
         home.as_ref().map(|home| home.join(".cargo/bin")),
@@ -70,7 +73,7 @@ pub(super) fn tool() -> Option<PathBuf> {
         .and_then(|bundled| installed().filter(|installed| same_bytes(&bundled, installed)));
     first
         .into_iter()
-        .chain(beside)
+        .chain(beside())
         .chain(installed())
         .chain(
             std::env::split_paths(&path)
@@ -83,7 +86,7 @@ pub(super) fn tool() -> Option<PathBuf> {
 /// Copies `from` to `to` unless `to` already holds the same bytes.
 #[cfg(test)]
 fn install(from: &Path, to: &Path) -> std::io::Result<()> {
-    install_if(from, to, |_, _| true).map(|_| ())
+    install_if(from, to, |_, _| Ok(true)).map(|_| ())
 }
 
 /// Name of the lock file beside the installed command.
@@ -105,7 +108,7 @@ fn lock_name() -> String {
 fn install_if(
     from: &Path,
     to: &Path,
-    wanted: impl FnOnce(&Path, &Path) -> bool,
+    wanted: impl FnOnce(&Path, &Path) -> std::io::Result<bool>,
 ) -> std::io::Result<bool> {
     let dir = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(dir)?;
@@ -116,7 +119,7 @@ fn install_if(
         .open(dir.join(lock_name()))?;
     lock.lock()?;
     remove_partials(dir);
-    if same_bytes(from, to) || !wanted(from, to) {
+    if same_bytes(from, to) || !wanted(from, to)? {
         return Ok(false);
     }
     let bytes = std::fs::read(from)?;
@@ -202,52 +205,75 @@ fn replaces(differ: bool, bundled: Option<&str>, installed: Option<&str>) -> boo
 }
 
 /// Whether the service's program is the installed path, the one command a
-/// launch install may replace. It replaces it when the bundled command
-/// [`replaces`] it.
+/// launch install may replace.
 fn names_installed(program: Option<&str>, installed: &Path) -> bool {
     program.is_some_and(|program| Path::new(program) == installed)
 }
 
-/// At launch, from a bundle: installs the bundled command when the login
-/// service of `paths` names the installed path and that file holds an
-/// older build or other bytes of the same version, as after the
-/// application was updated while its daemon ran. The program check of the
-/// running daemon then restarts it (ADR 0032). Returns the path installed,
-/// if any. Runs commands: call it off the UI thread.
+pub(super) fn service_info(tool: &Path, state: Option<&Path>) -> Result<Service, String> {
+    let value = invoke(tool, state, &["service", "info"])?;
+    serde_json::from_value(value).map_err(|error| error.to_string())
+}
+
+/// A source build can refresh the desktop-managed copy only when its
+/// sibling command matches the GUI build. A Cargo target directory may
+/// still hold a command built from a different checkout.
+fn install_for_service(
+    from: &Path,
+    to: &Path,
+    service: &Service,
+    state: Option<&Path>,
+    bundle: bool,
+) -> Result<bool, String> {
+    if !names_installed(service.program.as_deref(), to) || from == to {
+        return Ok(false);
+    }
+    install_if(from, to, |from, to| {
+        if !bundle && to.is_symlink() {
+            return Ok(false);
+        }
+        let candidate = version(from);
+        if !bundle && candidate.as_deref() != Some(airc_proto::BUILD_VERSION) {
+            return Ok(false);
+        }
+        if !replaces(true, candidate.as_deref(), version(to).as_deref()) {
+            return Ok(false);
+        }
+        invoke(from, state, &["daemon", "check"]).map_err(std::io::Error::other)?;
+        Ok(true)
+    })
+    .map_err(|error| format!("airc could not be installed at {}: {error}", to.display()))
+}
+
+/// A running service restarts after its program check (ADR 0032). A
+/// stopped service uses the updated file on its next start.
 pub(crate) fn install_at_launch(paths: &Paths) -> Result<Option<PathBuf>, String> {
-    let (Some(from), Some(to)) = (bundled(), installed()) else {
-        return Ok(None);
-    };
     if !SERVICE {
         return Ok(None);
     }
-    let tool = tool().unwrap_or_else(|| from.clone());
-    let info = invoke(&tool, explicit(paths).as_deref(), &["service", "info"])?;
-    // The versions are asked for only when the service names the file and
-    // the bytes differ, and while the install lock is held.
-    if !names_installed(info["program"].as_str(), &to) {
+    let (Some(from), Some(to)) = (beside(), installed()) else {
         return Ok(None);
-    }
-    let wanted =
-        |from: &Path, to: &Path| replaces(true, version(from).as_deref(), version(to).as_deref());
-    install_if(&from, &to, wanted)
-        .map(|installed| installed.then(|| to.clone()))
-        .map_err(|error| format!("airc could not be installed at {}: {error}", to.display()))
+    };
+    let state = explicit(paths);
+    let service = service_info(&from, state.as_deref())?;
+    let copied = install_for_service(&from, &to, &service, state.as_deref(), bundled().is_some())?;
+    Ok(copied.then_some(to))
 }
 
 /// The command `job` runs. A job that starts the daemon first installs the
 /// bundled command, when this executable is in a bundle, and runs the
 /// installed one. On failure: the command as it was, and why.
 pub(super) fn prepare(tool: PathBuf, job: Job) -> Result<PathBuf, (PathBuf, String)> {
-    let starts = matches!(
-        job,
-        Job::Setup(..) | Job::Start | Job::Restart | Job::Adopt | Job::Reinstall
-    );
-    let (Some(from), Some(to)) = (bundled().filter(|_| starts), installed()) else {
+    let (Some(from), Some(to)) = (bundled().filter(|_| job.starts()), installed()) else {
         return Ok(tool);
     };
-    let wanted =
-        |from: &Path, to: &Path| replaces(true, version(from).as_deref(), version(to).as_deref());
+    let wanted = |from: &Path, to: &Path| {
+        Ok(replaces(
+            true,
+            version(from).as_deref(),
+            version(to).as_deref(),
+        ))
+    };
     match install_if(&from, &to, wanted) {
         // Installed, or already the same bytes, or the installed build is
         // newer, or the bundled one reports no version: the installed
@@ -306,19 +332,49 @@ pub(super) fn perform(
                 Ok("The identity was created. Start the daemon with 'airc daemon run'.")
             }
         }
-        Job::Start => {
-            check(START)?;
-            run(START, &["service", "start"]).map(|()| "The daemon runs.")
-        }
-        Job::Reinstall => {
-            check(START)?;
-            run(START, &["service", "stop"])?;
-            run(START, &["service", "start"]).map(|()| "The daemon runs.")
-        }
-        Job::Restart => {
-            check(KEPT)?;
-            run("The daemon was not restarted", &["service", "restart"])
-                .map(|()| "The daemon was restarted.")
+        Job::Start | Job::Restart => {
+            // The initial inspection can still be pending or out of date.
+            let service = service_info(tool, state)
+                .map_err(|reason| Failure::new("Could not read the service", &reason))?;
+            if let (Some(from), Some(to)) = (beside(), installed())
+                && from == tool
+                && bundled().is_none()
+            {
+                install_for_service(&from, &to, &service, state, false)
+                    .map_err(|reason| Failure::new("The daemon was not updated", &reason))?;
+            }
+            if matches!(job, Job::Start) {
+                if service.running {
+                    return Ok("The service is already running.");
+                }
+                let stale = service.stale();
+                if service.plist.is_none() || stale {
+                    check(START)?;
+                    if stale {
+                        run(START, &["service", "stop"])?;
+                    }
+                    return run(START, &["service", "start"]).map(|()| "The daemon runs.");
+                }
+            }
+            // Reload the saved definition, including its executable, launch
+            // options and login policy. A fresh start would assert defaults.
+            let program = service.program.as_deref().map_or(tool, Path::new);
+            let restarting = matches!(job, Job::Restart);
+            invoke(program, state, &["daemon", "check"])
+                .map_err(|reason| Failure::new(if restarting { KEPT } else { START }, &reason))?;
+            run(
+                if restarting {
+                    "The daemon was not restarted"
+                } else {
+                    START
+                },
+                &["service", "restart"],
+            )?;
+            Ok(if restarting {
+                "The daemon was restarted."
+            } else {
+                "The daemon runs."
+            })
         }
         Job::Adopt => {
             check(KEPT)?;
@@ -419,6 +475,91 @@ mod tests {
             .collect()
     }
     use crate::service::Service;
+
+    #[cfg(unix)]
+    fn stub(path: &std::path::Path, version: &str) {
+        let script = r#"#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'airc VERSION'; exit; fi
+printf '%s %s %s\n' "${0##*/}" "$5" "$6" >> "$4/calls"
+case "$5 $6" in
+  "service info") cat "$4/info"; exit ;;
+  "daemon check")
+    if [ -f "$4/reject" ]; then
+      echo '{"ok":false,"error":{"message":"incompatible journal"}}'
+      exit 1
+    fi ;;
+esac
+echo '{"ok":true,"result":null}'
+"#;
+        std::fs::write(path, script.replace("VERSION", version)).unwrap();
+        super::executable(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn start_checks_and_reloads_the_saved_program_even_from_another_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let tool = state.join("local");
+        let saved = state.join("installed");
+        stub(&tool, airc_proto::BUILD_VERSION);
+        stub(&saved, "0.2.5");
+        let start = || super::perform(&tool, Some(state), super::Job::Start);
+        let calls = state.join("calls");
+        for registered in [true, false] {
+            let info = serde_json::json!({"ok":true,"result":{
+                "registered":registered, "loaded":true, "running":false,
+                "plist":"service.plist", "program":saved, "run_options":{"no_relay":true}
+            }});
+            std::fs::write(state.join("info"), info.to_string()).unwrap();
+            std::fs::write(&calls, "").unwrap();
+            start().unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&calls).unwrap(),
+                "local service info\ninstalled daemon check\nlocal service restart\n"
+            );
+        }
+        std::fs::write(&calls, "").unwrap();
+        std::fs::write(state.join("reject"), "").unwrap();
+        assert_eq!(start().unwrap_err().detail, "Incompatible journal.");
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            "local service info\ninstalled daemon check\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_build_only_installs_its_matching_compatible_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let local = state.join("local");
+        let installed = state.join("installed");
+        let service = Service {
+            program: Some(installed.to_string_lossy().into_owned()),
+            ..Service::default()
+        };
+        let refresh =
+            || super::install_for_service(&local, &installed, &service, Some(state), false);
+        stub(&installed, "0.2.5");
+        let old = std::fs::read(&installed).unwrap();
+        stub(&local, "0.3.0+another");
+        assert!(!refresh().unwrap());
+        stub(&local, airc_proto::BUILD_VERSION);
+        std::fs::write(state.join("reject"), "").unwrap();
+        assert!(refresh().unwrap_err().ends_with("incompatible journal"));
+        assert_eq!(std::fs::read(&installed).unwrap(), old);
+        std::fs::remove_file(state.join("reject")).unwrap();
+        assert!(refresh().unwrap());
+        assert_eq!(
+            std::fs::read(&installed).unwrap(),
+            std::fs::read(&local).unwrap()
+        );
+        assert!(!refresh().unwrap());
+        stub(&installed, "999.0.0");
+        assert!(!refresh().unwrap());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -539,7 +680,7 @@ mod tests {
         // A stub's bytes are its version.
         let read = |path: &std::path::Path| std::fs::read_to_string(path).ok();
         let wanted = |from: &std::path::Path, to: &std::path::Path| {
-            replaces(true, read(from).as_deref(), read(to).as_deref())
+            Ok(replaces(true, read(from).as_deref(), read(to).as_deref()))
         };
         let decided = std::sync::Barrier::new(2);
         std::thread::scope(|scope| {

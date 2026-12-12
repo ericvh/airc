@@ -53,12 +53,12 @@ commands below still write the unframed images used in the manual.
    samples. A size column tests every glyph at that size.
 3. Use `Study::write` to follow the main comparison with labelled examples
    in context, relevant states or measurements. End with a short note on
-   what to check. Use `Study::both` to compare mint and pink. For a
+   what to check. Use `Study::both` to compare lavender and pink. For a
    single current-state capture, use `visual_study::reference` to keep the
    original size and omit the variant key.
 4. Register the test, filename stem and title in the
    [generator](../scripts/visual-studies.py) in sheet order. Set the
-   suffixes to `BOTH` for a mint and pink pair. Regenerate the gallery and
+   suffixes to `BOTH` for a lavender and pink pair. Regenerate the gallery and
    check the result at app size. Keep the source in the repository and the
    generated review files in the output directory.
 
@@ -73,7 +73,7 @@ python3 scripts/visual-studies.py --outlined
 Use the arrows or the group menu to browse eight pages. **A** shows
 the [previous designs](../crates/gui/src/icons/rounded.rs), compiled only
 for tests. **B** uses the [default painter](../crates/gui/src/icons/outlined.rs)
-from the application. Switch between mint and pink to check the accent fill.
+from the application. Switch between lavender and pink to check the accent fill.
 
 | Page | What to compare |
 |---|---|
@@ -132,8 +132,9 @@ AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib setti
 ## Accent colour
 
 [Appearance](gui.md#accent-colour) sets `preferences.accent` in `gui.yaml`.
-The named swatches show mint and the eight dark-appearance accents from
-macOS System Settings. The accent applies to selection fills, marks,
+The swatches start with Lavender (`#454b83`), the default for AiRC and the
+visual studies, followed by Mint and the eight dark-appearance accents
+from macOS System Settings. The accent applies to selection fills, marks,
 links, toggles, badges, primary buttons, rail glyphs and the rail logo.
 The Dock and bundle icons stay green.
 
@@ -156,14 +157,14 @@ earlier accent and selection fill, within 2.5 lightness units of Mark
 and Wash. Banners, saved marks and dark text on the accent keep the
 brightness of their mint counterparts and take the chosen hue.
 
-Tests check luminance for every named accent and several custom ones,
+Tests check luminance for every swatch and several custom colours,
 4.5:1 text contrast on each fill and 3:1 Surface contrast against the
 sidebar, surface, toolbar and rail.
 
 ### Apply the palette
 
 - On macOS **System** reads `NSColor.controlAccentColor` at launch and
-  on focus. Other platforms use mint.
+  on focus. Other platforms use Lavender.
 - An accent change triggers timeline layout and syntax highlighting
   in the new palette.
 - `logicraft-ui` receives the mark and selection fill via `set_accent`
@@ -173,14 +174,14 @@ sidebar, surface, toolbar and rail.
 
 ### Regenerate the tones board
 
-After changing a tone or named accent, replace [the board](images/tones.png).
+After changing a tone or swatch, replace [the board](images/tones.png).
 It shows measured lightness and example uses on both the sidebar and a panel.
 
 ```sh
 AIRC_TONES="$PWD/docs/images/tones.png" cargo test -p airc-gui --lib accent_tones_board -- --ignored
 ```
 
-![Wash, Surface and Mark for each named accent, with examples of controls, badges and links](images/tones.png)
+![Wash, Surface and Mark for each swatch, with examples of controls, badges and links](images/tones.png)
 
 ## Glyphs
 
@@ -248,7 +249,7 @@ wide and expands with the count. Counts above nine display as **9+**.
 
 Regenerate [the 256-colour sheet](images/duotone.png) after changing a
 navigation glyph. It shows each at 48 points and at its actual size in
-mint and pink.
+lavender and pink.
 
 ```sh
 AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone_inspector -- --ignored

@@ -3,7 +3,7 @@
 ## Status
 
 Accepted on 2026-12-10. Implemented through the daemon, local API, CLI,
-MCP, and desktop. The rules are kept in `state.json` version 6. A message
+MCP, and desktop. Version 6 of `state.json` introduced the rules. A message
 ignore names the readable thread root. `ignore_set` and `ignore_list`
 manage the rules, and message pages report omitted entries.
 
@@ -72,6 +72,13 @@ become a second way to withhold reading.
 - An ignore is taken back by the identity that set it, and takes effect on
   the next read. An operation lists the ignores of the acting identity.
   Entries hidden while an ignore held are not marked read by it.
+- The desktop offers **Unignore** in the same menus that set a participant
+  ignore. The DM sidebar menu stays available even when the conversation
+  has no visible messages. A revealed message also offers the action for
+  its author. Each action removes only the selected rule. If both a
+  channel rule and an all-channels rule exist, either can be removed
+  independently. An all-channels rule alone offers no local exception.
+  Thread and owner rules remain independent.
 - A moderator can ignore a member. Its authority to retract, and what it is
   asked to moderate, are unchanged; a report or request addressed to a
   moderator is a protocol matter and is not hidden.
@@ -135,6 +142,10 @@ the read cursor, saved reminders, and the restored ignore list.
 
 The daemon tests the upgrade from saved-state version 5. The desktop
 countdown test recreates the reader's client after setting an ignore.
+The [desktop menu test](../../crates/gui/src/app/tests.rs)
+(`participant_ignores_are_reversible_by_scope_without_opening_the_dm`)
+removes overlapping rules in both orders, checks the DM badge and
+selection, and removes an all-channels rule from a revealed message.
 
 The CLI sync scenario checks that a peer can receive a retained message
 from the daemon that hid it. It cannot detect an extra protocol entry or

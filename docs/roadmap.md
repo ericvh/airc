@@ -312,9 +312,7 @@ the command that installs it. Self-installation is deferred.
    `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by a
    start of the desktop client; each restarts the service into the new
    version with protected keys in the credential store.
-2. Observe a restart by launchd itself, and the desktop client's launch
-   copy against a real service.
-3. Run the desktop client's update check against GitHub, check the notice
+2. Run the desktop client's update check against GitHub, check the notice
    for a cask install, and check on Linux and Windows.
 
 ### Message edits and retraction

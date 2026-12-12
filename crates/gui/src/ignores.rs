@@ -21,7 +21,7 @@ pub(crate) struct InChannel<'a> {
 #[derive(Default)]
 pub(crate) struct Participant {
     local: bool,
-    pub everywhere: bool,
+    everywhere: bool,
 }
 
 impl InChannel<'_> {
@@ -32,10 +32,7 @@ impl InChannel<'_> {
                 && identity == peer
             {
                 match channel.as_deref() {
-                    None => {
-                        ignored.everywhere = true;
-                        break;
-                    }
+                    None => ignored.everywhere = true,
                     Some(channel) if channel == self.channel => ignored.local = true,
                     Some(_) => {}
                 }
@@ -45,27 +42,78 @@ impl InChannel<'_> {
     }
 }
 
+/// The participant named by a context menu.
+pub(crate) enum Subject<'a> {
+    DmPeer(&'a str),
+    Author(&'a str),
+}
+
 impl Participant {
     /// Whether an identity rule covers this conversation.
     pub fn here(&self) -> bool {
         self.local || self.everywhere
     }
 
-    /// Provides the participant action when the selected scope still adds coverage.
-    pub fn action(&self, ui: &mut Ui, label: &str, applied: &str, everywhere: bool) -> bool {
-        let active = if everywhere {
-            self.everywhere
-        } else {
-            self.here()
+    /// The rules behind the DM's eye-off badge.
+    pub fn dm_hint(&self) -> Option<&'static str> {
+        match (self.local, self.everywhere) {
+            (true, true) => Some("Ignored in this DM and in all channels"),
+            (true, false) => Some("Ignored in this DM"),
+            (false, true) => Some("Ignored in all channels"),
+            (false, false) => None,
+        }
+    }
+
+    /// Offer removal only for scopes with an explicit participant rule.
+    pub fn menu(
+        &self,
+        ui: &mut Ui,
+        subject: Subject<'_>,
+        channel: &str,
+    ) -> Option<(IgnoreScope, bool)> {
+        let (peer, name, here) = match subject {
+            Subject::DmPeer(peer) => (peer, "participant", "this DM"),
+            Subject::Author(peer) => (peer, "author", "this channel"),
         };
-        let shown = if active { applied } else { label };
-        let response = ui
-            .add_enabled_ui(!active, |ui| Icon::EyeOff.menu_item(ui, shown))
-            .inner;
-        #[cfg(test)]
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(action_probe(shown), response.id));
-        response.clicked()
+        for (scope, place, active) in [
+            (Some(channel), here, self.local),
+            (None, "all channels", self.everywhere),
+        ] {
+            let (icon, verb) = if active {
+                (Icon::Eye, "Unignore")
+            } else {
+                (Icon::EyeOff, "Ignore")
+            };
+            let label = format!("{verb} {name} in {place}");
+            let inherited = scope.is_some() && !active && self.everywhere;
+            let response = ui
+                .add_enabled_ui(!inherited, |ui| icon.menu_item(ui, &label))
+                .inner;
+            #[cfg(test)]
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(action_probe(&label), response.id));
+            if response.clicked() {
+                return Some((
+                    IgnoreScope::Identity {
+                        identity: peer.to_owned(),
+                        channel: scope.map(str::to_owned),
+                    },
+                    !active,
+                ));
+            }
+            if inherited {
+                response.on_disabled_hover_text(
+                    "The all-channels rule already covers this conversation.",
+                );
+            } else if self.local && self.everywhere {
+                response.on_hover_text(if scope.is_some() {
+                    "The all-channels rule will still apply."
+                } else {
+                    "The rule for this conversation will still apply."
+                });
+            }
+        }
+        None
     }
 }
 

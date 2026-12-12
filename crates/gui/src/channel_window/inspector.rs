@@ -153,6 +153,6 @@ fn channel_inspector() {
         12,
         "Channel window",
         "Current panes    /    Channel details, membership and controls",
-        "MINT",
+        "LAVENDER",
     );
 }
