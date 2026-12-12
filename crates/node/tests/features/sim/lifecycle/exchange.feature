@@ -150,3 +150,32 @@ Feature: Exchange lifecycle decisions on authenticated group routes
     Scenario: A newer claim that arrives last extends the lifetime to its own expiry
       When Alice receives Ben's deletion claims in issue order
       Then Alice has a deletion claim from Ben until one minute after the latest issue time
+
+  Rule: A purged holder offers deletion to members but tracking alone gives no entitlement
+
+    @purged_exchange
+    Scenario: The restarted owner offers deletion to a reader and skips a nonmember
+      Given Alice creates a channel
+      And Cara joins as a reader
+      When Ben follows the channel without a grant
+      And the replicas synchronize
+      Then the replica for Alice shows Cara as a member
+      When Cara goes offline
+
+      Given the lifecycle statement deletes the group
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "deletion"
+      And Alice prepares receipt of "deletion"
+      And the prepared receipt is replayed after commit
+      And Alice purges retired history
+      And Alice restarts from the checkpoint
+      And the replicas synchronize
+      And Ben records received lifecycle evidence
+      Then the replica for Ben holds no selected lifecycle proof
+      When Alice starts synchronization with Ben
+      Then Alice has queued no lifecycle frames for Ben
+
+      When Cara comes online
+      And the replicas synchronize
+      And Cara records received lifecycle evidence
+      Then the replica for Cara selects "deletion"
