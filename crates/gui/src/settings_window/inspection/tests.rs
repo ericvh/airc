@@ -315,3 +315,118 @@ fn seeking_keeps_the_selected_peer_until_its_packets_leave_the_capture() {
     assert_eq!(inspector.peer, "A");
     assert!(!inspector.index.peers.contains_key("B"));
 }
+
+#[test]
+fn legend_counts_the_whole_capture_and_filters_before_paging() {
+    let mut inspector = Inspector::sample("busy");
+    let counts = inspector.legend.counts;
+    let category = |name| {
+        View::Messages
+            .legend()
+            .iter()
+            .position(|&item| item == name)
+            .unwrap()
+    };
+    let status = category("Status");
+    let chat = category("Chat");
+    assert_eq!(counts.iter().sum::<usize>(), 10_000);
+    assert!(counts[status] > 180 && counts[chat] > 180);
+    inspector.choose_category(Some(status), false);
+    assert_eq!(inspector.index.messages.len(), counts[status]);
+    assert_eq!(inspector.legend.counts, counts);
+    assert!(inspector.index.messages.iter().all(|&n| matches!(
+        inspector.data.get(n).unwrap().event,
+        Event::Recorded {
+            kind: Some(MessageKind::Status),
+            ..
+        }
+    )));
+    assert!(inspector.position.first.is_none());
+    let status_rate = inspector.volumes;
+    inspector.choose_category(Some(chat), true);
+    assert_eq!(
+        inspector.index.messages.len(),
+        counts[chat] + counts[status]
+    );
+    inspector.choose_category(Some(status), true);
+    assert_eq!(inspector.index.messages.len(), counts[chat]);
+    assert_ne!(inspector.volumes, status_rate);
+    inspector.seek(Some(inspector.data.now - 10_000));
+    assert!(inspector.index.messages.len() < counts[chat]);
+    assert_eq!(
+        inspector.index.messages.len(),
+        inspector.legend.counts[chat]
+    );
+    inspector.seek(None);
+    inspector.choose_category(Some(chat), false);
+    assert_eq!(inspector.index.messages.len(), 10_000);
+    inspector.choose_category(Some(status), true);
+    assert_eq!(inspector.index.messages.len(), 10_000 - counts[status]);
+    inspector.choose_category(None, false);
+    assert_eq!(inspector.index.messages.len(), 10_000);
+}
+
+#[test]
+fn chat_forward_status_and_other_have_distinct_filters() {
+    let mut page = sample_page();
+    let mut kinds = [
+        MessageKind::Chat,
+        MessageKind::Forward,
+        MessageKind::Status,
+        MessageKind::Card,
+    ]
+    .into_iter();
+    page.events.truncate(16);
+    for e in &mut page.events {
+        if let Event::Recorded { kind, .. } = &mut e.event {
+            *kind = kinds.next();
+        }
+    }
+    let mut inspector = Inspector::default();
+    inspector.data.update(page);
+    inspector.reindex();
+    assert_eq!(inspector.legend.counts, [1, 0, 0, 1, 1, 1]);
+    for (i, expected) in [(0, 2), (4, 6), (3, 10), (5, 14)] {
+        inspector.choose_category(Some(i), false);
+        assert_eq!(inspector.index.messages, [expected]);
+        assert_eq!(inspector.volumes.iter().sum::<usize>(), 1);
+    }
+    inspector.choose_category(Some(1), false);
+    assert!(inspector.index.messages.is_empty());
+    assert_eq!(inspector.volumes, [0; 31]);
+    inspector.jump(View::Journal, 10);
+    assert_eq!(inspector.index.journal, [2, 6, 10, 14]);
+    assert!(!inspector.legend.filtered());
+    inspector.choose_category(Some(0), false);
+    assert_eq!(inspector.index.journal, [6, 10]);
+    assert_eq!(inspector.legend.counts.iter().sum::<usize>(), 4);
+}
+
+#[test]
+fn packet_filters_count_pending_sends_and_both_exchange_directions() {
+    let mut inspector = Inspector::sample("queue");
+    let counts = inspector.legend.counts;
+    assert_eq!(counts.iter().sum::<usize>(), 26);
+    inspector.choose_category(Some(1), false);
+    let pending: usize = inspector
+        .index
+        .peers
+        .values()
+        .map(|p| p.pending.len())
+        .sum();
+    assert_eq!(pending, counts[1]);
+    assert!(pending > 0 && pending < 26);
+    let mut inspector = Inspector::sample("exchange");
+    let totals = inspector.legend.counts;
+    inspector.choose_category(Some(1), false);
+    let peer = &inspector.index.peers[&inspector.peer];
+    assert!(!peer.outgoing.is_empty() && !peer.incoming.is_empty());
+    assert_eq!(peer.outgoing.len() + peer.incoming.len(), totals[1]);
+    assert_eq!(inspector.volumes.iter().sum::<usize>(), totals[1]);
+    let sent = peer.outgoing.len();
+    inspector.lane = Some(false);
+    inspector.reindex();
+    assert_eq!(inspector.legend.counts[1], sent);
+    assert_eq!(inspector.volumes.iter().sum::<usize>(), sent);
+    assert!(inspector.legend.counts.iter().sum::<usize>() < totals.iter().sum());
+}

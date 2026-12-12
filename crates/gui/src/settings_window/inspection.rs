@@ -2,6 +2,7 @@
 //! run. Pinning the page and pausing the clock are independent.
 mod capture;
 mod grid;
+mod legend;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +50,7 @@ pub(super) struct Inspector {
     preview_id: Option<u64>,
     error: Option<String>,
     view: View,
+    legend: legend::Legend,
     peer: String,
     lane: Option<bool>,
     queue_page: usize,
@@ -79,6 +81,7 @@ impl Inspector {
                 if page.run != self.data.run {
                     self.preview = Inventory::default();
                     self.preview_id = None;
+                    self.legend = Default::default();
                     self.reset();
                     self.paused = None;
                     self.through = None;
@@ -98,7 +101,7 @@ impl Inspector {
                 if changed {
                     self.reindex();
                 } else if self.volumes.iter().any(|n| *n > 0) {
-                    self.volumes = self.data.volumes(self.view, &self.peer);
+                    self.volumes = self.volumes_for_view();
                 }
             }
             Some(Err(error)) => self.error = Some(error),
@@ -130,7 +133,8 @@ impl Inspector {
         if !self.index.peers.contains_key(&self.peer) {
             self.peer = self.index.peers.keys().next().cloned().unwrap_or_default();
         }
-        self.volumes = self.data.volumes(self.view, &self.peer);
+        self.filter_index();
+        self.volumes = self.volumes_for_view();
     }
     fn reset(&mut self) {
         self.position = Position::default();
@@ -166,7 +170,8 @@ impl Inspector {
         }
         self.position.selected = Some(seq);
         self.position.first = Some(seq);
-        self.volumes = self.data.volumes(self.view, &self.peer);
+        self.legend = Default::default();
+        self.reindex();
     }
     pub(super) fn show(&mut self, ui: &mut Ui, shown: &Shown<'_>, daemon: &DaemonPane) {
         let Some(workspace) = shown.workspace.filter(|_| shown.online) else {
@@ -207,7 +212,8 @@ impl Inspector {
             ],
         ) {
             self.reset();
-            self.volumes = self.data.volumes(self.view, &self.peer);
+            self.legend = Default::default();
+            self.reindex();
         }
         if let Some(error) = &self.error {
             ui.label(RichText::new(literal(error, false)).color(theme::ERROR));
@@ -235,6 +241,12 @@ impl Inspector {
     }
 
     fn show_empty(&self, ui: &mut Ui) {
+        if self.legend.filtered() {
+            ui.label(caption(
+                "No matching activity at this time. Choose All to clear the filter.",
+            ));
+            return;
+        }
         ui.label(caption(match self.view {
             View::Messages => "No readable messages in this capture.",
             View::Journal => "No journal records in this capture.",

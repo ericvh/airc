@@ -180,26 +180,39 @@ impl Capture {
         }
         index
     }
-    pub fn volumes(&self, view: super::View, peer: &str) -> [usize; 31] {
+}
+
+impl super::Inspector {
+    /// The strip spans the full replay interval, including time beyond a pause.
+    pub(super) fn volumes_for_view(&self) -> [usize; 31] {
         use super::View;
         let mut bars = [0; 31];
-        for event in self.events.iter().rev() {
-            let time = match (&event.event, view) {
+        for event in self.data.events.iter().rev() {
+            let source = match (&event.event, self.view) {
                 (Event::Recorded { kind: Some(_), .. }, View::Messages)
-                | (Event::Recorded { .. }, View::Journal)
-                | (Event::Sending(_), View::Queue) => event.at_ms,
-                (Event::Received(p), View::Exchange) if p.peer == peer => event.at_ms,
-                (Event::Finished { sending, .. }, View::Exchange)
-                    if self.get(*sending).is_some_and(
-                        |e| matches!(&e.event, Event::Sending(p) if p.peer == peer),
-                    ) =>
+                | (Event::Recorded { .. }, View::Journal) => &event.event,
+                (Event::Sending(p), View::Queue) if self.lane.is_none() || p.peer == self.peer => {
+                    &event.event
+                }
+                (Event::Received(p), View::Exchange)
+                    if self.lane != Some(false) && p.peer == self.peer =>
                 {
-                    event.at_ms
+                    &event.event
+                }
+                (Event::Finished { sending, .. }, View::Exchange) if self.lane != Some(true) => {
+                    let Some(sent) = self.data.get(*sending) else {
+                        continue;
+                    };
+                    if !matches!(&sent.event, Event::Sending(p) if p.peer == self.peer) {
+                        continue;
+                    }
+                    &sent.event
                 }
                 _ => continue,
             };
-            if let Some(n) = 30usize.checked_sub((self.now.saturating_sub(time) / 1000) as usize) {
-                bars[n] += 1;
+            let age = self.data.now.saturating_sub(event.at_ms) / 1000;
+            if age <= 30 && self.legend.matches(self.view, source) {
+                bars[30 - age as usize] += 1;
             }
         }
         bars

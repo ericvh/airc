@@ -85,10 +85,32 @@ fn daemon_inspector_follows_live_commits_and_links_a_message_to_its_record() {
     // The surrounding chat can also show the message. Only the inspector
     // puts the author and the text together in this label.
     screen.until("·  Fresh observation");
+    daemon
+        .call(&Request::StatusSet {
+            channel: channel.clone(),
+            status: api::StatusText {
+                text: "Testing".into(),
+                ..Default::default()
+            },
+            idem: None,
+        })
+        .unwrap();
+    screen.click("Status 1");
+    screen.until("Status   # Workshop");
+    screen.until("1–1 of 1");
+    screen.click("Chat 1");
+    screen.until("·  Fresh observation");
+    daemon.send(&channel, "Another observation", &[]);
+    screen.until("Chat 2");
+    screen.until("1–2 of 2");
+    screen.click("All");
+    screen.until("Status 1");
+    screen.click("Chat 2");
     screen.click("View in journal");
     screen.until("Journal activity");
     screen.click("View message");
     screen.until("View in journal");
+    screen.until("Status 1");
     screen.click("Queue");
     screen.until("Outbound queue");
     screen.click("Peer exchange");
