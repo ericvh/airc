@@ -129,7 +129,7 @@ mod tests {
         Datagram {
             from: PeerId(vec![from]),
             to: PeerId(vec![to]),
-            bytes: vec![tag],
+            bytes: vec![tag].into(),
         }
     }
 

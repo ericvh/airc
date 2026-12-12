@@ -30,7 +30,7 @@ async fn a_proof_on_an_ordinary_connection_does_not_authorize_another_connection
     let address = issuer.addr();
     holder.add_peer(&address).unwrap();
     holder.send(&issuer.peer_id(), b"ordinary").await.unwrap();
-    assert_eq!(issuer.recv().await.unwrap().bytes, b"ordinary");
+    assert_eq!(issuer.recv().await.unwrap().bytes.as_ref(), b"ordinary");
     let holder_id = holder.peer_id();
     let holder_key = holder.peer_auth_key();
     tokio::time::timeout(crate::iroh::PEER_AUTH_TIMEOUT, async {
@@ -64,7 +64,10 @@ async fn a_proof_on_an_ordinary_connection_does_not_authorize_another_connection
         .send(&issuer.peer_id(), b"ordinary still open")
         .await
         .unwrap();
-    assert_eq!(issuer.recv().await.unwrap().bytes, b"ordinary still open");
+    assert_eq!(
+        issuer.recv().await.unwrap().bytes.as_ref(),
+        b"ordinary still open"
+    );
     let fingerprint = KeyFingerprint::peer_auth(&issuer.peer_auth_key());
     let fresh = holder.compact_exchange(&address, fingerprint, now_ms() + 30_000, lookup());
     let reply = async {

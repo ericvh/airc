@@ -304,7 +304,7 @@ impl Wire {
     /// [`BARE_WIRE_VERSION`] leaves out the summaries' `bare` positions;
     /// every other message encodes as in sync 10.
     pub fn to_bytes_as(&self, version: u8) -> Result<Vec<u8>> {
-        use crate::encoding::encode_after;
+        use crate::encoding::encode_frame;
         if !supports_wire_version(version) {
             return Err(Error::Encode(format!("unsupported wire version {version}")));
         }
@@ -313,15 +313,15 @@ impl Wire {
                 bindings,
                 summaries,
                 reply,
-            } if version < BARE_WIRE_VERSION => encode_after(
-                vec![version, v9::SYNC_TAG],
+            } if version < BARE_WIRE_VERSION => encode_frame(
+                &[version, v9::SYNC_TAG],
                 &v9::Sync {
                     bindings: bindings.clone(),
                     summaries: summaries.iter().map(v9::Summary::from).collect(),
                     reply: *reply,
                 },
             ),
-            _ => encode_after(vec![version], self),
+            _ => encode_frame(&[version], self),
         }
     }
 

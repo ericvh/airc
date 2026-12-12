@@ -218,6 +218,7 @@ Their measurements are recorded with the change that motivated them.
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
 | Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark benchmark_connection_setup -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
 | Established connections, periodic traffic, peer state and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_connected_transport -- --ignored --nocapture` | [Connected transport](#connected-transport) |
+| Cached binding encoding and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_sync_buffers -- --ignored --nocapture` | [Shared transport buffers](#shared-transport-buffers) |
 | Receive scheduling without QUIC | `cargo test --release --locked -p airc-net --features test-utils --lib benchmark_ingress -- --ignored --nocapture` | [Transport assembly and ThinLTO](#transport-assembly-and-thinlto) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | One missing entry near either end of a log | `cargo test --release -p airc-node --lib profile_sparse_sync -- --ignored --nocapture` | [Sparse sync](#sparse-sync) |
@@ -386,6 +387,74 @@ and 213,546, with p99 latency of 0.16 and 0.20 ms. The measurements
 do not establish a delivery speedup. Warm benchmark rebuilds took
 14 s without cross-crate LTO and 39–40 s with it under varying load.
 These size and time figures apply only to the test executable.
+
+### Shared transport buffers
+
+Cloning a signed value shares one immutable owner of the original
+payload and signature. Postcard counts byte strings by length before
+allocating the output frame. A push encodes each distinct ordered batch
+once per sync version. This reuse ends with the push. Each destination
+still has its own eligibility check, proof requirement and queued send.
+
+The daemon and mailbox hand QUIC a shared buffer. In `noq-proto` 1.6.0,
+the send buffer retains supplied chunks larger than 1,452 bytes and
+copies smaller chunks into combined segments. The threshold applies to
+each accepted chunk, which can be shorter than the frame under flow
+control. On receipt, one chunk can pass through ingress unchanged.
+Fragmented frames still need a contiguous buffer for decoding. A slice
+can keep a larger allocation alive until its last user drops it.
+
+On ARM64 the inline size of `Signed<TransportBinding>` fell from 56 to
+8 bytes. Each distinct signed value has one additional shared allocation
+holding the two vectors and reference counts. `Datagram` grew from 72 to
+80 bytes. Rust callers constructing a datagram from a vector now use
+`bytes: bytes.into()`. The wire encoding and journal format are unchanged.
+
+Run the benchmark above with `AIRC_BENCH_WAIT=1` to collect process
+counters. Acknowledge each marker on stdin as for the connected
+transport benchmark. The `encode` phase runs 50,000 rounds. Each round
+clones one cached hybrid binding and uses it in four sync frames with
+empty summaries. The `small` and `hybrid` phases each send 4,096
+prebuilt frames sequentially on one established loopback connection.
+The receiver checks every payload. Both endpoints use two Tokio workers
+in one process. The default 8 MiB burst and 1 MiB/s read allowance
+pace the hybrid phase. It measures CPU under that policy.
+
+For a baseline on `f44b1092`, copy the new benchmark into the old
+test target, pass the vector directly into `Datagram` and use
+`hub.send_with_peer_proof_if(&frame.to, &frame.bytes, None, Some(&permit))`.
+The measurements used Rust 1.100.1, ThinLTO, Apple M1 Pro and macOS
+27.2.1. Each run used two fresh endpoints. In a separate loopback
+probe, all 8,192 frames of 512 bytes arrived in one chunk, while each
+of 1,024 hybrid frames of 5,514 bytes took four chunks. QUIC can split
+frames differently on other paths.
+
+These are medians from four runs of each release build, alternating
+in ABBA then BAAB order. Instructions and cycles are per four-frame
+round for encoding and per received frame for delivery. CPU time is
+for the entire phase. The counters cover the whole process.
+
+| Work | Instructions before → after | Cycles before → after | CPU ms before → after |
+|---|---:|---:|---:|
+| Encode four hybrid sync frames | 36,387 → 11,135 | 7,936 → 2,658 | 140.1 → 45.1 |
+| Deliver 512 bytes | 299,292 → 291,607 | 372,913 → 342,062 | 608.9 → 542.1 |
+| Deliver 5,514 bytes | 717,841 → 736,727 | 1,049,027 → 1,048,187 | 1,630.1 → 1,642.5 |
+
+Encoding used 68–70% fewer instructions and 66–67% fewer cycles in
+paired runs. Sharing alone saved 25% of median encoding instructions
+in a separate comparison before pre-sizing. The size pass counts all
+summary fields, so measure larger summaries separately. The benchmark
+excludes signature generation and verification, journal I/O and fan-out.
+
+Concurrent builds made delivery results noisy. Small-frame cycles
+ranged from 317–407 thousand before and 268–363 thousand after.
+Hybrid delivery used 2.6% more median instructions, with paired
+changes from −3.5% to +4.6%. Physical footprint after hybrid delivery
+overlapped at 5,840–6,240 KiB before and 5,824–6,144 KiB after.
+These runs establish no consistent whole-process memory or delivery
+speed improvement. An alternative reader using eight inline chunk
+handles and `read_many_chunks` increased hybrid delivery instructions
+by 2–6% in all four pairs against baseline, so it was dropped.
 
 ### Sparse sync
 

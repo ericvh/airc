@@ -1,5 +1,6 @@
 use core::fmt;
 use core::marker::PhantomData;
+use std::sync::Arc;
 
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
 use serde::de::DeserializeOwned;
@@ -38,15 +39,22 @@ pub fn signing_input(domain: &str, payload: &[u8]) -> Vec<u8> {
 /// Canonical encoding of a `T` with a signature over it.
 ///
 /// The payload bytes are kept as received. Verification and hashing use those
-/// bytes and never a re-encoding.
+/// bytes and never a re-encoding. Clones share both immutable buffers.
 #[derive(Serialize, Deserialize)]
-#[serde(bound = "")]
+#[serde(transparent, bound = "")]
 pub struct Signed<T> {
+    parts: Arc<SignedBytes>,
+    #[serde(skip)]
+    marker: PhantomData<fn() -> T>,
+}
+
+// Keep the original two fields in wire order. Both vectors move into
+// one allocation for the shared owner, without copying their contents.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Hash)]
+struct SignedBytes {
     #[serde(with = "airc_crypto::bytes")]
     payload: Vec<u8>,
     signature: Signature,
-    #[serde(skip)]
-    marker: PhantomData<fn() -> T>,
 }
 
 /// Result of verifying a [`Signed`] value.
@@ -62,20 +70,19 @@ impl<T> Signed<T> {
     /// Assembles a signed value from wire parts without verifying it.
     pub fn from_parts(payload: Vec<u8>, signature: Signature) -> Self {
         Self {
-            payload,
-            signature,
+            parts: Arc::new(SignedBytes { payload, signature }),
             marker: PhantomData,
         }
     }
 
     /// Encoded payload, exactly as signed.
     pub fn payload(&self) -> &[u8] {
-        &self.payload
+        &self.parts.payload
     }
 
     /// Signature over the signing input.
     pub fn signature(&self) -> &Signature {
-        &self.signature
+        &self.parts.signature
     }
 }
 
@@ -119,10 +126,10 @@ impl<T: Signable> Signed<T> {
     /// authenticated until [`Peeked::open`]: before that, use it only to
     /// recognise a payload already held, whose ID it names exactly.
     pub fn peek(&self, registry: &Registry) -> Result<Peeked<'_, T>> {
-        check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
-        let value: T = decode_strict(&self.payload)?;
+        check_max("payload", T::MAX_PAYLOAD_BYTES, self.parts.payload.len())?;
+        let value: T = decode_strict(&self.parts.payload)?;
         let header = value.signed_payload()?;
-        let signed = header.as_deref().unwrap_or(&self.payload);
+        let signed = header.as_deref().unwrap_or(&self.parts.payload);
         let id = domain_hash(registry, value.signer().suite, T::DOMAIN, signed)?;
         Ok(Peeked {
             signed: self,
@@ -165,9 +172,9 @@ impl<T: Signable> Peeked<'_, T> {
         let suite = registry.get(self.value.signer().suite)?;
         let input = signing_input(
             T::DOMAIN,
-            self.header.as_deref().unwrap_or(&self.signed.payload),
+            self.header.as_deref().unwrap_or(self.signed.payload()),
         );
-        suite.verify(self.value.signer(), &input, &self.signed.signature)?;
+        suite.verify(self.value.signer(), &input, self.signed.signature())?;
         self.value.validate(registry)?;
         Ok(Opened {
             value: self.value,
@@ -178,13 +185,16 @@ impl<T: Signable> Peeked<'_, T> {
 
 impl<T> Clone for Signed<T> {
     fn clone(&self) -> Self {
-        Self::from_parts(self.payload.clone(), self.signature.clone())
+        Self {
+            parts: Arc::clone(&self.parts),
+            marker: PhantomData,
+        }
     }
 }
 
 impl<T> PartialEq for Signed<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.payload == other.payload && self.signature == other.signature
+        self.parts == other.parts
     }
 }
 
@@ -192,16 +202,35 @@ impl<T> Eq for Signed<T> {}
 
 impl<T> std::hash::Hash for Signed<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.payload.hash(state);
-        self.signature.hash(state);
+        self.parts.hash(state);
     }
 }
 
 impl<T> fmt::Debug for Signed<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Signed")
-            .field("payload_len", &self.payload.len())
-            .field("signature", &self.signature)
+            .field("payload_len", &self.parts.payload.len())
+            .field("signature", &self.parts.signature)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::SuiteId;
+
+    #[test]
+    fn clones_share_the_original_wire_parts() {
+        let payload = vec![1, 2, 3];
+        let signature = Signature::new(SuiteId(1), vec![4, 5]);
+        let wire = encode(&(&payload, &signature)).unwrap();
+        let signed = Signed::<()>::from_parts(payload, signature);
+        assert_eq!(encode(&signed).unwrap(), wire);
+        let decoded: Signed<()> = decode_strict(&wire).unwrap();
+        assert_eq!(decoded, signed);
+        let copy = decoded.clone();
+        assert!(std::ptr::eq(copy.payload(), decoded.payload()));
+        assert!(std::ptr::eq(copy.signature(), decoded.signature()));
     }
 }

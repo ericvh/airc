@@ -763,14 +763,12 @@ impl Shared {
                     .sending(&outbound.datagram.to, &outbound.datagram.bytes);
                 let shared = Arc::clone(self);
                 async move {
-                    let datagram = &outbound.datagram;
                     let sent = shared
                         .transport
-                        .send_with_peer_proof_if(
-                            &datagram.to,
-                            &datagram.bytes,
+                        .send_datagram(
+                            &outbound.datagram,
                             outbound.required_proof,
-                            Some(outbound.permit()),
+                            outbound.permit(),
                         )
                         .await;
                     attempt.finish(sent.is_ok() && outbound.permit().is_valid());

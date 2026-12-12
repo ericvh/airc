@@ -28,7 +28,7 @@ fn channel_authorization_identifies_a_mailbox_before_a_compatible_sync() {
     let frame = airc_net::Datagram {
         from: m.clone(),
         to: a.clone(),
-        bytes: vec![airc_proto::WIRE_VERSION + 1, 0],
+        bytes: vec![airc_proto::WIRE_VERSION + 1, 0].into(),
     };
     world.node(&a).handle(&frame, NOW);
     assert_eq!(world.node(&a).version_observations().count(), 0);

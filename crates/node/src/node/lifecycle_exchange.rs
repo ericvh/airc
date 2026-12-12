@@ -219,6 +219,7 @@ impl Node {
             issued_ms: now_ms,
         };
         if let Ok(bytes) = claim.sign(&local.secret, &self.registry) {
+            let bytes = airc_net::Bytes::from(bytes);
             for peer in recipients {
                 self.send_bytes(peer, bytes.clone());
             }

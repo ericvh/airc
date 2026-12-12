@@ -149,7 +149,10 @@ async fn an_existing_ordinary_dial_does_not_learn_the_alternate_compact_path() {
         .send(&holder.peer_id(), b"ordinary path")
         .await
         .unwrap();
-    assert_eq!(holder.recv().await.unwrap().bytes, b"ordinary path");
+    assert_eq!(
+        holder.recv().await.unwrap().bytes.as_ref(),
+        b"ordinary path"
+    );
     assert!(!holder.has_address(&ordinary.peer_id()));
 
     let mut incoming = alternate.compact_requests();
@@ -178,7 +181,7 @@ async fn an_existing_ordinary_dial_does_not_learn_the_alternate_compact_path() {
         .await
         .unwrap();
     assert_eq!(
-        ordinary.recv().await.unwrap().bytes,
+        ordinary.recv().await.unwrap().bytes.as_ref(),
         b"ordinary still works"
     );
 }

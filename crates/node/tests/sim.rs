@@ -173,7 +173,9 @@ impl World {
             for mut datagram in node.take_outbox() {
                 if self.sync9.contains(&datagram.from) && datagram.bytes.starts_with(RELEASE_PREFIX)
                 {
-                    datagram.bytes[RELEASE_PREFIX.len()] = airc_proto::MIN_WIRE_VERSION;
+                    let mut bytes = Vec::from(datagram.bytes);
+                    bytes[RELEASE_PREFIX.len()] = airc_proto::MIN_WIRE_VERSION;
+                    datagram.bytes = bytes.into();
                 }
                 if datagram.bytes.first() == Some(&airc_proto::WIRE_VERSION) {
                     if self.sync9.contains(&datagram.to) {
@@ -181,10 +183,13 @@ impl World {
                     }
                     if self.sync9.contains(&datagram.from) {
                         let wire = Wire::from_bytes(&datagram.bytes).unwrap();
-                        datagram.bytes = wire.to_bytes_as(airc_proto::MIN_WIRE_VERSION).unwrap();
+                        datagram.bytes = wire
+                            .to_bytes_as(airc_proto::MIN_WIRE_VERSION)
+                            .unwrap()
+                            .into();
                     }
                 }
-                self.sent.push(datagram.bytes.clone());
+                self.sent.push(datagram.bytes.to_vec());
                 self.net.send(datagram);
             }
         }
@@ -305,7 +310,7 @@ impl World {
         let datagram = Datagram {
             from: from.clone(),
             to: to.clone(),
-            bytes: wire.to_bytes().unwrap(),
+            bytes: wire.to_bytes().unwrap().into(),
         };
         self.node(to).handle(&datagram, NOW);
     }
@@ -1035,7 +1040,7 @@ fn outsiders_receive_nothing_and_cannot_write() {
     let garbage = Datagram {
         from: e.clone(),
         to: a.clone(),
-        bytes: vec![0xff; 64],
+        bytes: vec![0xff; 64].into(),
     };
     world.node(&a).handle(&garbage, NOW);
     assert!(world.node(&a).take_outbox().is_empty());

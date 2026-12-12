@@ -433,7 +433,8 @@ mod tests {
                 name: signed,
             }
             .to_bytes()
-            .unwrap(),
+            .unwrap()
+            .into(),
         }
     }
 
@@ -545,9 +546,7 @@ mod tests {
         assert_eq!(bob.peer_name(&ada).unwrap().name, "Ada L.");
 
         // An invalid frame after the interval is checked and dropped.
-        let mut forged = frame(&ada, b"ada", "Eve");
-        let at = forged.bytes.len() - 1;
-        forged.bytes[at] ^= 1;
+        let forged = forged(&ada, b"ada", "Eve", 1);
         bob.handle(&forged, 2 * VERIFY_INTERVAL_MS);
         assert_eq!(bob.peer_name(&ada).unwrap().name, "Ada L.");
 
@@ -562,8 +561,9 @@ mod tests {
     /// flipped: it decodes and fails verification.
     fn forged(endpoint: &PeerId, seed: &[u8], name: &str, revision: u64) -> Datagram {
         let mut forged = frame_at(endpoint, seed, name, revision);
-        let at = forged.bytes.len() - 1;
-        forged.bytes[at] ^= 1;
+        let mut bytes = Vec::from(forged.bytes);
+        *bytes.last_mut().unwrap() ^= 1;
+        forged.bytes = bytes.into();
         forged
     }
 
@@ -750,7 +750,7 @@ mod tests {
                 &Datagram {
                     from: from.clone(),
                     to: PeerId(vec![2; 32]),
-                    bytes,
+                    bytes: bytes.into(),
                 },
                 0,
                 || true,

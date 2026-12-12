@@ -13,6 +13,16 @@ pub(crate) fn encode_after<T: Serialize>(prefix: Vec<u8>, value: &T) -> Result<V
     postcard::serialize_with_flavor(value, Append(prefix)).map_err(|e| Error::Encode(e.to_string()))
 }
 
+/// Allocate one contiguous frame. Postcard counts byte strings by length
+/// without reading their contents, including signed payloads and signatures.
+pub(crate) fn encode_frame<T: Serialize>(prefix: &[u8], value: &T) -> Result<Vec<u8>> {
+    let size = postcard::experimental::serialized_size(value)
+        .map_err(|error| Error::Encode(error.to_string()))?;
+    let mut bytes = Vec::with_capacity(prefix.len() + size);
+    bytes.extend_from_slice(prefix);
+    encode_after(bytes, value)
+}
+
 /// Decodes `bytes` and rejects any input that is not exactly the canonical
 /// encoding of the decoded value.
 ///
@@ -150,15 +160,20 @@ pub(crate) struct Detached {
 impl Detached {
     /// Encodes `value` behind the version byte, within the size bound.
     pub(crate) fn encode<T: Serialize>(&self, value: &T) -> Result<Vec<u8>> {
-        self.check_size(value)?;
-        encode(&(self.version, value))
+        let size = self.checked_size(value)?;
+        encode_after(Vec::with_capacity(size), &(self.version, value))
     }
 
     /// Checks that `value` encodes within the size bound.
     pub(crate) fn check_size<T: Serialize>(&self, value: &T) -> Result<()> {
+        self.checked_size(value).map(|_| ())
+    }
+
+    fn checked_size<T: Serialize>(&self, value: &T) -> Result<usize> {
         let size = postcard::experimental::serialized_size(&(self.version, value))
             .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(self.what, self.max, size)
+        check_max(self.what, self.max, size)?;
+        Ok(size)
     }
 
     /// The encoding after the version byte, once the size bound and the
@@ -251,9 +266,7 @@ impl Family {
 
     /// Encodes one frame behind the prefix and version.
     pub(crate) fn encode<T: Serialize>(&self, frame: &T) -> Result<Vec<u8>> {
-        let mut bytes = self.prefix.to_vec();
-        bytes.push(self.version);
-        bytes.extend(encode(frame)?);
+        let bytes = encode_frame(self.prefix, &(self.version, frame))?;
         check_max(self.what, self.max, bytes.len())?;
         Ok(bytes)
     }

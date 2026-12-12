@@ -1141,7 +1141,14 @@ fn deliver_claim<const ARCHIVE: bool>(s: &mut Scenario, actor: &str, receiver: &
         _ => unreachable!(),
     }
     let bytes = claim.sign(&secret, node.registry()).unwrap();
-    node.handle(&airc_net::Datagram { from, to, bytes }, now);
+    node.handle(
+        &airc_net::Datagram {
+            from,
+            to,
+            bytes: bytes.into(),
+        },
+        now,
+    );
 }
 
 #[when(

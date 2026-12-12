@@ -11,6 +11,8 @@ pub mod iroh;
 #[cfg(any(test, feature = "sim"))]
 pub mod sim;
 
+/// Immutable buffer shared between datagrams and QUIC streams.
+pub use bytes::Bytes;
 pub use config::{Config, Contact, Limits, PeerAddr, Relays};
 
 use core::fmt;
@@ -81,5 +83,5 @@ pub struct Datagram {
     /// Receiving endpoint.
     pub to: PeerId,
     /// Payload.
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
 }

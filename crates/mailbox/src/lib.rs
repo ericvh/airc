@@ -190,7 +190,10 @@ fn admitted_while_stalled(datagram: Datagram, registry: &Registry) -> Option<Dat
         return Some(datagram);
     }
     let bytes = Wire::Envelopes(kept).to_bytes_as(datagram.bytes[0]).ok()?;
-    Some(Datagram { bytes, ..datagram })
+    Some(Datagram {
+        bytes: bytes.into(),
+        ..datagram
+    })
 }
 
 /// Runs until SIGINT or SIGTERM. Calls `ready` with the mailbox's address
@@ -269,13 +272,11 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
     let send = |outbound: OutboundDatagram| {
         let transport = Arc::clone(&transport);
         async move {
-            let datagram = &outbound.datagram;
             let _ = transport
-                .send_with_peer_proof_if(
-                    &datagram.to,
-                    &datagram.bytes,
+                .send_datagram(
+                    &outbound.datagram,
                     outbound.required_proof,
-                    Some(outbound.permit()),
+                    outbound.permit(),
                 )
                 .await;
         }

@@ -40,7 +40,7 @@ use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey}
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{KeyFingerprint, OsEntropy, PublicKey, Registry, Suite};
 
-use crate::{Config, Contact, Datagram, DatagramPermit, Limits, PeerAddr, PeerId, Relays};
+use crate::{Bytes, Config, Contact, Datagram, DatagramPermit, Limits, PeerAddr, PeerId, Relays};
 
 mod addresses;
 mod admission;
@@ -300,6 +300,55 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+// A retry reuses the original bytes. Only QUIC takes a shared handle.
+#[derive(Clone, Copy)]
+enum Frame<'a> {
+    Borrowed(&'a [u8]),
+    Shared(&'a Bytes),
+}
+
+impl Frame<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Borrowed(bytes) => bytes.len(),
+            Self::Shared(bytes) => bytes.len(),
+        }
+    }
+
+    async fn write(self, stream: &mut SendStream) -> Result<(), Error> {
+        match self {
+            Self::Borrowed(bytes) => stream.write_all(bytes).await,
+            Self::Shared(bytes) => stream.write_chunk(bytes.clone()).await,
+        }
+        .map_err(|e| Error::Send(e.to_string()))
+    }
+}
+
+// The stream FIN delimits a frame, even if the first chunk fills the limit.
+// Keep a single chunk in its original allocation. For fragmented frames
+// compute the final size before copying the ordered chunks once.
+async fn read_frame(stream: &mut RecvStream) -> Option<Bytes> {
+    let Some(first) = stream.read_chunk(MAX_DATAGRAM_BYTES + 1).await.ok()? else {
+        return Some(Bytes::new());
+    };
+    let mut remaining = MAX_DATAGRAM_BYTES.checked_sub(first.len())?;
+    let Some(second) = stream.read_chunk(remaining + 1).await.ok()? else {
+        return Some(first);
+    };
+    remaining = remaining.checked_sub(second.len())?;
+    let mut chunks = Vec::with_capacity(4);
+    chunks.extend([first, second]);
+    while let Some(chunk) = stream.read_chunk(remaining + 1).await.ok()? {
+        remaining = remaining.checked_sub(chunk.len())?;
+        chunks.push(chunk);
+    }
+    let mut bytes = Vec::with_capacity(MAX_DATAGRAM_BYTES - remaining);
+    for chunk in chunks {
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes.into())
 }
 
 impl Shared {
@@ -609,8 +658,8 @@ impl Shared {
             let mut pacer = ReadPacer::new(shared.limits, Instant::now());
             while let Ok(mut stream) = connection.accept_uni().await {
                 // An oversized, stalled, or interrupted stream is dropped.
-                let read = stream.read_to_end(MAX_DATAGRAM_BYTES);
-                let Ok(Ok(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
+                let read = read_frame(&mut stream);
+                let Ok(Some(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
                     continue;
                 };
                 // A restarted peer can open a fresh connection before the old
@@ -649,7 +698,7 @@ impl Shared {
 
     async fn send_on(
         connection: &Connection,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let Some(permit) = permit else {
@@ -664,7 +713,7 @@ impl Shared {
 
     async fn send_frame(
         connection: &Connection,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         let failed = |e: &dyn std::fmt::Display| Error::Send(e.to_string());
@@ -675,7 +724,7 @@ impl Shared {
         }
         let stream = pending.0.as_mut().expect("open stream");
         if let Some(permit) = permit {
-            let mut write = pin!(stream.write_all(bytes));
+            let mut write = pin!(bytes.write(stream));
             // Each poll may admit bytes to QUIC. Serialize every admission
             // and the final completion with revocation.
             let written = poll_fn(|cx| {
@@ -687,9 +736,9 @@ impl Shared {
             let Some(written) = written else {
                 return Ok(());
             };
-            written.map_err(|e| failed(&e))?;
+            written?;
         } else {
-            stream.write_all(bytes).await.map_err(|e| failed(&e))?;
+            bytes.write(stream).await?;
         }
         let mut finish = || {
             pending
@@ -1152,13 +1201,13 @@ impl Transport {
     /// Sends `bytes` to `to`, connecting first if needed. One further
     /// attempt is made on a new connection if the held one has failed.
     pub async fn send(&self, to: &PeerId, bytes: &[u8]) -> Result<(), Error> {
-        self.send_if(to, bytes, None).await
+        self.send_if(to, Frame::Borrowed(bytes), None).await
     }
 
     async fn send_if(
         &self,
         to: &PeerId,
-        bytes: &[u8],
+        bytes: Frame<'_>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {
         if permit.is_some_and(|permit| !permit.is_valid()) {
@@ -1203,6 +1252,34 @@ impl Transport {
         &self,
         to: &PeerId,
         bytes: &[u8],
+        required_proof: Option<KeyFingerprint>,
+        permit: Option<&DatagramPermit>,
+    ) -> Result<(), Error> {
+        self.send_frame_if(to, Frame::Borrowed(bytes), required_proof, permit)
+            .await
+    }
+
+    /// Sends a queued datagram using its shared payload. The same proof
+    /// and revocation checks apply as in [`Self::send_with_peer_proof_if`].
+    pub async fn send_datagram(
+        &self,
+        datagram: &Datagram,
+        required_proof: Option<KeyFingerprint>,
+        permit: &DatagramPermit,
+    ) -> Result<(), Error> {
+        self.send_frame_if(
+            &datagram.to,
+            Frame::Shared(&datagram.bytes),
+            required_proof,
+            Some(permit),
+        )
+        .await
+    }
+
+    async fn send_frame_if(
+        &self,
+        to: &PeerId,
+        bytes: Frame<'_>,
         required_proof: Option<KeyFingerprint>,
         permit: Option<&DatagramPermit>,
     ) -> Result<(), Error> {

@@ -373,7 +373,7 @@ fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
             &Datagram {
                 from: endpoint.clone(),
                 to: receiver.peer_id().clone(),
-                bytes,
+                bytes: bytes.into(),
             },
             2,
         );
@@ -462,7 +462,7 @@ fn an_expired_binding_cannot_receive_fetch_sync_or_pushed_entries() {
             &Datagram {
                 from: endpoint.clone(),
                 to: node.peer_id().clone(),
-                bytes: frame.to_bytes().unwrap(),
+                bytes: frame.to_bytes().unwrap().into(),
             },
             now_ms,
         );

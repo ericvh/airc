@@ -474,7 +474,7 @@ mod tests {
         let datagram = Datagram {
             from,
             to: own,
-            bytes: Vec::new(),
+            bytes: Default::default(),
         };
         node.handle_with_peer_key(&datagram, Some(key(4)), 0, || false);
         assert_eq!(node.mailbox_peer_keys, snapshot);
@@ -528,7 +528,8 @@ mod tests {
                 reply: false,
             }
             .to_bytes()
-            .unwrap(),
+            .unwrap()
+            .into(),
         };
         let proofs = |node: &mut Node| {
             node.handle_with_peer_key(&request, Some(mailbox_key.clone()), 5, || false);

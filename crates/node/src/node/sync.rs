@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KeyFingerprint, PublicKey, Registry};
-use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
+use airc_net::{Bytes, Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::NameAdvertisement;
 use airc_proto::lifecycle::{ArchiveClaim, DeletionClaim, LifecycleExchange};
 use airc_proto::migration::MigrationExchange;
@@ -579,7 +579,8 @@ impl Node {
                 .retention_floor(interest.and_then(|policy| policy.retain_since_ms))
                 .max(interest.and_then(|policy| policy.retain_from_ms));
             let mut readable = Vec::new();
-            for id in ids {
+            let mut positions = Vec::new();
+            for (index, id) in ids.iter().enumerate() {
                 let Some(entry) = replica.entry(id) else {
                     continue;
                 };
@@ -612,16 +613,39 @@ impl Node {
                         mailbox.required_proof()
                     };
                     readable.push((signed, proof));
+                    if self.peers.len() > 1 {
+                        positions.push(index);
+                    }
                 }
             }
-            out.extend(
-                envelope_batches(readable)
-                    .into_iter()
-                    .map(|wire| (peer.clone(), wire)),
-            );
+            if !readable.is_empty() {
+                out.push((peer.clone(), positions, envelope_batches(readable)));
+            }
         }
-        for (peer, (wire, proof)) in out {
-            let _ = self.emit_with_proof(&peer, &wire, proof);
+        // Within this push each input position has exactly one transferable
+        // representation, including detached bodies. Share only encoded
+        // bytes, after each peer's filtering and proof boundaries are known.
+        let mut encoded = BTreeMap::new();
+        for (peer, positions, batches) in &out {
+            let version = self.sync_version_for(peer);
+            let mut remaining = positions.as_slice();
+            for (wire, proof) in batches {
+                if out.len() == 1 {
+                    let _ = self.emit_with_proof(peer, wire, *proof);
+                    continue;
+                }
+                let Wire::Envelopes(items) = wire else {
+                    unreachable!()
+                };
+                let (batch, rest) = remaining.split_at(items.len());
+                remaining = rest;
+                let bytes = encoded
+                    .entry((version, batch))
+                    .or_insert_with(|| wire.to_bytes_as(version).ok().map(Bytes::from));
+                if let Some(bytes) = bytes {
+                    self.send_bytes_with_proof(peer, bytes.clone(), *proof);
+                }
+            }
         }
     }
 
@@ -824,21 +848,21 @@ impl Node {
     }
 
     /// Queues a datagram from this endpoint to `to`.
-    pub(super) fn send_bytes(&mut self, to: &PeerId, bytes: Vec<u8>) {
+    pub(super) fn send_bytes(&mut self, to: &PeerId, bytes: impl Into<Bytes>) {
         self.send_bytes_with_proof(to, bytes, None);
     }
 
     pub(super) fn send_bytes_with_proof(
         &mut self,
         to: &PeerId,
-        bytes: Vec<u8>,
+        bytes: impl Into<Bytes>,
         required_proof: Option<KeyFingerprint>,
     ) {
         self.outbox.push(OutboundDatagram {
             datagram: Datagram {
                 from: self.peer.clone(),
                 to: to.clone(),
-                bytes,
+                bytes: bytes.into(),
             },
             required_proof,
             permit: self.outbound_permit.clone(),
@@ -851,6 +875,60 @@ mod tests {
     use airc_crypto::{Registry, SeededEntropy};
 
     use super::SIGNED_FRAMING_BYTES;
+
+    #[test]
+    fn push_shares_only_matching_authorized_batches() {
+        use airc_crypto::{Suite, suites::Classic};
+        use airc_net::PeerId;
+        use airc_proto::{Content, IdemKey, MIN_WIRE_VERSION, TransportKind, WIRE_VERSION, Wire};
+
+        let mut entropy = SeededEntropy::new(b"shared envelope batches");
+        let (signing, _) = Classic.sig_keygen(&mut entropy).unwrap();
+        let (kem, _) = Classic.kem_keygen(&mut entropy).unwrap();
+        let mut node = super::Node::new(
+            Registry::default(),
+            PeerId(vec![0]),
+            TransportKind::InMemory,
+            Box::new(entropy),
+        );
+        let me = node.add_identity(signing, kem, &[], 0).unwrap();
+        let channel = node
+            .create_channel(&me, "group", &[], IdemKey([1; 16]), 1)
+            .unwrap();
+        let peers = [1, 2, 3, 4].map(|id| PeerId(vec![id]));
+        for peer in &peers[..3] {
+            node.peers
+                .entry(peer.clone())
+                .or_default()
+                .insert(me.clone(), 100);
+        }
+        node.peers.entry(peers[3].clone()).or_default();
+        let request = Wire::Sync {
+            bindings: vec![],
+            summaries: vec![],
+            reply: true,
+        };
+        node.inspect_wire_versions(&request, MIN_WIRE_VERSION, &peers[2], 1, || true);
+        node.send(
+            &me,
+            &channel,
+            Content::text("one"),
+            None,
+            IdemKey([2; 16]),
+            2,
+        )
+        .unwrap();
+        let frames = node.take_outbox();
+        let bytes = |peer: &PeerId| &frames.iter().find(|f| &f.to == peer).unwrap().bytes;
+        assert_eq!(frames.len(), 3);
+        assert!(std::ptr::eq(
+            bytes(&peers[0]).as_ref(),
+            bytes(&peers[1]).as_ref()
+        ));
+        assert_eq!(bytes(&peers[0])[0], WIRE_VERSION);
+        assert_eq!(bytes(&peers[2])[0], MIN_WIRE_VERSION);
+        assert_eq!(&bytes(&peers[0])[1..], &bytes(&peers[2])[1..]);
+    }
 
     #[test]
     fn signatures_fit_the_framing_bound() {
