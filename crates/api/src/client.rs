@@ -328,11 +328,17 @@ async fn relay_end(stream: &mut Connection) -> Result<(), Error> {
 }
 
 fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Error> {
-    let mut value = serde_json::to_value(request).map_err(|_| Error::Protocol)?;
-    if let (Some(identity), Some(object)) = (acting, value.as_object_mut()) {
-        object.insert("as".to_owned(), identity.into());
+    // Borrow both fields of Call. Going through a Value would duplicate
+    // every string, including the full attachment, before writing the line.
+    #[derive(serde::Serialize)]
+    struct BorrowedCall<'a> {
+        #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+        acting: Option<&'a str>,
+        #[serde(flatten)]
+        request: &'a Request,
     }
-    let mut line = serde_json::to_vec(&value).map_err(|_| Error::Protocol)?;
+    let mut line =
+        serde_json::to_vec(&BorrowedCall { acting, request }).map_err(|_| Error::Protocol)?;
     line.push(b'\n');
     Ok(line)
 }
@@ -363,6 +369,26 @@ fn response_value(answer: &[u8], operation: Operation) -> Result<serde_json::Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_request_line_round_trips_with_or_without_an_override() {
+        let upload = crate::attachment::Attachment {
+            channel: "channel".into(),
+            text: "quoted \"text\"\n".into(),
+            ..Default::default()
+        }
+        .request(&[0, 10, 255]);
+        for request in [Request::Status, upload] {
+            for acting in [None, Some("helper")] {
+                let line = request_line(&request, acting).unwrap();
+                assert_eq!(line.iter().filter(|&&b| b == b'\n').count(), 1);
+                assert_eq!(line.last(), Some(&b'\n'));
+                let call: api::Call = serde_json::from_slice(&line).unwrap();
+                assert_eq!(call.acting.as_deref(), acting);
+                assert_eq!(call.request, request);
+            }
+        }
+    }
 
     fn test_socket() -> (tempfile::TempDir, Paths, local::Listener) {
         #[cfg(unix)]

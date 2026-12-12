@@ -134,10 +134,14 @@ impl Channel {
         if size > limits::MAX_BLOB_BYTES {
             return Err(Error::UnknownAttachment);
         }
-        let mut bytes = Vec::with_capacity(size);
-        for (index, id) in reference.pieces.iter().enumerate() {
-            let piece = &self.entries.get(id).ok_or(Error::NotSynced)?.envelope;
-            if piece.author != envelope.author
+        // A waiting reader retries on each arrival. Blob chunks deliberately
+        // bypass the plaintext cache. Check the entire reference before
+        // allocating the file or opening the same prefix again.
+        for id in &reference.pieces {
+            let entry = self.entries.get(id).ok_or(Error::NotSynced)?;
+            let piece = &entry.envelope;
+            if !entry.holds_body()
+                || piece.author != envelope.author
                 || piece.seq >= envelope.seq
                 || piece.sub != envelope.sub
                 || piece.body.sealed().is_none_or(|s| s.epoch != sealed.epoch)
@@ -145,6 +149,9 @@ impl Channel {
             {
                 return Err(Error::UnknownAttachment);
             }
+        }
+        let mut bytes = Vec::with_capacity(size);
+        for (index, id) in reference.pieces.iter().enumerate() {
             let body = if access == AttachmentAccess::ArchiveRecovery {
                 self.held_body(reader, id, registry)
             } else {

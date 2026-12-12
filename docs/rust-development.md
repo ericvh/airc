@@ -163,6 +163,9 @@ zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs)
 
 ## Performance on critical paths
 
+See [workflow measurements](workflow-performance.md) for the ADR 0084
+attachment driver, process counters, client costs and representation experiments.
+
 1. **Establish a baseline.** Use an optimized build with production features and
    representative input sizes and mixes. Measure a relevant end-to-end metric
    such as p99 delivery latency, sync throughput, or replay time. Repeat runs and

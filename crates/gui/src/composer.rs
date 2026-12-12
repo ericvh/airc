@@ -162,17 +162,24 @@ fn completion<'a>(ui: &Ui, id: Id, text: &str, people: &'a People) -> Option<Com
         return None;
     }
     let lower = query.to_lowercase();
+    // Fold each name once. Sorting compares borrowed original names and
+    // keeps the roster order for participants with identical names.
     let mut matches: Vec<_> = people
         .iter()
-        .filter(|(_, name)| name.to_lowercase().contains(&lower))
+        .filter_map(|member| {
+            let offset = member.1.to_lowercase().find(&lower)?;
+            Some((offset != 0, member))
+        })
         .collect();
-    // Names that start with the typed part come first.
-    matches.sort_by_key(|(_, name)| (!name.to_lowercase().starts_with(&lower), name.clone()));
+    matches.sort_by_key(|&(partial, member)| (partial, &member.1));
     matches.truncate(SUGGESTIONS);
     (!matches.is_empty()).then(|| Completion {
         typed: at..cursor,
         before: head[..at].chars().count(),
-        matches: matches.into_iter().map(Offer::Member).collect(),
+        matches: matches
+            .into_iter()
+            .map(|(_, member)| Offer::Member(member))
+            .collect(),
     })
 }
 
@@ -713,6 +720,80 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "release composer input through CPU tessellation"]
+    fn profile_composer_input() {
+        use egui::Event;
+        use std::time::Instant;
+        // Permute names so that a roster already sorted by identity does
+        // not give the name comparator an already sorted input.
+        let people: Vec<_> = (0..512)
+            .map(|i| (format!("id:{i}"), format!("Member {:03}", i * 137 % 512)))
+            .collect();
+        for mode in ["typing", "paste", "mention"] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            ctx.global_style_mut(|style| style.animation_time = 0.0);
+            let mut draft = Draft::default();
+            let mut samples = Vec::new();
+            let prefix = "Long draft with café and code. ".repeat(128);
+            for i in 0..130 {
+                draft.text = format!("{prefix}{i}");
+                let mut frame = |events| {
+                    let output = ctx.run_ui(
+                        egui::RawInput {
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.set_width(600.0);
+                            ui.add_space(420.0);
+                            show(
+                                ui,
+                                &mut draft,
+                                &people,
+                                true,
+                                true,
+                                false,
+                                "Message",
+                                "",
+                                true,
+                                Id::unique("draft"),
+                            );
+                        },
+                    );
+                    std::hint::black_box(ctx.tessellate(output.shapes, output.pixels_per_point));
+                };
+                // Focus and position the caret at the end of this draft.
+                frame(vec![Event::Key {
+                    key: Key::End,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                }]);
+                let (event, suffix) = match mode {
+                    "typing" => (Event::Text("x".into()), "x"),
+                    "paste" => (Event::Paste("paragraph ".repeat(128)), "paragraph "),
+                    _ => (Event::Text(" @me".into()), " @me"),
+                };
+                let start = Instant::now();
+                frame(vec![event]);
+                if i >= 30 {
+                    samples.push(start.elapsed().as_micros());
+                }
+                assert!(draft.text.ends_with(suffix));
+            }
+            samples.sort_unstable();
+            println!(
+                "composer={mode} bytes={} p50_us={} p95_us={}",
+                draft.text.len(),
+                samples[49],
+                samples[94]
+            );
+        }
+    }
+
+    #[test]
     fn hover_and_arrows_share_one_completion() {
         use egui::{Event, Pos2, Shape};
 
@@ -857,6 +938,32 @@ mod tests {
         [("id:a", "Ann"), ("id:b", "Ann Lee"), ("id:c", "Bo")]
             .map(|(identity, name)| (identity.to_owned(), name.to_owned()))
             .into()
+    }
+
+    #[test]
+    fn member_completion_prioritises_prefixes_and_keeps_equal_names_in_order() {
+        let roster = [("c", "Año"), ("b", "Ñora"), ("a", "Ñora")]
+            .map(|(id, name)| (id.to_owned(), name.to_owned()));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let id = Id::unique("mention-order");
+            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(2))));
+            TextEdit::store_state(ui.ctx(), id, state);
+            let found = completion(ui, id, "@ñ", &roster).unwrap();
+            let ids = found
+                .matches
+                .iter()
+                .map(|offer| match offer {
+                    Offer::Member((id, _)) => id.as_str(),
+                    Offer::Command(_) => panic!("expected a member"),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["b", "a", "c"]);
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

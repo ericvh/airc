@@ -2,16 +2,15 @@
 
 use airc_node::{AttachmentUpload, Error};
 use airc_proto::{Content, limits};
-use serde_json::Value;
 use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
-use super::{Request, Shared, api, channel, message, optional_message, result, text};
+use super::{Answer, Request, Shared, api, channel, encoded, message, optional_message, text};
 
 pub(super) use airc_api::presentation::attachment as reference_out;
 
 impl Shared {
-    pub(super) async fn handle_attachment(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) async fn handle_attachment(&self, request: Request) -> Result<Answer, api::Error> {
         match request {
             Request::MessageAttach {
                 channel,
@@ -26,11 +25,14 @@ impl Shared {
                 if data.len() > limits::MAX_BLOB_BYTES * 2 {
                     return Err(api::Error::argument("attachment size"));
                 }
+                // Decode outside the node lock. Report malformed data in
+                // the same order as before, after channel and reply checks.
+                let bytes = text::unhex(&data);
+                drop(data);
                 self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                     let sub = optional_message(sub.as_deref())?;
                     let reply_to = optional_message(reply_to.as_deref())?;
-                    let bytes = crate::text::unhex(&data)
-                        .ok_or_else(|| api::Error::argument("attachment"))?;
+                    let bytes = bytes.ok_or_else(|| api::Error::argument("attachment"))?;
                     let upload = AttachmentUpload {
                         sub: sub.as_ref(),
                         reply_to,
@@ -42,6 +44,7 @@ impl Shared {
                     };
                     node.attach(me, id, upload, at).map_err(super::node_error)
                 })
+                .map(Answer::from)
             }
             Request::AttachmentGet {
                 channel: token,
@@ -60,7 +63,7 @@ impl Shared {
                         .node
                         .attachment(&self.me, &channel, &message, &hash);
                     match attachment {
-                        Ok(attachment) => result(api::AttachmentData {
+                        Ok(attachment) => encoded(&api::AttachmentData {
                             attachment: reference_out(&attachment.reference),
                             data: text::hex(&attachment.bytes),
                         })

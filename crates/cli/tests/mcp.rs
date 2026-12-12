@@ -1721,3 +1721,58 @@ fn continuity_and_migration_state_are_readable_through_mcp() {
     assert_eq!(mcp.close(), 0);
     party.stop();
 }
+
+#[test]
+#[ignore = "release time for equivalent channel lists over API, CLI and MCP"]
+fn benchmark_client_requests() {
+    use airc_api::api::Request;
+    let mut party = Party::new("client-cost");
+    party.start();
+    for i in 0..16 {
+        party.json(&["channel", "create", &format!("room-{i}")]);
+    }
+    let start = Instant::now();
+    let mut mcp = Mcp::start(&party);
+    let init = start.elapsed();
+    let listing = Instant::now();
+    let tools = mcp.request("tools/list", json!({}));
+    let list = listing.elapsed();
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+    println!(
+        "mcp_init_us={} list_us={} schema_bytes={}",
+        init.as_micros(),
+        list.as_micros(),
+        serde_json::to_vec(&tools).unwrap().len()
+    );
+    let expected: Value = party.call(&Request::ChannelList);
+    assert_eq!(expected["channels"].as_array().unwrap().len(), 16);
+    let channels = |result: &Value| {
+        items(result, "channels")
+            .iter()
+            .map(|row| text(row, "channel"))
+            .collect::<Vec<_>>()
+    };
+    let expected = channels(&expected);
+    for path in ["api", "mcp", "cli"] {
+        let mut times = Vec::new();
+        for i in 0..31 {
+            let now = Instant::now();
+            let result: Value = match path {
+                "api" => party.call(&Request::ChannelList),
+                "mcp" => mcp.call("channels", json!({})),
+                _ => party.json(&["channel", "list"]),
+            };
+            if i > 0 {
+                times.push(now.elapsed().as_micros());
+            }
+            assert_eq!(channels(&result), expected);
+        }
+        times.sort_unstable();
+        println!("path={path} p50_us={} p95_us={}", times[14], times[28]);
+    }
+    assert_eq!(mcp.close(), 0);
+}

@@ -97,6 +97,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_one_byte_over_the_attachment_limit_is_rejected() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file()
+            .set_len(limits::MAX_BLOB_BYTES as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            read(file.path()),
+            Err(ReadError::TooLarge {
+                limit: limits::MAX_BLOB_BYTES
+            })
+        ));
+    }
+
+    #[test]
     fn the_request_carries_the_bytes_in_hexadecimal() {
         let attachment = Attachment {
             channel: "ch:00".into(),

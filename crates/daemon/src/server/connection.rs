@@ -167,8 +167,17 @@ impl Connection {
     }
 
     async fn write(&mut self, outcome: Result<Answer, api::Error>) -> std::io::Result<()> {
-        let bytes = response_line(outcome);
-        self.stream.get_mut().get_mut().write_all(&bytes).await
+        let stream = self.stream.get_mut().get_mut();
+        // Keep small replies in one write. A large pre-encoded result can
+        // cross the socket without copying it into another line buffer.
+        if let Ok(Answer::Text(text)) = &outcome
+            && text.len() >= 64 * 1024
+        {
+            stream.write_all(RESULT_PREFIX).await?;
+            stream.write_all(text).await?;
+            return stream.write_all(b"}\n").await;
+        }
+        stream.write_all(&response_line(outcome)).await
     }
 
     /// Completes when the client sends anything or closes the connection.
@@ -190,13 +199,15 @@ impl Drop for Connection {
     }
 }
 
+const RESULT_PREFIX: &[u8] = br#"{"ok":true,"result":"#;
+
 /// The response line for `outcome`, with its newline. JSON text of a
 /// result is placed where `Response` serializes its value.
 fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     let mut bytes = match outcome {
         Ok(Answer::Text(text)) => {
             let mut bytes = Vec::with_capacity(text.len() + 24);
-            bytes.extend_from_slice(br#"{"ok":true,"result":"#);
+            bytes.extend_from_slice(RESULT_PREFIX);
             bytes.extend_from_slice(&text);
             bytes.push(b'}');
             bytes
@@ -564,6 +575,27 @@ mod tests {
     use serde_json::json;
 
     use super::{Answer, Response, api, response_line};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn consecutive_results_across_the_split_write_boundary() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let (socket, peer) = tokio::net::UnixStream::pair().unwrap();
+        let mut connection = super::Connection::new(socket);
+        let mut reader = BufReader::new(peer);
+        for size in [65_535, 65_536, 65_537, 8] {
+            let value = json!("a".repeat(size - 2));
+            let text = serde_json::to_vec(&value).unwrap();
+            let mut line = Vec::new();
+            let (written, read) = tokio::join!(
+                connection.write(Ok(Answer::Text(text))),
+                reader.read_until(b'\n', &mut line)
+            );
+            written.unwrap();
+            read.unwrap();
+            assert_eq!(line, response_line(Ok(Answer::Value(value))));
+        }
+    }
 
     #[test]
     fn a_result_as_text_gives_the_line_of_its_value() {

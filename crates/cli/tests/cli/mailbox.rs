@@ -92,9 +92,14 @@ impl Mailbox {
     }
 
     fn held_entry(&self, addr: &str, channel: &str, id: &str) -> Option<Signed<Envelope>> {
+        self.replica(addr)?.export(
+            &parse_channel(channel).unwrap(),
+            &parse_message(id).unwrap(),
+        )
+    }
+
+    fn replica(&self, addr: &str) -> Option<Node> {
         let paths = Paths::at(self.state.path());
-        let channel = parse_channel(channel).unwrap();
-        let id = parse_message(id).unwrap();
         let peer = parse_peer_addr(addr).unwrap().peer;
         let (_journal, contents) = Journal::open(&paths).ok()?;
         let mut replica = Node::new_mailbox(
@@ -106,7 +111,7 @@ impl Mailbox {
         replica
             .restore_journal(contents.checkpoint.as_ref(), contents.records)
             .unwrap();
-        replica.export(&channel, &id)
+        Some(replica)
     }
 
     fn holds(&self, addr: &str, channel: &str, id: &str) {
@@ -873,4 +878,91 @@ fn earlier_daemon_syncs_ordinary_history_and_upgrades_its_journal() {
     mailbox.stop();
     writer.stop();
     admin.stop();
+}
+
+#[test]
+#[ignore = "offline attachment recovery through a restarted keyless mailbox"]
+fn benchmark_offline_attachment() {
+    use airc_api::{
+        api::{DaemonActivity, DaemonEventKind, Request, Written},
+        attachment::Attachment,
+    };
+    let mut sender = Party::new("mail-send");
+    let mut reader = Party::new("mail-read");
+    let mut mailbox = Mailbox::new();
+    sender.start();
+    let dial = text(&sender.json(&["daemon", "status"]), "addr");
+    let channel = text(&sender.json(&["channel", "create", "offline"]), "channel");
+    let contact = text(&reader.json(&["identity", "show"]), "contact");
+    sender.json(&["channel", "grant", &channel, &contact, "--history", "full"]);
+    let address = mailbox.start(&channel, &dial);
+    sender.json(&["mailbox", "allow", &channel, &address]);
+    sender.json(&["peer", "add", &address]);
+    let before: DaemonActivity = sender.call(&Request::DaemonActivity { after: None });
+    let input: Vec<_> = (0..airc_proto::limits::MAX_BLOB_BYTES)
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let start = Instant::now();
+    let sent: Written = sender.call(
+        &Attachment {
+            channel: channel.clone(),
+            text: "offline".into(),
+            ..Default::default()
+        }
+        .request(&input),
+    );
+    let events: DaemonActivity = sender.call(&Request::DaemonActivity {
+        after: Some(before.latest),
+    });
+    let ids: Vec<_> = events
+        .events
+        .iter()
+        .filter_map(|row| match &row.event {
+            DaemonEventKind::Recorded {
+                message: Some(message),
+                channel: Some(group),
+                ..
+            } if group == &channel => parse_message(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids.len(),
+        input.len().div_ceil(airc_proto::limits::BLOB_CHUNK_BYTES) + 1
+    );
+    let group = parse_channel(&channel).unwrap();
+    eventually(
+        "mailbox did not retain all pieces",
+        || {
+            mailbox.replica(&address).is_some_and(|node| {
+                ids.iter().all(|id| {
+                    node.export(&group, id).is_some_and(|entry| {
+                        Envelope::open(&entry, &Registry::default())
+                            .unwrap()
+                            .envelope
+                            .has_body()
+                    })
+                })
+            })
+        },
+        String::new,
+    );
+    let stored = start.elapsed();
+    mailbox.stop();
+    sender.stop();
+    let restarted = mailbox.start(&channel, &dial);
+    let catchup = Instant::now();
+    reader.start();
+    reader.json(&["peer", "add", &restarted]);
+    reader.json(&["channel", "join", &channel]);
+    let verified =
+        super::attachment_profile::receive(&reader, &channel, &sent.id, &input, catchup, false);
+    mailbox.stop();
+    assert!(!mailbox.state.path().join("keys.json").exists());
+    println!(
+        "mailbox stored_us={} catchup_us={} storage_bytes={}",
+        stored.as_micros(),
+        verified.as_micros(),
+        mailbox.status()["storage_bytes"]
+    );
 }

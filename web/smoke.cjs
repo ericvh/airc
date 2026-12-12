@@ -44,6 +44,8 @@ async function run() {
         browser = await chromium.launch({executablePath:process.env.CHROME,headless:true,args:["--enable-unsafe-swiftshader"]});
         const context = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:960,height:720}});
         context.setDefaultTimeout(12000);
+        const profile = process.env.AIRC_WEB_PROFILE ? require("./profile.cjs") : null;
+        if (profile) await context.addInitScript(profile.observe);
         let exposed = false, errors = 0;
         const inspect = value => {
             exposed ||= String(value).includes("web:v1.") || String(value).includes("epoch_key");
@@ -97,6 +99,7 @@ async function run() {
             else delete document.hidden;
             document.dispatchEvent(new Event("visibilitychange"));
         },hidden);
+        if (profile) await profile.measure(second, text => cli("message","send",group,text), visibility);
         await visibility(true);
         assert.ok(await second.isHidden("#room"));
         assert.equal(await second.textContent("#access"),"");
