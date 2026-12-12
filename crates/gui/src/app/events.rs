@@ -274,6 +274,7 @@ impl Chat {
                     }
                 }
             }
+            Event::ChannelLifecycle(serial, result) => self.finish_lifecycle(serial, result),
             Event::Workspace(result) => {
                 self.workspace_poll.busy = false;
                 match *result {

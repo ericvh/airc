@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use airc_api::{api, text};
 use airc_crypto::Registry;
 use airc_proto::lifecycle::{
-    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleDraft, LifecycleProof,
-    LifecycleSeatTransfer, LifecycleStatement,
+    ArchiveBoundary, LifecycleAction, LifecycleApproval, LifecycleDraft, LifecycleSeatTransfer,
+    LifecycleStatement,
 };
 use airc_proto::limits::MAX_LIFECYCLE_PROOF_BYTES;
 use airc_proto::owner::OwnerRecord;
@@ -120,9 +120,8 @@ fn apply(
         .and_then(text::parse_channel)
         .ok_or_else(|| usage("--confirm must give the exact ch:… token of this group"))?;
     let received = read_proof(path)?;
-    let proof = LifecycleProof::from_bytes(&received, &exact, &Registry::default())
-        .map_err(|error| failure("invalid_argument", error.to_string()))?;
-    let is_deletion = proof.statement().action() == &LifecycleAction::Delete;
+    let is_deletion =
+        airc_api::client::lifecycle_proof_action(&exact, &received)? == LifecycleAction::Delete;
     if deleting != is_deletion {
         return Err(usage(
             "the proof action must match the archive or delete command",

@@ -41,7 +41,14 @@ impl Chat {
         self.app.timeline.reset(true);
         self.page_poll.invalidate();
         if !same_group {
-            self.app.channel_window = None;
+            if self
+                .app
+                .channel_window
+                .as_ref()
+                .is_some_and(|window| !window.keeps_lifecycle_receipt())
+            {
+                self.app.channel_window = None;
+            }
             self.app.inspector.reveal_task(None);
             self.app.group = None;
             self.app.group_error = None;

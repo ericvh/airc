@@ -416,7 +416,7 @@ and decisions counted by owner.
 
 Open **Channel actions → Channel settings…** in a group. The header menu
 also opens **Invite participants…** for operators and admins, **Follow
-sub-channels…** and **Channel guide…** directly. In a DM the menu offers
+sub-channels…**, **Channel guide…**, and **Archive & delete…** directly. In a DM the menu offers
 **Jump to first unread** and **Ignored chat…**.
 
 Choose a pane on the left. Unavailable panes are dimmed. Action buttons
@@ -436,6 +436,21 @@ click outside to close. [View all channel panes](images/channel.png)
 | | **Policy** | Whether authors can edit their messages and operators can retract ordinary members' messages. Only admins change it. |
 | | **Sub-channels** | The sub-channels, each with **Rename…**, **Edit description…**, and **Archive…** or **Reopen…** for operators and admins, and a new sub-channel. Creating one opens it. |
 | | **Forge** | The forge provider, URL, and repository of the conversation. Clearing a sub-channel's forge makes it inherit its nearest parent setting. Only admins change it. |
+| | **Archive & delete** | The group's signed closure and local purge status. Preview and export an archive or deletion draft, then load and apply a signed proof. |
+
+### Archive or delete a group
+
+**Preview archive** shows the proposed heads, gaps, missing dependencies,
+and the held entries outside the boundary. Use **Accept partial boundary**
+to prepare a draft when the preview still has gaps or exclusions.
+**Prepare deletion** creates a draft for the exact group. Save the draft
+and take it to the authorities for offline approval and proof assembly.
+Use **Open signed proof…** in the same group's window. The window shows
+the signed action and requires the exact group token before **Apply
+archive** or **Apply deletion**. Applying deletion retires the group on
+replicas that receive the proof and starts their managed history purge.
+**Refresh status** shows this daemon's decision and purge progress.
+[Offline signing and assembly](daemon.md#channel-lifecycle-requests)
 
 ### Invitations and helpers
 

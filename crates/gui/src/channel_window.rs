@@ -24,6 +24,7 @@ mod forms;
 mod guide;
 #[cfg(test)]
 mod inspector;
+pub(crate) mod lifecycle;
 
 use forms::{Following, ForgeForm, GrantForm, HelperForm, InviteForm, PolicyForm, SubchannelForm};
 
@@ -51,6 +52,8 @@ pub(crate) enum Pane {
     Guide,
     /// The sub-channels, and a new one.
     Subchannels,
+    /// Signed archive and deletion of the group.
+    Lifecycle,
     /// The forge links of the conversation.
     Forge,
 }
@@ -62,7 +65,13 @@ impl Pane {
         ("People", &[Self::Invitations, Self::Grant, Self::Helpers]),
         (
             "Channel",
-            &[Self::Guide, Self::Policy, Self::Subchannels, Self::Forge],
+            &[
+                Self::Guide,
+                Self::Policy,
+                Self::Subchannels,
+                Self::Forge,
+                Self::Lifecycle,
+            ],
         ),
     ];
 
@@ -78,6 +87,7 @@ impl Pane {
             Self::Guide => "Guide",
             Self::Subchannels => "Sub-channels",
             Self::Forge => "Forge",
+            Self::Lifecycle => "Archive & delete",
         }
     }
 
@@ -93,6 +103,7 @@ impl Pane {
             Self::Guide => Glyph::Guide,
             Self::Subchannels => Glyph::SubChannels,
             Self::Forge => Glyph::Forge,
+            Self::Lifecycle => Glyph::Archive,
         }
     }
 
@@ -101,7 +112,7 @@ impl Pane {
     fn open_to(self, actor: &Member) -> bool {
         match self {
             Self::Invitations | Self::Grant => actor.role.manages_channel(),
-            Self::Helpers => actor.issuer.is_none(),
+            Self::Helpers | Self::Lifecycle => actor.issuer.is_none(),
             _ => true,
         }
     }
@@ -120,6 +131,8 @@ pub(crate) struct Shown<'a> {
     pub mute_listed: bool,
     /// Whether a write is in flight.
     pub pending: bool,
+    /// Whether the daemon selected a signed archive for this group.
+    pub archived: bool,
 }
 
 /// What a write from the window is for.
@@ -147,6 +160,10 @@ pub(crate) enum ChannelAction {
     ReloadGuide,
     /// Send a request.
     Write(Request, Write),
+    /// Load, prepare, or apply signed lifecycle evidence on a worker.
+    Lifecycle(lifecycle::Job),
+    /// Choose where to read or write lifecycle evidence.
+    PickLifecycle(lifecycle::Pick),
     /// Mute the conversation, or unmute it.
     Mute(bool),
     /// Open a dialog over the window.
@@ -165,6 +182,7 @@ pub(crate) struct ChannelWindow {
     helpers: HelperForm,
     policy: PolicyForm,
     guide: guide::Guide,
+    lifecycle: lifecycle::Panel,
     subchannel: SubchannelForm,
     forge: ForgeForm,
     error: Option<String>,
@@ -190,6 +208,7 @@ impl ChannelWindow {
             helpers: HelperForm::new(channel, group),
             policy: PolicyForm::new(group.policy.as_ref()),
             guide: guide::Guide::default(),
+            lifecycle: lifecycle::Panel::default(),
             subchannel: SubchannelForm::default(),
             forge: ForgeForm::new(forge, stream.sub.is_some()),
             stream,
@@ -228,7 +247,52 @@ impl ChannelWindow {
             Pane::Guide => {}
             Pane::Subchannels => self.subchannel = SubchannelForm::default(),
             Pane::Forge => self.forge.saved(),
-            Pane::Notifications | Pane::Keys | Pane::Invitations => {}
+            Pane::Notifications | Pane::Keys | Pane::Invitations | Pane::Lifecycle => {}
+        }
+    }
+
+    /// Whether the lifecycle pane is waiting for a file or daemon reply.
+    pub(crate) fn lifecycle_pending(&self) -> bool {
+        self.lifecycle.pending.is_some()
+    }
+
+    /// Keeps the receipt available if deletion removes the open conversation.
+    pub(crate) fn keeps_lifecycle_receipt(&self) -> bool {
+        self.pane == Pane::Lifecycle
+            && (self.lifecycle_pending()
+                || self.lifecycle.status.as_ref().is_some_and(|status| {
+                    status.state == airc_api::api::ChannelLifecycleState::Deleted
+                }))
+    }
+
+    /// Pins an asynchronous lifecycle operation to this window.
+    pub(crate) fn begin_lifecycle(&mut self, serial: u64) {
+        self.lifecycle.pending = Some(serial);
+        self.error = None;
+        self.notice = None;
+    }
+
+    /// Clears any previous confirmation before reading a replacement proof.
+    pub(crate) fn loading_lifecycle_proof(&mut self, serial: u64) {
+        if self.lifecycle.pending == Some(serial) {
+            self.lifecycle.clear_proof();
+        }
+    }
+
+    /// Handles a result for this window's current lifecycle operation.
+    pub(crate) fn finish_lifecycle(
+        &mut self,
+        serial: u64,
+        reply: Option<Result<lifecycle::Reply, String>>,
+    ) {
+        if self.lifecycle.pending != Some(serial) {
+            return;
+        }
+        self.lifecycle.pending = None;
+        match reply {
+            Some(Ok(reply)) => self.notice = self.lifecycle.complete(reply).map(str::to_owned),
+            Some(Err(error)) => self.failed(error),
+            None => {}
         }
     }
 
@@ -378,7 +442,8 @@ impl ChannelWindow {
                 ui.label(caption(heading));
             });
             for &pane in panes {
-                let enabled = actor.is_some_and(|actor| pane.open_to(actor));
+                let enabled =
+                    !self.lifecycle_pending() && actor.is_some_and(|actor| pane.open_to(actor));
                 if destination(
                     ui,
                     pane.glyph(),
@@ -476,7 +541,7 @@ impl ChannelWindow {
             Pane::Following | Pane::Invitations | Pane::Grant | Pane::Helpers | Pane::Guide => true,
             Pane::Policy | Pane::Forge => actor.role == Role::Admin,
             Pane::Subchannels => actor.role.manages_channel(),
-            Pane::Notifications | Pane::Keys => false,
+            Pane::Notifications | Pane::Keys | Pane::Lifecycle => false,
         }
     }
 
@@ -568,7 +633,7 @@ impl ChannelWindow {
                 })
                 .flatten()
             }
-            Pane::Notifications | Pane::Keys => None,
+            Pane::Notifications | Pane::Keys | Pane::Lifecycle => None,
         }
     }
 
@@ -579,6 +644,20 @@ impl ChannelWindow {
         actor: Option<&Member>,
         actions: &mut Vec<ChannelAction>,
     ) {
+        if self.pane == Pane::Lifecycle {
+            self.lifecycle.show(
+                ui,
+                &self.stream.channel,
+                &self.title,
+                actor.is_some_and(|actor| self.pane.open_to(actor)),
+                shown.archived,
+                actions,
+            );
+            if self.lifecycle_pending() {
+                ui.spinner();
+            }
+            return;
+        }
         let (Some(group), Some(actor)) = (shown.group, actor) else {
             ui.label(caption(
                 "This identity is not a member of the conversation.",
@@ -620,6 +699,7 @@ impl ChannelWindow {
                 }
             }
             Pane::Forge => self.forge.rows(ui, actor.role == Role::Admin),
+            Pane::Lifecycle => unreachable!("handled before the membership panes"),
         }
     }
 }

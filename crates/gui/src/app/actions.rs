@@ -757,6 +757,8 @@ impl Chat {
         use crate::channel_window::ChannelAction;
         match action {
             ChannelAction::Close => self.app.channel_window = None,
+            ChannelAction::Lifecycle(job) => self.run_lifecycle(job),
+            ChannelAction::PickLifecycle(pick) => self.choose_lifecycle_file(pick),
             ChannelAction::ReloadGuide => {
                 if let Some(window) = &mut self.app.channel_window {
                     window.reset_guide();

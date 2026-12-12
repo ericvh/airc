@@ -29,9 +29,11 @@ for drafts and signed proof submission. The stopped-state CLI supports
 creating-owner and permanent-observer approval of an exact draft,
 standalone approval files, and proof assembly. Stream waits return the
 selected archive or deletion, and the desktop lists archives separately
-with read-only history. The desktop preview and proof submission,
-forwarded-original cache invalidation, proactive SSH client cache cleanup,
-and abandoned staging files outside the history directory remain open.
+with read-only history. The Channel window previews, prepares, and exports
+drafts, confirms the exact group before submitting a signed proof, and
+shows the local decision and purge. Forwarded-original cache invalidation,
+proactive SSH client cache cleanup, and abandoned staging files outside
+the history directory remain open.
 
 ## Context
 
@@ -656,7 +658,10 @@ checks that a signed closure wakes pending group reads, including a
 bound helper and a sub-channel outside the archive boundary.
 The headless desktop test uses a real daemon and verifies that an open
 sub-channel outside the cut falls back to the retained archive history
-and that the selected group closes on deletion.
+and that the selected group closes on deletion. A second desktop test
+exports both draft formats, loads signed proofs, refuses another group
+or daemon identity, and confirms closure and local purge in the Channel
+window.
 
 Verify these cases before release.
 

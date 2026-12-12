@@ -62,6 +62,21 @@ impl Error {
     }
 }
 
+/// Checks the portable proof and returns the action signed for this exact group.
+/// The daemon still checks the proof against its latest local authority evidence.
+pub fn lifecycle_proof_action(
+    channel: &airc_proto::ChannelId,
+    bytes: &[u8],
+) -> Result<airc_proto::lifecycle::LifecycleAction, api::Error> {
+    let proof = airc_proto::lifecycle::LifecycleProof::from_bytes(
+        bytes,
+        channel,
+        &airc_crypto::Registry::default(),
+    )
+    .map_err(|error| api::Error::invalid(error.to_string()))?;
+    Ok(proof.statement().action().clone())
+}
+
 /// A connection to a daemon.
 pub struct Client {
     stream: BufReader<BlockingStream>,

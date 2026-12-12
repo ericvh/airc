@@ -725,6 +725,7 @@ impl<'a> Outlined<'a> {
             Glyph::Policy => self.icon(Icon::Gear),
             Glyph::SubChannels => self.icon(Icon::Branch),
             Glyph::Forge => self.icon(Icon::ChangeRequest),
+            Glyph::Archive => self.icon(Icon::Archive),
         }
     }
 

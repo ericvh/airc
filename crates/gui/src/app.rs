@@ -28,6 +28,7 @@ mod compose;
 mod connections;
 mod drop;
 mod events;
+mod lifecycle;
 mod menu;
 mod mutes;
 mod notify;
@@ -86,6 +87,11 @@ enum Picked {
         channel: String,
         message: String,
         attachment: airc_api::api::AttachmentRef,
+    },
+    /// A lifecycle file belonging to one channel window.
+    Lifecycle {
+        target: crate::channel_window::lifecycle::Target,
+        pick: crate::channel_window::lifecycle::Pick,
     },
     /// The profile picture.
     Picture,

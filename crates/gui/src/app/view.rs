@@ -111,6 +111,7 @@ impl Chat {
         let pending = self.app.pending_write.is_some();
         let forge = self.forge_in_effect();
         let can_read_guide = self.guide_identity().is_some();
+        let archived = self.app.archived();
         if let Some(window) = &mut self.app.channel_window {
             let stream = window.stream().clone();
             let shown = crate::channel_window::Shown {
@@ -121,7 +122,8 @@ impl Chat {
                 forge: forge.as_ref(),
                 muted: self.app.muted.mutes(&stream),
                 mute_listed: self.app.muted.lists(&stream),
-                pending,
+                pending: pending || window.lifecycle_pending(),
+                archived: archived && self.app.stream.as_ref() == Some(&stream),
             };
             for action in window.show(ctx, &shown) {
                 actions.push(Action::Channel(action));
@@ -1008,6 +1010,10 @@ impl Chat {
             ui.close();
         }
         ui.separator();
+        if Icon::Archive.menu_item(ui, "Archive & delete…").clicked() {
+            actions.push(Action::OpenChannel(ChannelPane::Lifecycle));
+            ui.close();
+        }
         if Icon::Gear.menu_item(ui, "Channel settings…").clicked() {
             actions.push(Action::OpenChannel(ChannelPane::Notifications));
             ui.close();

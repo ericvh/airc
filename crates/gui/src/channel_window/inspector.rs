@@ -135,6 +135,7 @@ fn channel_inspector() {
                 muted: false,
                 mute_listed: false,
                 pending: false,
+                archived: false,
             };
             window.borrow_mut().show(&ctx, &shown);
         });

@@ -314,6 +314,9 @@ impl Chat {
                     draft.focus = true;
                 }
             }
+            (Picked::Lifecycle { target, pick }, path) => {
+                self.lifecycle_file_chosen(target, pick, path);
+            }
             (Picked::Picture, path) => {
                 let queued = path.is_some_and(|path| self.lookup(Query::PrepareAvatar(path)));
                 if let Some(pane) = self

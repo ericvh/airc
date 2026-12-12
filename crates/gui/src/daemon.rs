@@ -171,6 +171,10 @@ pub(crate) enum Query {
     Visible(bool),
     Write(Request),
     WriteChannelGuide(Request, String),
+    ChannelLifecycle(
+        crate::channel_window::lifecycle::Target,
+        crate::channel_window::lifecycle::Job,
+    ),
     ChangeMutes {
         serial: u64,
         target: crate::settings::MuteTarget,
@@ -230,6 +234,7 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     ChannelGuide(u64, Result<api::ChannelGuide, Error>),
+    ChannelLifecycle(u64, Result<crate::channel_window::lifecycle::Reply, String>),
     Ignores(Result<api::Ignores, Error>),
     IgnoreOwners(Result<Vec<api::OwnerHistory>, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
@@ -634,6 +639,10 @@ fn serve(
                     query,
                     Query::Write(_)
                         | Query::WriteChannelGuide(..)
+                        | Query::ChannelLifecycle(
+                            _,
+                            crate::channel_window::lifecycle::Job::Apply { .. }
+                        )
                         | Query::ChangeMutes { .. }
                         | Query::Upload(_)
                         | Query::Ack(..)
@@ -675,12 +684,16 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
         Query::WriteChannelGuide(request, identity) => Event::Write(connection.call(|client| {
-            check_guide_identity(client, &identity)?;
+            check_primary_identity(client, &identity)?;
             write(client, &request)
         })),
+        Query::ChannelLifecycle(target, job) => {
+            let result = job.run(&target, connection);
+            Event::ChannelLifecycle(target.serial, result)
+        }
         Query::ChannelGuide(serial, channel, identity) => {
             let result = connection.call(|client| {
-                check_guide_identity(client, &identity)?;
+                check_primary_identity(client, &identity)?;
                 client.call_as(&Request::ChannelGuide {
                     channel,
                     known_revision: None,
@@ -870,11 +883,12 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
     }
 }
 
-fn check_guide_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
-    if client.check_version()?.identity != identity {
+pub(crate) fn check_primary_identity(client: &mut Client, identity: &str) -> Result<(), Error> {
+    let status = client.check_version()?;
+    if status.identity != identity || status.sub.is_some() {
         return Err(api::Error::new(
             "unknown_identity",
-            "The daemon changed identities. Reconnect to use the channel guide.",
+            "The daemon changed identities. Reconnect before continuing.",
         )
         .into());
     }

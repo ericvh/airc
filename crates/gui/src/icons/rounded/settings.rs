@@ -28,6 +28,7 @@ impl Glyph {
         let fill = |points: &[(f32, f32)]| pen.fill_convex(points, tones.primary);
         match self {
             Self::Guide => Icon::Info.paint_filled(painter, center, size, tones),
+            Self::Archive => Icon::Archive.paint_filled(painter, center, size, tones),
             Self::Profile => Icon::Person.paint_filled(painter, center, size, tones),
             Self::Messages => Icon::Direct.paint_filled(painter, center, size, tones),
             Self::IgnoredChat => {

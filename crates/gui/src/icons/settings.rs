@@ -27,12 +27,13 @@ pub(crate) enum Glyph {
     Policy,
     SubChannels,
     Forge,
+    Archive,
 }
 
 impl Glyph {
     /// Every glyph, with its label, in the order of the navigation.
     #[cfg(test)]
-    pub(crate) const SHEET: [(Self, &'static str); 22] = [
+    pub(crate) const SHEET: [(Self, &'static str); 23] = [
         (Self::Profile, "Profile"),
         (Self::Status, "Status"),
         (Self::Identity, "Identity"),
@@ -55,6 +56,7 @@ impl Glyph {
         (Self::Policy, "Policy"),
         (Self::SubChannels, "Sub-channels"),
         (Self::Forge, "Forge"),
+        (Self::Archive, "Archive & delete"),
     ];
 
     /// Draw this destination with the navigation row's outline, fill and background.
