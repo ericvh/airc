@@ -42,8 +42,7 @@ const HOVERED_ACTION: usize = 1;
 /// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
 /// shows the glyph at 48 points, then idle, hovered, and chosen at the size
 /// its place paints it, first for mint and then for pink, a light and a dark
-/// accent. The tones are the application's: the details in the accent's
-/// Surface tone in every state, the body and the pill marking the state.
+/// accent. The outline, fill and selection pill use the application palette.
 ///
 /// ```sh
 /// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
@@ -190,6 +189,39 @@ fn glyph_inspector() {
     );
 }
 
+/// The ordinary paint path must include both the accent fill and the outline.
+#[test]
+fn default_icon_uses_both_tones() {
+    let (_, shapes, _) = run(vec2(40., 40.), None, |ui| {
+        Icon::Lock.paint(ui.painter(), pos2(20., 20.), 17., TEXT);
+    });
+    let fill = crate::theme::palette().surface();
+    let mut paths = shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Path(path) => Some(path),
+        _ => None,
+    });
+    assert!(paths.clone().any(|path| path.fill == fill));
+    assert!(
+        paths.any(|path| path.closed && path.stroke.color == egui::epaint::ColorMode::Solid(TEXT))
+    );
+}
+
+#[test]
+fn selection_lifts_the_fill_and_disabling_dims_both_tones() {
+    let palette = crate::theme::Palette::MINT;
+    let selected = super::Duotone::of(palette, TEXT, palette.selected);
+    assert_eq!(selected.primary, TEXT);
+    assert_eq!(
+        selected.secondary,
+        palette.surface().lerp_to_gamma(palette.accent, 0.3)
+    );
+
+    let disabled = super::Duotone::of(palette, MUTED.gamma_multiply(0.45), RAIL);
+    assert!(disabled.primary.a() < 255);
+    assert_eq!(disabled.secondary.a(), disabled.primary.a());
+    assert_eq!(disabled.background, RAIL);
+}
+
 /// Every glyph stays inside its square at the size it is painted, so it
 /// cannot bleed into a neighbouring control.
 #[test]
@@ -326,7 +358,12 @@ fn in_context(ui: &mut Ui, context: Rect) {
         }
         let color = if active || unread > 0 { TEXT } else { MUTED };
         let x = row.left() + 10.0 + depth as f32 * 12.0;
-        icon.paint(ui.painter(), pos2(x + 7.0, row.center().y), 15.0, color);
+        icon.paint_duotone(
+            ui.painter(),
+            pos2(x + 7., row.center().y),
+            15.,
+            super::Duotone::on(color, if active { selected_fill() } else { SIDEBAR }),
+        );
         ui.painter().text(
             pos2(x + 23.0, row.center().y),
             Align2::LEFT_CENTER,

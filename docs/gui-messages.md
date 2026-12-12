@@ -37,12 +37,12 @@ URLs never load remote images.
 
 | List item | State | Marker |
 |---|---|---|
-| `- [ ] Draft` | Not started | Dashed ring |
-| `- [~] Review` or `- [/] Review` | In progress | Half-accented ring |
-| `- [x] Publish` | Done | Checked disc and muted text |
+| `- [ ] Draft` | Not started | Empty circle |
+| `- [~] Review` or `- [/] Review` | In progress | Half-filled circle |
+| `- [x] Publish` | Done | Checked accent disc and muted text |
 
 At least two checklist items in a list add a progress bar with completed
-and in-progress counts. Nested lists count their own items. Ordinary
+and in-progress counts. Nested lists count their own items. Square
 bullets align with checklist markers. Quoted replies show `☐` or `☑`
 after the bullet and leave `[~]` and `[/]` as written.
 

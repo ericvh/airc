@@ -1,270 +1,12 @@
-//! Outlined duotone proposal, drawn independently of shipping glyphs.
+//! The previous rounded glyphs beside the current outlined duotone painters.
+
 use super::study::grid;
-use super::{Duotone, Icon, arc, inspector::render, settings::Glyph};
+use super::{Duotone, Icon, inspector::render, rounded::checklist, settings::Glyph};
+use crate::markdown::CheckState;
 use crate::theme::{BACKGROUND, MUTED, Palette, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR};
 use crate::visual_study::{Study, WIDTH, label};
-use egui::{Align2, Color32 as C, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::{Align2, Color32 as C, Painter, Pos2, Rect, pos2, vec2};
 use image::RgbaImage;
-
-type P = (f32, f32);
-const ROWS: [(Icon, &str); 12] = [
-    (Icon::Home, "Home"),
-    (Icon::Direct, "Direct"),
-    (Icon::Unread, "Unread"),
-    (Icon::Bell, "Bell"),
-    (Icon::Bookmark, "Bookmark"),
-    (Icon::Compose, "Compose"),
-    (Icon::Lock, "Lock"),
-    (Icon::Gear, "Gear"),
-    (Icon::Calendar, "Calendar"),
-    (Icon::Folder, "Folder"),
-    (Icon::Trash, "Trash"),
-    (Icon::Forward, "Forward"),
-];
-
-fn proposed(p: &Painter, icon: Icon, c: Pos2, size: f32, ink: C, accent_fill: C, bg: C) {
-    let scale = size / 24.;
-    let at = |(x, y): P| c + vec2(x - 12., y - 12.) * scale;
-    let coords = |ps: &[P]| ps.iter().copied().map(at).collect::<Vec<_>>();
-    let stroke = Stroke::new((2.12 * scale).max(1.10), ink);
-    let fill = |ps: &[P], col: C| {
-        p.add(Shape::convex_polygon(coords(ps), col, Stroke::NONE));
-    };
-    let draw = |ps: &[P]| {
-        p.add(Shape::closed_line(coords(ps), stroke));
-    };
-    let line = |ps: &[P]| {
-        p.add(Shape::line(coords(ps), stroke));
-    };
-    let outline = |ps: &[P]| {
-        fill(ps, accent_fill);
-        draw(ps);
-    };
-    let rect = |l, t, r, b| [(l, t), (r, t), (r, b), (l, b)];
-    let disk = |center: P, r: f32, col: C| {
-        let mut pts = arc(center, r, 0., 360.);
-        pts.pop();
-        fill(&pts, col);
-    };
-    match icon {
-        Icon::Home => {
-            fill(
-                &[
-                    (4.8, 9.6),
-                    (12., 3.45),
-                    (19.2, 9.6),
-                    (19.2, 20.5),
-                    (4.8, 20.5),
-                ],
-                accent_fill,
-            );
-            fill(&rect(9.6, 13., 14.4, 21.), bg);
-            line(&[(1.8, 12.1), (12., 3.35), (22.2, 12.1)]);
-            line(&[
-                (4.8, 9.7),
-                (4.8, 20.5),
-                (9.6, 20.5),
-                (9.6, 13.),
-                (14.4, 13.),
-                (14.4, 20.5),
-                (19.2, 20.5),
-                (19.2, 9.7),
-            ]);
-        }
-        Icon::Direct => {
-            // The lower balloon sits behind the foreground balloon.
-            fill(&rect(9.5, 8., 21.5, 17.65), accent_fill);
-            fill(&[(16., 17.), (21.5, 16.), (21.5, 21.)], accent_fill);
-            draw(&[
-                (9.5, 8.),
-                (21.5, 8.),
-                (21.5, 20.6),
-                (17., 17.6),
-                (9.5, 17.6),
-            ]);
-            fill(&rect(2.5, 3.5, 15.5, 13.6), bg);
-            fill(&[(2.5, 12.5), (8., 12.5), (2.5, 17.1)], bg);
-            draw(&[
-                (2.5, 3.5),
-                (15.5, 3.5),
-                (15.5, 13.6),
-                (7., 13.6),
-                (2.5, 16.8),
-            ]);
-        }
-        Icon::Unread => {
-            let shape = [
-                (2.6, 12.9),
-                (5.7, 4.),
-                (18.3, 4.),
-                (21.4, 12.9),
-                (21.4, 20.),
-                (2.6, 20.),
-            ];
-            fill(&rect(2.6, 12.7, 21.4, 20.), accent_fill);
-            fill(&[(7.2, 12.2), (16.8, 12.2), (14.7, 15.5), (9.3, 15.5)], bg);
-            draw(&shape);
-            line(&[
-                (2.6, 12.7),
-                (7.5, 12.7),
-                (9.35, 15.35),
-                (14.65, 15.35),
-                (16.5, 12.7),
-                (21.4, 12.7),
-            ]);
-        }
-        Icon::Bell => {
-            let mut points = arc((12., 9.), 6.15, 180., 360.);
-            points.extend([(18.15, 13.8), (20.25, 17.3), (3.75, 17.3), (5.85, 13.8)]);
-            let mut cap = arc((12., 9.), 6.15, 180., 360.);
-            cap.extend([(18.15, 15.2), (5.85, 15.2)]);
-            fill(&cap, accent_fill);
-            fill(
-                &[(5.85, 13.7), (18.15, 13.7), (20.25, 17.3), (3.75, 17.3)],
-                accent_fill,
-            );
-            draw(&points);
-            fill(&arc((12., 19.45), 2.55, 0., 180.), ink);
-        }
-        Icon::Bookmark => {
-            let edge = if size <= 15. { 20.4 } else { 20.65 };
-            fill(&rect(5.25, 3., 18.75, edge), accent_fill);
-            fill(&[(5.25, edge), (12., 16.1), (18.75, edge)], bg);
-            draw(&[
-                (5.25, 3.),
-                (18.75, 3.),
-                (18.75, edge),
-                (12., 16.1),
-                (5.25, edge),
-            ]);
-        }
-        Icon::Compose => {
-            line(&[
-                (12.25, 4.75),
-                (3., 4.75),
-                (3., 21.),
-                (19.25, 21.),
-                (19.25, 11.75),
-            ]);
-            let pencil = [
-                (8.05, 15.95),
-                (9.05, 11.3),
-                (18.05, 2.3),
-                (21.7, 5.95),
-                (12.7, 14.95),
-            ];
-            outline(&pencil);
-            if size > 15. {
-                line(&[(15.4, 4.95), (19.05, 8.6)]);
-            }
-        }
-        Icon::Lock => {
-            let mut arch = vec![(7.2, 10.)];
-            arch.extend(arc((12., 7.65), 4.8, 180., 360.));
-            arch.push((16.8, 10.));
-            line(&arch);
-            outline(&rect(4.4, 10., 19.6, 20.9));
-        }
-        Icon::Gear => {
-            let pt = |angle: f32, r: f32| {
-                let (sin, cos) = angle.to_radians().sin_cos();
-                (12. + r * cos, 12. + r * sin)
-            };
-            let mut contour = Vec::new();
-            for k in 0..6 {
-                let a = k as f32 * 60.;
-                let q = [
-                    pt(a - 18., 7.45),
-                    pt(a - 12.5, 10.1),
-                    pt(a + 12.5, 10.1),
-                    pt(a + 18., 7.45),
-                ];
-                contour.extend(q);
-                fill(
-                    &[pt(a - 18., 6.2), q[1], q[2], pt(a + 18., 6.2)],
-                    accent_fill,
-                );
-            }
-            disk((12., 12.), 7.4, accent_fill);
-            draw(&contour);
-            disk((12., 12.), 3.92, ink);
-            disk((12., 12.), 2.0, bg);
-        }
-        Icon::Calendar => {
-            let v = if size <= 15. {
-                vec![12.]
-            } else {
-                vec![9., 15.]
-            };
-            fill(&rect(3., 9.5, 21., 20.8), accent_fill);
-            draw(&rect(3., 4.75, 21., 20.8));
-            for x in [7.25, 16.75] {
-                line(&[(x, 1.9), (x, 5.)]);
-            }
-            line(&[(3., 9.5), (21., 9.5)]);
-            line(&[(3., 15.1), (21., 15.1)]);
-            for x in v {
-                line(&[(x, 9.5), (x, 20.8)]);
-            }
-        }
-        Icon::Folder => {
-            fill(&rect(2.5, 7., 21.5, 19.6), accent_fill);
-            fill(
-                &[(2.5, 4.45), (9.45, 4.45), (13.1, 8.2), (2.5, 8.2)],
-                accent_fill,
-            );
-            draw(&[
-                (2.5, 4.45),
-                (9.45, 4.45),
-                (12.4, 7.05),
-                (21.5, 7.05),
-                (21.5, 19.6),
-                (2.5, 19.6),
-            ]);
-        }
-        Icon::Trash => {
-            fill(&[(8., 5.), (9.45, 2.55), (14.55, 2.55), (16., 5.)], ink);
-            line(&[(2.95, 5.4), (21.05, 5.4)]);
-            let bin = [(5.35, 8.15), (6.6, 20.75), (17.4, 20.75), (18.65, 8.15)];
-            fill(&bin, accent_fill);
-            line(&bin);
-        }
-        Icon::Forward => {
-            // Two curves form a tapered ribbon. The head keeps a full cut-in on each side.
-            let curve = |a: P, b: P, h: P, d: P| {
-                let bezier = egui::epaint::CubicBezierShape::from_points_stroke(
-                    [a, b, h, d].map(|(x, y)| pos2(x, y)),
-                    false,
-                    C::TRANSPARENT,
-                    Stroke::NONE,
-                );
-                (0..=20)
-                    .map(|i| {
-                        let point = bezier.sample(i as f32 / 20.);
-                        (point.x, point.y)
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let mut outer = curve((4.4, 19.4), (1.5, 11.9), (6.35, 7.35), (13.1, 7.35));
-            let mut inner = curve((13.1, 13.9), (9.55, 13.9), (6.9, 14.7), (5.15, 19.32));
-            let head = [(13.1, 3.55), (21.35, 10.6), (13.1, 17.65)];
-            let mut path = outer.clone();
-            path.extend(head);
-            path.extend(inner.iter().copied());
-            outer.extend([(13.1, 13.9), (5.15, 19.32)]);
-            fill(&outer, accent_fill);
-            inner.extend([(5.15, 20.5), (13.1, 20.5)]);
-            fill(&inner, bg);
-            fill(
-                &[(12.65, 7.35), (13.5, 7.35), (13.5, 13.9), (12.65, 13.9)],
-                accent_fill,
-            );
-            fill(&head, accent_fill);
-            draw(&path);
-        }
-        _ => unreachable!(),
-    }
-}
 
 fn plate(p: &Painter, x: f32, y: f32, w: f32, h: f32, r: f32, col: C) {
     p.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, h)), r, col);
@@ -285,9 +27,9 @@ fn context(p: &Painter, pal: Palette, b: bool, y: f32) {
     let show = |icon: Icon, x: f32, size: f32, col: C, bg: C| {
         let c = pos2(x, y);
         if b {
-            proposed(p, icon, c, size, col, pal.surface(), bg);
+            icon.paint_duotone(p, c, size, Duotone::of(pal, col, bg));
         } else {
-            icon.paint(p, c, size, col);
+            icon.paint_rounded(p, c, size, col);
         }
     };
     show(Icon::Bookmark, 88., 13., pal.accent, BACKGROUND);
@@ -340,22 +82,11 @@ fn context(p: &Painter, pal: Palette, b: bool, y: f32) {
         if n < 2 {
             plate(p, x - 16.5, y - 15., 33., 30., 8., bg);
         }
+        let rail = Sample::Rail(icon);
         if b {
-            proposed(
-                p,
-                icon,
-                pos2(x, y),
-                21.,
-                fg,
-                if n == 0 {
-                    pal.surface().lerp_to_gamma(pal.accent, 0.30)
-                } else {
-                    pal.surface()
-                },
-                bg,
-            );
+            rail.current(p, pos2(x, y), 21., Duotone::of(pal, fg, bg));
         } else {
-            icon.paint_duotone(p, pos2(x, y), 21., Duotone::of(pal, fg, bg));
+            rail.previous(p, pos2(x, y), 21., pal, fg, bg);
         }
     }
 }
@@ -376,127 +107,362 @@ fn examples(pal: Palette) -> RgbaImage {
         context(p, pal, true, 96.);
     })
 }
-fn settings(pal: Palette) -> RgbaImage {
-    render(vec2(WIDTH, 154.), None, |ui| {
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sample {
+    Outline(Icon),
+    Rail(Icon),
+    Settings(Glyph),
+    Checklist(Option<CheckState>),
+}
+
+impl Sample {
+    fn surface(self) -> (&'static str, C, C) {
+        match self {
+            Self::Rail(_) => ("Rail duotone", MUTED, RAIL),
+            Self::Outline(_) => ("Outline", TEXT, SIDEBAR),
+            Self::Settings(_) => ("Navigation", MUTED, SIDEBAR),
+            Self::Checklist(None) => ("Plain item", TEXT, BACKGROUND),
+            Self::Checklist(Some(_)) => ("Checklist", MUTED, BACKGROUND),
+        }
+    }
+
+    fn current(self, p: &Painter, c: Pos2, size: f32, tones: Duotone) {
+        match self {
+            Self::Rail(i) | Self::Outline(i) => i.paint_duotone(p, c, size, tones),
+            Self::Settings(g) => g.paint(p, c, size, tones),
+            Self::Checklist(state) => {
+                super::outlined::Outlined::new(p, c, size, tones).checklist(state)
+            }
+        }
+    }
+
+    fn previous(self, p: &Painter, c: Pos2, size: f32, pal: Palette, ink: C, bg: C) {
+        let tones = Duotone {
+            primary: pal.surface(),
+            secondary: ink,
+            background: bg,
+        };
+        match self {
+            Self::Rail(i) => i.paint_filled(p, c, size, tones),
+            Self::Outline(i) => i.paint_rounded(p, c, size, ink),
+            Self::Settings(g) => g.paint_filled(p, c, size, tones),
+            Self::Checklist(Some(CheckState::Active)) => checklist::active(p, c, size, pal.accent),
+            Self::Checklist(state) => checklist::paint(p, c, size, state),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Page {
+    Overview,
+    Messages,
+    People,
+    Access,
+    Tools,
+    Controls,
+    Formatting,
+    Settings,
+}
+
+const PAGES: [(Page, &str, &str); 8] = [
+    (
+        Page::Overview,
+        "airc-icons",
+        "Overview    /    Rail glyphs and frequently used actions",
+    ),
+    (
+        Page::Messages,
+        "airc-icons-messages",
+        "Messages    /    Reading, writing and sharing",
+    ),
+    (
+        Page::People,
+        "airc-icons-people",
+        "People and channels    /    Membership, feeds and notifications",
+    ),
+    (
+        Page::Access,
+        "airc-icons-access",
+        "Access and time    /    Privacy, history and archives",
+    ),
+    (
+        Page::Tools,
+        "airc-icons-tools",
+        "Tools and forge    /    Search, navigation and source changes",
+    ),
+    (
+        Page::Controls,
+        "airc-icons-controls",
+        "Controls    /    Actions, arrows and disclosure states",
+    ),
+    (
+        Page::Formatting,
+        "airc-icons-formatting",
+        "Formatting    /    Composer tools and checklist marks",
+    ),
+    (
+        Page::Settings,
+        "airc-icons-settings",
+        "Settings and channels    /    Every navigation destination",
+    ),
+];
+
+fn page(icon: Icon) -> Page {
+    use Icon::*;
+    match icon {
+        Lock | Gear | Calendar | Folder | Trash | Forward => Page::Overview,
+        Direct | Bookmark | BookmarkRemove | Compose | Pencil | Smile | Reply | React | Copy
+        | Send | Picture | Unread => Page::Messages,
+        Home | Join | Leave | Person | PersonAdd | PersonRemove | Channel | Branch | Feed
+        | Bell | BellOff => Page::People,
+        Eye | EyeOff | Hourglass | Unlock | ShieldCheck | Key | Clock | History | Archive
+        | RestoreArchive => Page::Access,
+        Brand | Info | Help | Search | FindInList | Issue | ChangeRequest | Commit | Terminal
+        | Refresh | Details | Diff => Page::Tools,
+        Plus | More | MoreVertical | Close | Expand | Check | ChevronRight | ArrowDown
+        | Disclosure(_) => Page::Controls,
+        Formatting(_) => Page::Formatting,
+    }
+}
+
+type Entry = (Sample, &'static str);
+
+/// Keep the same glyph and payload coverage as the inspectors. The rail
+/// has a second, filled baseline for eight of the ordinary outline icons.
+fn inventory() -> Vec<(Page, Entry)> {
+    let mut entries = Vec::new();
+    for (icon, name) in Icon::sheet() {
+        if icon.duotone_body().is_some() {
+            entries.push((Page::Overview, (Sample::Rail(icon), name)));
+        }
+        entries.push((page(icon), (Sample::Outline(icon), name)));
+    }
+    entries.sort_by_key(|(_, (sample, _))| !matches!(sample, Sample::Rail(_)));
+    for (state, name) in [
+        (Some(CheckState::Open), "Open"),
+        (Some(CheckState::Active), "In progress"),
+        (Some(CheckState::Done), "Done"),
+        (None, "Bullet"),
+    ] {
+        entries.push((Page::Formatting, (Sample::Checklist(state), name)));
+    }
+    for (glyph, name) in Glyph::SHEET {
+        entries.push((Page::Settings, (Sample::Settings(glyph), name)));
+    }
+    entries
+}
+
+fn settings(pal: Palette, entries: &[Entry]) -> RgbaImage {
+    let height = 154. * entries.len().div_ceil(4) as f32;
+    render(vec2(WIDTH, height), None, |ui| {
         let p = ui.painter();
-        plate(p, 0., 0., WIDTH, 154., 0., BACKGROUND);
-        plate(p, 24., 8., 952., 136., 8., SIDEBAR);
-        let opt = [
-            (Glyph::Messages, Icon::Direct, "Messages"),
-            (Glyph::Notifications, Icon::Bell, "Notifications"),
-            (Glyph::Privacy, Icon::Lock, "Privacy"),
-            (Glyph::Policy, Icon::Gear, "Policy"),
-        ];
-        for (k, (g, i, title)) in opt.into_iter().enumerate() {
-            let x = 106. + 222. * k as f32;
-            label(p, pos2(x, 29.), Align2::LEFT_CENTER, title, 13., MUTED);
-            for j in 0..2 {
-                let y = 68. + j as f32 * 48.;
-                if k == 0 {
-                    label(
-                        p,
-                        pos2(49., y),
-                        Align2::CENTER_CENTER,
-                        if j == 0 { "A" } else { "B" },
-                        14.,
-                        if j == 0 { MUTED } else { pal.accent },
-                    );
-                }
-                for (l, (ink, bg)) in [
-                    (MUTED, SIDEBAR),
-                    (TEXT, crate::theme::HOVER),
-                    (TEXT, pal.selected),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let q = pos2(x + 16. + l as f32 * 57., y);
-                    plate(p, q.x - 17., y - 15., 34., 30., 6., bg);
-                    if j == 0 {
-                        g.paint(p, q, 17., Duotone::of(pal, ink, bg));
-                    } else {
-                        proposed(
+        plate(p, 0., 0., WIDTH, height, 0., BACKGROUND);
+        for (row, chunk) in entries.chunks(4).enumerate() {
+            let top = row as f32 * 154.;
+            plate(p, 24., top + 8., 952., 136., 8., SIDEBAR);
+            for (k, &(sample, title)) in chunk.iter().enumerate() {
+                let x = 106. + 222. * k as f32;
+                label(
+                    p,
+                    pos2(x, top + 29.),
+                    Align2::LEFT_CENTER,
+                    title,
+                    13.,
+                    MUTED,
+                );
+                for (j, tag) in ["A", "B"].into_iter().enumerate() {
+                    let y = top + 68. + j as f32 * 48.;
+                    if k == 0 {
+                        label(
                             p,
-                            i,
-                            q,
-                            17.,
-                            ink,
-                            if l == 2 {
-                                pal.surface().lerp_to_gamma(pal.accent, 0.3)
-                            } else {
-                                pal.surface()
-                            },
-                            bg,
+                            pos2(49., y),
+                            Align2::CENTER_CENTER,
+                            tag,
+                            14.,
+                            if j == 0 { MUTED } else { pal.accent },
                         );
+                    }
+                    for (l, (ink, bg)) in [
+                        (MUTED, SIDEBAR),
+                        (TEXT, crate::theme::HOVER),
+                        (TEXT, pal.selected),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let q = pos2(x + 16. + l as f32 * 57., y);
+                        plate(p, q.x - 17., y - 15., 34., 30., 6., bg);
+                        if j == 0 {
+                            sample.previous(p, q, 17., pal, ink, bg);
+                        } else {
+                            sample.current(p, q, 17., Duotone::of(pal, ink, bg));
+                        }
                     }
                 }
             }
         }
     })
 }
-#[test]
-#[ignore = "writes a board for visual study"]
-fn outlined_comparison() {
-    let study = Study {
-        number: 1,
-        title: "Outlined duotone",
-        description: "24-unit grid    /    Angular corners, flat ends and selective fills",
-        keys: &["Current", "Proposed"],
-        note: "Both families are sampled at every size. The lower rows show the colours used in each part of AiRC.",
-    };
-    let rows = ROWS.map(|(icon, title)| {
-        let rail = icon.duotone_body().is_some();
-        (
-            (icon, rail),
-            title,
-            if rail { "Rail duotone" } else { "Outline" },
-            if rail { RAIL } else { SIDEBAR },
-        )
-    });
-    study.both("airc-icons", |pal, name, file| {
-        let main = grid(
-            &study,
-            pal,
-            ("Glyph", "Current family"),
-            &rows,
-            |p, (icon, rail), k, c, size| {
-                let (ink, bg) = if rail { (MUTED, RAIL) } else { (TEXT, SIDEBAR) };
-                if k == 1 {
-                    proposed(p, icon, c, size, ink, pal.surface(), bg);
-                } else if rail {
-                    icon.paint_duotone(p, c, size, Duotone::of(pal, ink, bg));
-                } else {
-                    icon.paint(p, c, size, ink);
+
+/// Show the same sequence at toolbar and inline sizes for a spacing check.
+fn controls(pal: Palette, entries: &[Entry]) -> RgbaImage {
+    render(vec2(WIDTH, 126.), None, |ui| {
+        let p = ui.painter();
+        plate(p, 0., 0., WIDTH, 126., 0., BACKGROUND);
+        for (row, tag) in ["A", "B"].into_iter().enumerate() {
+            let y = 36. + row as f32 * 52.;
+            label(
+                p,
+                pos2(46., y),
+                Align2::CENTER_CENTER,
+                tag,
+                14.,
+                if row == 0 { MUTED } else { pal.accent },
+            );
+            for (x, size, step, ink, bg) in [
+                (80., 17., 28., TEXT, TOOLBAR),
+                (532., 13., 27., MUTED, BACKGROUND),
+            ] {
+                plate(p, x, y - 18., 423., 36., 6., bg);
+                let start = x + 211.5 - step * (entries.len() - 1) as f32 / 2.;
+                for (k, &(sample, _)) in entries.iter().enumerate() {
+                    let c = pos2(start + k as f32 * step, y);
+                    let (ink, bg) = if let Sample::Checklist(_) = sample {
+                        let (_, ink, bg) = sample.surface();
+                        plate(p, c.x - 12., y - 13., 24., 26., 3., bg);
+                        (ink, bg)
+                    } else {
+                        (ink, bg)
+                    };
+                    if row == 0 {
+                        sample.previous(p, c, size, pal, ink, bg);
+                    } else {
+                        sample.current(p, c, size, Duotone::of(pal, ink, bg));
+                    }
                 }
-            },
-        );
-        study.write(
-            file,
-            pal,
-            name,
-            &main,
-            &[
-                (
-                    "In context",
-                    "Rail   /   Home selected, Direct hovered, others idle",
-                    &examples(pal),
-                ),
-                (
-                    "Settings   /   17 pt",
-                    "Each group   /   idle, hovered, selected",
-                    &settings(pal),
-                ),
-            ],
-        );
-    });
+            }
+        }
+    })
 }
 
 #[test]
-fn proposed_glyphs_fit_at_every_size() {
-    for (icon, name) in ROWS {
+#[ignore = "writes a board for visual study"]
+fn outlined_comparison() {
+    let all = inventory();
+    for (page, stem, description) in PAGES {
+        let entries: Vec<_> = all
+            .iter()
+            .filter_map(|&(group, e)| (page == group).then_some(e))
+            .collect();
+        let study = Study {
+            number: 1,
+            title: "Outlined duotone",
+            description,
+            keys: &["Previous", "Default"],
+            note: "24-unit grid    /    Angular corners, flat ends and selective fills. Compare A and B at the same size.",
+        };
+        let rows: Vec<_> = entries
+            .iter()
+            .map(|&(sample, title)| {
+                let (family, _, bg) = sample.surface();
+                (sample, title, family, bg)
+            })
+            .collect();
+        study.both(stem, |pal, name, file| {
+            let main = grid(
+                &study,
+                pal,
+                ("Glyph", "Previous family"),
+                &rows,
+                |p, sample, k, c, size| {
+                    let (_, ink, bg) = sample.surface();
+                    if k == 1 {
+                        sample.current(p, c, size, Duotone::of(pal, ink, bg));
+                    } else {
+                        sample.previous(p, c, size, pal, ink, bg);
+                    }
+                },
+            );
+            match page {
+                Page::Overview => {
+                    let selection = Glyph::SHEET
+                        .into_iter()
+                        .filter(|(g, _)| {
+                            matches!(
+                                g,
+                                Glyph::Messages
+                                    | Glyph::Notifications
+                                    | Glyph::Privacy
+                                    | Glyph::Policy
+                            )
+                        })
+                        .map(|(g, name)| (Sample::Settings(g), name))
+                        .collect::<Vec<_>>();
+                    study.write(
+                        file,
+                        pal,
+                        name,
+                        &main,
+                        &[
+                            (
+                                "In context",
+                                "Rail   /   Home selected, Direct hovered, others idle",
+                                &examples(pal),
+                            ),
+                            (
+                                "Settings   /   17 pt",
+                                "Each group   /   idle, hovered, selected",
+                                &settings(pal, &selection),
+                            ),
+                        ],
+                    );
+                }
+                Page::Settings => study.write(
+                    file,
+                    pal,
+                    name,
+                    &main,
+                    &[(
+                        "Navigation   /   17 pt",
+                        "Each group   /   idle, hovered, selected",
+                        &settings(pal, &entries),
+                    )],
+                ),
+                _ => study.write(
+                    file,
+                    pal,
+                    name,
+                    &main,
+                    &[(
+                        "Side by side",
+                        "Toolbar   /   17 pt on the left     ·     Inline   /   13 pt on the right",
+                        &controls(pal, &entries),
+                    )],
+                ),
+            }
+        });
+    }
+}
+
+#[test]
+fn default_glyphs_fit_at_every_size() {
+    let entries = inventory();
+    for (page, _, _) in PAGES {
+        assert!(
+            entries.iter().any(|(group, _)| *group == page),
+            "{page:?} is empty"
+        );
+    }
+    for (page, (sample, name)) in entries {
+        assert_eq!(
+            PAGES.iter().filter(|(group, _, _)| *group == page).count(),
+            1,
+            "{name}"
+        );
         for (_, size, _) in super::study::COLUMNS {
             super::inspector::assert_fits(name, size, |p, c| {
-                proposed(p, icon, c, size, TEXT, Palette::MINT.surface(), RAIL);
+                sample.current(p, c, size, Duotone::of(Palette::MINT, TEXT, RAIL));
             });
         }
     }

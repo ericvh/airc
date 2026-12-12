@@ -677,33 +677,29 @@ pub(crate) fn destination(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), tall), sense);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, chosen, label));
     let painter = ui.painter();
-    // The body of a glyph is the colour of its label; the details are the
-    // accent surface, idle or chosen.
-    let (colour, background) = if chosen {
-        painter.rect_filled(rect, 7.0, selected_fill());
-        (TEXT, selected_fill())
-    } else if response.hovered() {
-        painter.rect_filled(rect, 7.0, HOVER);
-        (TEXT, HOVER)
-    } else if enabled {
-        (MUTED, SIDEBAR)
+    let hovered = enabled && response.hovered();
+    let background = if chosen {
+        selected_fill()
+    } else if hovered {
+        HOVER
     } else {
-        (MUTED.gamma_multiply(0.45), SIDEBAR)
+        SIDEBAR
     };
-    let details = if enabled {
-        theme::accent_surface()
+    if chosen || hovered {
+        painter.rect_filled(rect, 7.0, background);
+    }
+    let colour = if !enabled {
+        MUTED.gamma_multiply(0.45)
+    } else if chosen || hovered {
+        TEXT
     } else {
-        theme::accent_surface().gamma_multiply(0.45)
+        MUTED
     };
     glyph.paint(
         painter,
         pos2(rect.left() + 18.0, rect.center().y),
         17.0,
-        Duotone {
-            primary: details,
-            secondary: colour,
-            background,
-        },
+        Duotone::on(colour, background),
     );
     painter.text(
         pos2(rect.left() + 36.0, rect.center().y),

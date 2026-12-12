@@ -643,7 +643,7 @@ identity from the credential store. This is not verified.
 ### Glyphs
 
 The [glyph reference](gui-development.md#glyphs) includes the design grid,
-menu conventions and commands to regenerate the outline and two-tone sheets.
+menu conventions and commands to regenerate the glyph inventory and navigation sheets.
 
 ### Rendering
 

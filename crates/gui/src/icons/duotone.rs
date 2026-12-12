@@ -8,13 +8,14 @@ use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2}
 use image::RgbaImage;
 
 use super::inspector::render;
-use super::{DUOTONE_FILL, DUOTONE_LIFT, Duotone, Icon, Pen, arc, fillet};
+use super::rounded::{Pen, fillet};
+use super::{DUOTONE_FILL, DUOTONE_LIFT, Duotone, Icon, arc};
 use crate::theme::{BORDER, MUTED, Palette, RAIL, SIDEBAR, SURFACE, TEXT, TOOLBAR, contrast};
 
 /// How a glyph is drawn.
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
-    /// The application's outline glyph.
+    /// The previous rounded outline glyph.
     Outline,
     /// The outline over its secondary region filled with the shade.
     Tint,
@@ -296,13 +297,7 @@ impl Subject {
 
     /// Paints the glyph in `style` centred on `center`.
     fn paint(self, painter: &Painter, style: Style, center: Pos2, size: f32, tones: Duotone) {
-        let scale = size / 24.0;
-        let pen = |color: Color32| Pen {
-            painter,
-            origin: center - vec2(size, size) * 0.5,
-            scale,
-            stroke: Stroke::new((1.9 * scale).max(1.1), color),
-        };
+        let pen = |color: Color32| Pen::new(painter, center, size, color);
         let filler = |color: Color32| {
             let pen = pen(color);
             move |points: &[(f32, f32)]| {
@@ -317,10 +312,13 @@ impl Subject {
             }
         };
         match style {
-            Style::Outline => self.icon().paint(painter, center, size, tones.primary),
+            Style::Outline => self
+                .icon()
+                .paint_rounded(painter, center, size, tones.primary),
             Style::Tint => {
                 secondary();
-                self.icon().paint(painter, center, size, tones.primary);
+                self.icon()
+                    .paint_rounded(painter, center, size, tones.primary);
             }
             Style::Solid => {
                 secondary();
@@ -331,7 +329,8 @@ impl Subject {
                 );
             }
             Style::Line => {
-                self.icon().paint(painter, center, size, tones.secondary);
+                self.icon()
+                    .paint_rounded(painter, center, size, tones.secondary);
                 self.detail(&pen(tones.primary));
             }
         }
@@ -349,7 +348,7 @@ enum State {
 /// A way of showing the rail's states with duo-tone glyphs.
 #[derive(Clone, Copy)]
 enum Strategy {
-    /// Today: outline glyphs, a green pill when selected.
+    /// Rounded outline glyphs, a green pill when selected.
     Outline,
     /// The idle duo-tone kept when selected, on the green pill.
     Same,

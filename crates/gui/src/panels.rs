@@ -6,7 +6,7 @@ use egui::{
 
 use crate::daemon::Stream;
 use crate::daemon_label::Presence;
-use crate::icons::Icon;
+use crate::icons::{Duotone, Icon};
 use crate::identifiers;
 use crate::theme::{self, HOVER, MUTED, TEXT, accent, caption, on_selected, selected_fill};
 
@@ -422,12 +422,15 @@ impl Sidebar {
                                 }
                                 WidgetInfo::selected(Role::Button, true, active, title)
                             });
-                            if active || response.hovered() || response.has_focus() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    6.0,
-                                    if active { selected_fill() } else { HOVER },
-                                );
+                            let background = if active {
+                                selected_fill()
+                            } else if response.hovered() || response.has_focus() {
+                                HOVER
+                            } else {
+                                theme::SIDEBAR
+                            };
+                            if background != theme::SIDEBAR {
+                                ui.painter().rect_filled(rect, 6., background);
                             }
                             let color = if active || (unread && !*muted) {
                                 TEXT
@@ -444,7 +447,13 @@ impl Sidebar {
                             } else {
                                 Icon::Channel
                             };
-                            icon.paint(ui.painter(), pos2(x + 7.0, rect.center().y), 15.0, color);
+                            let tones = Duotone::on(color, background);
+                            icon.paint_duotone(
+                                ui.painter(),
+                                pos2(x + 7.0, rect.center().y),
+                                15.0,
+                                tones,
+                            );
                             let suffix = if unread {
                                 let count = if count > 99 {
                                     "99+".to_owned()
@@ -470,11 +479,11 @@ impl Sidebar {
                                 7.0
                             };
                             let suffix = if ignore_hint.is_some() {
-                                Icon::EyeOff.paint(
+                                Icon::EyeOff.paint_duotone(
                                     ui.painter(),
                                     pos2(rect.right() - suffix - 8.0, rect.center().y),
                                     15.0,
-                                    color,
+                                    tones,
                                 );
                                 suffix + 21.0
                             } else {

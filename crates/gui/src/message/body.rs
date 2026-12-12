@@ -1061,23 +1061,35 @@ mod tests {
             body.show(ui, Id::unique("checklist"), origin, "message");
         });
         output.textures_delta.clear();
-        // The disc of each finished item, and the dashes in the accent of the
-        // one in progress.
-        let discs = output
+        // Two complete discs and the right half of the active item's disc.
+        let fills: Vec<_> = output
             .shapes
             .iter()
-            .filter(|shape| matches!(&shape.shape, Shape::Path(path) if path.fill == MUTED))
-            .count();
-        assert_eq!(discs, 2);
-        let accent_dashes = output
-            .shapes
-            .iter()
-            .filter(|shape| {
-                matches!(&shape.shape, Shape::Path(path)
-                    if path.stroke.color == egui::epaint::ColorMode::Solid(theme::accent()))
+            .filter_map(|shape| match &shape.shape {
+                Shape::Path(path) if path.fill == theme::accent_surface() => {
+                    Some(Rect::from_points(&path.points))
+                }
+                _ => None,
             })
-            .count();
-        assert_eq!(accent_dashes, checklist::DONE_DASHES);
+            .collect();
+        assert_eq!(fills.len(), 3);
+        for disc in &fills[..2] {
+            assert!((disc.width() - disc.height()).abs() < 0.25);
+        }
+        assert!((fills[2].width() * 2.0 - fills[2].height()).abs() < 0.25);
+        let marks = |closed| {
+            output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(&shape.shape, Shape::Path(path)
+                        if path.closed == closed
+                        && path.stroke.color == egui::epaint::ColorMode::Solid(MUTED))
+                })
+                .count()
+        };
+        assert_eq!(marks(true), 5, "each task has a ring");
+        assert_eq!(marks(false), 3, "two check marks and the progress divider");
         let bar_width = |fill| {
             output
                 .shapes

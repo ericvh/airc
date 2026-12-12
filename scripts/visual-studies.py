@@ -19,13 +19,27 @@ class Study(NamedTuple):
     stem: str
     test: str
     suffixes: tuple = ("",)
+    pages: tuple = (("", ""),)
 
 
 # Gallery order matches the study numbers on the sheets. Use exact test names
 # so rendering the gallery never runs profiling workloads.
 BOTH = ("", "-pink")
+OUTLINED = Study(
+    "Outlined duotone", "airc-icons", "icons::outline_study::outlined_comparison", BOTH,
+    (
+        ("Overview", ""),
+        ("Messages", "-messages"),
+        ("People and channels", "-people"),
+        ("Access and time", "-access"),
+        ("Tools and forge", "-tools"),
+        ("Controls", "-controls"),
+        ("Formatting and checklists", "-formatting"),
+        ("Settings and channels", "-settings"),
+    ),
+)
 STUDIES = [
-    Study("Outlined duotone", "airc-icons", "icons::outline_study::outlined_comparison", BOTH),
+    OUTLINED,
     Study("Icon styles", "duotone-styles", "icons::duotone::duotone_styles", BOTH),
     Study("Shade strength", "duotone-shades", "icons::duotone::duotone_shades", BOTH),
     Study("Icons in context", "duotone-context", "icons::duotone::duotone_context", BOTH),
@@ -43,10 +57,10 @@ STUDIES = [
 ]
 
 
-def render(directory):
+def render(directory, selection):
     env = dict(os.environ, AIRC_BOARDS=str(directory), AIRC_STUDIES="1")
     env.pop("AIRC_GLYPHS_FILTER", None)
-    tests = [study.test for study in STUDIES]
+    tests = [study.test for study in selection]
     subprocess.run(
         ["cargo", "test", "-p", "airc-gui", "--lib", "--locked", "--",
          "--ignored", "--exact", "--test-threads=3", *tests],
@@ -54,20 +68,28 @@ def render(directory):
     )
 
 
-def gallery(directory):
+def read_images(directory, stem, suffixes):
+    images = []
+    for suffix in suffixes:
+        path = directory / f"{stem}{suffix}.png"
+        png = path.read_bytes()
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(b"IEND\xae\x42\x60\x82"):
+            raise ValueError(f"Incomplete PNG {path}")
+        size = struct.unpack_from(">II", png, 16)
+        if images and size != images[0]["size"]:
+            raise ValueError(f"Accent dimensions differ for {stem}")
+        images.append(dict(size=size, data=base64.b64encode(png).decode("ascii")))
+    return images
+
+
+def gallery(directory, selection):
     studies = []
-    for study in STUDIES:
-        images = []
-        for suffix in study.suffixes:
-            path = directory / f"{study.stem}{suffix}.png"
-            png = path.read_bytes()
-            if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(b"IEND\xae\x42\x60\x82"):
-                raise ValueError(f"Incomplete PNG {path}")
-            size = struct.unpack_from(">II", png, 16)
-            if images and size != images[0]["size"]:
-                raise ValueError(f"Accent dimensions differ for {study.title}")
-            images.append(dict(size=size, data=base64.b64encode(png).decode("ascii")))
-        studies.append(dict(title=study.title, images=images))
+    for study in selection:
+        pages = [
+            dict(title=title, images=read_images(directory, study.stem + tail, study.suffixes))
+            for title, tail in study.pages
+        ]
+        studies.append(dict(title=study.title, pages=pages))
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
     return template.replace("STUDY_DATA", json.dumps(studies).replace("<", r"\u003c"))
 
@@ -76,20 +98,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/visual-studies")
     parser.add_argument("--gallery-only", action="store_true", help="reuse existing PNGs")
+    parser.add_argument("--outlined", action="store_true", help="only the outlined icon comparison")
     args = parser.parse_args()
+    selection = [OUTLINED] if args.outlined else STUDIES
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if args.gallery_only:
-        html = gallery(output)
+        html = gallery(output, selection)
     else:
         # A missing or renamed test must not silently reuse an old sheet.
         with tempfile.TemporaryDirectory(dir=output) as directory:
             staging = Path(directory)
-            render(staging)
-            html = gallery(staging)
+            render(staging, selection)
+            html = gallery(staging, selection)
             for png in staging.glob("*.png"):
                 png.replace(output / png.name)
-    path = output / "index.html"
+    path = output / ("outlined.html" if args.outlined else "index.html")
     path.write_text(html, encoding="utf-8")
     print(path)
 

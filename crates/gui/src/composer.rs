@@ -506,10 +506,13 @@ pub(crate) fn show(
 fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui::Response {
     let (rect, row) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
     row.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, offer.label()));
-    if chosen || row.hovered() {
-        ui.painter()
-            .rect_filled(rect, 6.0, crate::theme::selected_fill());
-    }
+    let background = if chosen || row.hovered() {
+        let fill = crate::theme::selected_fill();
+        ui.painter().rect_filled(rect, 6.0, fill);
+        fill
+    } else {
+        ui.visuals().window_fill
+    };
     let middle = rect.center().y;
     let text = |x: f32, text: &str, size: f32, color: Color32| {
         ui.painter().text(
@@ -529,11 +532,11 @@ fn suggestion(ui: &mut Ui, offer: &Offer<'_>, width: f32, chosen: bool) -> egui:
         }
         Offer::Command(slash) => {
             // The glyph takes the place a member's avatar has.
-            slash.icon.paint(
+            slash.icon.paint_duotone(
                 ui.painter(),
                 egui::pos2(rect.left() + 16.0, middle),
                 17.0,
-                MUTED,
+                crate::icons::Duotone::on(MUTED, background),
             );
             let name = text(rect.left() + 35.0, &offer.label(), 14.0, TEXT);
             let title_right = slash.argument.map_or(name.right(), |argument| {

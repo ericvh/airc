@@ -26,7 +26,7 @@ the window. Switching accents keeps the same position on the sheet.
 
 | Studies | What to inspect |
 |---|---|
-| 01 · [Outlined duotone](../crates/gui/src/icons/outline_study.rs) | Current glyphs beside a test-only proposal, then the same designs in controls and settings |
+| 01 · [Outlined duotone](../crates/gui/src/icons/outline_study.rs) | [Every icon](#outlined-duotone-comparison) before and after the switch to outlined duotone at six sizes, with examples in context |
 | 02–04 · [Style, shade and context](../crates/gui/src/icons/duotone.rs) | Outline, tint, solid and line treatments, fill strength and legibility on different surfaces |
 | 05–07 · [Rail selection, state pairs and contrast](../crates/gui/src/icons/duotone.rs) | Eleven selection treatments, the change from idle to selected and the measured contrast ratios |
 | 08–10 · [Glyph inventory](#glyph-sheet), [two-tone navigation](#two-tone-glyphs) and [accent tones](#regenerate-the-tones-board) | The current glyphs, states and colour roles |
@@ -58,14 +58,40 @@ commands below still write the unframed images used in the manual.
    check the result at app size. Keep the source in the repository and the
    generated review files in the output directory.
 
-The outlined comparison also runs on its own.
+### Outlined duotone comparison
+
+Generate only study 01 and open `target/visual-studies/outlined.html`.
 
 ```sh
-cargo test -p airc-gui --lib outlined_comparison -- --ignored --nocapture
+python3 scripts/visual-studies.py --outlined
 ```
 
-The test writes `airc-icons.png` and `airc-icons-pink.png` to `AIRC_BOARDS`
-or to `airc-boards` under the system temporary directory.
+Use the arrows or the group menu to browse eight pages. **A** shows
+the [previous designs](../crates/gui/src/icons/rounded.rs), compiled only
+for tests. **B** uses the [default painter](../crates/gui/src/icons/outlined.rs)
+from the application. Switch between mint and pink to check the accent fill.
+
+| Page | What to compare |
+|---|---|
+| Overview | The eight rail glyphs and six common actions, with examples in the sidebar, menu, toolbar, rail and settings |
+| Messages | Conversation, saved message, editing and sharing actions |
+| People and channels | Membership, feeds, notifications and channel structure |
+| Access and time | Visibility, keys, history and archive actions |
+| Tools and forge | The AiRC mark, search, information and source changes |
+| Controls | Buttons, arrows and both disclosure states |
+| Formatting and checklists | The eleven composer tools, three task states and the plain bullet |
+| Settings and channels | All navigation glyphs, with idle, hovered and selected examples at 17 pt |
+
+The comparison includes every entry from `Icon::sheet()`.
+Rail glyphs also appear with their filled baseline on the overview.
+`Glyph::SHEET` supplies the settings and channel destinations. Each sample
+runs through `default_glyphs_fit_at_every_size` at every grid size.
+
+For just the PNGs, run
+`cargo test -p airc-gui --lib outlined_comparison -- --ignored --nocapture`.
+The test writes `airc-icons.png` and `airc-icons-pink.png` for the overview
+and adds a page name to each further pair. Set `AIRC_BOARDS` to change the
+destination from `airc-boards` in the system temporary directory.
 
 ## Window inspectors
 
@@ -115,7 +141,7 @@ Equal luminance gives equal CIE lightness across hues.
 | Tone | Use | Contrast | Luminance, L\* |
 |---|---|---|---|
 | Wash | Selected row or pill background | 1.4:1 against the lightest supporting panel and 9.3:1 with white text | 0.046, 26 |
-| Surface | Active switch, chosen segment, primary button and two-tone glyph details | Lightest tone that keeps 4.6:1 with white | 0.178, 49 |
+| Surface | Active switch, chosen segment, primary button and outlined glyph fills | Lightest tone that keeps 4.6:1 with white | 0.178, 49 |
 | Mark | Text, links, marks and count badges with dark text | 7:1 against Wash or higher against other panels | 0.625, 83 |
 
 Scale the linear channels together to preserve chromaticity. If the most
@@ -154,8 +180,16 @@ AIRC_TONES="$PWD/docs/images/tones.png" cargo test -p airc-gui --lib accent_tone
 
 ## Glyphs
 
-[icons.rs](../crates/gui/src/icons.rs) draws glyph outlines on a 24-unit
-grid with rounded caps and corners.
+AiRC uses outlined duotone glyphs by default. The
+[shared painter](../crates/gui/src/icons/outlined.rs) draws on a 24-unit
+grid with angular corners and flat ends. The stroke scales from 2.12 units
+with a minimum width of 1.1 points. Enclosed shapes can take an accent fill.
+Open marks such as Plus and Check use the outline colour alone.
+
+Use [`Icon::paint`](../crates/gui/src/icons.rs) on the message background.
+On other surfaces, pass `Duotone::on(ink, background)` to
+`Icon::paint_duotone` so gaps between overlapping parts match the control.
+Formatting tools, navigation icons and checklist markers share the painter.
 
 Menus use glyphs for distinct actions such as copying an identity, opening a
 folder, or opening the calendar. Date and reminder presets and option lists
@@ -194,25 +228,22 @@ AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector 
 
 ### Two-tone glyphs
 
-The rail and the settings and channel navigation use a filled body with
-[Surface](#contrast-rules) details. The details keep their colour in
-every state.
+The rail and the settings and channel windows use these navigation colours.
+[Surface and Wash](#contrast-rules) follow the chosen accent.
 
-| State | Body | Background |
-|---|---|---|
-| Idle | Label colour | Panel |
-| Hovered | White | Panel |
-| Selected | White | Wash pill |
-| Disabled | Outline | Panel |
+| State | Outline and internal marks | Fill | Background |
+|---|---|---|---|
+| Idle | Muted text | Surface | Panel |
+| Hovered | Bright text | Surface | Hover highlight |
+| Selected | Bright text | Surface mixed 30% towards the accent | Wash |
+| Disabled | Dimmed muted text | Dimmed fill | Underlying row |
 
 Count badges use the accent with bold dark text. A rail-coloured ring
 separates each badge from its glyph. The pill is at least 16 points
 wide and expands with the count. Counts above nine display as **9+**.
-Home, Direct, Unread, Bell (Activity), Bookmark, Person, Join and Compose
-support `Icon::paint_duotone`. Other icons use their outlines.
 
 Regenerate [the 256-colour sheet](images/duotone.png) after changing a
-two-tone glyph. It shows each at 48 points and at its actual size in
+navigation glyph. It shows each at 48 points and at its actual size in
 mint and pink.
 
 ```sh
@@ -221,13 +252,13 @@ AIRC_DUOTONE="$PWD/docs/images/duotone.png" cargo test -p airc-gui --lib duotone
 
 ![Two-tone glyphs at 48 points and in idle, hovered and selected states](images/duotone.png)
 
-The [design study](../crates/gui/src/icons/duotone.rs) separates secondary
+The [historical design study](../crates/gui/src/icons/duotone.rs) separates secondary
 regions from primary details. It compares outline, tint, solid and line
 styles, shade strengths across states and eleven ways to indicate a
 selection. The boards show WCAG contrast ratios for each pair of tones.
 The test `rail_bodies_stand_out_from_what_they_sit_on` checks the
 contrast limits of the historical Lift treatment (I) in mint. The current
-rail uses the body and detail colours described above.
+rail uses the outline and fill colours described above.
 
 ```sh
 cargo test -p airc-gui --lib duotone -- --ignored

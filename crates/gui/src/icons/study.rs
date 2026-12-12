@@ -1,5 +1,5 @@
 //! Shared icon comparison at the sizes used by AiRC.
-use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, pos2, vec2};
 use image::RgbaImage;
 
 use super::inspector::render;
@@ -83,7 +83,12 @@ pub(super) fn grid<T: Copy>(
             if i > 0 {
                 line(pos2(41., y - 31.), pos2(959., y - 31.));
             }
-            left(y - 8., title, 16., TEXT);
+            // Long inspector names such as Disclosure(closed) must clear the divider.
+            let width = p
+                .layout_no_wrap(title.into(), FontId::proportional(16.), TEXT)
+                .size()
+                .x;
+            left(y - 8., title, 16. * (105. / width).min(1.), TEXT);
             left(y + 11., subtitle, 11.5, MUTED);
             for (x, sz, k) in cells() {
                 paint(p, item, k, pos2(x, y), sz);
