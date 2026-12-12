@@ -13,6 +13,8 @@ fn restarted_member_delivers_deletion_to_a_former_writer() {
     let endpoint = text(&initial, "endpoint");
     writer.json(&["message", "send", &group, "Before revocation"]);
     holder.sees(&group, &["Before revocation"]);
+    let mut restored = Party::uninitialized("delete-restored");
+    writer.json(&["daemon", "backup", "--to", restored.dir.to_str().unwrap()]);
     writer.stop();
 
     owner.json(&["channel", "revoke", &group, &identity]);
@@ -58,6 +60,39 @@ fn restarted_member_delivers_deletion_to_a_former_writer() {
                 .is_some_and(|peers| peers.iter().any(|peer| peer == &endpoint))
         })
     });
+    writer.stop();
+    holder.stop();
+
+    // The backup predates revocation, but its endpoint already acknowledged deletion.
+    restored.start();
+    let status = restored.json(&["daemon", "status"]);
+    assert_eq!(status["identity"], identity);
+    assert_eq!(status["endpoint"], endpoint);
+    assert_eq!(status["signing_hold"]["reason"], "moved");
+    assert_eq!(
+        status["signing_hold"]["held"],
+        serde_json::json!([{"identity": identity, "channel": group}])
+    );
+    assert_eq!(restored.chats(&group), ["Before revocation"]);
+    holder.start();
+    connect(&restored, &holder);
+    let reapplied = restored.until(&lifecycle, |s| s["purge"] == "complete");
+    assert_eq!(reapplied["proof"], digest);
+    assert_eq!(
+        restored.json(&["daemon", "status"])["signing_hold"]["held"],
+        serde_json::json!([])
+    );
+    holder.stop();
+    restored.stop();
+    restored.start();
+    let reopened = restored.json(&lifecycle);
+    assert_eq!(reopened["state"], "deleted");
+    assert_eq!(reopened["proof"], digest);
+    assert_eq!(reopened["purge"], "complete");
+    assert_eq!(
+        restored.error(&["message", "read", &group]),
+        ("deleted_channel".into(), 1)
+    );
 }
 
 #[test]
