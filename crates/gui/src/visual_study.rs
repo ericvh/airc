@@ -7,7 +7,7 @@ use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, pos2, vec2};
 use image::{Rgba, RgbaImage, imageops::replace};
 
 use crate::icons::{
-    Icon,
+    Duotone, Icon,
     inspector::{PIXELS_PER_POINT, render},
 };
 use crate::theme::{BACKGROUND, MUTED, Palette, SURFACE, TEXT};
@@ -42,15 +42,14 @@ fn pixels(points: f32) -> u32 {
 }
 
 impl Study {
-    /// Render both named accents independently of the application's current theme.
+    /// Render the default and pink independently of the active palette.
     pub(crate) fn both(&self, stem: &str, draw: impl Fn(Palette, &str, &str)) {
         use crate::preferences::Accent;
-        for (accent, name, suffix) in [(Accent::Mint, "MINT", ""), (Accent::Pink, "PINK", "-pink")]
-        {
-            let [r, g, b] = accent.colour().expect("named accent");
+        for (accent, suffix) in [(Accent::default(), ""), (Accent::Pink, "-pink")] {
+            let [r, g, b] = accent.colour().expect("fixed study accent");
             draw(
                 Palette::from_accent(Color32::from_rgb(r, g, b)),
-                name,
+                &accent.label().to_uppercase(),
                 &format!("{stem}{suffix}.png"),
             );
         }
@@ -163,7 +162,12 @@ impl Study {
 
     fn header(&self, p: &Painter, w: f32, pal: Palette, name: &str) {
         let left = |x, y, s: &str, sz, col| label(p, pos2(x, y), Align2::LEFT_CENTER, s, sz, col);
-        Icon::Brand.paint(p, pos2(46., 33.), 24., pal.accent);
+        Icon::Brand.paint_duotone(
+            p,
+            pos2(46., 33.),
+            24.,
+            Duotone::of(pal, pal.accent, BACKGROUND),
+        );
         left(66., 33., "AiRC", 16., TEXT);
         let mono = |x, s: &str, col| {
             p.text(
@@ -179,9 +183,9 @@ impl Study {
             &format!("/   VISUAL STUDY    {:02}", self.number),
             MUTED,
         );
-        mono(w - 186., "DARK   /", MUTED);
-        p.circle_filled(pos2(w - 105., 34.), 4.5, pal.accent);
-        mono(w - 91., name, pal.accent);
+        mono(w - 220., "DARK   /", MUTED);
+        p.circle_filled(pos2(w - 139., 34.), 4.5, pal.accent);
+        mono(w - 125., name, pal.accent);
         left(33., 78., self.title, 34., TEXT);
         left(35., 111., self.description, 14., MUTED);
         for (idx, (&key, letter)) in self.keys.iter().zip('A'..='Z').enumerate() {
@@ -225,7 +229,7 @@ pub(crate) fn reference(
             keys: &[],
             note: "Current implementation    /    Headless reference capture at application scale",
         }
-        .write(filename, Palette::MINT, accent, image, &[]);
+        .write(filename, Palette::default(), accent, image, &[]);
     } else {
         let path = std::env::var_os(variable)
             .map_or_else(|| std::env::temp_dir().join(filename), PathBuf::from);

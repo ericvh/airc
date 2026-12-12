@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn the_title_of_the_chosen_segment_is_legible_in_every_named_accent() {
-        for accent in crate::preferences::Accent::NAMED {
+        for accent in crate::preferences::Accent::swatches() {
             let [r, g, b] = accent.colour().unwrap();
             let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
             for hovered in [false, true] {

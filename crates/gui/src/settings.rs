@@ -329,11 +329,33 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
             format!(
-                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\n  accent: mint\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
+                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\n  notification_content: full\n  accent: '#454b83'\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
                 Settings::VERSION
             )
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
+    }
+
+    #[test]
+    fn lavender_is_the_default_and_saved_accents_take_precedence() {
+        use crate::preferences::Accent;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        for (value, expected) in [
+            ("", Accent::LAVENDER),
+            ("  accent: '#454b83'", Accent::LAVENDER),
+            ("  accent: mint", Accent::Mint),
+            ("  accent: '#123456'", Accent::Custom([0x12, 0x34, 0x56])),
+            ("  accent: system", Accent::System),
+        ] {
+            let file = format!(
+                "version: {}\npreferences:\n  pictures: true\n{value}\n",
+                Settings::VERSION
+            );
+            std::fs::write(paths.gui_settings(), file).unwrap();
+            assert_eq!(Settings::load(&paths).unwrap().preferences.accent, expected);
+        }
     }
 
     #[test]
@@ -614,10 +636,10 @@ mod tests {
             // Version 8: the update check is not asked yet, and off.
             assert_eq!(settings.preferences.update_check, None);
             assert_eq!(settings.update_checked_ms, None);
-            // Version 10: the accent stays the green of earlier versions.
+            // A file without an accent inherits the current default.
             assert_eq!(
                 settings.preferences.accent,
-                crate::preferences::Accent::Mint
+                crate::preferences::Accent::default()
             );
             // Version 9: notifications keep the content they showed.
             assert_eq!(

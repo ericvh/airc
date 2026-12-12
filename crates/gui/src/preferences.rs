@@ -20,10 +20,9 @@ pub enum Clock {
 
 /// The colour the interface is tinted with: one of a set, the system's
 /// accent, or any colour. Written as its name, `system`, or `#rrggbb`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accent {
-    /// The client's own green.
-    #[default]
+    /// The original green.
     Mint,
     /// Blue.
     Blue,
@@ -41,14 +40,29 @@ pub enum Accent {
     Green,
     /// Grey.
     Graphite,
-    /// The accent the operating system is set to, on macOS; elsewhere, mint.
+    /// The accent the operating system is set to, on macOS; elsewhere, lavender.
     System,
     /// Any colour, as red, green, and blue.
     Custom([u8; 3]),
 }
 
+impl Default for Accent {
+    fn default() -> Self {
+        Self::LAVENDER
+    }
+}
+
 impl Accent {
-    /// The named accents, in the order a picker offers them.
+    /// Store the default as a custom colour so existing settings files and
+    /// clients use the same value, including the selection ring in the picker.
+    pub(crate) const LAVENDER: Self = Self::Custom([0x45, 0x4b, 0x83]);
+
+    /// The swatches offered in Appearance, starting with the default.
+    pub(crate) fn swatches() -> impl DoubleEndedIterator<Item = Self> {
+        std::iter::once(Self::default()).chain(Self::NAMED)
+    }
+
+    /// The accents with names in `gui.yaml`, in picker order.
     pub const NAMED: [Self; 9] = [
         Self::Mint,
         Self::Blue,
@@ -81,6 +95,7 @@ impl Accent {
     /// The name shown in the picker.
     pub fn label(self) -> &'static str {
         match self {
+            Self::LAVENDER => "Lavender",
             Self::Mint => "Mint",
             Self::Blue => "Blue",
             Self::Purple => "Purple",

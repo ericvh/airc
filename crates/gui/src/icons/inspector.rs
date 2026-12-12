@@ -41,8 +41,8 @@ const HOVERED_ACTION: usize = 1;
 /// The two-tone glyphs: those of the rail's destinations
 /// ([`Icon::paint_duotone`]) and those of the settings navigation. Each cell
 /// shows the glyph at 48 points, then idle, hovered, and chosen at the size
-/// its place paints it, first for mint and then for pink, a light and a dark
-/// accent. The outline, fill and selection pill use the application palette.
+/// its place paints it, first for lavender and then for pink. The outline,
+/// fill and selection pill use the application palette.
 ///
 /// ```sh
 /// cargo test -p airc-gui --lib duotone_inspector -- --ignored --nocapture
@@ -87,7 +87,7 @@ fn duotone_inspector() {
         .map(|(icon, name)| (Duo::Rail(icon), name))
         .chain(Glyph::SHEET.map(|(glyph, name)| (Duo::Settings(glyph), name)))
         .collect();
-    let palettes = [Accent::Mint, Accent::Pink].map(|accent| {
+    let palettes = [Accent::default(), Accent::Pink].map(|accent| {
         let [r, g, b] = accent.colour().expect("a named accent has a colour");
         Palette::from_accent(Color32::from_rgb(r, g, b))
     });
@@ -147,7 +147,7 @@ fn duotone_inspector() {
         "airc-duotone.png",
         9,
         "Two-tone navigation",
-        "Mint and pink    /    Rail and settings glyphs at rest, hovered and selected",
+        "Lavender and pink    /    Rail and settings glyphs at rest, hovered and selected",
         "MULTI",
     );
 }
@@ -185,7 +185,7 @@ fn glyph_inspector() {
         8,
         "Glyph inventory",
         "Design grid and application sizes    /    Inline marks, toolbars and navigation",
-        "MINT",
+        "LAVENDER",
     );
 }
 
@@ -208,7 +208,7 @@ fn default_icon_uses_both_tones() {
 
 #[test]
 fn selection_lifts_the_fill_and_disabling_dims_both_tones() {
-    let palette = crate::theme::Palette::MINT;
+    let palette = crate::theme::Palette::default();
     let selected = super::Duotone::of(palette, TEXT, palette.selected);
     assert_eq!(selected.primary, TEXT);
     assert_eq!(

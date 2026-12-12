@@ -1198,7 +1198,7 @@ mod tests {
             14,
             "Diff preview",
             "Message body    /    File headings, additions and deletions",
-            "MINT",
+            "LAVENDER",
         );
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
             13,
             "Checklist progress",
             "Inline progress    /    The checklist mark alongside its label",
-            "MINT",
+            "LAVENDER",
         );
     }
 

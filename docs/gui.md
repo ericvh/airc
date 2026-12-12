@@ -571,11 +571,12 @@ device preferences, connections and countdowns. It lives in the
 
 ### Accent colour
 
-Under **Settings → Appearance → Accent colour**, choose one of nine
-named colours, a custom colour or **System** on macOS. Mint is the default. Changes apply
-immediately to selections, links, badges and controls. The app and Dock
-icons stay green. **System** reads the macOS accent at launch and on
-focus. Other platforms use mint for that setting.
+**Lavender** is the default. AiRC keeps your saved accent, including Mint.
+Under **Settings → Appearance → Accent colour**, choose from ten swatches,
+a custom colour or **System** on macOS. Changes apply immediately to
+selections, links, badges and controls. The app and Dock icons stay green.
+**System** reads the macOS accent at launch and on focus. Other platforms
+use Lavender for that setting.
 [Colour and contrast rules](gui-development.md#accent-colour)
 
 ### Typography

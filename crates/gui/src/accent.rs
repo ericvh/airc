@@ -19,17 +19,16 @@ struct SystemAccent {
 /// restyles only when the palette changes.
 pub(crate) fn follow(ctx: &Context) {
     let accent = Preferences::get(ctx).accent;
-    let source = match accent.colour() {
-        Some([r, g, b]) => Color32::from_rgb(r, g, b),
-        None => system(ctx, platform_accent).unwrap_or(Palette::MINT.accent),
+    let palette = match accent.colour() {
+        Some([r, g, b]) => Palette::from_accent(Color32::from_rgb(r, g, b)),
+        None => system(ctx, platform_accent).map_or_default(Palette::from_accent),
     };
-    let palette = Palette::from_accent(source);
     if theme::set_palette(palette) {
         theme::install(ctx);
         ctx.request_repaint();
     }
-    // Compared apart from the palette: the palette in use at launch is
-    // mint already, and the library's own mint has titles in mint.
+    // At launch the palette may already match, while the controls still
+    // use the library's own colours.
     let controls = controls(palette);
     if logicraft_ui::accent() != controls {
         logicraft_ui::set_accent(controls);
@@ -99,7 +98,7 @@ fn platform_accent() -> Option<Color32> {
     ))
 }
 
-/// Other platforms offer no accent here; the system choice shows mint.
+/// Other platforms offer no accent here; the system choice follows the default.
 #[cfg(not(all(target_os = "macos", feature = "native")))]
 fn platform_accent() -> Option<Color32> {
     None
@@ -135,10 +134,7 @@ mod tests {
 
     #[test]
     fn named_and_custom_accents_read_back_as_written() {
-        for accent in Accent::NAMED
-            .into_iter()
-            .chain([Accent::System, Accent::Custom([1, 162, 255])])
-        {
+        for accent in Accent::swatches().chain([Accent::System, Accent::Custom([1, 162, 255])]) {
             let text = accent.to_string();
             assert_eq!(text.parse::<Accent>(), Ok(accent), "{text}");
         }
@@ -168,10 +164,7 @@ mod tests {
             [240, 240, 240],
             [60, 60, 60],
         ];
-        let sources = Accent::NAMED
-            .into_iter()
-            .filter_map(Accent::colour)
-            .chain(custom);
+        let sources = Accent::swatches().filter_map(Accent::colour).chain(custom);
         for [r, g, b] in sources {
             let palette = Palette::from_accent(Color32::from_rgb(r, g, b));
             let at_least = |ratio: f32, what: &str| {
@@ -192,7 +185,7 @@ mod tests {
     #[test]
     fn every_accent_has_its_tones_at_the_same_luminance() {
         use crate::theme::Tone;
-        let sources = Accent::NAMED.into_iter().filter_map(Accent::colour).chain([
+        let sources = Accent::swatches().filter_map(Accent::colour).chain([
             [0, 0, 0],
             [255, 255, 255],
             [1, 2, 255],
@@ -232,7 +225,7 @@ mod tests {
     fn a_selected_title_is_white_or_black_by_contrast_with_its_fill() {
         assert_eq!(readable(Palette::MINT.selected), Color32::WHITE);
         assert_eq!(readable(Palette::MINT.accent), Color32::BLACK);
-        for accent in Accent::NAMED {
+        for accent in Accent::swatches() {
             let [r, g, b] = accent.colour().unwrap();
             let controls = controls(Palette::from_accent(Color32::from_rgb(r, g, b)));
             assert!(
@@ -244,9 +237,8 @@ mod tests {
 
     #[test]
     fn the_accent_surface_has_one_luminance_in_every_accent() {
-        let surfaces: Vec<Color32> = Accent::NAMED
+        let surfaces: Vec<Color32> = Accent::swatches()
             .map(|accent| accent.colour().unwrap())
-            .into_iter()
             .chain([[0, 0, 0], [255, 255, 255], [1, 2, 255]])
             .map(|[r, g, b]| Palette::from_accent(Color32::from_rgb(r, g, b)).surface())
             .collect();
