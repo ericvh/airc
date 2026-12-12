@@ -517,7 +517,7 @@ refused reads with `deleted_channel`. The second member listed both a
 receipt and a signed deletion claim for the writer's endpoint.
 Run `cargo test --locked -p airc-cli --test cli restarted_member_delivers_deletion_to_a_former_writer`.
 
-In five [partition scenarios](../../crates/node/tests/features/sim/lifecycle/partition.feature),
+In six [partition scenarios](../../crates/node/tests/features/sim/lifecycle/partition.feature),
 a member and a keyless mailbox held different proofs when the owner
 went offline. When two portable archives competed, both holders chose
 the lower statement commitment. When an archive competed with deletion,
@@ -527,6 +527,12 @@ delivery and checkpoint replay. In the fifth case a member kept its
 heads-only archive and a pending portable archive across restart.
 It read the additional message only after fetching the missing history
 from the mailbox and verifying the new boundary.
+
+In the sixth case the member restarted with only a pending archive.
+The mailbox had purged the missing message and restarted with the
+deletion proof. After reconnection the member selected deletion,
+cleared the pending archive and refused access to the earlier message.
+All three results survived another checkpoint restart.
 These checks use in-memory transport and node checkpoints.
 Run `cargo xtask scenario node lifecycle_partition` to repeat them.
 
