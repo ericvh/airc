@@ -55,6 +55,8 @@ use airc_conversation::{CARD_PADDING, Header, TEXT_LEFT, baseline, text_width, u
 /// What the reader can do with the messages of a stream.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Permissions<'a> {
+    /// A settings window currently blocks the message buttons.
+    pub toolbar_blocked: bool,
     /// Whether the reader can write in it: reply and react.
     pub write: bool,
     /// Whether the conversation accepts channel-wide task requests.
@@ -75,6 +77,7 @@ impl Permissions<'_> {
     /// A connected writer in a group channel that allows edits.
     pub(crate) const fn writer() -> Self {
         Self {
+            toolbar_blocked: false,
             write: true,
             request_task: true,
             watch: true,

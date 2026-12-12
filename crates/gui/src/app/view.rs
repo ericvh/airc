@@ -452,6 +452,7 @@ impl Chat {
                 draft,
                 can_write,
                 self.app.pending_write.is_some(),
+                self.app.channel_window.is_some() || self.app.settings.is_some(),
                 ignores,
                 &mut self.app.previews,
             ) {
@@ -808,6 +809,7 @@ impl Chat {
             return;
         }
         let can = message::Permissions {
+            toolbar_blocked: self.app.channel_window.is_some() || self.app.settings.is_some(),
             write: can_write,
             request_task: can_write && group && self.app.pending_write.is_none(),
             watch: self.app.can_watch_timeline(),

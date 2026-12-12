@@ -53,6 +53,8 @@ pub(crate) struct Palette {
     pub source: Color,
     /// The accent, at [`Tone::Mark`]: selection marks, links, count badges.
     pub accent: Color,
+    /// Shared by every control and two-tone icon in this palette.
+    surface: Color,
     /// Text and marks drawn on the accent.
     pub on_accent: Color,
     /// The fill of a selected row, at [`Tone::Wash`].
@@ -73,18 +75,23 @@ const SATURATION_GAIN: f32 = 1.6;
 
 impl Default for Palette {
     fn default() -> Self {
-        let [r, g, b] = crate::preferences::Accent::default()
-            .colour()
-            .expect("the default accent has a fixed colour");
-        Self::from_accent(Color::from_rgb(r, g, b))
+        Self::from_accent(Self::default_source())
     }
 }
 
 impl Palette {
+    pub(crate) fn default_source() -> Color {
+        let [r, g, b] = crate::preferences::Accent::default()
+            .colour()
+            .expect("the default accent has a fixed colour");
+        Color::from_rgb(r, g, b)
+    }
+
     /// The original mint palette, also the basis for retinting.
     pub(crate) const MINT: Self = Self {
         source: Color::from_rgb(151, 219, 195),
         accent: Color::from_rgb(151, 219, 195),
+        surface: Color::from_rgb(85, 125, 111),
         on_accent: Color::from_rgb(18, 36, 31),
         selected: Color::from_rgb(39, 61, 56),
         on_selected: Color::from_rgb(151, 219, 195),
@@ -108,6 +115,7 @@ impl Palette {
         Self {
             source,
             accent: mark,
+            surface: Tone::Surface.of(source),
             on_accent: retint(mint.on_accent, source),
             selected: Tone::Wash.of(source),
             on_selected: mark,
@@ -118,13 +126,14 @@ impl Palette {
     }
 
     /// The accent at `tone`.
+    #[cfg(test)]
     pub(crate) fn tone(self, tone: Tone) -> Color {
         tone.of(self.source)
     }
 
     /// The fill of a control that is on or chosen: [`Tone::Surface`].
     pub(crate) fn surface(self) -> Color {
-        self.tone(Tone::Surface)
+        self.surface
     }
 }
 

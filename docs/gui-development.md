@@ -6,7 +6,7 @@
 |---|---|
 | Check the appearance of a change | [Visual studies](#visual-studies), [window inspectors](#window-inspectors), [accent colour](#accent-colour), [glyphs](#glyphs) |
 | Trace a repaint or layout change | [Rendering](#rendering), [frame diagnostics](#frame-diagnostics), [daemon watches](#daemon-watches) |
-| Compare performance | [Pointer movement](#pointer-movement), [Settings panes](#settings-panes), [timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
+| Compare performance | [Pointer movement](#pointer-movement), [Settings panes](#settings-panes), [Channel settings panes](#channel-settings-panes), [timeline](#timeline-profile), [Metal pacing](#metal-pacing), [author changes](#native-scroll-profile-with-author-changes), [image previews](#image-preview-profile) |
 | Build the app and disk image | [macOS packaging](#macos-application-and-disk-image), [release procedure](release.md) |
 
 ## Visual studies
@@ -558,6 +558,65 @@ cleanup. With [automatic collection](daemon.md#local-daemon-discovery)
 enabled, the first scan collected 232 further orphans and cost 261 million
 instructions and 123 million cycles. The next two visits in fresh
 processes averaged 105 million instructions and 73 million cycles.
+
+### Channel settings panes
+
+The [channel window](../crates/gui/src/channel_window.rs) keeps the
+workspace live. Once the window is opaque it skips tessellation of
+background text entirely inside its rounded border. When either settings
+window is open, hidden message actions skip hit testing. The targets return
+on the first frame after closing. Focused actions, open menus and the
+accessibility tree keep their controls.
+
+The palette retains the fill used by controls and navigation icons.
+**Following** checks the list of sub-channels when shown. **Invitations** checks
+compact invitation support once per window. **Grant access** verifies
+the signed name when the contact changes and looks up the current local
+name on each frame. Saving clears the check along with the field.
+
+A temporary release probe compared `3fff90c0` with these changes on an
+Apple M1 Pro running macOS 27.2.1 and Rust 1.100.1. A read-only relay to
+the local daemon at `3fff90c0` supplied ten channels. The selected group
+had six members, three sub-channels, 57 timeline entries and a
+configured forge. The local admin could open all eleven panes. There was no
+published guide and the daemon held no renewable helpers. A separate
+Grant access pass used the daemon's signed contact without submitting it.
+
+The probe moved the pointer across navigation and content in a headless
+1,352 × 848 point window at 2× after 30 warmup frames per pane. Each sweep
+covered 300 frames including CPU tessellation. The parent read the GUI
+process's PMU counters (`ri_instructions` and `ri_cycles` from
+`proc_pid_rusage`) at both ends of each sweep. Four pairs of processes
+ran six sweeps per build per pane, reversing order between sweeps and
+between pairs. Each column gives the median of 24 sweeps per build.
+The counts exclude the daemon, native event delivery, GPU and presentation.
+
+| Pane | Million retired instructions per frame | Thousand cycles per frame | Instructions per cycle |
+|---|---:|---:|---:|
+| Notifications | 2.577 → 2.388 | 736 → 673 | 3.50 → 3.55 |
+| Following | 2.851 → 2.661 | 789 → 733 | 3.62 → 3.62 |
+| Keys | 2.574 → 2.381 | 721 → 656 | 3.56 → 3.63 |
+| Invitations | 2.831 → 2.633 | 789 → 731 | 3.59 → 3.61 |
+| Grant access | 2.721 → 2.531 | 764 → 705 | 3.56 → 3.59 |
+| Helpers | 2.751 → 2.560 | 791 → 720 | 3.48 → 3.56 |
+| Guide | 2.586 → 2.397 | 782 → 687 | 3.31 → 3.49 |
+| Policy | 2.642 → 2.455 | 771 → 682 | 3.44 → 3.61 |
+| Sub-channels | 2.745 → 2.555 | 800 → 724 | 3.44 → 3.53 |
+| Forge | 2.708 → 2.523 | 787 → 708 | 3.45 → 3.57 |
+| Archive & delete | 2.653 → 2.467 | 727 → 660 | 3.65 → 3.74 |
+| Grant access with signed contact | 3.672 → 2.584 | 1072 → 685 | 3.43 → 3.77 |
+
+Across the 264 matched pairs of sweeps for the eleven default panes,
+the median reduction was 7.0% in instructions and 8.0% in cycles.
+Instructions fell in every pair and cycles fell in 226 pairs. Summing
+the per-pane medians in the table gives reductions of 7.0% and 9.2%
+respectively. With a signed contact, the median paired reductions were
+29.6% and 36.4%.
+
+Most of the savings on the default panes came from the workspace behind
+the dialog. Drawing the dialog alone over twelve sweeps per build cut
+the sum of the default panes' median instruction counts by 1.4%.
+With a signed contact the dialog alone used 55.7% fewer instructions.
 
 ### Timeline profile
 

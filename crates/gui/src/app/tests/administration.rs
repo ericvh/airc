@@ -71,6 +71,38 @@ fn desktop_guide_requires_reload_after_a_conflicting_first_publication() {
 }
 
 #[test]
+fn desktop_grant_rechecks_the_contact_after_edits_and_clears_it_after_saving() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("owner");
+    let guest = fixture.state("guest");
+    let contact = identity::load(&guest, 0).unwrap().contact();
+    let daemon = fixture.start(&owner);
+    daemon.create("Check contacts");
+    let mut screen = Screen::new(&owner);
+    screen.until("Message #Check contacts");
+    screen.open_channel_window();
+    screen.click_top("Grant access");
+    screen.click("contact:…");
+    screen.input(&contact);
+    screen.until("Contact of ");
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input("invalid");
+    screen.until("Paste a valid contact token.");
+    screen.key(Key::A, Modifiers::COMMAND);
+    screen.input(&contact);
+    screen.until("Contact of ");
+    screen.click_bottom("Grant access");
+    screen.until("Access granted.");
+    screen.until("contact:…");
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(s, _)| s.starts_with("Contact of "))
+    );
+}
+
+#[test]
 fn desktop_grant_reports_that_a_newer_compact_contact_requires_an_update() {
     let fixture = Fixture::new(1);
     let paths = fixture.state("owner");

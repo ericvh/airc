@@ -129,6 +129,7 @@ impl Thread {
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,
+        toolbar_blocked: bool,
         ignores: Option<&airc_api::api::Ignores>,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
@@ -247,6 +248,7 @@ impl Thread {
                     ui,
                     names,
                     message::Permissions {
+                        toolbar_blocked,
                         write: can_write && !pending,
                         request_task: can_write && !pending && watched.is_some(),
                         watch: watched.is_some(),

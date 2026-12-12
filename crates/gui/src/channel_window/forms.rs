@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use airc_api::api::{ChannelPolicy, Forge, ForgeProvider, History, Member, Request, Role};
+use airc_api::api::{ChannelPolicy, Forge, ForgeProvider, History, Request, Role};
 use airc_api::text;
 use egui::{ComboBox, Id, RichText, TextEdit, Ui};
 
@@ -138,6 +138,9 @@ impl Following {
     /// sub-channel chosen from the list is followed by its announcement
     /// token, which a rename does not change.
     pub(super) fn request(&self) -> Option<Request> {
+        if !self.touched {
+            return None;
+        }
         let patterns: Vec<String> = self
             .all
             .then(|| "*".to_owned())
@@ -150,7 +153,7 @@ impl Following {
             )
             .chain(self.patterns.split_whitespace().map(str::to_owned))
             .collect();
-        self.touched.then(|| Request::SubchannelSubscribe {
+        Some(Request::SubchannelSubscribe {
             channel: self.channel.clone(),
             patterns,
             idem: None,
@@ -218,6 +221,7 @@ pub(super) struct InviteForm {
     full_history_allowed: bool,
     minutes: u64,
     uses: u32,
+    supports_compact: bool,
     compact: bool,
 }
 
@@ -232,6 +236,7 @@ impl InviteForm {
             // The default of `airc channel invite`.
             minutes: 1440,
             uses: 1,
+            supports_compact: compact,
             compact,
         }
     }
@@ -259,7 +264,7 @@ impl InviteForm {
 
     pub(super) fn rows(&mut self, ui: &mut Ui) {
         group(ui, |ui| {
-            if text::compact::supports_invitation(&self.channel) {
+            if self.supports_compact {
                 if switch_row(
                     ui,
                     "Compact invitation",
@@ -296,16 +301,18 @@ impl InviteForm {
             });
             rule(ui);
             row(ui, "Can be used", "", |ui| {
-                let choices: Vec<_> = [
+                let choices = [
                     (1, "Once"),
                     (5, "5 times"),
                     (25, "25 times"),
                     (100, "100 times"),
-                ]
-                .into_iter()
-                .filter(|&(uses, _)| !self.compact || uses <= 25)
-                .collect();
-                choice(ui, "invite-uses", &mut self.uses, &choices);
+                ];
+                let options = if self.compact {
+                    &choices[..3]
+                } else {
+                    &choices
+                };
+                choice(ui, "invite-uses", &mut self.uses, options);
             });
         });
         ui.label(caption(
@@ -331,10 +338,41 @@ fn choice<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, choices: &[
         });
 }
 
+/// Only the parts of a verified contact needed for the caption. Look up
+/// the current local name separately, even while the token stays the same.
+enum GrantContact {
+    Invalid,
+    Full {
+        identity: String,
+        signed: Option<String>,
+    },
+    /// The daemon resolves compact contacts and reports newer versions.
+    ForDaemon,
+}
+
+impl GrantContact {
+    fn check(input: &str) -> Self {
+        let token = input.trim();
+        if let Some(contact) = text::parse_contact(token) {
+            Self::Full {
+                identity: text::identity(&contact.identity),
+                signed: contact.name.map(|name| name.name),
+            }
+        } else if text::compact::parse_contact(token).is_some()
+            || (token.starts_with("contact:v") && text::compact::unsupported_version(token))
+        {
+            Self::ForDaemon
+        } else {
+            Self::Invalid
+        }
+    }
+}
+
 /// Admission of a participant by contact token.
 pub(super) struct GrantForm {
     channel: String,
     contact: String,
+    checked: GrantContact,
     role: Role,
     history: History,
     admin: bool,
@@ -345,6 +383,7 @@ impl GrantForm {
         Self {
             channel,
             contact: String::new(),
+            checked: GrantContact::Invalid,
             role: Role::Writer,
             history: History::New,
             admin,
@@ -353,37 +392,32 @@ impl GrantForm {
 
     pub(super) fn saved(&mut self) {
         self.contact.clear();
+        self.checked = GrantContact::Invalid;
     }
 
-    fn valid(&self) -> bool {
-        let token = self.contact.trim();
-        text::parse_contact(token).is_some()
-            || text::compact::parse_contact(token).is_some()
-            || (token.starts_with("contact:v") && text::compact::unsupported_version(token))
+    pub(super) fn valid(&self) -> bool {
+        !matches!(self.checked, GrantContact::Invalid)
     }
 
-    pub(super) fn request(&self) -> Option<Request> {
-        self.valid().then(|| Request::ChannelGrant {
+    pub(super) fn request(&self) -> Request {
+        Request::ChannelGrant {
             channel: self.channel.clone(),
             contact: self.contact.trim().to_owned(),
             role: self.role,
             history: self.history,
             idem: None,
-        })
+        }
     }
 
     pub(super) fn rows(&mut self, ui: &mut Ui) {
         group(ui, |ui| {
-            field(ui, "Contact token", &mut self.contact, "contact:…");
-            let token = self.contact.trim();
-            if let Some(contact) = text::parse_contact(token) {
-                let name = crate::people::token_caption(
-                    ui.ctx(),
-                    &text::identity(&contact.identity),
-                    contact.name.as_ref().map(|name| name.name.as_str()),
-                );
+            if field(ui, "Contact token", &mut self.contact, "contact:…").changed() {
+                self.checked = GrantContact::check(&self.contact);
+            }
+            if let GrantContact::Full { identity, signed } = &self.checked {
+                let name = crate::people::token_caption(ui.ctx(), identity, signed.as_deref());
                 ui.label(caption(format!("Contact of {name}")));
-            } else if !token.is_empty() && !self.valid() {
+            } else if !self.valid() && !self.contact.trim().is_empty() {
                 ui.label(caption("Paste a valid contact token."));
             } else {
                 ui.label(caption(
@@ -391,17 +425,11 @@ impl GrantForm {
                 ));
             }
             rule(ui);
-            let roles: &[Role] = if self.admin {
-                &[Role::Reader, Role::Writer, Role::Operator, Role::Admin]
-            } else {
-                &[Role::Reader, Role::Writer]
-            };
             row(ui, "Role", role_choice(self.role).2, |ui| {
-                let choices: Vec<_> = roles
-                    .iter()
-                    .map(|&role| (role, theme::role(role)))
-                    .collect();
-                choice(ui, "grant-role", &mut self.role, &choices);
+                let roles = [Role::Reader, Role::Writer, Role::Operator, Role::Admin]
+                    .map(|role| (role, theme::role(role)));
+                let choices = if self.admin { &roles[..] } else { &roles[..2] };
+                choice(ui, "grant-role", &mut self.role, choices);
             });
             if self.admin {
                 rule(ui);
@@ -506,18 +534,22 @@ impl HelperForm {
         })
     }
 
-    pub(super) fn rows(&mut self, ui: &mut Ui, view: &Group) -> Option<ChannelAction> {
+    pub(super) fn rows(
+        &mut self,
+        ui: &mut Ui,
+        view: &Group,
+        issuer: &str,
+    ) -> Option<ChannelAction> {
         let mut action = None;
-        let issuer = super::actor(Some(view)).map(|actor| actor.identity.clone());
-        let helpers: Vec<&Member> = view
+        let mut helpers = view
             .members
             .iter()
-            .filter(|member| member.issuer.is_some() && member.issuer == issuer)
-            .collect();
-        if !helpers.is_empty() {
+            .filter(|member| member.issuer.as_deref() == Some(issuer))
+            .peekable();
+        if helpers.peek().is_some() {
             title(ui, "Your helpers");
             group_card(ui, |ui| {
-                for (index, member) in helpers.iter().enumerate() {
+                for (index, member) in helpers.enumerate() {
                     if index > 0 {
                         rule(ui);
                     }
@@ -570,8 +602,8 @@ impl HelperForm {
                 ));
             }
         }
-        match self.renewing.clone() {
-            Some(identity) => title(ui, &format!("Renew {}", short(&identity))),
+        match &self.renewing {
+            Some(identity) => title(ui, &format!("Renew {}", short(identity))),
             None => title(ui, "New helper"),
         }
         group_card(ui, |ui| {

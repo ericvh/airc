@@ -147,6 +147,14 @@ impl<'a> Toolbar<'a> {
         message: &Message,
         activity: Option<&Activity>,
     ) -> Option<Action> {
+        // Use this frame's window state. egui remembers the previous modal
+        // for one more pass, when hit targets already need to be back.
+        if self.commands.can.toolbar_blocked
+            && !self.revealed
+            && !ui.ctx().has_accesskit_node(ui.unique_id())
+        {
+            return None;
+        }
         if self.revealed {
             ui.painter().rect(
                 self.strip,
@@ -545,6 +553,37 @@ fn reminder_choices(now: Timestamp, zone: &TimeZone) -> Vec<(&'static str, u64)>
 mod tests {
     use super::*;
     use crate::message::Kind;
+
+    #[test]
+    fn a_modal_suspends_hidden_message_buttons_until_it_closes() {
+        let ctx = egui::Context::default();
+        let message = crate::message::chat_message("msg:a", "0001:me");
+        let id = Id::unique("message-toolbar");
+        let rect = Rect::from_min_size(pos2(100., 130.), vec2(300., 70.));
+        let buttons = |modal: bool| {
+            let can = Permissions {
+                toolbar_blocked: modal,
+                ..Permissions::writer()
+            };
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                Toolbar::new(ui, id, rect, can, true, &[]).show(ui, &message, None);
+                if modal {
+                    egui::Modal::new(Id::unique("settings")).show(ui.ctx(), |ui| {
+                        ui.label("Settings");
+                    });
+                }
+            });
+            output.textures_delta.clear();
+            ctx.read_response(Button::More.id(id)).is_some()
+        };
+        assert!(buttons(false));
+        buttons(true);
+        assert!(!buttons(true));
+        assert!(buttons(false));
+        ctx.enable_accesskit();
+        buttons(true);
+        assert!(buttons(true));
+    }
 
     #[test]
     fn only_the_row_owning_the_visible_part_of_the_strip_reveals_its_actions() {
