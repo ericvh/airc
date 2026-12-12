@@ -179,3 +179,26 @@ Feature: Exchange lifecycle decisions on authenticated group routes
       And the replicas synchronize
       And Cara records received lifecycle evidence
       Then the replica for Cara selects "deletion"
+
+  Rule: Only a claim for the selected portable archive counts as an application report
+
+    @archive_claim_selection
+    Scenario: A claim for another proof of the same group cannot displace a matching claim
+      Given Alice creates a channel
+      And Ben joins as a reader
+      And the replicas synchronize
+      And the lifecycle statement archives the group as held by Alice
+      When Alice approves the lifecycle statement as the creating owner
+      And the parties package the portable lifecycle proof as "archive"
+      And Alice prepares receipt of "archive"
+      And the prepared receipt is replayed after commit
+      And the replicas synchronize
+      And Ben records received lifecycle evidence
+      Then the replica for Ben selects "archive"
+      And Alice has no archive claim from Ben
+
+      When Ben sends Alice a signed archive claim for the selected proof
+      Then Alice has an archive claim from Ben
+      When Ben sends Alice a signed archive claim for another proof
+      Then Alice has an archive claim from Ben
+      And the replica for Alice selects "archive"
