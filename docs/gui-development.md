@@ -203,7 +203,8 @@ AIRC_SETTINGS="$PWD/docs/images/settings.png" cargo test -p airc-gui --lib setti
 
 Set `AIRC_SETTINGS_ACTIVITY` to `messages`, `journal`, `queue` or
 `exchange` to render the corresponding [activity view](gui-connections.md#inspect-activity)
-on its own. Use `busy` to check the compact grid with 10,000 messages.
+on its own. Use `busy` to check the compact grid with 10,000 messages
+or `paused` to see the same grid with playback paused.
 Choose a separate output file for these single-window captures.
 
 ```sh

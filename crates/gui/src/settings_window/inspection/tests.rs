@@ -125,7 +125,7 @@ fn busy_page() -> api::DaemonActivity {
 
 impl Inspector {
     pub(in crate::settings_window) fn sample(name: &str) -> Self {
-        let page = if name == "busy" {
+        let page = if matches!(name, "busy" | "paused") {
             busy_page()
         } else {
             sample_page()
@@ -135,7 +135,7 @@ impl Inspector {
                 "queue" => View::Queue,
                 "exchange" => View::Exchange,
                 "journal" => View::Journal,
-                "messages" | "busy" => View::Messages,
+                "messages" | "busy" | "paused" => View::Messages,
                 _ => panic!("unknown activity view"),
             },
             loading: Inventory::ready(page.clone()),
@@ -143,6 +143,9 @@ impl Inspector {
         };
         inspector.data.update(page);
         inspector.reindex();
+        if name == "paused" {
+            inspector.freeze();
+        }
         let id = *inspector.index.messages.last().unwrap();
         if matches!(inspector.view, View::Messages | View::Journal) {
             inspector.position.selected = Some(id);

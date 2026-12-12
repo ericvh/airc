@@ -159,9 +159,11 @@ count or **Latest** to follow again. The daemon and desktop each keep a
 bounded capture. When a selected event expires it can no longer be inspected.
 
 The strip shows the last 30 seconds of activity, counting submissions for
-Queue. Select a time or pause to inspect that moment. **Play** advances
-through the capture. **Live** returns to the present. A short send can
-finish between refreshes. Select it in **Peer exchange** and choose
+Queue. Select an earlier time or use the pause icon on the right to
+inspect that moment. Use the play icon to replay activity until it catches
+up, or select the rightmost bar to return to the present immediately.
+
+A short send can finish between refreshes. Select it in **Peer exchange** and choose
 **Before send** to see it in the queue. Selecting a packet pauses the
 display while capture continues. Once its completion arrives, **Follow send**
 shows the outcome in **Peer exchange**. A send older than the capture window
@@ -219,7 +221,9 @@ This discards the previous service options.
 **Network** edits [`daemon.yaml`](daemon.md#settings) for a local daemon.
 
 - **Routing** sets direct paths and relays. Choose **Public**, **None** or
-  **Custom** with one URL per line.
+  **Custom** with one URL per line. **Maximum retry delay** caps
+  [automatic retries](daemon.md#peer-retries) for disconnected peers.
+  It defaults to 60 seconds and accepts values of at least 2 seconds.
 - **Discovery** controls local-network discovery, saved peer address
   sharing, the DNS discovery zone and **Advertise my name**. Enabling
   [`advertise_name`](adr/0036-advertised-peer-names.md) sends the profile
