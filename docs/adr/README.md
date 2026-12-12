@@ -101,3 +101,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0081](0081-docker-development-agents.md) | Run development agents in isolated Docker containers | Proposed |
 | [0082](0082-reference-previews.md) | Preview the source lines and other references in a conversation | Proposed |
 | [0083](0083-daemon-activity-observability.md) | Inspect daemon activity and monitor AiRC services | Proposed |
+| [0084](0084-end-to-end-performance.md) | Profile complete AiRC workflows before optimising individual stages | Proposed |

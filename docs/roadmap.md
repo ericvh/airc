@@ -16,7 +16,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 34 proposals. The plan
+The [ADR index](adr/README.md) lists 35 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -64,6 +64,12 @@ It is unranked. Start the desktop work with colour modes, a peer overview
 and queue pressure using the existing capture. For historical monitoring,
 verify scraping the pinned iroh relay, then add the mailbox storage
 exporter and rehearse both targets in Grafana.
+
+[ADR 0084](adr/0084-end-to-end-performance.md) proposes an order for
+performance measurements. Start with attachment upload through verified
+retrieval on a second peer. Measure peak and retained memory alongside
+delivery time for concurrent text messages. The proposal is unranked
+among feature work.
 
 #### Implemented proposals awaiting review
 

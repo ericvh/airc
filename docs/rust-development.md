@@ -322,6 +322,55 @@ distinct entries to the replica. Ordinary single appends and 128-record
 appends showed no clear improvement. Check recovery at both thresholds
 and rollback on a failed checkpoint with `cargo xtask scenario runtime-journal restart`.
 
+### Journal indexes and row layout
+
+The [ADR 0084](adr/0084-end-to-end-performance.md) startup and long-session
+workloads share a storage tradeoff. Keep the current schema as the baseline.
+On a fresh backup of the default daemon's version 36 journal, SQLite 3.54.1
+used the integer primary key for the checkpoint and the existing BLOB
+primary keys for keyed lookups, conflict checks and deletes.
+`EXPLAIN QUERY PLAN` showed that replay reads the entire tail in position
+order without a separate sort. Restoring the replica needs every checkpoint
+row. The [store](../crates/store/src/lib.rs) scans the table sequentially
+and sorts the unique keys in Rust.
+
+A temporary release probe used the queries at `a6828c45` (published as
+`b7c5f8dc`) with bundled SQLite, rusqlite 0.43.0 and the same M1 Pro and
+Rust toolchain as the [replay measurements](#journal-replay-and-writes).
+The tables give median PMU counts in millions and the range of cycles.
+
+For each read, collect all 2,559 key/value pairs in key order with a 256 KiB
+page cache. Verify identical output across layouts. Rotate and reverse the
+order over eight rounds, warming each variant before 20 measured reads.
+
+| Read path | Retired instructions (M) | Cycles (M) | Cycle range (M) |
+|---|---:|---:|---:|
+| Table scan and Rust sort | 12.65 | 3.76 | 3.60–4.11 |
+| Existing key index with `ORDER BY key` | 13.60 | 4.67 | 4.44–4.98 |
+| Covering index on `(key, value)` | 11.86 | 3.67 | 3.54–4.08 |
+| `WITHOUT ROWID` table | 11.85 | 3.71 | 3.59–4.24 |
+
+For writes, set aside every tenth row in scan order starting with the first.
+Load the other 2,303 rows into a fresh database and truncate the WAL.
+Measure one transaction inserting the 256 reserved rows in key order with
+the store's upsert, `synchronous=FULL` and `secure_delete=ON`. Rotate and
+reverse the order over 12 rounds. WAL sizes are from the first round.
+
+| Row layout | Retired instructions (M) | Cycles (M) | Cycle range (M) | WAL bytes |
+|---|---:|---:|---:|---:|
+| Current table and primary key | 26.58 | 7.74 | 6.62–8.90 | 560,352 |
+| Additional covering index | 119.91 | 35.71 | 33.93–37.85 | 2,678,032 |
+| `WITHOUT ROWID` table | 95.40 | 27.52 | 24.81–29.97 | 2,138,312 |
+
+These measurements isolate row access. They exclude checkpoint compression,
+node replay and compaction. Read cycle ranges overlap for the current layout
+and both alternatives that increased write costs.
+
+Private-state pagination seeks past the cursor using the key index, then
+filters by key length. An index on `(length(key), key)` allowed SQLite to
+seek on both terms. The private table was empty. Revisit that index if a
+populated journal shows many keys of other lengths skipped per page.
+
 ### Connected transport
 
 The loopback benchmark runs a hub and 16 peers in one process on two

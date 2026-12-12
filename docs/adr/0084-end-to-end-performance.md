@@ -1,0 +1,202 @@
+# ADR 0084: Profile complete AiRC workflows before optimising individual stages
+
+## Status
+
+Proposed on 2026-12-12. The component measurements below exist. The
+end-to-end attachment benchmark and the follow-up measurements are pending.
+The order applies to performance work only.
+
+## Context
+
+[Sharing transport buffers](../rust-development.md#shared-transport-buffers)
+reduced the median instruction count for encoding four hybrid sync frames
+from 36,387 to 11,135. Delivery of a 5,514-byte frame varied from 3.5%
+fewer instructions to 4.6% more across paired runs. The benchmark excludes
+signing, verification, journal I/O and fan-out. It cannot establish how
+much CPU a participant saves sending a file.
+
+Other measurements cover [journal replay](../rust-development.md#journal-replay-and-writes),
+[idle daemons](../daemon.md#idle-measurements), [local reads](../daemon.md#request-latency)
+and [native scrolling with four authors](../gui-development.md#native-scroll-profile-with-author-changes).
+The [image preview profile](../gui-development.md#image-preview-profile)
+covers decoding and pixel preparation on the CPU. Fetching the file,
+uploading the texture and presenting the frame fall outside that timing.
+
+The [SQLite index audit](../rust-development.md#journal-indexes-and-row-layout)
+found that keyed journal operations already use primary keys. A covering
+index and a `WITHOUT ROWID` table each saved about 6% of the instructions
+to read 2,559 checkpoint rows. Read cycle ranges overlapped. Inserting
+256 rows took 3.6–4.6 times as many cycles with those layouts. Use the
+current schema as the baseline for long sessions and startup. Compare
+durable writes, WAL growth and recovery together when revisiting it.
+
+## Decision
+
+Use a completed participant operation as the unit of performance work.
+The benchmark driver measures elapsed time through the observable result.
+Each participating process accounts for its own work.
+Use focused benchmarks to explain a cost observed in that workflow. Repeat
+the complete operation to decide whether to keep a change.
+
+### First workload — send and retrieve an attachment
+
+The [client](../../crates/api/src/attachment.rs) expands a 4 MiB file into
+8 MiB of hexadecimal text. The [request writer](../../crates/api/src/client.rs)
+then builds a JSON value and serialises it into a line buffer. The
+[daemon](../../crates/daemon/src/server/attachments.rs) decodes it and the
+[node](../../crates/node/src/node/attachments.rs) copies each of
+[128 pieces of 32 KiB](../../crates/proto/src/limits.rs) into an encrypted
+stream entry. [Retrieval](../daemon.md#attachments) crosses the local API
+as hexadecimal again. These sizes describe representations. Peak live
+memory, bytes sent between peers and the cost of each copy need measurement.
+The known expansion and bounded input make this a reproducible first case.
+
+For the first copy reduction experiment, use peak combined physical
+footprint during a 4 MiB transfer as the primary metric. Track elapsed time
+to verified bytes, sender and receiver CPU time, and small-message latency
+to detect work shifted elsewhere. Keep the driver’s reference data and
+sampling overhead constant across runs.
+
+1. Start two release daemons with separate temporary state directories and
+   an established direct connection on loopback. Use seeded files of 1 KiB,
+   32 KiB, 32 KiB plus one byte, 1 MiB and 4 MiB. Run classic and hybrid
+   channels separately. Use a fresh retry key for each new upload.
+2. Have one driver operate both clients on a single monotonic clock. Start
+   before the sender reads the file. Record the `message_attach` reply,
+   the recipient's first observation of the message and the completion of
+   `attachment_get` after decoding. Compare the result byte for byte with
+   the input. Record the observation method and its polling interval.
+   Count failed attempts and timeouts separately.
+3. Attribute CPU time, allocations and copied bytes to local encoding,
+   request parsing, piece creation and signing, journal writes, sync,
+   verification, reassembly and client decoding. Measure peak footprint
+   per process and retained footprint after queues drain. Sum the driver
+   and daemon footprints at each sample and take the maximum of those sums.
+   Report the sampling interval and any shared pages counted twice.
+4. Repeat with multiple recipients, an interrupted transfer and an offline
+   recipient catching up through a mailbox. Report time to the first and
+   last verified recipient, useful bytes per second and retries. Measure
+   p99 delivery time for small text messages sent alongside the transfer
+   against a text-only run at the same offered rate.
+
+Preserve [ADR 0013](0013-encrypted-attachments.md). Keep pieces in the
+message's stream and key epoch, hidden from conversation cursors. Verify
+piece IDs, length and digest before returning bytes. Preserve retry
+semantics, journal durability before transmission, bounded queues and
+keyless mailbox operation.
+
+### Representation and copying experiments
+
+First eliminate repeated data. Within a process, borrow existing bytes
+or transfer ownership. Share immutable storage when consumers need
+overlapping lifetimes. Across a binary boundary, send the bytes directly
+with bounded framing. Where text is required, prefer canonical unpadded
+Base64url for new opaque values. Preserve existing hex contracts for
+clients and scripts that use them.
+
+Compare the following payloads in each direction for the same 4 MiB file.
+The counts exclude framing, metadata and any intermediate allocations.
+
+| Local API experiment | Payload bytes | Cost to isolate |
+|---|---:|---|
+| Current hex in JSON | 8,388,608 | Baseline including the intermediate JSON value |
+| Hex written directly into the request buffer | 8,388,608 | Removing the intermediate value while preserving the current format |
+| Unpadded Base64url in JSON | 5,592,406 | Text conversion and parsing with the same direct writer |
+| Length-delimited binary body | 4,194,304 | Removing text conversion and separating metadata from the body |
+
+For the binary case, compare owned per-piece buffers with slices of a
+single bounded input. Count copies through encryption and verified
+retrieval. A zero-copy claim must name the boundary and demonstrate
+buffer reuse there. Raw bytes still cross the local socket or pipe.
+Keep [canonical protocol bytes](../../crates/proto/src/encoding.rs)
+unchanged. Reject oversized bodies before allocating, and test truncated
+input, cancellation, backpressure and slow readers.
+
+For [message pages](../../crates/daemon/src/server/presentation.rs), measure
+the benefit of sending each distinct key once per response. An 80-message
+page with [hybrid](../crypto.md#hybrid-suite) authors and owners carries
+160 key fields. At 2,049 bytes per key, the key material alone takes
+655,680 hex characters or 437,120 Base64url characters. With four distinct
+keys, a page table needs 8,196 raw key bytes plus suite tags and references.
+Compare one author, four alternating authors and distinct delegated
+authors. Check that the client recovers every author and owner exactly.
+Include the cost of client reconstruction.
+
+Keep the experiments separate from a rollout. A new [local API](../daemon.md#local-api)
+representation needs explicit capability negotiation or a versioned
+operation under [ADR 0017](0017-versioned-upgrades.md). Test old and new
+clients in both directions. Never infer an encoding from the alphabet.
+Check avatars, history archives and migration evidence for the same costs.
+
+### Compact sharing defaults
+
+[Compact invitations, contacts and fingerprints](../../crates/api/src/text/compact.rs)
+already use unpadded Base64url. [ADR 0069](0069-compact-post-quantum-key-sharing.md)
+also removes full keys from the shared text by resolving them online.
+The [desktop](../../crates/gui/src/channel_window/forms.rs) selects compact
+invitations for hybrid groups. The [CLI](../../crates/cli/src/commands/channels.rs)
+requires `--compact` and [MCP](../../crates/mcp/src/catalog.rs) exposes
+separate tools. [New CLI identities](../../crates/cli/src/args.rs) default
+to classic, which cannot issue a compact invitation today.
+
+Evaluate compact issuance as the preferred path for eligible hybrid groups
+across clients. Measure token length, issuance and redemption together.
+Check expiry, use limits, route hints and older recipients. Keep explicit
+full export for compatibility and full contacts for offline use. Preserve
+the existing behaviour of named operations and avoid automatic reissue
+after an unsuccessful exchange. Extending compact sharing to other suites
+requires a protocol decision.
+
+### Subsequent workloads in priority order
+
+| Order | Workload | Comparison and result to record |
+|---|---|---|
+| 2 | [Desktop refresh](../../crates/gui/src/daemon.rs) | Compare idle, one visible change and bursts across many channels and authors. Count API calls, bytes and unchanged views rebuilt per change. Measure wakeups while minimised and time to the presented frame while visible. Repeat with [activity inspection](0083-daemon-activity-observability.md) closed, live and replaying a full capture. |
+| 2 | Composer and image display | Time typing, pasting and mention completion in long drafts through presentation. Separate verified image retrieval, texture upload and first visible preview. Compare cold and warm caches. |
+| 3 | [Search](../../crates/daemon/src/server/search.rs) and history | Vary history depth and sub-channel count. Compare absent, rare and frequent Unicode matches at a fixed result limit. Count entries scanned, lock time and concurrent read latency. Check ordering, omissions, ignored and retracted content, and participant scope. |
+| 4 | Message submission and fan-out | Trace submission through durable local write, peer read and desktop presentation. Separate lock wait from hold time. Compare direct and [relayed routes](../network-test.md), loss and reconnects under load. Measure receive and tick delays during compaction. |
+| 4 | [Coordination](../coordination.md) and membership | Measure contended leases, votes and queue progress. At 10,000 ACL operations compare sequential and branching histories for classic and hybrid channels. Isolate ancestry memory and replay time as required by the [library review](../roadmap.md#library-and-performance-review). |
+| 5 | [Mailbox](../mailbox.md#storage-ceiling), [journal](../rust-development.md#journal-indexes-and-row-layout) and long sessions | Sustain forwarding and catch-up near the storage ceiling. Cycle disconnects, subscriptions and transfers. Track oldest queued work, database and WAL growth across compactions, post-quantum storage, retained memory, idle CPU, wakeups and energy after each drain. |
+| 6 | Startup and shutdown | Compare fresh and populated state with cold and warm caches. Separate key loading, replay, discovery and subscription from time to first interaction. Exclude human prompt time. Time durable shutdown and verify restart. |
+| 6 | CLI, [MCP](../mcp.md) and [forge](../forge.md) | Compare equivalent direct API calls, CLI invocations and persistent MCP sessions with concurrent subscriptions. Account for process startup, schema and JSON work. Use a local fixture for forge polling and preview cache hits and misses. |
+| 6 | [Browser](../browser.md) | Measure WebSocket receipt through Wasm processing and paint, memory after repeated refreshes, and catch-up after a background tab resumes. |
+
+## Consequences
+
+Cross-process measurements take longer and introduce scheduling noise.
+Keep the focused [benchmarks](../rust-development.md#benchmarks) for quick
+comparisons. A reduction in copies can keep a large backing buffer alive
+behind a slow recipient. Include that case before extending buffer sharing.
+Reorder the work if a representative trace identifies a larger cost or a
+regression. The relative costs of these workflows remain unknown.
+
+## Verification
+
+Existing checks cover retry and restart, MCP retrieval and checkpoint
+preservation. Run them alongside any attachment change.
+
+```sh
+cargo test --locked -p airc-cli --test cli a_multichunk_attachment_survives_sync_and_restart
+cargo test --locked -p airc-cli --test mcp tools_write_and_read_a_verified_attachment
+cargo test --locked -p airc-node --test sim a_checkpoint_preserves_attachments_without_exposing_the_plaintext_digest
+```
+
+Add the first workload as an ignored release benchmark alongside the
+[CLI process tests](../../crates/cli/tests/cli/attachments.rs). Check that
+an input one byte over the limit fails, retries preserve the message ID,
+missing pieces yield no partial file and restart preserves verified bytes.
+Reject comparisons that lose messages, skip verification or leave work
+queued at the end of a run.
+
+Follow the [profiling procedure](../rust-development.md#performance-on-critical-paths).
+Record the revision, toolchain, release profile and LTO settings, features,
+host, seed, route, load, sample counts and drain interval. Alternate baseline
+and candidate runs in ABBA and BAAB order. Report variation, latency
+percentiles, CPU time and available instruction and cycle counts per
+completed operation. Inspect the linked release assembly for hot CPU paths.
+Check measurement overhead with tracing disabled.
+
+Publish the command, results and limitations in the owning reference.
+Claim an improvement only when the primary metric improves beyond run
+variation. Report any cost in tail latency, footprint, idle time or binary
+size. Record inconclusive results before selecting the next experiment.
