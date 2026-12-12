@@ -81,5 +81,9 @@ Feature: Direct channels
 
       When Ben restarts from the older journal
       Then the replica for Ben has no copy of the direct channel
-      When the replicas synchronize at 60 seconds after setup
+      When the replicas synchronize at 2 seconds after setup
+      Then the replica for Ben has no copy of the direct channel
+      When Ben requests sync from Alice at 60 seconds after setup and the response is lost
+      Then the replica for Ben has no copy of the direct channel
+      When Ben requests sync from Alice at 61 seconds after setup and the response is delivered
       Then Ben reads these messages in the direct channel: "Private"
