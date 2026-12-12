@@ -779,6 +779,19 @@ of decoded keys or count key unwrap operations. Repeat with
 `cargo xtask scenario node deleted_source_delivery` and
 `cargo xtask scenario node held_source_delivery`.
 
+The [multipart import scenarios](../../crates/node/tests/features/sim/recovery/history.feature)
+start with a recovered device that imported the manifest and the first
+part. The journal contained each signed envelope from that part.
+Without deletion the device resumed the import after journal replay
+and read the message. After deletion the device retained the same
+proof through replay. Attempts to import the manifest,
+the first part and every remaining part returned `DeletedChannel` both
+before and after journal replay. Skipping the manifest check or checking
+deletion only for the first part failed the refusal step. These Node
+scenarios use in-memory records and cannot verify managed file removal.
+Repeat with `cargo xtask scenario node resume_history_archive` and
+`cargo xtask scenario node deleted_source_archive`.
+
 The [CLI and MCP process test](../../crates/cli/tests/mcp/group_administration.rs)
 runs archive and deletion through real commands. The creating owner
 assembles an archive while a member is offline. On loopback the member

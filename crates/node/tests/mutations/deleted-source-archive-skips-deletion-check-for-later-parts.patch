@@ -1,0 +1,11 @@
+--- a/crates/node/src/node/history_archive.rs
++++ b/crates/node/src/node/history_archive.rs
+@@ -273,5 +273,7 @@
+         }
+         let part = HistoryArchivePart::from_bytes(bytes, &self.registry)?;
+-        self.require_not_deleted(part.source())?;
++        if part.index() == 0 {
++            self.require_not_deleted(part.source())?;
++        }
+         let commitment = HistoryArchivePart::commitment(part.source(), bytes, &self.registry)?;
+         let length = bytes.len() as u64;

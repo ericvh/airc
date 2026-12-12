@@ -455,6 +455,11 @@ from it once all are held, is refused. An import whose parts are all held
 is dropped from memory; importing the manifest again starts it over, and
 its parts change nothing more.
 
+After [source deletion](adr/0075-owner-channel-archive-and-deletion.md#delete-and-keep-a-tombstone),
+`Node::history_import` and `Node::history_import_part` return `DeletedChannel`
+for the source's manifest and parts, including parts imported before
+deletion. Replaying the journal preserves the refusal.
+
 The daemon returns a manifest from `history_export` with the export's ID
 and part count, and each part from `history_export_part`, holding the parts
 until the last is fetched, the next export, or ten minutes pass; the command line

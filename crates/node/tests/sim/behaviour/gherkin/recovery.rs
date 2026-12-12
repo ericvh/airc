@@ -1,5 +1,6 @@
 use super::*;
 use airc_node::{HistoryExport, HistoryImport};
+use airc_proto::migration::HistoryArchivePart;
 use common::served_source::{ServedSource, new_key_device, served_source};
 
 /// Returns all chat entries in read order with their exact IDs and text.
@@ -23,6 +24,7 @@ pub(super) struct HistoryExample {
     device: Node,
     key: PublicKey,
     deliveries: Vec<MsgId>,
+    journal: Vec<Stored>,
     saved: crate::checkpoints::Saved,
     successor_ids: BTreeSet<MsgId>,
     archive: Option<HistoryExport>,
@@ -81,6 +83,7 @@ fn recovered_device(s: &mut Scenario, pinned: String) {
                 device,
                 key,
                 deliveries: Vec::new(),
+                journal: Vec::new(),
                 saved: Default::default(),
                 successor_ids: BTreeSet::new(),
                 archive: None,
@@ -155,15 +158,24 @@ fn deliver_history(s: &mut Scenario) {
 )]
 fn delete_source(s: &mut Scenario, order: String) {
     let h = s.recovery.as_mut().unwrap();
-    let source = &h.source.source;
     assert!(!h.deliveries.is_empty());
     for id in &h.deliveries {
         assert_eq!(h.device.channel_holding(id).is_some(), order == "after");
     }
+    record_source_deletion(s);
+}
+
+#[when("the recovered device records the source deletion")]
+fn record_source_deletion(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let source = &h.source.source;
     let proof = h.source.deletion_proof();
     let receipt = h.device.prepare_lifecycle_receipt(source, &proof).unwrap();
     receipt.authority.unwrap();
-    h.device.restore(receipt.record.unwrap()).unwrap();
+    let record = receipt.record.unwrap();
+    h.journal.extend(h.device.take_stored());
+    h.journal.push(record.clone());
+    h.device.restore(record).unwrap();
     assert_eq!(h.device.lifecycle_proof(source), Some(proof.as_slice()));
 }
 
@@ -315,7 +327,7 @@ fn import_parts(s: &mut Scenario, selection: String) {
     regex = r"^the archive import (is incomplete and adds entries|is incomplete and adds no entries|is complete)$"
 )]
 fn archive_import_result(s: &mut Scenario, expected: String) {
-    let h = s.recovery.as_ref().unwrap();
+    let h = s.recovery.as_mut().unwrap();
     let imported = h
         .imported
         .as_ref()
@@ -323,10 +335,42 @@ fn archive_import_result(s: &mut Scenario, expected: String) {
     let complete = expected == "is complete";
     assert_eq!(imported.missing_parts.is_empty(), complete, "{imported:?}");
     if !complete {
+        let first = HistoryArchivePart::from_bytes(
+            &h.archive.as_ref().unwrap().parts[0],
+            &h.source.f.registry,
+        )
+        .unwrap();
+        let records = h.device.take_stored();
+        let added = expected == "is incomplete and adds entries";
+        assert!(!first.envelopes().is_empty());
         assert_eq!(
-            imported.stored > 0,
-            expected == "is incomplete and adds entries",
-            "{imported:?}"
+            imported.stored,
+            if added { first.envelopes().len() } else { 0 }
+        );
+        for envelope in first.envelopes() {
+            assert_eq!(
+                records.iter().any(|r| r.envelope() == Some(envelope)),
+                added,
+                "first part in new journal records"
+            );
+        }
+        h.journal.extend(records);
+    }
+}
+
+#[then("the recovered device refuses the manifest and all archive parts for the deleted source")]
+fn refused_archive(s: &mut Scenario) {
+    let h = s.recovery.as_mut().unwrap();
+    let archive = h.archive.as_ref().unwrap();
+    assert_eq!(
+        h.device.history_import(&archive.archive),
+        Err(Error::DeletedChannel)
+    );
+    for (index, part) in archive.parts.iter().enumerate() {
+        assert_eq!(
+            h.device.history_import_part(part),
+            Err(Error::DeletedChannel),
+            "archive part {index}"
         );
     }
 }
@@ -336,10 +380,14 @@ fn restart_recovered_device(s: &mut Scenario) {
     let h = s.recovery.as_mut().unwrap();
     let (mut restarted, key) = recovered_key_device(&h.source);
     assert_eq!(key, h.key);
-    for record in h.device.take_stored() {
-        restarted.restore(record).unwrap();
-    }
+    h.journal.extend(h.device.take_stored());
+    restarted.restore_journal(None, h.journal.clone()).unwrap();
     restarted.restored();
+    let source = &h.source.source;
+    assert_eq!(
+        restarted.lifecycle_proof(source),
+        h.device.lifecycle_proof(source)
+    );
     h.device = restarted;
     h.imported = None;
 }
