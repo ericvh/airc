@@ -164,9 +164,30 @@ def current_prs(jobs):
             state = "queued"
         elif state == "failed" and job.get("failure_kind") == "local" and not job.get("attempts"):
             state = "retry_scheduled"
+        start = job.get("queued_at")
+        end = job.get("testing_at") or job.get("finished_at") or time.time()
+        action = {
+            "review": "await signed review",
+            "queued": "await " + job["waiting_for"] if job.get("waiting_for") else "test merge",
+            "testing": "verify merge" if job.get("tested_base") else "complete checks",
+            "retry_scheduled": "retest after cooldown",
+            "changes": "author revision",
+            "conflict": "author reconciliation",
+            "failed": "author investigation",
+            "publishing": "verify upstream",
+            "confirming": "confirm receipt",
+        }.get(state)
         current[job["number"]] = {
             "head": head,
             "state": state,
+            "decision": job.get("decision")
+            or ("changes" if state == "changes" else "approve" if job.get("approved") else None),
+            "report": job.get("report"),
+            "running_check": job.get("running_check"),
+            "interrupted_check": job.get("interrupted_check"),
+            "wait_seconds": max(0, int(end - start)) if start is not None else None,
+            "next_action": action,
+            "diagnosis": job.get("diagnosis"),
             "attempt": len(job.get("attempts", [])) + 1,
             "tested_base": job.get("tested_base"),
             "failure": job.get("failure"),
@@ -199,6 +220,7 @@ def summary(s):
             "publication_contract",
             "waiting_for_publication",
             "jobs",
+            "intake_error",
             "pulls",
             "submitting",
             "revising",
@@ -264,7 +286,11 @@ def status(d, s, phase, blocker=None, retry=0):
 
 
 def live(d, s):
-    return not (d / "cancel").exists() and time.time() < min(s["deadline"], s["service"]["end"])
+    return (
+        not (d / "cancel").exists()
+        and not r.paused(d, s)
+        and time.time() < min(s["deadline"], s["service"]["end"])
+    )
 
 
 def pause(d, s, seconds):
@@ -933,11 +959,14 @@ def serve(d, s, args):
     try:
         mirror = Mirror(d.parent, active=lambda: live(d, s))
         supervise(d, s, mirror, resume=resume, watcher=watcher)
-        s["phase"] = "cancelled" if (d / "cancel").exists() else "completed"
-    except BaseException:
+        s["phase"] = "interrupted" if r.paused(d, s) else "completed"
+        if (d / "cancel").exists():
+            s["phase"] = "cancelled"
+    except BaseException as exc:
         s["phase"] = "cancelled" if (d / "cancel").exists() else "interrupted"
         o["blocker"] = "check delivery" if s.get("delivery") == "pending" else "inspect checkpoint"
-        raise
+        if not isinstance(exc, RuntimeError) or not r.paused(d, s):
+            raise
     finally:
         signal.signal(signal.SIGTERM, previous)
         try:

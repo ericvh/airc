@@ -148,6 +148,18 @@ def images():
     }
 
 
+def trial_directory(directory, state):
+    """Use the same control directory for every participant in one trial."""
+    trial = state["pr_trial"]
+    uid = trial["uids"][trial["integrator"]]
+    require(re.fullmatch("[0-9a-f]{32}", uid), "Invalid integration identity")
+    return directory.parent / (".trial-" + uid)
+
+
+def paused(directory, state):
+    return bool(state.get("pr_trial")) and (trial_directory(directory, state) / "paused").exists()
+
+
 def owned(state, kind, name):
     info = json.loads(docker(kind, "inspect", name))[0]
     labels = info["Config"]["Labels"] if kind == "container" else info["Labels"]
@@ -230,7 +242,7 @@ def stop_container(state, suffix):
 
 def stop(state):
     errors = []
-    for suffix in ("worker", "dev", "proxy", "node", "source", "patch", "init", "git"):
+    for suffix in ("worker", "diagnose", "dev", "proxy", "node", "source", "patch", "init", "git"):
         try:
             stop_container(state, suffix)
         except RuntimeError as e:
@@ -472,14 +484,27 @@ def stage_patch(state, patch):
     state["tree"] = tree
 
 
-def checkpoint(state):
+def checkpoint(state, *, offline=False):
+    def read(*args):
+        if offline:
+            return container(
+                state,
+                "init",
+                "development",
+                "--network=none",
+                mount(state, "work") + ",readonly",
+                "--env=GIT_OPTIONAL_LOCKS=0",
+                command=args,
+                timeout=90,
+            )
+        return worker(state, *args)
+
     require(
-        worker(state, "git", "branch", "--show-current") == state["branch"],
+        read("git", "branch", "--show-current") == state["branch"],
         "Branch changed. Review the saved checkout",
     )
     # Include untracked files and staged changes without recording their contents.
-    return worker(
-        state,
+    return read(
         "python3",
         "-c",
         """

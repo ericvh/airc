@@ -13,6 +13,7 @@ import deploy
 import handover
 import integration
 import service
+import trial
 from participant import (
     ROOT,
     group,
@@ -37,6 +38,7 @@ from runtime import (
     local_engine,
     locked,
     owned,
+    paused,
     remaining,
     require,
     save,
@@ -453,6 +455,7 @@ def main():
     service.arguments(commands, name)
     handover.arguments(commands, name)
     integration.arguments(commands, name)
+    trial.arguments(commands, name)
     for action in (
         "prepare",
         "develop",
@@ -603,12 +606,17 @@ def main():
                         "commit",
                     )
                 }
-                | ({"service": service.summary(s)} if "service" in s else {}),
+                | ({"service": service.summary(s)} if "service" in s else {})
+                | ({"trial_paused": paused(directory, s)} if s.get("pr_trial") else {}),
                 indent=2,
             )
         )
         return
     local_engine()
+    if args.action == "pause-trial":
+        return trial.pause(directory)
+    if args.action == "resume-trial":
+        return trial.resume(directory)
     if args.action in ("pr-trial", "integrate"):
         with locked(directory):
             if args.action == "pr-trial":

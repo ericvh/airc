@@ -42,7 +42,12 @@ class Trial(unittest.TestCase):
                 "waiting_for_publication": True,
             },
         }
-        self.trial = {"reviewer_id": "reviewer", "end": self.end}
+        self.trial = {
+            "reviewer_id": "reviewer",
+            "end": self.end,
+            "integrator": "runner",
+            "uids": {"runner": "a" * 32},
+        }
         self.item = {
             "ref": self.s["branch"] + "-" + "a" * 12,
             "base": "b" * 40,

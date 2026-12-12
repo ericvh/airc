@@ -6,10 +6,13 @@ import os
 import re
 import signal
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from functools import partial
 
 import coordination
 import delivery
 import deploy
+import diagnosis
 import handover
 import participant as p
 import preflight
@@ -273,7 +276,7 @@ def retryable(mirror, item, job, tip):
     )
 
 
-def queue(d, s, mirror=None):
+def queue(d, s, mirror=None, *, intake_only=False):
     o = s["service"]
     trial = s["pr_trial"]
     reviewer = pulls.sibling(d, s, trial["reviewer"])
@@ -285,6 +288,12 @@ def queue(d, s, mirror=None):
     tip = None
     for name, item in pulls.entries(d, s):
         job = o["jobs"].setdefault(item["head"], {"number": item["number"], "state": "review"})
+        if job["state"] == "review":
+            job.setdefault("queued_at", item.get("started", time.time()))
+        if intake_only and (
+            job["state"] != "review" or job.get("finishing") or job.get("approved")
+        ):
+            continue
         if "finishing" in job:
             finish(d, s, item, job, *job["finishing"])
             continue
@@ -308,7 +317,9 @@ def queue(d, s, mirror=None):
             history = job.pop("attempts", [])
             history.append(job.copy())
             job.clear()
-            job.update(number=item["number"], state="review", attempts=history)
+            job.update(
+                number=item["number"], state="review", attempts=history, queued_at=time.time()
+            )
             save(d, s)
         if not job.get("task"):
             pulls.active(d, s)
@@ -327,11 +338,17 @@ def queue(d, s, mirror=None):
             save(d, s)
         row = accepted(d, s, reviewer, item)
         if row:
-            job.update(report=row["report"], approved=row["reviewed_at"])
+            changed = job.get("report") != row["report"] or job.get("decision") != row["decision"]
+            job.update(
+                report=row["report"], decision=row["decision"], reviewed_at=row["reviewed_at"]
+            )
             if row["decision"] == "changes":
                 finish(d, s, item, job, "changes", "Changes requested by the reviewer")
             else:
+                job["approved"] = row["reviewed_at"]
                 ready.append((name, item, job))
+            if changed:
+                save(d, s)
     return sorted(
         ready,
         key=lambda x: (
@@ -373,6 +390,7 @@ def finish(d, s, item, job, state, text):
         coordination.key("queue-result", item["head"], attempt_id(job, state)),
     )["id"]
     job["state"] = state
+    job["finished_at"] = time.time()
     job.pop("finishing")
     s["service"]["last_progress"] = int(time.time())
     save(d, s)
@@ -419,7 +437,7 @@ def candidate(mirror, item, base):
     )
 
 
-def check_command(s, command, seconds):
+def check_command(s, command, seconds, evidence=None):
     """Report a command failure and the first Rust test name without forwarding logs."""
     try:
         result = worker(
@@ -447,11 +465,71 @@ def check_command(s, command, seconds):
     if not match:
         return f"Unconfirmed result for `{command}`"
     test, code = match.groups()
+    if evidence is not None and test and code == "101" and re.fullmatch(diagnosis.TARGET, command):
+        evidence.update(command=command, test=test)
     detail = f" First failing test `{test}`." if test else ""
     return f"`{command}` exited with {code}." + detail
 
 
-def test_candidate(d, s, mirror, base, commit):
+def run_check(d, s, job, label, operation, *, diagnostic=False):
+    """Only the calling thread touches the queue, signs reports or publishes."""
+    pulls.active(d, s)
+    job.update(running_check=label, check_started=time.time())
+    save(d, s)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(operation)
+            intake_at = time.monotonic() + 5
+            try:
+                while not wait([task], timeout=1).done:
+                    pulls.active(d, s)
+                    if time.monotonic() >= intake_at:
+                        try:
+                            queue(d, s, intake_only=True)
+                            s["service"].pop("intake_error", None)
+                        except (RuntimeError, ValueError, OSError) as exc:
+                            s["service"]["intake_error"] = type(exc).__name__
+                        service.status(d, s, "testing", f"PR {job['number']}")
+                        intake_at = time.monotonic() + 10
+                pulls.active(d, s)
+                return task.result()
+            except BaseException:
+                job["interrupted_check"] = label
+                if not task.done():
+                    r.stop_container(s, "diagnose" if diagnostic else "worker")
+                raise
+    finally:
+        job.pop("running_check", None)
+        job.pop("check_started", None)
+        save(d, s)
+
+
+def compare_failure(d, s, job, evidence):
+    """Diagnostics are evidence for the author and never count as a passing gate."""
+    command, test = evidence["command"], evidence["test"]
+    report = job["diagnosis"] = dict(evidence)
+    for side in ("base", "candidate"):
+        pulls.active(d, s)
+        try:
+            preflight.space(d, s)
+        except preflight.Unavailable:
+            report[side] = "inconclusive"
+            continue
+        report[side] = run_check(
+            d,
+            s,
+            job,
+            f"Diagnose {side} {test}",
+            partial(diagnosis.probe, s, job[side], command, test),
+            diagnostic=True,
+        )
+        save(d, s)
+    result = diagnosis.conclusion(report["base"], report["candidate"])
+    report["conclusion"] = result
+    return f"{result}. Base `{job['base']}` {report['base']}, candidate {report['candidate']}."
+
+
+def test_candidate(d, s, mirror, base, commit, job):
     mirror.deliver(s, commit)
     require(not worker(s, "git", "status", "--porcelain"), "Unexpected integration edits")
     worker(s, "git", "-c", "core.hooksPath=/dev/null", "switch", "-C", s["branch"], commit)
@@ -482,7 +560,13 @@ def test_candidate(d, s, mirror, base, commit):
         pulls.active(d, s)
         seconds = min(1200, int(s["deadline"] - time.time()) - 30)
         require(seconds > 20, "Insufficient time")
-        if failure := check_command(s, command, seconds):
+        evidence = {}
+        failure = run_check(
+            d, s, job, command, partial(check_command, s, command, seconds, evidence)
+        )
+        if failure:
+            if evidence and job.get("attempts"):
+                failure += " " + compare_failure(d, s, job, evidence)
             return failure
         p.check_disk(s)
     require(
@@ -553,9 +637,11 @@ def integrate(d, s, mirror, name, item, job):
     if row["draft"]:
         pulls.active(d, s)
         r.run("gh", "pr", "ready", str(item["number"]), "--repo", deploy.PROJECT)
+        job["waiting_for"] = "forge checks"
         return False
     base = live_base(mirror, row)
     if not base or row.get("mergeable") is not True:
+        job["waiting_for"] = "forge mergeability"
         return False
     paths = mirror.git("diff", "--name-only", item["base"], item["head"]).splitlines()
     item["code"] = any(
@@ -567,7 +653,9 @@ def integrate(d, s, mirror, name, item, job):
         finish(d, s, item, job, "failed", "GitHub checks failed. Inspect the failing check")
         return False
     if ci != "passed" or row.get("mergeable_state") != "clean":
+        job["waiting_for"] = "forge checks"
         return False
+    job.pop("waiting_for", None)
     if job.get("tested_base") != base:
         preflight.space(d, s)
         commit = job.get("candidate") if job.get("base") == base else None
@@ -575,10 +663,14 @@ def integrate(d, s, mirror, name, item, job):
         if not commit:
             finish(d, s, item, job, "conflict", "Check the merge and any overlapping changes")
             return False
-        job.update(state="testing", candidate=commit, base=base)
+        job.update(state="testing", candidate=commit, base=base, testing_at=time.time())
+        job.pop("tested_base", None)
+        job.pop("diagnosis", None)
+        job.pop("interrupted_check", None)
         save(d, s)
         service.status(d, s, "testing", f"PR {item['number']}")
-        failed = test_candidate(d, s, mirror, base, commit)
+        failed = test_candidate(d, s, mirror, base, commit, job)
+        pulls.active(d, s)
         if failed:
             job.update(failure_kind="local", failure=failed, retry_at=time.time() + 90)
             finish(
@@ -686,10 +778,13 @@ def run(d, s):
                 print(type(exc).__name__, str(exc)[:125], flush=True)
                 service.status(d, s, "blocked", "retry integration", time.time() + 30)
             service.pause(d, s, 30)
-        s["phase"] = "cancelled" if (d / "cancel").exists() else "completed"
+        s["phase"] = "interrupted" if r.paused(d, s) else "completed"
+        if (d / "cancel").exists():
+            s["phase"] = "cancelled"
     except BaseException:
         s["phase"] = "interrupted"
-        raise
+        if not r.paused(d, s):
+            raise
     finally:
         signal.signal(signal.SIGTERM, previous)
         save(d, s)

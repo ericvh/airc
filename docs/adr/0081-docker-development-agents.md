@@ -264,7 +264,15 @@ and pull requests. Keep group conversations and task text out of GitHub.
    signed task, repeats the full gate and reconciles an interrupted
    result using its original operation ID. Keep independent fixes to
    the base on separate branches.
+   On a repeated local failure with a named Rust test, compare that test
+   on the base and candidate in disposable offline checkouts. Report both
+   outcomes to the author in the signed failure reply. A missing test or
+   incomplete run is inconclusive. Every diagnosis leaves the gate closed.
 4. Test the candidate against current master in an isolated worker.
+   Keep intake responsive during builds. The queue owner registers new
+   submissions and signed decisions while a single background operation
+   runs the current check. Expose the decision, wait time, active check
+   and next action per head. Keep publication on the queue owner.
    Recheck both tips and the publication fence before updating master.
    If the base moves, rebuild the candidate without forcing the author
    to republish an unchanged head. Reconcile an uncertain update against
@@ -318,6 +326,14 @@ bounded wait. Check the same owner and current grants again before
 restoring any connections.
 
 ### Stop, resume and retire
+
+For a PR trial, [pause the group](../../scripts/development-agents/README.md#pause-and-resume-a-pr-trial)
+through the integrator. Close intake and publication for all roles,
+wait for their assignment locks and capture incomplete effects. Verify
+the stopped records, identities, checkout hashes, volume pins, role
+boundaries and grants as a group before restarting any role. A pause
+retains the original deadline. Reconcile signed and upstream effects
+and rerun incomplete checks. Cancellation and expiry prevent resumption.
 
 A fresh local grant can extend a stopped, expired assignment with
 `airc-dev extend`. Retain the previous cutoff for audit, bind the new
@@ -532,9 +548,9 @@ review retention before explicitly removing volumes. Follow the daemon's
 ### Remaining checks
 
 Prioritise the [next trial](../development-agent-trial.md#next-trial).
-Rehearse a group pause, keep incoming work visible during integration
-tests, compare repeated failures on the base and candidate, then measure
-an unattended run through expiry.
+Verify the packaged group resume, concurrent intake and failure reports
+with live participants under a valid grant before measuring unattended
+operation through expiry.
 
 - Verify a supervised coding task with a working project shell, a
   reviewable patch and an unchanged host checkout. Confirm the acting

@@ -298,6 +298,13 @@ needs no model login. Use `airc-dev status integrator` and inspect
 `service.current_prs` for the latest registered head and attempt per PR.
 `review` awaits a signed decision, while `queued` has approval.
 `service.jobs` retains earlier heads and their results.
+Each entry in `service.current_prs` shows the decision, signed report
+ID, current check, seconds spent waiting before testing, next action and
+any failure comparison. Older attempts can lack timing data. While a
+check runs, the host polls for new submissions and reviews after five
+seconds and then every ten seconds. `service.intake_error` records the
+last unsuccessful poll until intake succeeds. Only one candidate can
+run tests or publish at a time.
 The [trial report](../../docs/development-agent-trial.md) records the
 observed recovery behaviour, pending work and next checks.
 Use `airc-dev stop NAME` for cancellation. An interrupted integration
@@ -347,6 +354,59 @@ binding, stale bases, queue order, lost responses and merge publication.
 The offline import skips commits already present. At twelve Git packs
 it consolidates repeated copies of the public history, retaining even
 commits that have no branch yet.
+
+### Pause and resume a PR trial
+
+Use the integrator assignment name for the whole group. For an
+integrator named `integrator`, run the following from another terminal.
+
+```sh
+airc-dev pause-trial integrator
+airc-dev status integrator
+```
+
+The pause marker blocks new turns, intake and publication. Allow
+in-flight operations to settle. The command waits up to three minutes
+for all assignment locks, then inspects the offline checkouts read-only.
+It records the original participants, volume pins, checkout hashes and
+unfinished effects. The JSON result lists interrupted turns, reviews,
+tests and pending publication or receipt work. A failed checkpoint
+leaves the pause marker in place. Inspect the error and repeat the pause
+after correcting it. An earlier manually interrupted group can also
+use this command when all roles are stopped.
+
+Only when the group should run again, start its foreground supervisor.
+
+```sh
+airc-dev resume-trial integrator --approve pull-requests
+```
+
+Every participant must still match its checkpoint, role, identity,
+scope, membership, storage, deadline and grants. The supervisor checks
+the existing controller logins and publication contract. It refuses a
+changed checkout or pending direct push. It starts the original roles
+under their existing deadline guards. An interrupted check runs again
+against the current base. Existing signed replies and Git effects are
+reconciled before replay. An early child exit pauses the group. Use
+`pause-trial` for a resumable stop. Individual cancellation and expiry
+still take precedence. Resume grants no additional time.
+
+### Diagnose a repeated local failure
+
+After a failed integration retry, the host compares a named Rust test
+on the exact master and candidate commits. It runs the same Cargo
+target with `--exact` in two disposable network-isolated checkouts.
+Each gets a read-only source mount and reuses the integrator's offline
+build volume. Each probe has at most ten minutes within the remaining
+grant. The signed failure reply mentions the author and records the
+two outcomes without publishing logs. A missing test, insufficient
+budget or unavailable worker leaves the comparison inconclusive.
+An unnamed build failure retains its original command and error.
+No diagnostic result substitutes for the full integration checks.
+
+Run `python3 -B scripts/development-agents/check_diagnosis.py` from
+the repository root to exercise both failure cases and a missing test
+with a disposable Rust package.
 
 ### Write a pull request for a maintainer
 

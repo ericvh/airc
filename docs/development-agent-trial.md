@@ -37,6 +37,9 @@ acquires the publication lease.
 
 ## Next trial
 
+The first three changes below are implemented in the launcher. Their
+live verification remains pending. The original trial stays paused.
+
 1. **Make pause and resume routine.** Add a group pause command that
    stops intake and publication, checkpoints each role and reports any
    incomplete effect. Exercise a pause during review, a dirty coding
@@ -69,3 +72,21 @@ worker replacement and disk pressure. The [queue tests](../scripts/development-a
 cover stale heads, retry eligibility, publication and lost receipts.
 These checks used synthetic fixtures alongside the live observations
 above. The trial did not run the full Rust workspace suite.
+
+### Follow-up checks while the trial was paused
+
+The expanded launcher suite passed 128 tests. The [group tests](../scripts/development-agents/test_trial.py)
+exercise the pause marker, interrupted work, changed storage, rejected
+grants and coordinated startup with simulated participants. The
+[integration tests](../scripts/development-agents/test_integration.py)
+recorded a simulated signed decision for a second head during a slow check without
+acquiring a publication lease. The [offline Rust rehearsal](../scripts/development-agents/check_diagnosis.py)
+identified a shared failure, a failure seen only on the candidate and
+an absent test. The original dirty checkout retained the same hash.
+The [disposable AiRC rehearsal](../scripts/development-agents/check_service.py)
+verified signed tasks, lease transfer, rechecks and deadline shutdown.
+The installed [group pause command](../scripts/development-agents/README.md#pause-and-resume-a-pr-trial)
+checkpointed the previously interrupted trial. It identified the
+unfinished PR 20 test, the review and two coding turns. All five
+participants retained their deadline and had no remaining containers.
+Live group resume remains unverified.

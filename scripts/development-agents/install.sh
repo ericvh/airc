@@ -19,14 +19,15 @@ with zipfile.ZipFile(path) as archive:
     current = original | {"service.py","wake.py","channel_access.py","delivery.py","upstream.py","preflight.py"}
     previous = current | {"handover.py","workspace.py"}
     standing = previous | {"coordination.py","renewal.py","airc-cooperate.md"}
-    if set(archive.namelist()) not in (original, current, previous, standing, standing | {"pulls.py","integration.py"}):
+    queue = standing | {"pulls.py","integration.py"}
+    if set(archive.namelist()) not in (original, current, previous, standing, queue, queue | {"trial.py", "diagnosis.py"}):
         sys.exit(f"Unrecognised launcher at {path}")
 PY
 fi
 tmp=$(mktemp -d "$bin/.airc-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/src"
-cp launch.py participant.py runtime.py deploy.py service.py wake.py channel_access.py delivery.py upstream.py preflight.py handover.py workspace.py coordination.py renewal.py pulls.py integration.py "$tmp/src/"
+cp launch.py participant.py runtime.py deploy.py service.py wake.py channel_access.py delivery.py upstream.py preflight.py handover.py workspace.py coordination.py renewal.py pulls.py integration.py trial.py diagnosis.py "$tmp/src/"
 cp ../../crates/cli/skills/airc-cooperate/SKILL.md "$tmp/src/airc-cooperate.md"
 cat >"$tmp/src/__main__.py" <<'PY'
 import runpy

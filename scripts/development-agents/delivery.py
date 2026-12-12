@@ -96,8 +96,10 @@ def handoffs(s, reports, mirror):
 
 
 def active(d, s):
-    return not (d / "cancel").exists() and time.time() < min(
-        s["service"]["end"], s["deadline"], s["run_deadline"]
+    return (
+        not (d / "cancel").exists()
+        and not r.paused(d, s)
+        and time.time() < min(s["service"]["end"], s["deadline"], s["run_deadline"])
     )
 
 
