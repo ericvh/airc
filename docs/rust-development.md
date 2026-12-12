@@ -10,7 +10,7 @@ workspace's [architecture](architecture.md) and [trust model](trust.md).
 |---|---|---|---|
 | `dev` (default) | File and line for workspace crates, none for dependencies | `target/debug` | Everyday builds and tests. Backtraces name file and line |
 | `debugging` | Full, for every crate | `target/debugging` | A debugger session that inspects variables |
-| `release` | Cargo's default | `target/release` | Measurements and installs |
+| `release` | Cargo's default | `target/release` | Measurements, installs and packages with cross-crate ThinLTO |
 
 ```sh
 cargo build --profile debugging -p airc-cli
@@ -18,6 +18,9 @@ cargo test --profile debugging -p airc-node -- --nocapture
 ```
 
 - `debugging` inherits `dev`, including the optimized Argon2 and BLAKE2.
+- `--release` uses ThinLTO across Rust crates. Allow extra time for
+  linking. For a comparison with the previous release settings, run the
+  same command with `CARGO_PROFILE_RELEASE_LTO=false`.
 - A profile keeps its own copy of every artifact. Remove `target/debugging`
   when the session is over.
 - Cargo never deletes artifacts of earlier dependency versions, toolchains,
@@ -215,6 +218,7 @@ Their measurements are recorded with the change that motivated them.
 | A member's delivery and local requests while other endpoints send costly input; `AIRC_BENCH_FLOODERS`, `AIRC_BENCH_ADD_MEMBER=0` | `cargo test --release -p airc-daemon --test benchmark benchmark_busy_ingress -- --ignored --nocapture` | [ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md#verification) |
 | Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark benchmark_connection_setup -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
 | Established connections, periodic traffic, peer state and delivery | `cargo test --release --locked -p airc-net --features test-utils --test connection_benchmark benchmark_connected_transport -- --ignored --nocapture` | [Connected transport](#connected-transport) |
+| Receive scheduling without QUIC | `cargo test --release --locked -p airc-net --features test-utils --lib benchmark_ingress -- --ignored --nocapture` | [Transport assembly and ThinLTO](#transport-assembly-and-thinlto) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | One missing entry near either end of a log | `cargo test --release -p airc-node --lib profile_sparse_sync -- --ignored --nocapture` | [Sparse sync](#sparse-sync) |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Timeline profile](gui-development.md#timeline-profile) |
@@ -322,6 +326,66 @@ this target. It can grow for concurrent connections. Whole-process
 physical footprint at the end of the short quiet phase overlapped
 (15.4–16.3 MiB before and 15.4–15.9 MiB after). Both benchmark binaries
 had a 14,778,368-byte text segment.
+
+### Transport assembly and ThinLTO
+
+Use the final linked test executable for assembly inspection. The
+`--no-run` option prints its path. On macOS, run
+`xcrun llvm-objdump -d "$binary" | rustfilt` and inspect
+`State::take`, `Transport::peer_connection` and their callees. Inlining
+can move the work into the caller.
+
+On ARM64, the original frame cost called `__udivti3` and the dequeue
+path hashed the peer twice. The 2 MiB read limit bounds the product
+of bytes and nanoseconds per second. A compile-time assertion checks
+that it fits in 64 bits. The linked code uses `udiv` for this division.
+Allowance refill and accumulated service still use wide arithmetic.
+The scheduler reuses the selected flow. Peer status reads reuse the
+connection's immutable TLS group and move the verdict into the result,
+removing a second `ldadd` on the key reference count. Each read still
+checks the current pins.
+
+The focused ingress benchmark reuses one 512-byte frame across 16
+named peers for one million enqueue, dequeue and charge operations.
+Simulated time advances by 64 µs per frame with a 10 µs charge. A
+standalone `rustc -O` probe of this loop with the ingress module and
+an absent proof used 4,283 → 2,944 instructions and 1,021 → 742 cycles
+per frame. Across four interleaved pairs, instructions fell 30–32%
+and cycles fell 24–30%. This excludes QUIC, I/O and lock contention.
+
+For synchronized process counters, run the connected benchmark executable
+with `--ignored --exact benchmark_connected_transport --nocapture` and
+`AIRC_BENCH_WAIT=1`. A controller must send a newline on stdin at
+`phase=state`, `phase=delivery` and `phase=done`. Read the counters
+before releasing each boundary. Both workers can still handle background
+QUIC events. Leave the variable unset for an unattended timing run.
+
+The comparison used `c9f40079` with the same benchmark markers in
+all three builds, Rust 1.100.1, `aarch64-apple-darwin`, Apple M1 Pro,
+macOS 27.2.1 and `test-utils`. With `AIRC_BENCH_IDLE_SECONDS=1`,
+only state and delivery were measured. The table gives medians of
+eight interleaved runs per build using `proc_pid_rusage`. The middle
+column changes the release profile alone.
+
+| Metric | Previous release settings | ThinLTO | ThinLTO and transport changes |
+|---|---:|---:|---:|
+| Instructions per peer-state read | 3,091 | 2,969 | 1,837 |
+| Cycles per peer-state read | 681 | 636 | 448 |
+| CPU ms per 80,000 reads | 20.3 | 17.7 | 13.1 |
+| Instructions per delivered frame | 296,586 | 301,087 | 294,990 |
+| Cycles per delivered frame | 234,363 | 279,854 | 243,985 |
+| Delivery p99, ms | 0.40 | 1.24 | 0.89 |
+| Benchmark executable, bytes | 21,090,096 | 21,771,440 | 21,773,408 |
+
+Compared with the original build, the final build used 39–42% fewer
+instructions and 12–56% fewer cycles per read across paired runs.
+Delivery results varied with machine load. During concurrent builds
+the median cycles per frame rose from 237,650 to 425,959. In the four
+repeat runs after the benchmark builds finished, medians were 215,373
+and 213,546, with p99 latency of 0.16 and 0.20 ms. The measurements
+do not establish a delivery speedup. Warm benchmark rebuilds took
+14 s without cross-crate LTO and 39–40 s with it under varying load.
+These size and time figures apply only to the test executable.
 
 ### Sparse sync
 

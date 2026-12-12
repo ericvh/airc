@@ -670,6 +670,28 @@ async fn nothing_arrives(transport: &Transport) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn peer_state_tracks_pin_changes_on_the_same_connection() {
+    let (a, _) = authenticating(b"reader", false).await;
+    let (b, key) = authenticating(b"remote", false).await;
+    let peer = b.peer_id();
+    a.add_peer(&local(&b)).unwrap();
+    a.send(&peer, b"connected").await.unwrap();
+    next(&b).await;
+    assert_eq!(peer_auth(&a, &peer).await, PeerAuth::Unpinned(key.clone()));
+    let state = || a.peer_state(&peer).0.unwrap();
+    let before = state();
+    assert_eq!(before.key_exchange.as_deref(), Some("X25519MLKEM768"));
+    a.set_pins([(peer.clone(), key.clone())]);
+    let pinned = state();
+    assert_eq!(pinned.key_exchange, before.key_exchange);
+    assert_eq!(pinned.peer_auth, Some(PeerAuth::Authenticated(key)));
+    a.set_pins([]);
+    assert_eq!(state(), before);
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pinned_keys_authenticate_both_ends_in_required_mode() {
     let (a, key_a) = authenticating(b"peer auth a", true).await;
     let (b, key_b) = authenticating(b"peer auth b", true).await;
