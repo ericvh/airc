@@ -51,6 +51,7 @@ fn a_forward_shows_its_original_once_it_is_read() {
         continued: false,
         zone: &TimeZone::UTC,
         prior_syntax: None,
+        lease: None,
         channel: None,
     };
     let mut cached: Option<Row> = None;
@@ -153,6 +154,7 @@ fn a_saved_message_says_so_above_its_author() {
                     continued: false,
                     zone: &TimeZone::UTC,
                     prior_syntax: None,
+                    lease: None,
                     channel: None,
                 },
             );
@@ -197,6 +199,7 @@ fn a_body_laid_out_again_from_kept_parts_matches_a_fresh_layout() {
                     continued: false,
                     zone: &TimeZone::UTC,
                     prior_syntax: None,
+                    lease: None,
                     channel: None,
                 },
             );

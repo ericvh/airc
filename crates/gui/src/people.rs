@@ -25,6 +25,9 @@ pub(crate) struct People {
     pub group: Option<String>,
     pub channels: HashMap<String, String>,
     pub paths: HashMap<String, String>,
+    /// Only canonical subscription paths resolve by name. A losing
+    /// announcement can still have a display name in `paths`.
+    pub subchannels: HashMap<String, String>,
     pub roles: HashMap<String, &'static str>,
     pub faces: HashMap<String, TextureHandle>,
     pub statuses: HashMap<String, StatusText>,
@@ -37,6 +40,22 @@ pub(crate) struct People {
 }
 
 impl People {
+    pub fn subchannel(&self, channel: &str, token: &str) -> Option<crate::daemon::Stream> {
+        if self.group.as_deref() != Some(channel) {
+            return None;
+        }
+        let id = if token.starts_with("msg:") && self.paths.contains_key(token) {
+            token
+        } else {
+            self.subchannels
+                .get(token.strip_prefix('#').unwrap_or(token))?
+        };
+        Some(crate::daemon::Stream {
+            channel: channel.into(),
+            sub: Some(id.into()),
+        })
+    }
+
     pub fn location(&self, channel: &str, sub: Option<&str>) -> String {
         let label = match sub {
             Some(sub) => self

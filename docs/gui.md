@@ -417,6 +417,15 @@ and decisions counted by owner.
   cancellation label to preview the request. Click it to **View task**
   at the original request. **Show task** in a task
   message's menu scrolls the Tasks pane to that task.
+- Lease updates show the event and contract under the author's name.
+  The author of an expiry is the arbiter. AiRC follows the cited grant
+  and request to show the resource and its holder at the time. If that
+  history is unavailable, the row shows the short reference instead.
+  Hover over **@name** to preview a participant or click to open their
+  profile. A resource that matches a sub-channel ID or full path in
+  this channel appears as a clickable **#path**. Other resource names
+  stay in quotation marks.
+  Hover over ↗ to preview the related entry or click to jump to it.
 - **Details → Leases** opens an owner vote for review. The review shows
   the deadline and any recorded ballot. An eligible signing identity may
   approve or reject an open vote. Reopen the review if the electorate

@@ -156,7 +156,8 @@ impl Chat {
             Action::Profile(ProfileAction::Preferences(preferences)) => {
                 self.set_preferences(preferences);
             }
-            Action::Navigation(NavAction::Select(stream)) => {
+            Action::Navigation(NavAction::Select(stream))
+            | Action::Message(message::Action::Subchannel(stream)) => {
                 self.app.pending_jump = None;
                 if self.app.stream.as_ref() == Some(&stream) && self.app.anchor != Anchor::Latest {
                     self.history(Anchor::Latest);

@@ -552,6 +552,7 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                             continued: true,
                             zone: &TimeZone::UTC,
                             prior_syntax: None,
+                            lease: None,
                             channel: None,
                         },
                     );
@@ -1444,4 +1445,200 @@ fn render_reference_rows() {
     image
         .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
         .unwrap();
+}
+
+fn lease_history() -> HistoryPage {
+    let mut page = read_through(4, 4);
+    for (item, (author, text)) in page.items.iter_mut().zip([
+        (
+            "hugo",
+            "declared contract 'Work assignments': 1 per token, leases of 300 s, arbiter hugo",
+        ),
+        ("rosa", "asked for 'roadmap.open-adrs'"),
+        ("hugo", "granted"),
+        ("hugo", "ended: expired"),
+    ]) {
+        item.kind = MessageKind::Contract;
+        item.author = author.into();
+        item.text = text.into();
+        item.timestamp_ms = 1_797_094_620_000 + item.position * 300_000;
+    }
+    page
+}
+
+#[test]
+fn lease_expiry_follows_the_grant_and_request_across_pages() {
+    use crate::reference::local::{self, Key, Value};
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = lease_history();
+    let mut history = page.items.drain(..3).collect::<Vec<_>>();
+    timeline.accept(page.clone());
+    let mut previews = previews::Cache::default();
+    let mut render = |index, items: &[Message]| {
+        local::store(
+            &ctx,
+            items
+                .iter()
+                .map(|item| {
+                    (
+                        Key::new("test channel", &item.id, false),
+                        Value::Message(item.clone().into(), None),
+                    )
+                })
+                .collect(),
+        );
+        let output = draw(&ctx, &mut timeline, index, 0., Some(&mut previews));
+        assert_eq!(timeline.page.as_ref().unwrap().items, page.items);
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.text().starts_with("Lease expired"))));
+        let (_, load) = local::poll(&ctx);
+        assert!(load.is_none());
+        timeline.rows[&4].body_galley().text().to_owned()
+    };
+    assert_eq!(render(1, &[]), "Grant message-3");
+    assert_eq!(render(2, &history), "“roadmap.open-adrs” · Held by @rosa");
+    history[1].ignored = true;
+    assert_eq!(render(3, &history), "Grant message-3");
+    history[1].ignored = false;
+    history[2].author = "other".into();
+    assert_eq!(render(4, &history), "Grant message-3");
+}
+
+#[test]
+#[ignore = "renders a lease expiry with synthetic local history"]
+fn render_lease_expiry() {
+    use crate::reference::local::{self, Key, Value};
+    let image = crate::icons::inspector::render(vec2(555., 100.), None, |ui| {
+        let mut page = lease_history();
+        let people = lease_people();
+        people.clone().store(ui.ctx());
+        local::store(
+            ui.ctx(),
+            page.items
+                .drain(..3)
+                .map(|item| {
+                    (
+                        Key::new("test channel", &item.id, false),
+                        Value::Message(item.into(), None),
+                    )
+                })
+                .collect(),
+        );
+        let mut timeline = Timeline::default();
+        timeline.accept(page);
+        egui::CentralPanel::default().show(ui, |ui| {
+            timeline.show(
+                ui,
+                &people.names,
+                WRITE,
+                composer::PANE_INSET,
+                Some(previews::View {
+                    cache: &mut previews::Cache::default(),
+                    channel: "test channel",
+                }),
+            );
+        });
+    });
+    image
+        .save(std::env::var("AIRC_ROW_IMAGE").unwrap())
+        .unwrap();
+}
+
+fn lease_people() -> crate::people::People {
+    crate::people::People {
+        names: HashMap::from([
+            ("hugo".into(), "Hugo".into()),
+            ("rosa".into(), "Sleepy Gauss".into()),
+            ("other".into(), "Sleepy Gauss".into()),
+        ]),
+        group: Some("test channel".into()),
+        paths: HashMap::from([("msg:roadmap".into(), "roadmap.open-adrs".into())]),
+        subchannels: HashMap::from([("roadmap.open-adrs".into(), "msg:roadmap".into())]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn lease_expiry_links_identify_the_grant_participant_and_subchannel() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let people = lease_people();
+    people.clone().store(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.accept(lease_history());
+    let mut paint = |events| {
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(680., 530.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                action = timeline.show(
+                    ui,
+                    &people.names,
+                    WRITE,
+                    composer::PANE_INSET,
+                    Some(previews::View {
+                        cache: &mut previews::Cache::default(),
+                        channel: "test channel",
+                    }),
+                );
+            },
+        );
+        output.textures_delta.clear();
+        (action, output)
+    };
+    paint(vec![]);
+    let (_, output) = paint(vec![]);
+    let body = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.galley.text() == "#roadmap.open-adrs · Held by @Sleepy Gauss" =>
+            {
+                Some(t)
+            }
+            _ => None,
+        })
+        .expect("lease body");
+    let point = |label: &str| {
+        let (before, _) = body.galley.text().split_once(label).unwrap();
+        let cursor = egui::text::CCursor::new(before.chars().count() + 3);
+        body.pos + body.galley.pos_from_cursor(cursor).center().to_vec2()
+    };
+    let mut activate = |pos| {
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        paint(vec![Event::PointerMoved(pos), click(true)]);
+        paint(vec![click(false)]).0
+    };
+    assert!(matches!(activate(point("@Sleepy")), Some(Action::Participant(id)) if id == "rosa"));
+    assert!(
+        matches!(activate(point("#roadmap")), Some(Action::Subchannel(s)) if s.channel == "test channel" && s.sub.as_deref() == Some("msg:roadmap"))
+    );
+    let probe = egui::Id::unique(("view-task-probe", "message-4"));
+    let pos = ctx
+        .read_response(ctx.data(|data| data.get_temp(probe)).unwrap())
+        .unwrap()
+        .rect
+        .center();
+    assert!(matches!(activate(pos), Some(Action::Reference { id }) if id == "message-3"));
+    assert!(
+        people
+            .subchannel("other channel", "roadmap.open-adrs")
+            .is_none()
+    );
+    assert!(people.subchannel("test channel", "open-adrs").is_none());
+    assert_eq!(
+        people.subchannel("test channel", "msg:roadmap"),
+        people.subchannel("test channel", "#roadmap.open-adrs")
+    );
 }

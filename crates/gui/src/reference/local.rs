@@ -288,9 +288,21 @@ fn task_preview(ui: &mut Ui, people: &People, task: &Task) {
 }
 
 fn original(ui: &mut Ui, people: &People, channel: &str, m: &Message, replies: Option<usize>) {
+    let lease = crate::message::Lease::read(ui.ctx(), Some(channel), &[], m, &people.names);
     card::header(ui, |ui| {
-        card::icon(ui, crate::icons::Icon::Reply);
-        ui.label(card::bold("Original message"));
+        card::icon(
+            ui,
+            if lease.is_some() {
+                crate::icons::Icon::Clock
+            } else {
+                crate::icons::Icon::Reply
+            },
+        );
+        ui.label(card::bold(
+            lease
+                .as_ref()
+                .map_or("Original message", |l| l.label.as_str()),
+        ));
         ui.label(card::meta(ui, people.location(channel, m.sub.as_deref())));
     });
     let name = people.names.get(&m.author).map(String::as_str);
@@ -300,7 +312,11 @@ fn original(ui: &mut Ui, people: &People, channel: &str, m: &Message, replies: O
                 ui.label(card::bold(theme::display_name(name, &m.author)));
                 ui.label(card::meta(ui, theme::time(m.timestamp_ms, "%H:%M UTC")));
             });
-            excerpt(ui, m, false);
+            if let Some(lease) = lease {
+                ui.label(lease.job(&crate::typography::Typography::get(ui.ctx())));
+            } else {
+                excerpt(ui, m, false);
+            }
         });
     });
     card::footer(ui, |ui| {

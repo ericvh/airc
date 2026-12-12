@@ -383,12 +383,15 @@ impl Timeline {
         };
         let source_index = self.order[index];
         let message = &page.items[source_index];
+        let channel = previews.map(|view| view.channel);
+        let lease = crate::message::Lease::read(ui.ctx(), channel, &page.items, message, names);
         let layout = RowLayout {
             width: self.width,
             docked_thread: self.docked_thread,
             fence_width: self.fence_width,
             max_fence_height: (self.viewport_height / 3.0).floor(),
-            channel: previews.map(|view| view.channel),
+            channel,
+            lease: lease.as_ref(),
             continued: self.chronology[source_index].continued,
             zone: &self.zone,
             prior_syntax: None,
