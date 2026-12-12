@@ -817,7 +817,14 @@ byte comes first, followed by the canonical encoding.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. Of a channel closed by an applied cutover, an identity seated in the successor whose owner is entitled to the source's history is also sent the entries inside the boundary that its owner's keys open, and entries outside the boundary go to no one. This saves transfer and is not a confidentiality mechanism. [Source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats)
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node, and so is a joined direct channel that no local identity is a party to and of which the node holds no key operation yet. This reveals interest in the channel ID.
-- A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
+- A member that has yet to receive its first direct envelope cannot
+  summarize that channel. On a sync request, the other member offers the
+  channel as if it were empty at the peer, unless the request includes its
+  summary or the peer sent the first main page for that channel in the
+  past 60 seconds. Pages can arrive in separate datagrams. Only a page
+  received from that endpoint refreshes the interval. This lets a peer
+  that restored an older journal rediscover a missing direct channel.
+  An explicit summary always gets the usual missing entries.
 - Entries that fail verification or authorization are dropped.
 - A received envelope whose ID the replica already holds, with its
   signature, is dropped before its signature is checked: the ID hashes

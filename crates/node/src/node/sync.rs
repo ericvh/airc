@@ -62,6 +62,8 @@ const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
 const PAGES_PER_SYNC: usize = 4;
 const BINDINGS_PER_FRAME: usize = 32;
+/// Retry direct channel discovery if a peer restores an older journal.
+const DIRECT_SUMMARY_TTL_MS: u64 = 60_000;
 
 pub(super) fn live_signers(
     bindings: &BTreeMap<PublicKey, u64>,
@@ -115,6 +117,7 @@ fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProo
 }
 
 pub(super) struct PeerInterest {
+    received_ms: u64,
     subscribed: BTreeSet<MsgId>,
     retain_since_ms: Option<u64>,
     retain_from_ms: Option<u64>,
@@ -340,14 +343,21 @@ impl Node {
         let identities: BTreeSet<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
         let mut out = Vec::new();
         let mut mailbox_reports = Vec::new();
-        // A peer that has not yet opened a direct channel cannot summarize it.
+        // A peer cannot summarize an unopened direct channel. For an open
+        // channel its summary may arrive in another datagram or round.
+        let interest = self.peer_interest.get(from);
         let mut unopened: Vec<Summary> = Vec::new();
         let mut offers = Vec::new();
         for (id, replica) in &mut self.channels {
             if !reply
                 && replica.is_direct()
-                && replica.shared_with(&identities)
                 && !summaries.iter().any(|s| s.channel == *id)
+                && interest
+                    .and_then(|channels| channels.get(id))
+                    .is_none_or(|last| {
+                        now_ms.saturating_sub(last.received_ms) >= DIRECT_SUMMARY_TTL_MS
+                    })
+                && replica.shared_with(&identities)
             {
                 unopened.push(replica.empty_summary());
             }
@@ -409,14 +419,17 @@ impl Node {
                 && summary.main
                 && summary.window.after.is_none()
             {
-                self.peer_interest.entry(from.clone()).or_default().insert(
-                    summary.channel.clone(),
-                    PeerInterest {
-                        subscribed: summary.subscribed.clone(),
-                        retain_since_ms: summary.retain_since_ms,
-                        retain_from_ms: summary.retain_from_ms,
-                    },
-                );
+                if index < received {
+                    self.peer_interest.entry(from.clone()).or_default().insert(
+                        summary.channel.clone(),
+                        PeerInterest {
+                            received_ms: now_ms,
+                            subscribed: summary.subscribed.clone(),
+                            retain_since_ms: summary.retain_since_ms,
+                            retain_from_ms: summary.retain_from_ms,
+                        },
+                    );
+                }
                 let proof = if member || seat.is_some() {
                     None
                 } else {

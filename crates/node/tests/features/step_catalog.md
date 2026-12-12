@@ -26,6 +26,7 @@ remains a separate step.
 | Given | `^(.+) uses? the relay$` | [Relay](../iroh.rs) |
 | Given | `^(.+) knows? (\w+)'s relay address$` | [Relay](../iroh.rs) |
 | Given, When | `^the replicas synchronize(?: at (\d+) seconds? after setup)?$` | [Simulator](../sim/behaviour/gherkin.rs) |
+| Then | `the replicas exchange summaries without sending envelopes` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `^(.+) loses? contact with the other replicas$` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `the network reconnects` | [Simulator](../sim/behaviour/gherkin.rs) |
 | When | `the upgrade replicas synchronize` | [Simulator](../sim/behaviour/gherkin/cutover.rs) |
