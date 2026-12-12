@@ -166,7 +166,16 @@ async fn benchmark_connected_transport() {
     }
     tokio::time::sleep_until(start + Duration::from_secs(seconds)).await;
 
-    println!("phase=state");
+    // A counter reader can acknowledge each boundary on stdin. Keep
+    // sampler startup and the wait for acknowledgement out of latency.
+    let wait = std::env::var_os("AIRC_BENCH_WAIT").is_some();
+    let boundary = |phase: &str| {
+        println!("phase={phase}");
+        if wait {
+            assert!(std::io::stdin().read_line(&mut String::new()).unwrap() > 0);
+        }
+    };
+    boundary("state");
     let start = Instant::now();
     let rounds = 5000;
     for _ in 0..rounds {
@@ -184,7 +193,7 @@ async fn benchmark_connected_transport() {
 
     let payload = [42; 512];
     let mut latency = Vec::with_capacity(8192);
-    println!("phase=delivery");
+    boundary("delivery");
     let start = Instant::now();
     tokio::time::timeout(WAIT, async {
         for (id, peer) in peers.iter().cycle().take(8192) {
@@ -200,7 +209,7 @@ async fn benchmark_connected_transport() {
     .await
     .expect("all datagrams arrive");
     let elapsed = start.elapsed();
-    println!("phase=done");
+    boundary("done");
     latency.sort_unstable();
     println!(
         "datagrams={} elapsed_us={} p50_ns={} p99_ns={}",

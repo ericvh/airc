@@ -386,24 +386,24 @@ impl Shared {
 
     /// The result of peer authentication for `verdict` on a connection
     /// with `remote`.
-    fn judge(&self, remote: &EndpointId, verdict: &Verdict) -> Option<PeerAuth> {
+    fn judge(&self, remote: &EndpointId, verdict: Verdict) -> Option<PeerAuth> {
         Some(match verdict {
             Verdict::Pending => return None,
             Verdict::Verified(key) => {
-                if self.pinned(remote, key) {
-                    PeerAuth::Authenticated(key.clone())
+                if self.pinned(remote, &key) {
+                    PeerAuth::Authenticated(key)
                 } else {
-                    PeerAuth::Unpinned(key.clone())
+                    PeerAuth::Unpinned(key)
                 }
             }
             Verdict::Absent => PeerAuth::Absent,
-            Verdict::Failed(reason) => PeerAuth::Failed(reason.clone()),
+            Verdict::Failed(reason) => PeerAuth::Failed(reason),
         })
     }
 
     /// Whether required mode admits a connection with `remote` whose
     /// peer authentication ended in `verdict`.
-    fn admissible(&self, remote: &EndpointId, verdict: &Verdict) -> Result<(), Error> {
+    fn admissible(&self, remote: &EndpointId, verdict: Verdict) -> Result<(), Error> {
         match self.judge(remote, verdict) {
             Some(PeerAuth::Authenticated(_)) => Ok(()),
             Some(PeerAuth::Unpinned(_)) => Err(Error::PeerAuthUnpinned),
@@ -539,7 +539,7 @@ impl Shared {
             // does not admit the connection: the dialer refuses it.
             let admitted = match verdict {
                 Verdict::Verified(_) if !answered => Err(Error::PeerAuthUnpinned),
-                _ => self.admissible(&remote, &verdict),
+                _ => self.admissible(&remote, verdict),
             };
             if let Err(error) = admitted {
                 return Err(abandon(admission, error));
@@ -1011,8 +1011,8 @@ impl Transport {
     pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
         let held = self.shared.selected(peer)?;
         Some(PeerConnection {
-            key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
-            peer_auth: self.shared.judge(&held.remote, &held.verdict()),
+            key_exchange: held.key_exchange(),
+            peer_auth: self.shared.judge(&held.remote, held.verdict()),
         })
     }
 
@@ -1085,7 +1085,7 @@ impl Transport {
                 let verdict = admitted.verdict();
                 self.shared.requires_peer_auth(&admitted.remote)
                     && !matches!(verdict, Verdict::Pending)
-                    && (self.shared.admissible(&admitted.remote, &verdict).is_err()
+                    && (self.shared.admissible(&admitted.remote, verdict).is_err()
                         || self
                             .shared
                             .compact

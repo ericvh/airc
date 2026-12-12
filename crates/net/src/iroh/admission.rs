@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
 use airc_crypto::{KeyFingerprint, PublicKey};
+use noq::rustls::NamedGroup;
 
-use super::{Shared, Verdict};
+use super::{Shared, Verdict, tls};
 use crate::Limits;
 
 /// A connection admitted by [`Shared::adopt`], with its peer and verdict.
@@ -20,9 +21,24 @@ pub(super) struct Admitted {
     pub(super) verdict: Arc<Mutex<Verdict>>,
     serving: AtomicBool,
     fingerprint: OnceLock<KeyFingerprint>,
+    key_exchange: OnceLock<Option<NamedGroup>>,
 }
 
 impl Admitted {
+    /// The TLS group is fixed for this connection. Reading the handshake
+    /// data allocates, so inspect it only on the first status request.
+    pub(super) fn key_exchange(&self) -> Option<String> {
+        let group = self
+            .key_exchange
+            .get_or_init(|| tls::group(&self.connection))
+            .as_ref()?;
+        Some(
+            group
+                .as_str()
+                .map_or_else(|| format!("{group:?}"), str::to_owned),
+        )
+    }
+
     /// Peer authentication on the connection, as far as it went.
     pub(super) fn verdict(&self) -> Verdict {
         self.verdict.lock().expect("lock").clone()
@@ -107,6 +123,7 @@ impl Shared {
             verdict: Arc::new(Mutex::new(verdict)),
             serving: AtomicBool::new(false),
             fingerprint: OnceLock::new(),
+            key_exchange: OnceLock::new(),
         });
         self.admitted
             .lock()
