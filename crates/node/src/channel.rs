@@ -32,7 +32,7 @@ pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{
-    decode_row, entry_row, held_in_row, inline_key_indexes, row_key, version_3,
+    author_row_of, decode_row, held_in_row, inline_key_indexes, row_key, version_3,
 };
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
@@ -255,6 +255,9 @@ pub(crate) struct Channel {
     /// summary.
     #[serde(skip)]
     author_names: HashMap<airc_crypto::KeyFingerprint, PublicKey>,
+    /// Authors whose keys this process knows the store to hold in rows.
+    #[serde(skip)]
+    saved_authors: std::collections::HashSet<airc_crypto::KeyFingerprint>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -391,6 +394,7 @@ impl Channel {
             summary: std::cell::OnceCell::new(),
             saved_rows: None,
             author_names: HashMap::new(),
+            saved_authors: std::collections::HashSet::new(),
         }
     }
 
@@ -527,8 +531,9 @@ impl Channel {
             Held::Unsigned => None,
             Held::Memory(signed) => Some(signed.clone()),
             Held::Saved => {
+                let entry = self.entries.get(id)?;
                 let value = self.saved_rows.as_ref()?.row(&row_key(id).ok()?)?;
-                checkpoint::signed_in_row(&value)
+                checkpoint::signed_in_row(&value, &entry.envelope.author)
             }
         }
     }

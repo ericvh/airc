@@ -25,7 +25,7 @@ use super::{
 };
 use crate::acl::inline_ancestry;
 use crate::channel::inline_key_indexes;
-use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
+use crate::channel::{Channel, Retention, decode_row, version_3};
 
 /// Selected group closures read from journal metadata.
 #[derive(Default)]
@@ -139,6 +139,12 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
+    /// Whether the row `key` holds an entry, rather than the key of a
+    /// channel's author that entries' rows leave out (ADR 0089).
+    pub fn is_entry_row(key: &[u8]) -> bool {
+        crate::channel::author_row_of(key).is_none()
+    }
+
     /// Converts a version 3 checkpoint to the version 4 state and row layout.
     pub fn upgrade(value: &[u8]) -> crate::Result<Self> {
         if value.first() != Some(&3) {
@@ -522,10 +528,7 @@ impl Node {
         let removed = if all {
             BTreeSet::new()
         } else {
-            self.removed_rows
-                .iter()
-                .map(row_key)
-                .collect::<airc_proto::Result<_>>()?
+            self.removed_rows.clone()
         };
         Ok(Checkpoint {
             state,
@@ -691,8 +694,19 @@ impl Node {
             .values()
             .flat_map(|replica| replica.ordered_ids())
             .collect();
+        // Rows of version 38 leave out their author's key, which a row of
+        // the channel holds once (ADR 0089).
         let mut rows = Vec::new();
+        let mut authors = std::collections::HashMap::new();
+        let mut saved_authors: BTreeMap<ChannelId, Vec<airc_crypto::KeyFingerprint>> =
+            BTreeMap::new();
         for (key, value) in &checkpoint.rows {
+            if let Some((channel, author)) = crate::channel::author_row_of(key) {
+                let key: airc_crypto::PublicKey = airc_proto::decode_strict(value)?;
+                authors.insert(author, key);
+                saved_authors.entry(channel).or_default().push(author);
+                continue;
+            }
             let id: MsgId = airc_proto::decode_strict(key)?;
             if ordered.contains(&id) {
                 rows.push((key, value));
@@ -700,12 +714,17 @@ impl Node {
         }
         drop(ordered);
         for (key, value) in rows {
-            let (id, entry) = decode_row(key, value)?;
+            let (id, entry) = decode_row(key, value, &|author| authors.get(author).cloned())?;
             let replica = snapshot
                 .channels
                 .get_mut(&entry.envelope.channel)
                 .ok_or_else(incompatible)?;
             replica.restore_entry(id, entry);
+        }
+        for (channel, authors) in saved_authors {
+            if let Some(replica) = snapshot.channels.get_mut(&channel) {
+                replica.note_saved_authors(authors);
+            }
         }
         for replica in snapshot.channels.values_mut() {
             replica.finish_restore();

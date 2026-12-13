@@ -335,8 +335,8 @@ impl Journal {
             .map(|record| {
                 if record.envelope().is_some() {
                     let (channel, id) = ids.next().ok_or_else(malformed)?;
-                    if let Some(row) = record.row(id) {
-                        rows.push(row.map_err(|_| malformed())?);
+                    if let Some(entry_rows) = node.stored_rows(record, channel, id) {
+                        rows.extend(entry_rows.map_err(|_| malformed())?);
                         written.push((channel.clone(), id.clone()));
                         return encode(&Stored::SavedEnvelope(id.clone())).map_err(|_| malformed());
                     }
@@ -1230,9 +1230,18 @@ mod tests {
         let checkpoint = contents.checkpoint.as_ref().unwrap();
         assert!(contents.records.is_empty());
         assert_eq!(
-            checkpoint.rows.len(),
+            checkpoint
+                .rows
+                .keys()
+                .filter(|key| Checkpoint::is_entry_row(key))
+                .count(),
             2,
             "only the live group and its message remain"
+        );
+        assert_eq!(
+            checkpoint.rows.len(),
+            3,
+            "and the row of the live group's author's key, not the deleted group's"
         );
         node.restore_journal(Some(checkpoint), contents.records)
             .unwrap();

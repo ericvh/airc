@@ -994,8 +994,21 @@ mod tests {
         }
         let mut restored: Channel =
             airc_proto::decode_strict(&airc_proto::encode(&replica).unwrap()).unwrap();
-        for (key, value) in replica.rows(true).unwrap() {
-            let (id, entry) = super::super::decode_row(&key, &value).unwrap();
+        let rows = replica.rows(true).unwrap();
+        let authors: std::collections::HashMap<_, airc_crypto::PublicKey> = rows
+            .iter()
+            .filter_map(|(key, value)| {
+                let (_, author) = super::super::author_row_of(key)?;
+                Some((author, airc_proto::decode_strict(value).unwrap()))
+            })
+            .collect();
+        for (key, value) in rows {
+            if super::super::author_row_of(&key).is_some() {
+                continue;
+            }
+            let (id, entry) =
+                super::super::decode_row(&key, &value, &|author| authors.get(author).cloned())
+                    .unwrap();
             restored.restore_entry(id, entry);
         }
         restored.finish_restore();

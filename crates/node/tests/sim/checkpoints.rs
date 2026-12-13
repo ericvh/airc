@@ -33,7 +33,11 @@ impl Saved {
         for key in &changes.removed {
             rows.remove(key);
         }
-        let put = changes.rows.len();
+        let put = changes
+            .rows
+            .keys()
+            .filter(|key| Checkpoint::is_entry_row(key))
+            .count();
         rows.extend(changes.rows);
         drop(rows);
         self.state = changes.state;

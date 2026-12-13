@@ -73,7 +73,8 @@ pub use subchannel::{
 pub use sync::{
     AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, KEYLESS_WIRE_VERSION, LogWindow,
     MIN_WIRE_VERSION, NamedBare, NamedLog, NamedSummary, PeerRelease, Summary, SyncParts,
-    VersionNotice, WIRE_VERSION, Wire, author_name, supports_wire_version,
+    VersionNotice, WIRE_VERSION, Wire, author_name, cut_author, join_author, payload_channel,
+    supports_wire_version,
 };
 
 /// Workspace release version with commit metadata when built from a Git checkout.

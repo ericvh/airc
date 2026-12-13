@@ -257,7 +257,9 @@ pub struct Node {
     renewing: BTreeSet<(PublicKey, ChannelId, MsgId)>,
     /// Entries of discarded replicas, removed since the last checkpoint
     /// was written.
-    removed_rows: BTreeSet<MsgId>,
+    /// Keys of rows to delete at the next checkpoint: of removed replicas'
+    /// entries and authors.
+    removed_rows: BTreeSet<Vec<u8>>,
     /// Transport bindings whose signature verified. A peer sends its
     /// bindings with every sync frame.
     opened_bindings: sync::OpenedBindings,
@@ -587,7 +589,7 @@ impl Node {
                 if self.channels[&id].awaiting_genesis()
                     && let Some(replica) = self.channels.remove(&id)
                 {
-                    self.removed_rows.extend(replica.entry_ids().cloned());
+                    self.removed_rows.extend(replica.row_keys());
                 }
                 return Err(error);
             }

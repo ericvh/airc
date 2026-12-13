@@ -26,6 +26,8 @@ pub const KEYLESS_WIRE_VERSION: u8 = 11;
 /// Most author names [`author_name`] keeps; at the bound all are dropped.
 const MAX_AUTHOR_NAMES: usize = 4_096;
 
+pub use keyless::{cut_author, join_author, payload_channel};
+
 /// The name of `key` in a sync 11 summary: a SHA-384 fingerprint of its
 /// suite and bytes, 48 bytes instead of up to 2 KB. Kept per process, as a
 /// round names the same authors to every peer.
@@ -803,6 +805,39 @@ mod keyless {
     }
 
     /// Refuses a joined payload longer than any envelope may be.
+    /// An envelope's signed payload without its author's key, and the key:
+    /// what storage that holds each key once keeps of the payload. `None`
+    /// for bytes that do not begin as an envelope payload.
+    pub fn cut_author(payload: &[u8]) -> Option<(Vec<u8>, PublicKey)> {
+        let (start, end, author) = author_span(payload)?;
+        Some(([&payload[..start], &payload[end..]].concat(), author))
+    }
+
+    /// The channel an envelope payload names, whole or cut by
+    /// [`cut_author`]: its channel precedes the author's key.
+    pub fn payload_channel(payload: &[u8]) -> Option<ChannelId> {
+        let (_, rest) = postcard::take_from_bytes::<u8>(payload).ok()?;
+        postcard::take_from_bytes::<ChannelId>(rest)
+            .ok()
+            .map(|(channel, _)| channel)
+    }
+
+    /// The payload [`cut_author`] cut, with `author`'s key put back: the
+    /// signed bytes exactly.
+    pub fn join_author(cut: &[u8], author: &PublicKey) -> Result<Vec<u8>> {
+        let invalid = || Error::Invalid("payload without its author");
+        let (_, rest) = postcard::take_from_bytes::<u8>(cut).map_err(|_| invalid())?;
+        let (_, rest) = postcard::take_from_bytes::<ChannelId>(rest).map_err(|_| invalid())?;
+        let at = cut.len() - rest.len();
+        let key = crate::encode(author)?;
+        let mut whole = Vec::with_capacity(cut.len() + key.len());
+        whole.extend_from_slice(&cut[..at]);
+        whole.extend_from_slice(&key);
+        whole.extend_from_slice(&cut[at..]);
+        check_payload(&whole)?;
+        Ok(whole)
+    }
+
     fn check_payload(payload: &[u8]) -> Result<()> {
         crate::encoding::check_max(
             "payload",

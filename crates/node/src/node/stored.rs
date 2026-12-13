@@ -178,23 +178,31 @@ impl Stored {
             Self::SavedEnvelope(id) => crate::channel::row_key(id)
                 .ok()
                 .and_then(|key| rows.row(&key))
-                .and_then(|value| crate::channel::held_in_row(&value))
+                .and_then(|value| crate::channel::held_in_row(&value, rows))
                 .map(|(signed, _)| signed),
             _ => self.envelope().cloned(),
         }
     }
+}
 
-    /// For an envelope record of entry `id`, the key and value of the
-    /// entry's checkpoint row. A driver that appends the row, and
-    /// [`Stored::SavedEnvelope`] in place of the record, writes the entry
+/// A row of the driver's checkpoint store: its key and value.
+pub type Row = (Vec<u8>, Vec<u8>);
+
+impl Node {
+    /// For an envelope record of entry `id` of `channel`, the rows the
+    /// driver writes in its place: the entry's row, and the row that holds
+    /// its author's key when this process has not written it. A driver
+    /// that appends them with [`Stored::SavedEnvelope`] writes the entry
     /// once; it then calls [`Node::rows_written`].
-    pub fn row(&self, id: &MsgId) -> Option<crate::Result<(Vec<u8>, Vec<u8>)>> {
-        let (signed, arrived_ms) = match self {
-            Self::Envelope(signed) => (signed, None),
-            Self::TimedEnvelope { signed, arrived_ms } => (signed, Some(*arrived_ms)),
-            _ => return None,
-        };
-        Some(crate::channel::entry_row(id, signed, arrived_ms).map_err(crate::Error::from))
+    pub fn stored_rows(
+        &mut self,
+        record: &Stored,
+        channel: &ChannelId,
+        id: &MsgId,
+    ) -> Option<crate::Result<Vec<Row>>> {
+        let signed = record.envelope()?;
+        let replica = self.channels.get_mut(channel)?;
+        Some(replica.stored_rows(id, signed).map_err(crate::Error::from))
     }
 }
 
@@ -330,14 +338,13 @@ impl Node {
             }
             Stored::SavedEnvelope(id) => {
                 let missing = || airc_proto::Error::Invalid("a journal record names a missing row");
-                let value = self
-                    .saved_rows
-                    .as_ref()
-                    .zip(crate::channel::row_key(&id).ok())
-                    .and_then(|(rows, key)| rows.row(&key))
+                let rows = self.saved_rows.clone().ok_or_else(missing)?;
+                let value = crate::channel::row_key(&id)
+                    .ok()
+                    .and_then(|key| rows.row(&key))
                     .ok_or_else(missing)?;
                 let (signed, arrived_ms) =
-                    crate::channel::held_in_row(&value).ok_or_else(missing)?;
+                    crate::channel::held_in_row(&value, rows.as_ref()).ok_or_else(missing)?;
                 self.on_envelope(signed, Arrival::Written(arrived_ms));
                 if let Some(replica) = self
                     .channels

@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 37;
+pub const VERSION: u32 = 38;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -387,6 +387,10 @@ fn step(
         // the row its append put. Existing checkpoints, rows and records
         // keep their meaning and need no rewrite.
         36 => Ok(()),
+        // 38: an entry's row can leave out its author's key, which a row of
+        // its own holds once per channel. Rows of earlier versions keep
+        // their meaning and need no rewrite.
+        37 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

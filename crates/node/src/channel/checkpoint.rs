@@ -7,11 +7,15 @@ use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
-use airc_crypto::PublicKey;
-use airc_proto::{Envelope, MsgId, Signed, decode_strict, encode};
+use airc_crypto::{KeyFingerprint, PublicKey, Signature};
+use airc_proto::{ChannelId, Envelope, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
 use super::{Channel, Entry, Held};
+
+/// The start of the key of an author row: no entry ID encodes to it, as a
+/// suite ID is never zero.
+const AUTHOR_ROW: [u8; 2] = [0, b'a'];
 
 #[derive(Serialize, Deserialize)]
 enum EntryState<Held, Pruned> {
@@ -19,11 +23,89 @@ enum EntryState<Held, Pruned> {
     Pruned(Pruned),
     TimedHeld(Held, u64),
     TimedPruned(Pruned, u64),
+    /// Journal version 38: a held entry whose row leaves out its author's
+    /// key, which the channel's author row holds once (ADR 0089).
+    Keyless(KeylessHeld),
+}
+
+/// A held entry's signed envelope without its author's key, and its
+/// arrival time.
+#[derive(Serialize, Deserialize)]
+struct KeylessHeld {
+    /// The author's name, as [`airc_proto::author_name`] gives it.
+    author: KeyFingerprint,
+    /// The signed payload without the author's key
+    /// ([`airc_proto::cut_author`]).
+    #[serde(with = "airc_crypto::bytes")]
+    payload: Vec<u8>,
+    signature: Signature,
+    arrived_ms: Option<u64>,
+}
+
+impl KeylessHeld {
+    fn of(signed: &Signed<Envelope>, arrived_ms: Option<u64>) -> Option<(Self, PublicKey)> {
+        let (payload, author) = airc_proto::cut_author(signed.payload())?;
+        Some((
+            Self {
+                author: airc_proto::author_name(&author),
+                payload,
+                signature: signed.signature().clone(),
+                arrived_ms,
+            },
+            author,
+        ))
+    }
+
+    /// The signed envelope, with the key of the author the row names.
+    fn signed(&self, author: &PublicKey) -> Option<Signed<Envelope>> {
+        if airc_proto::author_name(author) != self.author {
+            return None;
+        }
+        let payload = airc_proto::join_author(&self.payload, author).ok()?;
+        Some(Signed::from_parts(payload, self.signature.clone()))
+    }
+
+    /// The channel the payload names.
+    fn channel(&self) -> Option<ChannelId> {
+        airc_proto::payload_channel(&self.payload)
+    }
+}
+
+/// The key of the row that holds the key of `channel`'s author `author`.
+pub(crate) fn author_row_key(
+    channel: &ChannelId,
+    author: &KeyFingerprint,
+) -> airc_proto::Result<Vec<u8>> {
+    Ok([&AUTHOR_ROW[..], &encode(&(channel, author))?].concat())
+}
+
+/// The channel and author an author row's key names, if `key` is one.
+pub(crate) fn author_row_of(key: &[u8]) -> Option<(ChannelId, KeyFingerprint)> {
+    decode_strict(key.strip_prefix(&AUTHOR_ROW[..])?).ok()
+}
+
+/// The row that holds `author`'s key for `channel`.
+fn author_row(channel: &ChannelId, author: &PublicKey) -> airc_proto::Result<(Vec<u8>, Vec<u8>)> {
+    Ok((
+        author_row_key(channel, &airc_proto::author_name(author))?,
+        encode(author)?,
+    ))
 }
 
 impl EntryState<Signed<Envelope>, Envelope> {
-    fn into_entry(self) -> airc_proto::Result<Entry> {
+    /// The entry, with the authors' keys `authors` names.
+    fn into_entry(
+        self,
+        authors: &dyn Fn(&KeyFingerprint) -> Option<PublicKey>,
+    ) -> airc_proto::Result<Entry> {
+        let missing = || airc_proto::Error::Invalid("a row names an author no row holds");
         let (signed, envelope, arrived_ms) = match self {
+            Self::Keyless(keyless) => {
+                let author = authors(&keyless.author).ok_or_else(missing)?;
+                let signed = keyless.signed(&author).ok_or_else(missing)?;
+                let envelope = decode_strict(signed.payload())?;
+                (Some(signed), envelope, keyless.arrived_ms)
+            }
             Self::Held(signed) => {
                 let envelope = decode_strict(signed.payload())?;
                 (Some(signed), envelope, None)
@@ -54,53 +136,69 @@ pub(crate) fn row_key(id: &MsgId) -> airc_proto::Result<Vec<u8>> {
     encode(id)
 }
 
-fn row_value(entry: &Entry, signed: Option<&Signed<Envelope>>) -> airc_proto::Result<Vec<u8>> {
+/// The row of an entry, and for one held with its signed envelope the row
+/// that holds its author's key, which the entry's row leaves out.
+fn entry_rows(
+    id: &MsgId,
+    entry: &Entry,
+    signed: Option<&Signed<Envelope>>,
+) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let key = row_key(id)?;
+    if let Some(signed) = signed
+        && let Some((keyless, author)) = KeylessHeld::of(signed, entry.arrived_ms)
+    {
+        return Ok(vec![
+            (key, encode(&EntryState::<(), ()>::Keyless(keyless))?),
+            author_row(&entry.envelope.channel, &author)?,
+        ]);
+    }
     let state = match (signed, entry.arrived_ms) {
         (Some(signed), None) => EntryState::Held(signed),
         (None, None) => EntryState::Pruned(&entry.envelope),
         (Some(signed), Some(arrived_ms)) => EntryState::TimedHeld(signed, arrived_ms),
         (None, Some(arrived_ms)) => EntryState::TimedPruned(&entry.envelope, arrived_ms),
     };
-    encode(&state)
-}
-
-/// The row a newly stored entry has: its key and value, as a checkpoint
-/// writes them for an entry held with its signed envelope.
-pub(crate) fn entry_row(
-    id: &MsgId,
-    signed: &Signed<Envelope>,
-    arrived_ms: Option<u64>,
-) -> airc_proto::Result<(Vec<u8>, Vec<u8>)> {
-    let state = match arrived_ms {
-        None => EntryState::<_, &Envelope>::Held(signed),
-        Some(arrived_ms) => EntryState::TimedHeld(signed, arrived_ms),
-    };
-    Ok((row_key(id)?, encode(&state)?))
+    Ok(vec![(key, encode(&state)?)])
 }
 
 /// The signed envelope and arrival time a row holds, if the entry is not
-/// pruned.
-pub(crate) fn held_in_row(value: &[u8]) -> Option<(Signed<Envelope>, Option<u64>)> {
+/// pruned. A row without the author's key takes it from `rows`.
+pub(crate) fn held_in_row(
+    value: &[u8],
+    rows: &dyn crate::SavedRows,
+) -> Option<(Signed<Envelope>, Option<u64>)> {
     match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
         EntryState::Held(signed) => Some((signed, None)),
         EntryState::TimedHeld(signed, arrived_ms) => Some((signed, Some(arrived_ms))),
+        EntryState::Keyless(keyless) => {
+            let key = author_row_key(&keyless.channel()?, &keyless.author).ok()?;
+            let author: PublicKey = decode_strict(&rows.row(&key)?).ok()?;
+            Some((keyless.signed(&author)?, keyless.arrived_ms))
+        }
         EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
     }
 }
 
-/// The signed envelope a row holds, if the entry is not pruned.
-pub(super) fn signed_in_row(value: &[u8]) -> Option<Signed<Envelope>> {
+/// The signed envelope a row of `author`'s entry holds, if the entry is
+/// not pruned.
+pub(super) fn signed_in_row(value: &[u8], author: &PublicKey) -> Option<Signed<Envelope>> {
     match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
         EntryState::Held(signed) | EntryState::TimedHeld(signed, _) => Some(signed),
+        EntryState::Keyless(keyless) => keyless.signed(author),
         EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
     }
 }
 
-/// Decodes a row into the entry's ID and the entry.
-pub(crate) fn decode_row(key: &[u8], value: &[u8]) -> airc_proto::Result<(MsgId, Entry)> {
+/// Decodes a row into the entry's ID and the entry, with the authors' keys
+/// `authors` names.
+pub(crate) fn decode_row(
+    key: &[u8],
+    value: &[u8],
+    authors: &dyn Fn(&KeyFingerprint) -> Option<PublicKey>,
+) -> airc_proto::Result<(MsgId, Entry)> {
     let id: MsgId = decode_strict(key)?;
     let state: EntryState<Signed<Envelope>, Envelope> = decode_strict(value)?;
-    Ok((id, state.into_entry()?))
+    Ok((id, state.into_entry(authors)?))
 }
 
 thread_local! {
@@ -245,7 +343,7 @@ pub(super) mod entries {
                     Held::Saved => {
                         let signed = VERSION_3_ROWS.with_borrow(|rows| {
                             let value = rows.as_ref()?.row(&row_key(id).ok()?)?;
-                            signed_in_row(&value)
+                            signed_in_row(&value, &entry.envelope.author)
                         });
                         EntryState::Held(Cow::Owned(signed.ok_or_else(|| {
                             serde::ser::Error::custom("a saved row cannot be read")
@@ -270,7 +368,7 @@ pub(super) mod entries {
             .into_iter()
             .map(|(id, state)| {
                 state
-                    .into_entry()
+                    .into_entry(&|_| None)
                     .map(|entry| (id, entry))
                     .map_err(de::Error::custom)
             })
@@ -344,9 +442,10 @@ impl Channel {
         }
     }
 
-    /// Rows of every held entry, or of those not yet saved.
+    /// Rows of every held entry, or of those not yet saved, with the rows
+    /// that hold their authors' keys.
     pub(crate) fn rows(&self, all: bool) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        let row = |(id, entry): (&MsgId, &Entry)| {
+        let rows = |(id, entry): (&MsgId, &Entry)| {
             let signed = match &entry.held {
                 Held::Unsigned => None,
                 Held::Memory(signed) => Some(signed.clone()),
@@ -355,21 +454,59 @@ impl Channel {
                         .ok_or(airc_proto::Error::Invalid("a saved row cannot be read"))?,
                 ),
             };
-            Ok((row_key(id)?, row_value(entry, signed.as_ref())?))
+            entry_rows(id, entry, signed.as_ref())
         };
+        let mut all_rows = BTreeMap::new();
+        let mut add = |rows: Vec<(Vec<u8>, Vec<u8>)>| all_rows.extend(rows);
         if all {
-            self.entries.iter().map(row).collect()
+            for entry in &self.entries {
+                add(rows(entry)?);
+            }
         } else {
-            self.unsaved
-                .iter()
-                .map(|id| row((id, &self.entries[id])))
-                .collect()
+            for id in &self.unsaved {
+                add(rows((id, &self.entries[id]))?);
+            }
         }
+        Ok(all_rows.into_iter().collect())
     }
 
-    /// IDs of every held entry.
-    pub(crate) fn entry_ids(&self) -> impl Iterator<Item = &MsgId> {
-        self.entries.keys()
+    /// The rows of entry `id`, just stored with its signed envelope, for the
+    /// driver to write as it records the entry: the row that holds its
+    /// author's key only when this process has not written it before.
+    pub(crate) fn stored_rows(
+        &mut self,
+        id: &MsgId,
+        signed: &Signed<Envelope>,
+    ) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let entry = self
+            .entries
+            .get(id)
+            .ok_or(airc_proto::Error::Invalid("no such entry"))?;
+        let mut rows = entry_rows(id, entry, Some(signed))?;
+        if rows.len() == 2 {
+            let author = airc_proto::author_name(&entry.envelope.author);
+            if !self.saved_authors.insert(author) {
+                rows.pop();
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Keys of the rows of every held entry and of the rows that hold its
+    /// authors' keys: what is deleted when the replica is.
+    pub(crate) fn row_keys(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        let entries = self.entries.keys().filter_map(|id| row_key(id).ok());
+        let authors = self
+            .author_names
+            .keys()
+            .filter_map(|author| author_row_key(&self.id, author).ok());
+        entries.chain(authors)
+    }
+
+    /// Notes the authors whose keys the store holds in rows, so that they
+    /// are not written again.
+    pub(crate) fn note_saved_authors(&mut self, authors: impl IntoIterator<Item = KeyFingerprint>) {
+        self.saved_authors.extend(authors);
     }
 
     /// IDs of the entries in arrival order: after a restore, those the

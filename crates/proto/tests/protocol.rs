@@ -468,6 +468,30 @@ fn wire_messages_round_trip() {
 }
 
 #[test]
+fn a_payload_cut_of_its_author_joins_back_byte_for_byte() {
+    let registry = airc_crypto::Registry::default();
+    for suite in [Classic::ID, airc_crypto::suites::Hybrid::ID] {
+        let (secret, alice) = registry
+            .get(suite)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(b"rows"))
+            .unwrap();
+        let signed = chat(&group(&alice), &alice, Content::text("kept once"))
+            .seal(&secret, &registry)
+            .unwrap();
+        let (cut, author) = airc_proto::cut_author(signed.payload()).unwrap();
+        assert_eq!(author, alice);
+        let key = encode(&alice).unwrap().len();
+        assert_eq!(cut.len() + key, signed.payload().len());
+        assert_eq!(
+            airc_proto::join_author(&cut, &author).unwrap(),
+            signed.payload()
+        );
+        assert!(airc_proto::join_author(&cut[..1], &author).is_err());
+    }
+}
+
+#[test]
 fn keyless_batches_carry_each_author_key_once() {
     let registry = airc_crypto::Registry::default();
     for suite in [Classic::ID, airc_crypto::suites::Hybrid::ID] {

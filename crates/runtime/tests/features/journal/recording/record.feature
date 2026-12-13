@@ -34,6 +34,7 @@ Feature: Driver records
       Then the next checkpoint writes no row for the chat
       When I open the journal
       Then the journal tail names the chat's row
+      And the chat's row leaves out its author's key, which a row of the channel holds
       And the chat survives
 
   Rule: Retention changes checkpoint the replica immediately

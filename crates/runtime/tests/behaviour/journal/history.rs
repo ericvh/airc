@@ -143,10 +143,11 @@ fn earlier(w: &mut Disk, version: u32, layout: u8, in_row: String) {
             .iter()
             .map(|record| match record.envelope() {
                 Some(_) => {
-                    let id = &ids.next().unwrap().1;
-                    let (key, value) = record.row(id).unwrap().unwrap();
-                    expected.rows.insert(key.clone(), value.clone());
-                    rows.push((key, value));
+                    let (channel, id) = ids.next().unwrap();
+                    for (key, value) in node.stored_rows(record, channel, id).unwrap().unwrap() {
+                        expected.rows.insert(key.clone(), value.clone());
+                        rows.push((key, value));
+                    }
                     airc_proto::encode(&Stored::SavedEnvelope(id.clone())).unwrap()
                 }
                 None => airc_proto::encode(record).unwrap(),
@@ -551,6 +552,21 @@ fn tail_names_row(w: &mut Disk) {
     );
     let key = airc_proto::encode(&chat).unwrap();
     assert!(contents.rows.as_ref().unwrap().row(&key).is_some());
+}
+
+#[then("the chat's row leaves out its author's key, which a row of the channel holds")]
+fn keyless_row(w: &mut Disk) {
+    let h = w.history.as_ref().unwrap();
+    let me = seeded_node(SEED).1;
+    let key = airc_proto::encode(&me).unwrap();
+    let rows = w.contents.as_ref().unwrap().rows.as_ref().unwrap();
+    let chat = rows
+        .row(&airc_proto::encode(h.tail.as_ref().unwrap()).unwrap())
+        .unwrap();
+    assert!(!chat.windows(key.len()).any(|window| window == key));
+    let mut author = vec![0, b'a'];
+    author.extend(airc_proto::encode(&(&h.channel, airc_proto::author_name(&me))).unwrap());
+    assert_eq!(rows.row(&author), Some(key));
 }
 
 #[then("the next checkpoint writes no row for the chat")]

@@ -98,7 +98,7 @@ impl Node {
     /// checkpoint. Requires the tombstones to have committed before retirement.
     pub fn purge_retired_history(&mut self) {
         for (channel, mut replica) in std::mem::take(&mut self.retired_channels) {
-            self.removed_rows.extend(replica.entry_ids().cloned());
+            self.removed_rows.extend(replica.row_keys());
             self.purged_groups
                 .entry(channel)
                 .or_insert_with(|| PurgedGroup::from_retired(&mut replica, &self.registry));

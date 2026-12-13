@@ -2,14 +2,14 @@ Feature: Refused versions
 
   The store keeps a log in one SQLite database. The caller is the program that uses the store.
   The log gives its checkpoint, rows, and records when the caller opens it.
-  The version is the version of the database layout and of the records in it. The current version is 37; the oldest version that an upgrade accepts is 17.
-  The caller opens only a database of version 37. The upgrade accepts only a version from 17 to 37.
-  A reader reads the version of a database of a version from 17 to 37.
+  The version is the version of the database layout and of the records in it. The current version is 38; the oldest version that an upgrade accepts is 17.
+  The caller opens only a database of version 38. The upgrade accepts only a version from 17 to 38.
+  A reader reads the version of a database of a version from 17 to 38.
   Each refusal of a version gives the version that the store found and the current version.
 
   Rule: The store refuses a version outside the range of the operation and a file that is not a database
 
-    The versions 16 and 38 are next to the range from 17 to 37. The version 36 is next to the current version.
+    The versions 16 and 39 are next to the range from 17 to 38. The version 37 is next to the current version.
     The version decides the refusal. The layout of the database does not.
     The store does not change a file that it refuses, and an upgrade that it refuses makes no copy.
 
@@ -22,16 +22,16 @@ Feature: Refused versions
 
       Examples:
         | file                                                   | operation                    | result                                              |
-        | a database of version 38 without tables                | a reader reads the version   | refuses version 38 and gives the current version 37 |
-        | a database of version 38 without tables                | the caller opens the log     | refuses version 38 and gives the current version 37 |
-        | a database of version 38 without tables                | the caller upgrades the log  | refuses version 38 and gives the current version 37 |
-        | a database of version 16 with the layout of version 17 | a reader reads the version   | refuses version 16 and gives the current version 37 |
-        | a database of version 16 with the layout of version 17 | the caller upgrades the log  | refuses version 16 and gives the current version 37 |
-        | a database of version 38 with the layout of version 17 | a reader reads the version   | refuses version 38 and gives the current version 37 |
-        | a database of version 38 with the layout of version 17 | the caller upgrades the log  | refuses version 38 and gives the current version 37 |
-        | a database of version 38 with the layout of version 32 | the caller opens the log     | refuses version 38 and gives the current version 37 |
-        | a database of version 36 with the layout of version 32 | the caller opens the log     | refuses version 36 and gives the current version 37 |
-        | a database of version 38 with the layout of version 32 | a reader reads the checkpoint state and records | refuses version 38 and gives the current version 37 |
+        | a database of version 39 without tables                | a reader reads the version   | refuses version 39 and gives the current version 38 |
+        | a database of version 39 without tables                | the caller opens the log     | refuses version 39 and gives the current version 38 |
+        | a database of version 39 without tables                | the caller upgrades the log  | refuses version 39 and gives the current version 38 |
+        | a database of version 16 with the layout of version 17 | a reader reads the version   | refuses version 16 and gives the current version 38 |
+        | a database of version 16 with the layout of version 17 | the caller upgrades the log  | refuses version 16 and gives the current version 38 |
+        | a database of version 39 with the layout of version 17 | a reader reads the version   | refuses version 39 and gives the current version 38 |
+        | a database of version 39 with the layout of version 17 | the caller upgrades the log  | refuses version 39 and gives the current version 38 |
+        | a database of version 39 with the layout of version 32 | the caller opens the log     | refuses version 39 and gives the current version 38 |
+        | a database of version 37 with the layout of version 32 | the caller opens the log     | refuses version 37 and gives the current version 38 |
+        | a database of version 39 with the layout of version 32 | a reader reads the checkpoint state and records | refuses version 39 and gives the current version 38 |
         | a file that is not a database                          | a reader reads the version   | refuses the file because it is not a database       |
         | a file that is not a database                          | the caller opens the log     | refuses the file because it is not a database       |
         | a file that is not a database                          | the caller upgrades the log  | refuses the file because it is not a database       |

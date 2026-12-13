@@ -77,6 +77,7 @@ with a link to the Rust binding for each runner.
 | When | `the driver records one more chat` | [Runtime](../behaviour/journal/history.rs) |
 | When | `the driver records a chat with its ID` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the journal tail names the chat's row` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the chat's row leaves out its author's key, which a row of the channel holds` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the next checkpoint writes no row for the chat` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the chat survives` | [Runtime](../behaviour/journal/history.rs) |
 | When | `SQLite refuses to clear the tail on the next chat` | [Runtime](../behaviour/journal/history.rs) |
