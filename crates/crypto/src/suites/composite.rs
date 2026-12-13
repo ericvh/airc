@@ -159,11 +159,8 @@ impl Public {
 /// The verifier of the uncompressed point `point`, which `checked` decoded.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn p384_verifier(point: &[u8], _checked: P384VerifyingKey) -> Result<P384Verifier> {
-    aws_lc_rs::signature::ParsedPublicKey::new(
-        &aws_lc_rs::signature::ECDSA_P384_SHA384_ASN1,
-        point,
-    )
-    .map_err(|_| Error::InvalidKey)
+    aws_lc_rs::signature::ParsedPublicKey::new(&aws_lc_rs::signature::ECDSA_P384_SHA384_ASN1, point)
+        .map_err(|_| Error::InvalidKey)
 }
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
