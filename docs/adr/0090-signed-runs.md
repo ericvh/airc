@@ -43,11 +43,13 @@ An author signs a run of its own entries in one channel once: a Merkle root
 over their IDs. Each entry carries the run's signature and the path from
 its ID to the root.
 
-- **Run.** Consecutive entries of one author in one channel, written within
-  a signing window: up to 64 entries, or 25 ms after the first, whichever
-  comes first. An entry written when the author's previous run is closed and
-  no other entry follows within the window is a run of one, signed as today
-  in form and cost.
+- **Run.** Consecutive entries of one author in one channel that one
+  request writes: up to 64 entries. A `message_send_batch` operation of
+  the local API (version 2) writes many messages in one request; the CLI's
+  `--batch` and MCP use it. A single send is a run of one, signed as today
+  in form and cost, and waits for nothing. Agreed on 2026-12-13 in place of
+  a signing window, since a client that awaits each reply before its next
+  write would form runs of one and wait out the window each time.
 - **Root.** The binary Merkle tree over the run's entry IDs in log order,
   with leaves and nodes hashed under separate domains of the suite hash.
   The signature covers `(domain, channel, author, first seq, count, root)`,
@@ -58,13 +60,10 @@ its ID to the root.
   keeps its payload bytes and ID; verification folds the path and checks
   the one signature. An envelope of an earlier version keeps its single
   signature.
-- **Write path.** The node writes an entry's header and ID at once, as now,
-  and holds it unsent and unjournaled until its run is signed. When the
-  window closes, it signs the root, attaches each entry's proof, journals
-  the run, and pushes it: a journal write still precedes every send. A
-  request that writes an entry is answered once the entry's run is
-  journaled, as it is answered after the journal write today. Stopping the
-  node closes the open run.
+- **Write path.** A request that writes a run builds every entry's header
+  and ID, signs the root, attaches each entry's proof, and stores, journals
+  and pushes the run as one event: a journal write still precedes every
+  send, and the request is answered after it, as today.
 - **Wire.** Sync batches carry a run's signature once and each entry's path
   (sync version 12): with 64 entries, a path is 6 hashes of 48 bytes, 288
   bytes, and the signature's share 53 bytes per entry.
@@ -95,19 +94,19 @@ Alternatives weighed:
   Runs of one cost what entries cost now.
 - One signature and one verification per run: signing and verifying cost
   per entry falls with run length.
-- Live messages wait up to the window, 25 ms, before they are sent.
+- Only writes that arrive as one request share a signature: an agent that
+  sends one message per request gains nothing until it batches.
 - Builds before the new envelope version refuse run-signed entries: a
   break for mixed channels, as envelope version 22 was.
-- A run's entries are journaled together. A crash before a run is signed
-  loses only entries whose requests were not answered and that no peer
-  has seen; their log positions are written again after the restart.
+- A run's entries are journaled together, as one request's writes are now.
 - Review if runs in practice stay short: the path then costs more than it
-  saves, and the window or the bound should change.
+  saves, and the bound should change.
 
 ## Verification
 
 Required before acceptance: a prototype measured on the catch-up harness,
 classic and hybrid, three alternating runs, with hybrid bytes per entry at
-most twice classic; the live delivery latency added by the window; fork
+most twice classic, with the harness writing through the batch
+operation; fork
 proofs, single-entry relay and retraction tested with run-signed entries;
 the mixed-version rehearsal (`scripts/release-upgrade.py --mixed`).

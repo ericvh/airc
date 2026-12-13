@@ -265,6 +265,14 @@ behaviour; the compact form; the indexes; then the measurement. The
 checkpoint state keeps its form, and the indexes are rebuilt at restore as
 now.
 
+Measured on a first attempt: leaving the content ciphertext of stored
+entries out of memory saved about 400 bytes per hybrid entry, and doubled
+the time of `channel list` with 4,000 unread messages, from 24 to 48 ms.
+An unread count decrypts every unread entry on each call, and the
+ciphertext then comes from its row. Agreed on 2026-12-13: unread counts
+become incremental first, kept as entries arrive and positions move, so
+that counting decrypts nothing; the ciphertext leaves memory after.
+
 ### Step 4: store each entry once, and each key once (journal and checkpoint versions)
 
 - Checkpoint state names authors through a table of keys, so `slots`
