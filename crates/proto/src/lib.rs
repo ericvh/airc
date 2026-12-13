@@ -70,7 +70,7 @@ pub use quorum::{
 };
 pub use revision::{Reason, ReasonCode, Visibility, check_edit};
 pub use rotation::Rotation;
-pub use run::{ProofView as RunProofView, RunProof, run_pays};
+pub use run::{ProofView as RunProofView, RunProof, begin_batch, run_pays};
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,

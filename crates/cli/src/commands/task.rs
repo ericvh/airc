@@ -128,7 +128,7 @@ pub(super) fn execute(
                         task.task.clone(),
                         state(task),
                         task.request.author.clone(),
-                        task.request.owner.clone(),
+                        task.request.owner_key().to_owned(),
                         optional(
                             task.request
                                 .author_kind

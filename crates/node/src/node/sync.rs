@@ -132,6 +132,23 @@ fn signature_to_verify(envelope: &Signed<Envelope>) -> airc_crypto::Signature {
     envelope.signature().clone()
 }
 
+/// `wire` as a peer of sync `version` takes it: a batch of more than
+/// [`limits::MAX_BATCH`] envelopes, which sync 11 takes, in batches of that
+/// many for an earlier version.
+fn for_version(wire: &Wire, version: u8) -> Vec<std::borrow::Cow<'_, Wire>> {
+    match wire {
+        Wire::Envelopes(batch)
+            if batch.len() > limits::MAX_BATCH && version < airc_proto::KEYLESS_WIRE_VERSION =>
+        {
+            batch
+                .chunks(limits::MAX_BATCH)
+                .map(|chunk| std::borrow::Cow::Owned(Wire::Envelopes(chunk.to_vec())))
+                .collect()
+        }
+        wire => vec![std::borrow::Cow::Borrowed(wire)],
+    }
+}
+
 fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProof<Wire>> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
@@ -507,6 +524,8 @@ impl Node {
             Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
             None => self.mailbox_peer_keys.remove(from),
         };
+        // Each datagram checks each run signature it holds at most once.
+        airc_proto::begin_batch();
         self.dispatch_datagram(datagram, now_ms, known_address);
         match original {
             Some(key) => self.mailbox_peer_keys.insert(from.clone(), key),
@@ -1155,6 +1174,10 @@ impl Node {
                 };
                 let (batch, rest) = remaining.split_at(items.len());
                 remaining = rest;
+                if items.len() > limits::MAX_BATCH && version < airc_proto::KEYLESS_WIRE_VERSION {
+                    let _ = self.emit_with_proof(peer, wire, *proof);
+                    continue;
+                }
                 let bytes = encoded
                     .entry((version, batch))
                     .or_insert_with(|| wire.to_bytes_as(version).ok().map(Bytes::from));
@@ -1395,7 +1418,9 @@ impl Node {
         required_proof: Option<KeyFingerprint>,
     ) -> crate::Result<()> {
         let version = self.sync_version_for(to);
-        self.send_bytes_with_proof(to, wire.to_bytes_as(version)?, required_proof);
+        for wire in for_version(wire, version) {
+            self.send_bytes_with_proof(to, wire.to_bytes_as(version)?, required_proof);
+        }
         Ok(())
     }
 
@@ -1500,5 +1525,26 @@ mod tests {
             let framed = airc_proto::encode(&signature).unwrap().len() + 10;
             assert!(framed <= SIGNED_FRAMING_BYTES, "suite {id}");
         }
+    }
+
+    /// A batch of up to 64 envelopes, which sync 11 takes, reaches a peer of
+    /// an earlier version in batches of at most eight, which it accepts.
+    #[test]
+    fn a_wide_batch_reaches_an_earlier_peer_in_batches_of_eight() {
+        let signature = airc_crypto::Signature::new(airc_crypto::SuiteId(1), vec![0; 64]);
+        let entries =
+            vec![airc_proto::Signed::<airc_proto::Envelope>::from_parts(vec![1; 8], signature); 20];
+        let wire = airc_proto::Wire::Envelopes(entries);
+        let sizes = |version| -> Vec<usize> {
+            super::for_version(&wire, version)
+                .iter()
+                .map(|wire| match wire.as_ref() {
+                    airc_proto::Wire::Envelopes(batch) => batch.len(),
+                    _ => unreachable!("batches of envelopes"),
+                })
+                .collect()
+        };
+        assert_eq!(sizes(airc_proto::KEYLESS_WIRE_VERSION), [20]);
+        assert_eq!(sizes(airc_proto::BARE_WIRE_VERSION), [8, 8, 4]);
     }
 }

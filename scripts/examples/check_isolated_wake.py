@@ -345,7 +345,8 @@ async def exercise(client, sender, receiver, actor, approval, channel):
 
             async def handled():
                 history = await sender.cli("message", "read", channel, "--after", "0")
-                sent = {m["id"]: (m["kind"], m["refers_to"], m["text"])
+                # A chat message leaves its kind out in API version 2.
+                sent = {m["id"]: (m.get("kind", "chat"), m["refers_to"], m["text"])
                         for m in history["items"]
                         if m["author"] == actor and m.get("refers_to") in (task, mention)}
                 return sent == {written["id"]: ("chat", mention, "received"),

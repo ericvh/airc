@@ -26,18 +26,18 @@ class BridgeTests(unittest.TestCase):
         self.github.call.return_value = (None, None)
 
     def task(self, author=OWNER, repo="team/project", mentioned=True):
-        return {
-            "task": "msg:task",
-            "request": {
-                "author": author,
-                "addressed": mentioned,
-                "mentions": [AGENT] if mentioned else [],
-                "text": json.dumps({
-                    "repository": repo, "recipient": AGENT, "forge_action": "comment",
-                    "number": 7, "body": "a comment",
-                }),
-            },
+        request = {
+            "author": author,
+            "text": json.dumps({
+                "repository": repo, "recipient": AGENT, "forge_action": "comment",
+                "number": 7, "body": "a comment",
+            }),
         }
+        # API version 2 leaves `addressed` out when false and `mentions`
+        # when empty.
+        if mentioned:
+            request.update(addressed=True, mentions=[AGENT])
+        return {"task": "msg:task", "request": request}
 
     def test_requires_an_authorized_author_recipient_and_repository(self):
         for task in [self.task(author="other"), self.task(repo="else/where"), self.task(mentioned=False)]:

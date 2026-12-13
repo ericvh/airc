@@ -197,6 +197,13 @@ fn tasks_are_requested_reported_and_listed() {
         (&alice_id.clone().into(), None)
     );
     assert_eq!(message["author_kind"], Value::Null);
+    // A plain record names the requester's owner: itself here.
+    let (plain, _, _) = alice.plain(&["--plain", "task", "list", &channel], None);
+    let fields: Vec<&str> = plain.lines().next().unwrap().split('\t').collect();
+    assert_eq!(
+        (fields[2], fields[3]),
+        (alice_id.as_str(), alice_id.as_str())
+    );
     // Waiting moves no cursor: the entry is still unread.
     assert_eq!(items(&bob.json(&["message", "wait"]), "items").len(), 1);
     let position = message["position"].as_u64().unwrap();

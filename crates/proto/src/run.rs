@@ -28,7 +28,20 @@ const RUN: &str = "airc/run/v1";
 const VERIFIED_RUNS: usize = 64;
 
 thread_local! {
-    static VERIFIED: RefCell<VecDeque<Digest>> = const { RefCell::new(VecDeque::new()) };
+    /// Run signatures verified on this thread: each signature's name and
+    /// the statement it was verified for.
+    static VERIFIED: RefCell<VecDeque<(Digest, Digest)>> = const { RefCell::new(VecDeque::new()) };
+    /// Names of the run signatures checked since [`begin_batch`]: each is
+    /// checked at most once per batch, so that a batch costs at most as
+    /// many checks as it holds signatures (ADR 0038, ADR 0090).
+    static CHECKED: RefCell<VecDeque<Digest>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Starts a batch of received entries: a run signature an entry of it
+/// fails with is checked again only in a later batch, so that a forged
+/// entry spoils no other batch.
+pub fn begin_batch() {
+    CHECKED.with_borrow_mut(VecDeque::clear);
 }
 
 /// What an entry of a run carries in place of a signature of its own: the
@@ -286,19 +299,47 @@ pub(crate) fn verify(
         &root.bytes,
         proof.signature.bytes,
     ]);
-    if VERIFIED.with_borrow(|verified| verified.contains(&key)) {
-        return Ok(());
+    let name = suite.hash(&[RUN.as_bytes(), proof.signature.bytes]);
+    let known = VERIFIED.with_borrow(|verified| {
+        verified
+            .iter()
+            .find(|(verified, _)| *verified == name)
+            .map(|(_, statement)| *statement == key)
+    });
+    match known {
+        Some(true) => return Ok(()),
+        // A signature verified for one run signs no other.
+        Some(false) => return Err(airc_crypto::Error::InvalidSignature.into()),
+        None => {}
     }
+    // A signature checked in this batch for another root failed then.
+    if CHECKED.with_borrow(|checked| checked.contains(&name)) {
+        return Err(airc_crypto::Error::InvalidSignature.into());
+    }
+    CHECKED.with_borrow_mut(|checked| {
+        if checked.len() == VERIFIED_RUNS {
+            checked.pop_front();
+        }
+        checked.push_back(name.clone());
+    });
     let input = signing_input(channel, author, proof.first, proof.count, &root)?;
     let run_signature = Signature::new(proof.signature.suite, proof.signature.bytes.to_vec());
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     suite.verify(author, &input, &run_signature)?;
     VERIFIED.with_borrow_mut(|verified| {
         if verified.len() == VERIFIED_RUNS {
             verified.pop_front();
         }
-        verified.push_back(key);
+        verified.push_back((name, key));
     });
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Signature checks made on this thread, for tests.
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -311,6 +352,73 @@ mod tests {
         (0..count)
             .map(|n| Digest::new(SuiteId(1), vec![u8::try_from(n).unwrap(); 32]))
             .collect()
+    }
+
+    /// One batch checks a run signature once: entries that claim it for
+    /// roots it does not sign fail after one check, without spoiling the
+    /// next batch, and an entry claiming a signature verified for another
+    /// root fails without a check.
+    #[test]
+    fn a_batch_checks_each_run_signature_once() {
+        let registry = Registry::default();
+        let suite = registry.get(SuiteId(1)).unwrap();
+        let (secret, author) = suite
+            .sig_keygen(&mut airc_crypto::SeededEntropy::new(b"runs"))
+            .unwrap();
+        let channel = ChannelId::Group(Digest::new(SuiteId(1), vec![1; 32]));
+        let ids = ids(4);
+        let (root, paths) = tree(suite, &ids);
+        let input = signing_input(&channel, &author, 0, 4, &root).unwrap();
+        let signature = suite.sign_as(&secret, &author, &input).unwrap().unwrap();
+        let proof = |path: &Vec<Digest>| {
+            RunProof {
+                first: 0,
+                count: 4,
+                path: path.clone(),
+                signature: signature.clone(),
+            }
+            .to_signature()
+            .unwrap()
+        };
+        let forged = |n: u8| Digest::new(SuiteId(1), vec![100 + n; 32]);
+        begin_batch();
+        CHECKS.set(0);
+        for n in 0..10 {
+            let result = verify(
+                &registry,
+                &channel,
+                &author,
+                0,
+                &forged(n),
+                &proof(&paths[0]),
+            );
+            assert!(result.is_err());
+        }
+        assert_eq!(CHECKS.get(), 1);
+        begin_batch();
+        for (index, id) in ids.iter().enumerate() {
+            verify(
+                &registry,
+                &channel,
+                &author,
+                index as u64,
+                id,
+                &proof(&paths[index]),
+            )
+            .unwrap();
+        }
+        assert_eq!(CHECKS.get(), 2);
+        begin_batch();
+        let result = verify(
+            &registry,
+            &channel,
+            &author,
+            0,
+            &forged(0),
+            &proof(&paths[0]),
+        );
+        assert!(result.is_err());
+        assert_eq!(CHECKS.get(), 2);
     }
 
     /// Every entry of runs of every size up to the bound reaches the root,
