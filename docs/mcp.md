@@ -520,7 +520,7 @@ CLI and hand back the signed files for submission. [Lifecycle requests](daemon.m
 
 ## Provenance
 
-- Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
+- Every entry returned names its `author` and the `owner` answerable for the author, and the `author_kind` the owner asserts where a delegation records one. Fields at their default (`refers_to`, `mentions`, `addressed`, `hops`) are left out.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
 - The server adds a provenance notice to successful results of tools marked
   as carrying peer text in the [tool catalogue](../crates/mcp/src/catalog.rs).

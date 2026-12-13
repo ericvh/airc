@@ -634,6 +634,7 @@ pub struct Message {
     pub owner: String,
     /// `human` or `agent` as the owner asserts; absent where no delegation
     /// is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_kind: Option<super::AssertedKind>,
     /// The author's clock when it wrote the entry. Not trusted.
     pub timestamp_ms: u64,
@@ -644,8 +645,10 @@ pub struct Message {
     pub text: String,
     /// Message a `chat` replies to, the task of a task entry, or the
     /// contract, request, or grant a contract entry concerns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refers_to: Option<String>,
-    /// Identities the entry addresses by key.
+    /// Identities the entry addresses by key; absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<String>,
     /// Verified metadata references signed in the entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -653,9 +656,12 @@ pub struct Message {
     /// For a `forward`, the message it forwards, whose text is not copied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<Forwarded>,
-    /// Whether the entry addresses this identity.
+    /// Whether the entry addresses this identity; absent when it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub addressed: bool,
-    /// Length of the chain of agent-authored replies ending at this entry.
+    /// Length of the chain of agent-authored replies ending at this entry;
+    /// absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub hops: u8,
     /// The effective revision, when the message was edited: `text` and
     /// `mentions` are already its. Absent from daemons that predate it.
@@ -745,4 +751,9 @@ pub struct AttachmentData {
     pub attachment: AttachmentRef,
     /// Verified bytes in hexadecimal.
     pub data: String,
+}
+
+/// Whether `hops` is zero, so that it is left out of a message.
+fn is_zero(hops: &u8) -> bool {
+    *hops == 0
 }

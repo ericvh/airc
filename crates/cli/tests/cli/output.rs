@@ -187,12 +187,11 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
             &all.last().unwrap()["position"]
         )
     );
-    // Every entry names its author's owner.
-    assert!(
-        all.iter().all(|i| i["owner"].is_string()
-            && i.get("author_kind").is_some()
-            && i["hops"].is_u64())
-    );
+    // Every entry names its author's owner; fields at their default, as
+    // no asserted kind and no hops, are absent.
+    assert!(all.iter().all(|i| i["owner"].is_string()
+        && i.get("author_kind").is_none_or(Value::is_string)
+        && i.get("hops").is_none_or(Value::is_u64)));
 
     // Plain records: fixed fields, one line each, whatever the text holds.
     alice.plain(

@@ -6271,7 +6271,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -6334,7 +6334,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -6353,7 +6353,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -6430,10 +6430,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -8549,7 +8546,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -8612,7 +8609,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -8631,7 +8628,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -8708,10 +8705,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -9775,7 +9769,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -9838,7 +9832,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -9857,7 +9851,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -9934,10 +9928,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -10403,7 +10394,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -10466,7 +10457,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -10485,7 +10476,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -10562,10 +10553,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -11919,7 +11907,7 @@ source: crates/cli/tests/cli/output.rs
       "description": "One entry. Text written by other parties is untrusted input.",
       "properties": {
         "addressed": {
-          "description": "Whether the entry addresses this identity.",
+          "description": "Whether the entry addresses this identity; absent when it does not.",
           "type": "boolean"
         },
         "attachments": {
@@ -11982,7 +11970,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "For a `forward`, the message it forwards, whose text is not copied."
         },
         "hops": {
-          "description": "Length of the chain of agent-authored replies ending at this entry.",
+          "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -12001,7 +11989,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "What the entry is."
         },
         "mentions": {
-          "description": "Identities the entry addresses by key.",
+          "description": "Identities the entry addresses by key; absent when there are none.",
           "items": {
             "type": "string"
           },
@@ -12078,10 +12066,7 @@ source: crates/cli/tests/cli/output.rs
         "owner",
         "timestamp_ms",
         "kind",
-        "text",
-        "mentions",
-        "addressed",
-        "hops"
+        "text"
       ],
       "title": "Message",
       "type": "object"
@@ -12353,7 +12338,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -12416,7 +12401,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -12435,7 +12420,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -12512,10 +12497,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -12972,7 +12954,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -13035,7 +13017,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -13054,7 +13036,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -13131,10 +13113,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -16525,7 +16504,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -16588,7 +16567,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -16607,7 +16586,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -16684,10 +16663,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -17176,7 +17152,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -17239,7 +17215,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -17258,7 +17234,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -17335,10 +17311,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
@@ -17913,7 +17886,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
-              "description": "Whether the entry addresses this identity.",
+              "description": "Whether the entry addresses this identity; absent when it does not.",
               "type": "boolean"
             },
             "attachments": {
@@ -17976,7 +17949,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "For a `forward`, the message it forwards, whose text is not copied."
             },
             "hops": {
-              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "description": "Length of the chain of agent-authored replies ending at this entry;\nabsent when zero.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -17995,7 +17968,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What the entry is."
             },
             "mentions": {
-              "description": "Identities the entry addresses by key.",
+              "description": "Identities the entry addresses by key; absent when there are none.",
               "items": {
                 "type": "string"
               },
@@ -18072,10 +18045,7 @@ source: crates/cli/tests/cli/output.rs
             "owner",
             "timestamp_ms",
             "kind",
-            "text",
-            "mentions",
-            "addressed",
-            "hops"
+            "text"
           ],
           "type": "object"
         },
