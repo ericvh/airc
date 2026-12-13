@@ -25,6 +25,14 @@ pub trait Signable: Serialize + DeserializeOwned {
         Ok(None)
     }
 
+    /// [`Signable::signed_payload`] framed under [`Signable::DOMAIN`] as
+    /// [`signing_input`] frames it. A type can write it into one buffer.
+    fn signed_input(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .signed_payload()?
+            .map(|payload| signing_input(Self::DOMAIN, &payload)))
+    }
+
     /// Structural checks that need no state. Run on both seal and open.
     fn validate(&self, registry: &Registry) -> Result<()>;
 }
@@ -113,8 +121,10 @@ impl<T: Signable> Signed<T> {
         let suite = registry.get(value.signer().suite)?;
         let payload = encode(value)?;
         check_max("payload", T::MAX_PAYLOAD_BYTES, payload.len())?;
-        let header = value.signed_payload()?;
-        let input = signing_input(T::DOMAIN, header.as_deref().unwrap_or(&payload));
+        let input = match value.signed_input()? {
+            Some(input) => input,
+            None => signing_input(T::DOMAIN, &payload),
+        };
         let signature = suite
             .sign_as(secret, value.signer(), &input)?
             .ok_or(Error::SignerMismatch)?;
@@ -128,14 +138,23 @@ impl<T: Signable> Signed<T> {
     pub fn peek(&self, registry: &Registry) -> Result<Peeked<'_, T>> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.parts.payload.len())?;
         let value: T = decode_strict(&self.parts.payload)?;
-        let header = value.signed_payload()?;
-        let signed = header.as_deref().unwrap_or(&self.parts.payload);
-        let id = domain_hash(registry, value.signer().suite, T::DOMAIN, signed)?;
+        // A header the signature covers is framed once, for its ID and
+        // for the signature check (ADR 0089).
+        let input = value.signed_input()?;
+        let id = match &input {
+            Some(input) => registry.get(value.signer().suite)?.hash(&[input]),
+            None => domain_hash(
+                registry,
+                value.signer().suite,
+                T::DOMAIN,
+                &self.parts.payload,
+            )?,
+        };
         Ok(Peeked {
             signed: self,
             value,
             id,
-            header,
+            input,
         })
     }
 
@@ -151,8 +170,9 @@ pub struct Peeked<'a, T> {
     signed: &'a Signed<T>,
     value: T,
     id: Digest,
-    /// What the signature covers, when it is not the payload.
-    header: Option<Vec<u8>>,
+    /// The signing input, when the signature covers a header rather than
+    /// the payload.
+    input: Option<Vec<u8>>,
 }
 
 impl<T: Signable> Peeked<'_, T> {
@@ -182,10 +202,10 @@ impl<T: Signable> Peeked<'_, T> {
     /// [`Signed::open`] returns, without decoding and hashing again.
     pub fn open(self, registry: &Registry) -> Result<Opened<T>> {
         let suite = registry.get(self.value.signer().suite)?;
-        let input = signing_input(
-            T::DOMAIN,
-            self.header.as_deref().unwrap_or(self.signed.payload()),
-        );
+        let input = match self.input {
+            Some(input) => input,
+            None => signing_input(T::DOMAIN, self.signed.payload()),
+        };
         suite.verify(self.value.signer(), &input, self.signed.signature())?;
         self.value.validate(registry)?;
         Ok(Opened {

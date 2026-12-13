@@ -766,7 +766,14 @@ mod keyless {
                             .iter()
                             .map(|(position, index)| (*position as usize, *index)),
                     );
-                    let mut whole = Vec::new();
+                    // Sized once: the cut payload and every key put back,
+                    // each found before the bound below admits the join.
+                    let size = cuts
+                        .iter()
+                        .try_fold(item.payload.len(), |size, (_, index)| {
+                            keys.get(*index as usize).map(|key| size + key.len())
+                        });
+                    let mut whole = Vec::with_capacity(size.unwrap_or(0).min(MAX_JOINED_BYTES));
                     let mut from = 0;
                     for (position, index) in cuts {
                         let key = keys.get(index as usize).ok_or_else(invalid)?;

@@ -116,6 +116,15 @@ impl Signable for Envelope {
             .transpose()
     }
 
+    fn signed_input(&self) -> Result<Option<Vec<u8>>> {
+        let domain = Self::DOMAIN.as_bytes();
+        let length = u8::try_from(domain.len()).expect("domain strings are shorter than 256 bytes");
+        let prefix = [&[length][..], domain].concat();
+        self.header()
+            .map(|header| crate::encoding::encode_frame(&prefix, &header))
+            .transpose()
+    }
+
     fn validate(&self, registry: &Registry) -> Result<()> {
         if !Self::supports_version(self.version) {
             return Err(Error::Invalid("unsupported envelope version"));
