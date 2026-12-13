@@ -593,16 +593,27 @@ impl Wire {
 }
 
 /// Sync 11 form of [`Wire::Envelopes`]: each author's key once per batch,
-/// and each envelope's payload without it. The receiver puts the key back
-/// where it was, so the payload, its ID and its signature are unchanged.
+/// and each payload as runs of bytes and references to the batch's keys:
+/// its author's key, and in a key update each recipient's key that occurs
+/// more than once in the batch. The receiver joins the runs again, so
+/// payloads, IDs and signatures are unchanged.
 mod keyless {
     use airc_crypto::{PublicKey, Signature};
     use serde::{Deserialize, Serialize};
 
-    use crate::{ChannelId, Envelope, Error, Result, Signed};
+    use crate::{Body, ChannelId, Envelope, Error, Result, Signed};
 
     /// The postcard tag of [`super::Wire::Envelopes`]: its variant index.
     pub(super) const ENVELOPES_TAG: u8 = 1;
+
+    /// Payloads at least this long are decoded to find the keys of a key
+    /// update; shorter ones lose only their author's key.
+    const KEY_UPDATE_BYTES: usize = 4 * 1024;
+
+    /// Most bytes a batch's payloads may join to: a datagram's limit
+    /// (`airc_net::MAX_DATAGRAM_BYTES`), which the full payloads had to fit,
+    /// so that a few references cannot expand to more.
+    const MAX_JOINED_BYTES: usize = 2 * 1024 * 1024;
 
     #[derive(Serialize, Deserialize)]
     pub(super) struct Batch {
@@ -612,11 +623,16 @@ mod keyless {
 
     #[derive(Serialize, Deserialize)]
     struct Item {
-        /// Index in [`Batch::keys`] of the key cut from `payload`, or
-        /// `None` for a payload sent whole.
-        key: Option<u32>,
+        /// Index in [`Batch::keys`] of the author's key, cut from its place
+        /// after the version and the channel, or `None` for a payload sent
+        /// whole.
+        author: Option<u32>,
+        /// The payload without the keys cut from it.
         #[serde(with = "airc_crypto::bytes")]
         payload: Vec<u8>,
+        /// Each other key cut: its position in the whole payload and its
+        /// index in [`Batch::keys`], ascending by position.
+        inserts: Vec<(u32, u32)>,
         signature: Signature,
     }
 
@@ -630,32 +646,92 @@ mod keyless {
         Some((start, payload.len() - rest.len(), author))
     }
 
+    /// The spans of `payload` that encode keys, in order and apart: the
+    /// author's, then each key update recipient's after it.
+    fn key_spans(payload: &[u8]) -> Vec<(usize, usize, PublicKey)> {
+        let Some(author) = author_span(payload) else {
+            return Vec::new();
+        };
+        let mut from = author.1;
+        let mut spans = vec![author];
+        if payload.len() < KEY_UPDATE_BYTES {
+            return spans;
+        }
+        let Ok(envelope) = crate::decode_strict::<Envelope>(payload) else {
+            return spans;
+        };
+        let Body::Acl(op) = &envelope.body else {
+            return spans;
+        };
+        for wrap in op.keys().map_or(&[][..], |update| &update.wraps) {
+            let Ok(encoded) = crate::encode(&wrap.recipient) else {
+                continue;
+            };
+            // Wraps follow one another, so each recipient lies shortly
+            // after the one before.
+            if let Some(offset) = payload[from..]
+                .windows(encoded.len())
+                .position(|window| window == encoded)
+            {
+                let start = from + offset;
+                from = start + encoded.len();
+                spans.push((start, from, wrap.recipient.clone()));
+            }
+        }
+        spans
+    }
+
     impl From<&[Signed<Envelope>]> for Batch {
         fn from(envelopes: &[Signed<Envelope>]) -> Self {
+            let spans: Vec<_> = envelopes
+                .iter()
+                .map(|signed| key_spans(signed.payload()))
+                .collect();
+            // An author's key is cut always; a recipient's only when the
+            // batch holds it more than once, as it travels once anyway.
+            let mut occurrences: std::collections::HashMap<&PublicKey, usize> =
+                std::collections::HashMap::new();
+            for (_, _, key) in spans.iter().flatten() {
+                *occurrences.entry(key).or_default() += 1;
+            }
             let mut keys: Vec<PublicKey> = Vec::new();
+            let mut index_of = |key: &PublicKey| {
+                let index = keys.iter().position(|held| held == key).unwrap_or_else(|| {
+                    keys.push(key.clone());
+                    keys.len() - 1
+                });
+                u32::try_from(index).ok()
+            };
             let items = envelopes
                 .iter()
-                .map(|signed| {
-                    let payload = signed.payload();
-                    let (key, payload) = match author_span(payload) {
-                        Some((start, end, author)) => {
-                            let index =
-                                keys.iter()
-                                    .position(|key| *key == author)
-                                    .unwrap_or_else(|| {
-                                        keys.push(author);
-                                        keys.len() - 1
-                                    });
-                            let mut cut = Vec::with_capacity(payload.len() - (end - start));
-                            cut.extend_from_slice(&payload[..start]);
-                            cut.extend_from_slice(&payload[end..]);
-                            (u32::try_from(index).ok(), cut)
+                .zip(&spans)
+                .map(|(signed, spans)| {
+                    let whole = signed.payload();
+                    let mut author = None;
+                    let mut payload = Vec::with_capacity(whole.len());
+                    let mut inserts = Vec::new();
+                    let mut at = 0;
+                    for (number, (start, end, key)) in spans.iter().enumerate() {
+                        if number > 0 && occurrences[key] < 2 {
+                            continue;
                         }
-                        None => (None, payload.to_vec()),
-                    };
+                        let (Some(index), Ok(position)) = (index_of(key), u32::try_from(*start))
+                        else {
+                            continue;
+                        };
+                        if number == 0 {
+                            author = Some(index);
+                        } else {
+                            inserts.push((position, index));
+                        }
+                        payload.extend_from_slice(&whole[at..*start]);
+                        at = *end;
+                    }
+                    payload.extend_from_slice(&whole[at..]);
                     Item {
-                        key,
+                        author,
                         payload,
+                        inserts,
                         signature: signed.signature().clone(),
                     }
                 })
@@ -668,30 +744,97 @@ mod keyless {
         /// The envelopes with their keys put back.
         pub(super) fn envelopes(self) -> Result<Vec<Signed<Envelope>>> {
             let invalid = || Error::Invalid("keyless envelope batch");
+            let keys = self
+                .keys
+                .iter()
+                .map(crate::encode)
+                .collect::<Result<Vec<_>>>()?;
+            let mut joined = 0usize;
             self.items
                 .into_iter()
                 .map(|item| {
-                    let payload = match item.key {
-                        None => item.payload,
-                        Some(index) => {
-                            let key = self.keys.get(index as usize).ok_or_else(invalid)?;
-                            let (_, rest) = postcard::take_from_bytes::<u8>(&item.payload)
-                                .map_err(|_| invalid())?;
-                            let (_, rest) = postcard::take_from_bytes::<ChannelId>(rest)
-                                .map_err(|_| invalid())?;
-                            let start = item.payload.len() - rest.len();
-                            let key = crate::encode(key)?;
-                            let mut payload = Vec::with_capacity(item.payload.len() + key.len());
-                            payload.extend_from_slice(&item.payload[..start]);
-                            payload.extend_from_slice(&key);
-                            payload.extend_from_slice(&item.payload[start..]);
-                            payload
+                    let mut cuts = Vec::with_capacity(item.inserts.len() + 1);
+                    if let Some(index) = item.author {
+                        let (_, rest) = postcard::take_from_bytes::<u8>(&item.payload)
+                            .map_err(|_| invalid())?;
+                        let (_, rest) =
+                            postcard::take_from_bytes::<ChannelId>(rest).map_err(|_| invalid())?;
+                        cuts.push((item.payload.len() - rest.len(), index));
+                    }
+                    cuts.extend(
+                        item.inserts
+                            .iter()
+                            .map(|(position, index)| (*position as usize, *index)),
+                    );
+                    let mut whole = Vec::new();
+                    let mut from = 0;
+                    for (position, index) in cuts {
+                        let key = keys.get(index as usize).ok_or_else(invalid)?;
+                        // Positions are in the whole payload, ascending.
+                        let take = position
+                            .checked_sub(whole.len())
+                            .filter(|take| from + take <= item.payload.len())
+                            .ok_or_else(invalid)?;
+                        whole.extend_from_slice(&item.payload[from..from + take]);
+                        from += take;
+                        whole.extend_from_slice(key);
+                        joined += take + key.len();
+                        if joined > MAX_JOINED_BYTES {
+                            return Err(invalid());
                         }
-                    };
-                    Ok(Signed::from_parts(payload, item.signature))
+                    }
+                    whole.extend_from_slice(&item.payload[from..]);
+                    joined += item.payload.len() - from;
+                    if joined > MAX_JOINED_BYTES {
+                        return Err(invalid());
+                    }
+                    check_payload(&whole)?;
+                    Ok(Signed::from_parts(whole, item.signature))
                 })
                 .collect()
         }
+    }
+
+    /// Refuses a joined payload longer than any envelope may be.
+    fn check_payload(payload: &[u8]) -> Result<()> {
+        crate::encoding::check_max(
+            "payload",
+            <Envelope as crate::Signable>::MAX_PAYLOAD_BYTES,
+            payload.len(),
+        )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn references_that_join_past_a_datagram_are_refused() {
+            let key = PublicKey::new(airc_crypto::suites::Hybrid::ID, vec![7; 2049]);
+            let encoded = crate::encode(&key).unwrap().len();
+            let references = |count: usize| Batch {
+                keys: vec![key.clone()],
+                items: vec![Item {
+                    author: None,
+                    payload: Vec::new(),
+                    inserts: (0..count)
+                        .map(|n| (u32::try_from(n * encoded).unwrap(), 0))
+                        .collect(),
+                    signature: Signature::new(key.suite, vec![0; 8]),
+                }],
+            };
+            // A few bytes per reference would otherwise expand to a key
+            // each, past what the full payloads could have carried.
+            assert!(
+                references(MAX_JOINED_BYTES / encoded + 1)
+                    .envelopes()
+                    .is_err()
+            );
+            assert!(references(MAX_ENVELOPE_KEYS).envelopes().is_ok());
+        }
+
+        /// Keys a payload of a key update may hold, far below the bound.
+        const MAX_ENVELOPE_KEYS: usize = 256;
     }
 }
 

@@ -491,16 +491,78 @@ fn keyless_batches_carry_each_author_key_once() {
         let keyless = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
         let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
         assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
-        // One key for the batch instead of three; an item's key index
-        // and its optional tag take a few bytes.
+        // One key for the batch instead of three; an item's key index, its
+        // tags and its empty list of other keys take a few bytes.
         let key = encode(&alice).unwrap().len();
         assert!(
-            full.len() - keyless.len() >= 2 * (key - 4),
+            full.len() - keyless.len() >= 2 * (key - 8),
             "{suite}: {} bytes keyless, {} with every key",
             keyless.len(),
             full.len()
         );
     }
+}
+
+#[test]
+fn sync_11_batches_cut_only_keys_the_batch_repeats() {
+    let registry = registry();
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let (secret, admin) = suite.sig_keygen(&mut SeededEntropy::new(b"admin")).unwrap();
+    let channel = group(&admin);
+    let members: Vec<(PublicKey, KemPublicKey)> = (0..8u8)
+        .map(|seed| {
+            let key = suite
+                .sig_keygen(&mut SeededEntropy::new(&[seed, 1]))
+                .unwrap()
+                .1;
+            let kem = suite
+                .kem_keygen(&mut SeededEntropy::new(&[seed, 2]))
+                .unwrap()
+                .1;
+            (key, kem)
+        })
+        .collect();
+    // The admin, author of both updates, is also a recipient of each.
+    let admin_kem = suite
+        .kem_keygen(&mut SeededEntropy::new(b"admin kem"))
+        .unwrap()
+        .1;
+    let recipients: Vec<_> = members
+        .iter()
+        .map(|(key, kem)| (key, kem))
+        .chain([(&admin, &admin_kem)])
+        .collect();
+    let batch: Vec<_> = (0..2u64)
+        .map(|seq| {
+            let mut envelope = entry(
+                &channel,
+                &admin,
+                Body::Acl(AclOp::Rekey(update(
+                    &channel,
+                    &admin,
+                    seq,
+                    true,
+                    &recipients,
+                ))),
+            );
+            envelope.seq = seq;
+            envelope.prev = seq.checked_sub(1).map(|_| MsgId(channel.digest().clone()));
+            envelope.seal(&secret, &registry).unwrap()
+        })
+        .collect();
+    let wire = Wire::Envelopes(batch);
+    let keyless = wire.to_bytes_as(KEYLESS_WIRE_VERSION).unwrap();
+    let full = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
+    assert_eq!(Wire::from_bytes(&keyless).unwrap(), wire);
+    // Nine distinct keys occur twenty times, as the two authors and the
+    // nine recipients of each update; the batch sends each once.
+    let key = encode(&admin).unwrap().len();
+    assert!(
+        full.len() >= keyless.len() + 11 * (key - 16),
+        "{} bytes keyless, {} with every key",
+        keyless.len(),
+        full.len()
+    );
 }
 
 #[test]

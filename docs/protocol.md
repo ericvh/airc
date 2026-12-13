@@ -18,7 +18,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
 | 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Reads; writes to a peer that sends sync 10 or advertises it |
-| 11 | An envelope batch carries each author's key once, and each envelope's payload without it; the receiver puts the key back, so payloads, IDs and signatures are unchanged. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
+| 11 | An envelope batch carries each author's key once, and each envelope's payload without it, and also leaves out each key update recipient's key that the batch holds more than once; the receiver puts the keys back, so payloads, IDs and signatures are unchanged. A batch whose keys would join to more than a datagram's 2 MiB is refused. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
 
 A node writes to a peer the higher of the supported sync version that
 peer last sent and the one its [release advertisement](#version-notices)
