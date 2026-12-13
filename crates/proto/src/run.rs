@@ -284,7 +284,7 @@ pub(crate) fn verify(
         &proof.first.to_be_bytes(),
         &proof.count.to_be_bytes(),
         &root.bytes,
-        &proof.signature.bytes,
+        proof.signature.bytes,
     ]);
     if VERIFIED.with_borrow(|verified| verified.contains(&key)) {
         return Ok(());
