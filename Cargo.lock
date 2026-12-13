@@ -300,6 +300,7 @@ version = "0.4.0"
 dependencies = [
  "airc-crypto",
  "airc-testing",
+ "aws-lc-rs",
  "blake3",
  "chacha20poly1305",
  "ed25519-dalek",

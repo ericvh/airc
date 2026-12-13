@@ -2,7 +2,9 @@
 
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, Keypair, MlDsa65, SigningKey, VerifyingKey};
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
-use p384::ecdsa::signature::{Signer, Verifier};
+use p384::ecdsa::signature::Signer;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use p384::ecdsa::signature::Verifier;
 use p384::ecdsa::{Signature as P384Signature, SigningKey as P384SigningKey};
 use sha2::{Digest, Sha512};
 use zeroize::Zeroizing;
@@ -88,9 +90,17 @@ impl Secret {
     }
 }
 
+/// The P-384 verifying key in the form the verifier uses: AWS-LC's parsed
+/// key on native targets, about four times faster than `p384` (ADR 0089);
+/// `p384` in the browser, where AWS-LC does not build.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type P384Verifier = aws_lc_rs::signature::ParsedPublicKey;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type P384Verifier = P384VerifyingKey;
+
 pub(super) struct Public {
     mldsa: VerifyingKey<MlDsa65>,
-    p384: P384VerifyingKey,
+    p384: P384Verifier,
 }
 
 impl Public {
@@ -98,7 +108,7 @@ impl Public {
         let (mldsa, p384) = Self::split(bytes)?;
         Ok(Self {
             mldsa: VerifyingKey::decode(&mldsa),
-            p384,
+            p384: p384_verifier(&bytes[ML_DSA_KEY_BYTES..], p384)?,
         })
     }
 
@@ -142,10 +152,47 @@ impl Public {
         if !self.mldsa.verify_with_context(&message, LABEL, &mldsa) {
             return Err(Error::InvalidSignature);
         }
-        self.p384
-            .verify(&message, &p384_signature)
-            .map_err(|_| Error::InvalidSignature)
+        verify_p384(&self.p384, &message, p384, &p384_signature)
     }
+}
+
+/// The verifier of the uncompressed point `point`, which `checked` decoded.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn p384_verifier(point: &[u8], _checked: P384VerifyingKey) -> Result<P384Verifier> {
+    aws_lc_rs::signature::ParsedPublicKey::new(
+        &aws_lc_rs::signature::ECDSA_P384_SHA384_ASN1,
+        point,
+    )
+    .map_err(|_| Error::InvalidKey)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn p384_verifier(_point: &[u8], checked: P384VerifyingKey) -> Result<P384Verifier> {
+    Ok(checked)
+}
+
+/// Verifies the ECDSA P-384 signature over SHA-384 of `message`, given as
+/// its canonical DER encoding `der` and as decoded by `p384`.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn verify_p384(
+    key: &P384Verifier,
+    message: &[u8],
+    der: &[u8],
+    _decoded: &P384Signature,
+) -> Result<()> {
+    key.verify_sig(message, der)
+        .map_err(|_| Error::InvalidSignature)
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn verify_p384(
+    key: &P384Verifier,
+    message: &[u8],
+    _der: &[u8],
+    decoded: &P384Signature,
+) -> Result<()> {
+    key.verify(message, decoded)
+        .map_err(|_| Error::InvalidSignature)
 }
 
 fn signing_message(payload: &[u8]) -> Vec<u8> {

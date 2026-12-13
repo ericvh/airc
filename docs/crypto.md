@@ -120,7 +120,14 @@ five). Before is master at `b4dbe4c`, after is this change:
   in the process, so an author's entries decode its key once; at the bound
   all are dropped and decoded again on use. Measured at `fe41ad81`: hybrid
   verification 763.5 µs with the key decoded once, against 814 µs.
-- P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
+- On native targets the P-384 component verifies with AWS-LC
+  (`aws-lc-rs`), and in the browser with `p384`
+  ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Hybrid verification
+  measured 244 µs with AWS-LC against 763.5 µs with `p384`, both with the
+  key decoded once. Signing stays with `p384`: its RFC 6979 nonces give one
+  signature per signer and message, which AWS-LC's randomized signing
+  does not.
+- With `p384`, P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
   verification in a CPU profile; the ML-DSA-65 verification and key decoding
   are under 20%.
 - Other processes shared the machine for part of the measurements. The

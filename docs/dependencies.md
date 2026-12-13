@@ -82,7 +82,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon`, `airc-mailbox` | Clearing secret keys and the decrypted key file, saved state, sub-identity keys, and mailbox key files in memory |
 | `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` | X-Wing KEM of suite `0x0003` (CFRG draft -04), using caller-supplied entropy, zeroized key storage, and `DecapsulationKeyRejectNonContrib` |
-| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component, SHA-512 pre-hash of suite `0x0003`, and SHA-384 fingerprints for compact key sharing |
+| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 signing, verification in the browser and signature parsing, SHA-512 pre-hash of suite `0x0003`, and SHA-384 fingerprints for compact key sharing |
+| `aws-lc-rs` 1.19, without default features | `airc-crypto` on native targets | ECDSA P-384 verification of suite `0x0003`, about four times faster than `p384` (ADR 0089). Already linked through the transport's TLS. Signing stays with `p384`, whose RFC 6979 nonces give one signature per signer and message |
 
 ### Packaging
 
