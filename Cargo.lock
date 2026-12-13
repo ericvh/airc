@@ -262,6 +262,7 @@ dependencies = [
  "airc-node",
  "airc-proto",
  "airc-state",
+ "airc-store",
  "airc-testing",
  "airc-web",
  "assert_cmd",

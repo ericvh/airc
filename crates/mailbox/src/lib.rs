@@ -327,8 +327,8 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
             }
             _ = &mut shutdown => break,
         }
-        let stored = node.take_stored();
-        driver::record(&mut journal, &mut node, &stored)?;
+        let (stored, ids) = node.take_stored_with_ids();
+        driver::record_with_ids(&mut journal, &mut node, &stored, &ids)?;
         if !stored.is_empty() {
             ceiling.check(&paths, now())?;
         }

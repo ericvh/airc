@@ -223,8 +223,13 @@ fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
         literal => Vec::from(literal.trim_matches('"')),
     };
     assert_eq!(step.table.is_some(), !table.is_empty());
-    let changes = step
-        .table
+    s.log().checkpoint(&value, row_changes(step)).unwrap();
+    s.written = Some(value);
+}
+
+/// The row changes of a step's table, none without a table.
+fn row_changes(step: &Step) -> impl Iterator<Item = Change<'_>> {
+    step.table
         .iter()
         .flat_map(|_| cucumber::arguments::rows(step, ["Change", "Key", "Value"]))
         .map(|[change, key, value]| match change.as_str() {
@@ -234,9 +239,14 @@ fn checkpoint(s: &mut Journal, value: String, table: String, step: &Step) {
                 Change::Delete(key.as_bytes())
             }
             other => panic!("unknown row change {other:?}"),
-        });
-    s.log().checkpoint(&value, changes).unwrap();
-    s.written = Some(value);
+        })
+}
+
+#[when(regex = r#"^the caller appends the record "([^"]+)" with these row changes:$"#)]
+fn append_with_rows(s: &mut Journal, record: String, step: &Step) {
+    s.log()
+        .append_with_rows([record.as_bytes()], row_changes(step), None)
+        .unwrap();
 }
 
 #[given("a row of the log holds a value of several pages")]

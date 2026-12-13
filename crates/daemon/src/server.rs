@@ -709,7 +709,7 @@ impl Shared {
                 return false;
             }
             let Core { node, journal, .. } = &mut *core;
-            if let Err(error) = driver::record(journal, node, &stored) {
+            if let Err(error) = driver::record_with_ids(journal, node, &stored, &ids) {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");

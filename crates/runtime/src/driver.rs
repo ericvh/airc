@@ -10,6 +10,7 @@ use std::sync::{Arc, mpsc};
 
 use airc_net::{Datagram, PeerId};
 use airc_node::{Node, OutboundDatagram, SendQueues, Stored};
+use airc_proto::{ChannelId, MsgId};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
@@ -60,6 +61,27 @@ pub fn record(
     node: &mut Node,
     stored: &[Stored],
 ) -> Result<(), state::Error> {
+    record_entries(journal, node, stored, None)
+}
+
+/// As [`record`], given the channel and ID of each envelope record in
+/// order, as [`Node::take_stored_with_ids`] returns them: each entry is
+/// then appended once, as its checkpoint row (ADR 0089).
+pub fn record_with_ids(
+    journal: &mut Journal,
+    node: &mut Node,
+    stored: &[Stored],
+    ids: &[(ChannelId, MsgId)],
+) -> Result<(), state::Error> {
+    record_entries(journal, node, stored, Some(ids))
+}
+
+fn record_entries(
+    journal: &mut Journal,
+    node: &mut Node,
+    stored: &[Stored],
+    ids: Option<&[(ChannelId, MsgId)]>,
+) -> Result<(), state::Error> {
     let retention_changed = stored
         .iter()
         .any(|entry| matches!(entry, Stored::Retention { .. }));
@@ -68,6 +90,8 @@ pub fn record(
         || journal.checkpoint_due_after(node, stored.len())
     {
         journal.checkpoint(node)?;
+    } else if let Some(ids) = ids {
+        journal.append_entries(node, stored, ids)?;
     } else if !stored.is_empty() {
         journal.append(stored)?;
     }

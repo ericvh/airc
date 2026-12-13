@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 fn legacy_vote(
     node: &mut Node,
     channel: &airc_proto::ChannelId,
@@ -70,6 +71,15 @@ pub(super) struct History {
     owner: Option<airc_proto::owner::OwnerId>,
 }
 
+/// Rows of no journal: what a node reads while its driver restarts.
+struct NoRows;
+
+impl airc_node::SavedRows for NoRows {
+    fn row(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+}
+
 fn send(node: &mut Node, me: &airc_crypto::PublicKey, channel: &ChannelId, n: u64) -> MsgId {
     node.send(
         me,
@@ -86,8 +96,8 @@ fn flush(journal: &mut Journal, node: &mut Node) {
     driver::record(journal, node, &records).unwrap();
 }
 
-#[given(expr = "journal {int} with checkpoint {int} and a later message")]
-fn earlier(w: &mut Disk, version: u32, layout: u8) {
+#[given(regex = r"^journal (\d+) with checkpoint (\d+) and a later message( saved in its row)?$")]
+fn earlier(w: &mut Disk, version: u32, layout: u8, in_row: String) {
     let (mut node, me) = seeded_node(SEED);
     let channel = node
         .create_channel(&me, "prior channel", &[], retry_key(0), 1)
@@ -117,12 +127,39 @@ fn earlier(w: &mut Disk, version: u32, layout: u8) {
     .unwrap();
     node.checkpoint_written();
     let tail = send(&mut node, &me, &channel, 2);
-    let stored = node.take_stored();
-    let records: Vec<_> = stored
-        .iter()
-        .map(|record| airc_proto::encode(record).unwrap())
-        .collect();
-    log.append(records.iter().map(Vec::as_slice)).unwrap();
+    let (stored, ids) = node.take_stored_with_ids();
+    let mut expected = expected;
+    let mut rows = Vec::new();
+    let records: Vec<_> = if in_row.is_empty() {
+        stored
+            .iter()
+            .map(|record| airc_proto::encode(record).unwrap())
+            .collect()
+    } else {
+        // As this build's driver appends a stored entry: its row, and a
+        // record that names it.
+        let mut ids = ids.iter();
+        stored
+            .iter()
+            .map(|record| match record.envelope() {
+                Some(_) => {
+                    let id = &ids.next().unwrap().1;
+                    let (key, value) = record.row(id).unwrap().unwrap();
+                    expected.rows.insert(key.clone(), value.clone());
+                    rows.push((key, value));
+                    airc_proto::encode(&Stored::SavedEnvelope(id.clone())).unwrap()
+                }
+                None => airc_proto::encode(record).unwrap(),
+            })
+            .collect()
+    };
+    log.append_with_rows(
+        records.iter().map(Vec::as_slice),
+        rows.iter()
+            .map(|(key, value)| airc_store::Change::Put(key, value)),
+        None,
+    )
+    .unwrap();
     log.compact().unwrap();
     drop(log);
     if version == 17 {
@@ -291,11 +328,21 @@ fn restart_rounds(w: &mut Disk, extra: u64, rounds: u64) {
             flush(w.journal.as_mut().unwrap(), &mut h.node);
         }
         w.journal.as_mut().unwrap().compact().unwrap();
+        // A restart closes every connection of the run before it, the row
+        // reader of the node that drove it among them.
+        w.history
+            .as_mut()
+            .unwrap()
+            .node
+            .read_saved_rows(Arc::new(NoRows));
+        w.contents = None;
         open(w);
         let contents = w.contents.as_ref().unwrap();
         assert!(contents.checkpoint.is_some() && !contents.records.is_empty());
+        let rows = Arc::clone(contents.rows.as_ref().unwrap());
         let mut node = w.restored(SEED);
         let h = w.history.as_mut().unwrap();
+        h.node.read_saved_rows(rows);
         let position = (round + 1) * number / 2;
         h.node.ack(&me, &h.channel, position);
         node.ack(&me, &h.channel, position);
@@ -481,6 +528,48 @@ fn mixed_retention(w: &mut Disk, ms: u64) {
         .unwrap();
     assert!(cutoff > 0 && cutoff + 1 < records.len());
     driver::record(w.journal.as_mut().unwrap(), &mut h.node, &records).unwrap();
+}
+
+#[when("the driver records a chat with its ID")]
+fn chat_with_id(w: &mut Disk) {
+    let h = w.history.as_mut().unwrap();
+    let me = seeded_node(SEED).1;
+    h.tail = Some(send(&mut h.node, &me, &h.channel, 1));
+    let (records, ids) = h.node.take_stored_with_ids();
+    driver::record_with_ids(w.journal.as_mut().unwrap(), &mut h.node, &records, &ids).unwrap();
+}
+
+#[then("the journal tail names the chat's row")]
+fn tail_names_row(w: &mut Disk) {
+    let h = w.history.as_ref().unwrap();
+    let chat = h.tail.clone().unwrap();
+    let contents = w.contents.as_ref().unwrap();
+    assert!(
+        contents
+            .records
+            .contains(&Stored::SavedEnvelope(chat.clone()))
+    );
+    let key = airc_proto::encode(&chat).unwrap();
+    assert!(contents.rows.as_ref().unwrap().row(&key).is_some());
+}
+
+#[then("the next checkpoint writes no row for the chat")]
+fn no_second_write(w: &mut Disk) {
+    let h = w.history.as_mut().unwrap();
+    let key = airc_proto::encode(h.tail.as_ref().unwrap()).unwrap();
+    let changes = h.node.checkpoint_changes().unwrap();
+    assert!(!changes.rows.contains_key(&key));
+}
+
+#[then("the chat survives")]
+fn chat_survives(w: &mut Disk) {
+    let mut restored = w.restored(SEED);
+    let h = w.history.as_mut().unwrap();
+    let me = seeded_node(SEED).1;
+    let read = |node: &mut Node| node.read(&me, &h.channel, 0, usize::MAX).unwrap();
+    let items = read(&mut restored);
+    assert!(items.iter().any(|item| Some(&item.id) == h.tail.as_ref()));
+    assert_eq!(items, read(&mut h.node));
 }
 
 #[then("both chats after the cutoff survive in order")]

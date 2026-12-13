@@ -64,6 +64,30 @@ fn row_value(entry: &Entry, signed: Option<&Signed<Envelope>>) -> airc_proto::Re
     encode(&state)
 }
 
+/// The row a newly stored entry has: its key and value, as a checkpoint
+/// writes them for an entry held with its signed envelope.
+pub(crate) fn entry_row(
+    id: &MsgId,
+    signed: &Signed<Envelope>,
+    arrived_ms: Option<u64>,
+) -> airc_proto::Result<(Vec<u8>, Vec<u8>)> {
+    let state = match arrived_ms {
+        None => EntryState::<_, &Envelope>::Held(signed),
+        Some(arrived_ms) => EntryState::TimedHeld(signed, arrived_ms),
+    };
+    Ok((row_key(id)?, encode(&state)?))
+}
+
+/// The signed envelope and arrival time a row holds, if the entry is not
+/// pruned.
+pub(crate) fn held_in_row(value: &[u8]) -> Option<(Signed<Envelope>, Option<u64>)> {
+    match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
+        EntryState::Held(signed) => Some((signed, None)),
+        EntryState::TimedHeld(signed, arrived_ms) => Some((signed, Some(arrived_ms))),
+        EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
+    }
+}
+
 /// The signed envelope a row holds, if the entry is not pruned.
 pub(super) fn signed_in_row(value: &[u8]) -> Option<Signed<Envelope>> {
     match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
@@ -346,6 +370,39 @@ impl Channel {
     /// IDs of every held entry.
     pub(crate) fn entry_ids(&self) -> impl Iterator<Item = &MsgId> {
         self.entries.keys()
+    }
+
+    /// IDs of the entries in arrival order: after a restore, those the
+    /// checkpoint state holds.
+    pub(crate) fn ordered_ids(&self) -> &[MsgId] {
+        &self.order
+    }
+
+    /// Notes that the driver wrote the row of entry `id` as it was stored:
+    /// the next checkpoint does not write it again. An entry changed since,
+    /// as a discarded body changes it, keeps its row due. Whether the row
+    /// now holds the entry as it is.
+    pub(crate) fn row_written(&mut self, id: &MsgId) -> bool {
+        let written = self
+            .entries
+            .get(id)
+            .is_some_and(|entry| matches!(entry.held, Held::Memory(_)));
+        if written {
+            self.unsaved.remove(id);
+        }
+        written
+    }
+
+    /// With rows to read it back from, lets the signed envelope of entry
+    /// `id`, whose row holds it, leave memory.
+    pub(crate) fn release_signed(&mut self, id: &MsgId) {
+        if self.saved_rows.is_some()
+            && !self.unsaved.contains(id)
+            && let Some(entry) = self.entries.get_mut(id)
+            && matches!(entry.held, Held::Memory(_))
+        {
+            entry.held = Held::Saved;
+        }
     }
 
     /// Marks every entry as saved. With `rows` to read them back from,

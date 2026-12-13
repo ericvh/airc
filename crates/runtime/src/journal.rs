@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, JournalClosures, Node, PreparedLifecycleReceipt, Stored};
-use airc_proto::{ChannelId, decode_strict, encode};
+use airc_proto::{ChannelId, MsgId, decode_strict, encode};
 
 use airc_state::{Error, Paths, io_at};
 
@@ -314,6 +314,48 @@ impl Journal {
     /// Appends records and flushes them to the device.
     pub fn append(&mut self, records: &[Stored]) -> Result<(), Error> {
         self.append_with_private(records, None)
+    }
+
+    /// Appends records as [`Journal::append`] does, with each envelope
+    /// record, whose channel and ID `ids` gives in order, written as the
+    /// entry's checkpoint row and a record that names the row: each entry
+    /// is written once (ADR 0089).
+    pub fn append_entries(
+        &mut self,
+        node: &mut Node,
+        records: &[Stored],
+        ids: &[(ChannelId, MsgId)],
+    ) -> Result<(), Error> {
+        let malformed = || Error::Malformed(self.path.clone());
+        let mut ids = ids.iter();
+        let mut rows = Vec::new();
+        let mut written = Vec::new();
+        let encoded = records
+            .iter()
+            .map(|record| {
+                if record.envelope().is_some() {
+                    let (channel, id) = ids.next().ok_or_else(malformed)?;
+                    if let Some(row) = record.row(id) {
+                        rows.push(row.map_err(|_| malformed())?);
+                        written.push((channel.clone(), id.clone()));
+                        return encode(&Stored::SavedEnvelope(id.clone())).map_err(|_| malformed());
+                    }
+                }
+                encode(record).map_err(|_| malformed())
+            })
+            .collect::<Result<Vec<Vec<u8>>, Error>>()?;
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        self.log().append_with_rows(
+            encoded.iter().map(Vec::as_slice),
+            rows.iter()
+                .map(|(key, value)| airc_store::Change::Put(key, value)),
+            None,
+        )?;
+        self.tail_len = self.tail_len.saturating_add(encoded.len());
+        node.rows_written(&written);
+        Ok(())
     }
 
     /// Commits private local updates and node records together.

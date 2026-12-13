@@ -67,6 +67,7 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | Given | `^the private state holds "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the database refuses updates to private state` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the caller appends "([^"]+)" with join progress and private state "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
+| When | `^the caller appends the record "([^"]+)" with these row changes:$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the append (succeeds\|is refused by the second private update)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives (?:(the private state\|join progress) "([^"]+)"\|no join progress)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | When | `^the process stops before the end of an append that wrote (the records? .+)$` | [Store](../../src/tests/gherkin/journal.rs) |

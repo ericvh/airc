@@ -155,6 +155,10 @@ pub enum Stored {
         /// Verified seat-transfer endorsements in their detached format.
         transfers: Vec<Vec<u8>>,
     },
+    /// An accepted envelope whose signed bytes and arrival time are in its
+    /// checkpoint row, which the same append wrote: each entry is written
+    /// once (ADR 0089). Journal version 37.
+    SavedEnvelope(MsgId),
 }
 
 impl Stored {
@@ -164,6 +168,33 @@ impl Stored {
             Self::Envelope(signed) | Self::TimedEnvelope { signed, .. } => Some(signed),
             _ => None,
         }
+    }
+
+    /// The signed entry of an envelope record, as [`Stored::envelope`]
+    /// gives it, and that of a [`Stored::SavedEnvelope`] read from its row
+    /// in `rows`.
+    pub fn envelope_in(&self, rows: &dyn crate::SavedRows) -> Option<Signed<Envelope>> {
+        match self {
+            Self::SavedEnvelope(id) => crate::channel::row_key(id)
+                .ok()
+                .and_then(|key| rows.row(&key))
+                .and_then(|value| crate::channel::held_in_row(&value))
+                .map(|(signed, _)| signed),
+            _ => self.envelope().cloned(),
+        }
+    }
+
+    /// For an envelope record of entry `id`, the key and value of the
+    /// entry's checkpoint row. A driver that appends the row, and
+    /// [`Stored::SavedEnvelope`] in place of the record, writes the entry
+    /// once; it then calls [`Node::rows_written`].
+    pub fn row(&self, id: &MsgId) -> Option<crate::Result<(Vec<u8>, Vec<u8>)>> {
+        let (signed, arrived_ms) = match self {
+            Self::Envelope(signed) => (signed, None),
+            Self::TimedEnvelope { signed, arrived_ms } => (signed, Some(*arrived_ms)),
+            _ => return None,
+        };
+        Some(crate::channel::entry_row(id, signed, arrived_ms).map_err(crate::Error::from))
     }
 }
 
@@ -296,6 +327,26 @@ impl Node {
                 self.require_migration_authority()?;
                 self.migrations
                     .restore_bootstrap_pin(bootstrap, &self.registry)?;
+            }
+            Stored::SavedEnvelope(id) => {
+                let missing = || airc_proto::Error::Invalid("a journal record names a missing row");
+                let value = self
+                    .saved_rows
+                    .as_ref()
+                    .zip(crate::channel::row_key(&id).ok())
+                    .and_then(|(rows, key)| rows.row(&key))
+                    .ok_or_else(missing)?;
+                let (signed, arrived_ms) =
+                    crate::channel::held_in_row(&value).ok_or_else(missing)?;
+                self.on_envelope(signed, Arrival::Written(arrived_ms));
+                if let Some(replica) = self
+                    .channels
+                    .values_mut()
+                    .find(|replica| replica.entry(&id).is_some())
+                    && replica.row_written(&id)
+                {
+                    replica.release_signed(&id);
+                }
             }
         }
         self.outbox.truncate(outbox);

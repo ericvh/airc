@@ -211,6 +211,9 @@ pub struct Node {
     /// Entries stored since the outbound datagrams were last taken, to be
     /// forwarded in shared frames.
     pushes: Vec<sync::QueuedPush>,
+    /// Entries whose rows the driver wrote, to leave memory once queued
+    /// pushes are sent.
+    written_rows: Vec<(ChannelId, MsgId)>,
     /// Entries recently sent to each peer, by channel.
     in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
     /// Peers whose earlier responses still wait in the driver's queue.
@@ -307,6 +310,7 @@ impl Node {
             saved_rows: None,
             bindings_sent: BTreeMap::new(),
             pushes: Vec::new(),
+            written_rows: Vec::new(),
             in_transit: BTreeMap::new(),
             bulk_waiting: BTreeSet::new(),
             pending_pages: BTreeMap::new(),
@@ -480,6 +484,7 @@ impl Node {
     /// Takes queued datagrams with any proof required by their authorization.
     pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
         self.send_pushes();
+        self.release_written_rows();
         std::mem::take(&mut self.outbox)
     }
 

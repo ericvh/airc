@@ -161,7 +161,7 @@ fn daemon_check_flags_unattributed_temporary_files_without_reading_or_copying_th
 
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 36, "upgrade": false, "backup": null,
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null,
             "temporary_files": {"state": names}})
     );
     assert_eq!(
@@ -190,7 +190,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 36, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -204,7 +204,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 36, "reads_version": 36, "upgrade": false, "backup": null
+        "journal_version": airc_store::VERSION, "reads_version": airc_store::VERSION, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -215,7 +215,10 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 36\n"
+        format!(
+            "Local file formats checked\nJournal: format version {}\n",
+            airc_store::VERSION
+        )
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -464,7 +467,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     let to_text = to.to_str().unwrap().to_owned();
     let made = carol.json(&["daemon", "backup", "--to", &to_text]);
     assert_eq!(made["dir"], to_text.as_str());
-    assert_eq!(made["journal_version"], 36);
+    assert_eq!(made["journal_version"], airc_store::VERSION);
     let files: Vec<String> = made["files"]
         .as_array()
         .unwrap()
@@ -504,9 +507,10 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         carol.plain(&["daemon", "backup", "--to", &second], None),
         (
             format!(
-                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 36\n",
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version {}\n",
                 carol.dir.display(),
-                files.len()
+                files.len(),
+                airc_store::VERSION
             ),
             String::new(),
             0

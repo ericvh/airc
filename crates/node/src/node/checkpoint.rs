@@ -328,6 +328,31 @@ impl Node {
         self.write_checkpoint(false, |parts| encode_current_state(parts))
     }
 
+    /// Notes that the driver appended the rows of these newly stored
+    /// entries, as [`Stored::row`] gave them, in place of their envelope
+    /// records: the next checkpoint does not write them again. Their signed
+    /// envelopes leave memory once [`Node::take_outbound`] has sent them
+    /// on (ADR 0089).
+    pub fn rows_written(&mut self, ids: &[(ChannelId, MsgId)]) {
+        for (channel, id) in ids {
+            if let Some(replica) = self.channels.get_mut(channel)
+                && replica.row_written(id)
+            {
+                self.written_rows.push((channel.clone(), id.clone()));
+            }
+        }
+    }
+
+    /// Lets the signed envelopes of the entries [`Node::rows_written`]
+    /// noted leave memory.
+    pub(super) fn release_written_rows(&mut self) {
+        for (channel, id) in std::mem::take(&mut self.written_rows) {
+            if let Some(replica) = self.channels.get_mut(&channel) {
+                replica.release_signed(&id);
+            }
+        }
+    }
+
     /// Reads the signed envelopes of saved entries back from `rows`, the
     /// rows of the checkpoints this node's driver stores, instead of
     /// keeping them in memory. Call it before [`Node::restore_checkpoint`]:
@@ -659,7 +684,22 @@ impl Node {
                 replica.read_saved_rows(rows);
             }
         }
+        // Rows the driver wrote with the tail's records are restored as the
+        // tail replays: only the entries the state orders come from rows.
+        let ordered: std::collections::HashSet<&MsgId> = snapshot
+            .channels
+            .values()
+            .flat_map(|replica| replica.ordered_ids())
+            .collect();
+        let mut rows = Vec::new();
         for (key, value) in &checkpoint.rows {
+            let id: MsgId = airc_proto::decode_strict(key)?;
+            if ordered.contains(&id) {
+                rows.push((key, value));
+            }
+        }
+        drop(ordered);
+        for (key, value) in rows {
             let (id, entry) = decode_row(key, value)?;
             let replica = snapshot
                 .channels

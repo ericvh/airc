@@ -31,7 +31,9 @@ pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
-pub(crate) use checkpoint::{decode_row, inline_key_indexes, row_key, version_3};
+pub(crate) use checkpoint::{
+    decode_row, entry_row, held_in_row, inline_key_indexes, row_key, version_3,
+};
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
 pub(crate) use replication::MailboxAccess;
@@ -53,9 +55,11 @@ pub(crate) type IdMap<V> = HashMap<MsgId, V, hashlink::DefaultHashBuilder>;
 /// first beyond [`MAX_OPENED`].
 pub(crate) type OpenedBodies = hashlink::LinkedHashMap<MsgId, Body, hashlink::DefaultHashBuilder>;
 
-/// Most decrypted bodies a replica keeps. A body dropped is decrypted
-/// again when it is next read (ADR 0089).
-pub(crate) const MAX_OPENED: usize = 4_096;
+/// Most decrypted bodies a replica keeps: five pages of
+/// `airc_api::api::MAX_PAGE`, about 250 KB. A body dropped is decrypted
+/// again when it is next read, which costs microseconds; a hybrid body
+/// kept costs about 500 bytes (ADR 0089).
+pub(crate) const MAX_OPENED: usize = 512;
 
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;

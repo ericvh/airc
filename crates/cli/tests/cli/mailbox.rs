@@ -108,6 +108,9 @@ impl Mailbox {
             TransportKind::Iroh,
             Box::new(OsEntropy),
         );
+        if let Some(rows) = contents.rows {
+            replica.read_saved_rows(rows);
+        }
         replica
             .restore_journal(contents.checkpoint.as_ref(), contents.records)
             .unwrap();

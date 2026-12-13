@@ -119,7 +119,31 @@ Feature: Checkpoints
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged
 
-  Rule: A row reader reads the rows of the latest committed checkpoint by key
+  Rule: An append can change rows with its records
+
+    An append changes rows as a checkpoint does, in the same transaction as its records. A later checkpoint keeps the rows that it does not name.
+
+    Scenario: A checkpoint keeps the rows of an earlier append that it does not name
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the caller writes the checkpoint "state"
+      And the caller opens the log again
+      Then the log gives these rows:
+        | Key | Value |
+        | a   | one   |
+
+    Scenario: The log gives the record and the row of one append
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the caller opens the log again
+      Then the log gives the record "names a"
+      And the log gives these rows:
+        | Key | Value |
+        | a   | one   |
+
+  Rule: A row reader reads the committed rows by key
 
     A row reader has a connection of its own: its reads wait neither for appends nor for compaction.
 
@@ -144,3 +168,11 @@ Feature: Checkpoints
         | put    | a   | two   |
       And the row reader reads the row "a"
       Then the row reader gives "two"
+
+    Scenario: A row reader reads a row that an append put
+      Given the caller has a row reader of the log
+      When the caller appends the record "names a" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      And the row reader reads the row "a"
+      Then the row reader gives "one"

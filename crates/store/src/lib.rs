@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 36;
+pub const VERSION: u32 = 37;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -124,7 +124,7 @@ pub struct PrivateRow<const WIDTH: usize> {
     pub value: Option<Vec<u8>>,
 }
 
-/// A change a checkpoint makes to one row.
+/// A change a checkpoint or an append makes to one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change<'a> {
     /// Stores the value under the key, replacing any earlier one.
@@ -383,6 +383,10 @@ fn step(
         // digest on closure. Both are new sealed state variants. Existing
         // encrypted rows, replica checkpoints and records need no rewrite.
         35 => Ok(()),
+        // 37: an append can put rows, and a record can name an entry by
+        // the row its append put. Existing checkpoints, rows and records
+        // keep their meaning and need no rewrite.
+        36 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -645,13 +649,46 @@ impl Log {
         records: impl IntoIterator<Item = &'a [u8]>,
         private: impl IntoIterator<Item = Change<'state>>,
     ) -> Result<(), Error> {
+        self.append_with_rows(records, None, private)
+    }
+
+    /// Appends records, applies row changes and private state changes in
+    /// the same transaction. A row put here is kept by later checkpoints
+    /// that do not name it, and read by [`Log::row_reader`] once the
+    /// transaction commits, so that a record can name it instead of
+    /// holding its value.
+    pub fn append_with_rows<'a, 'row, 'state>(
+        &mut self,
+        records: impl IntoIterator<Item = &'a [u8]>,
+        rows: impl IntoIterator<Item = Change<'row>>,
+        private: impl IntoIterator<Item = Change<'state>>,
+    ) -> Result<(), Error> {
         let sqlite = sqlite_at(&self.path);
         let mut records = records.into_iter().peekable();
+        let mut rows = rows.into_iter().peekable();
         let mut private = private.into_iter().peekable();
-        if records.peek().is_none() && private.peek().is_none() {
+        if records.peek().is_none() && rows.peek().is_none() && private.peek().is_none() {
             return Ok(());
         }
         let transaction = self.connection.transaction().map_err(&sqlite)?;
+        if rows.peek().is_some() {
+            let mut put = transaction
+                .prepare_cached(
+                    "INSERT INTO rows (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                )
+                .map_err(&sqlite)?;
+            let mut delete = transaction
+                .prepare_cached("DELETE FROM rows WHERE key = ?1")
+                .map_err(&sqlite)?;
+            for change in rows {
+                match change {
+                    Change::Put(key, value) => put.execute([key, value]),
+                    Change::Delete(key) => delete.execute([key]),
+                }
+                .map_err(&sqlite)?;
+            }
+        }
         if records.peek().is_some() {
             let mut insert = transaction
                 .prepare_cached("INSERT INTO records (record) VALUES (?1)")
