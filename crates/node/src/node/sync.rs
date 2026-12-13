@@ -13,7 +13,7 @@ use airc_proto::{
 };
 
 use super::ingest::Arrived;
-use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, OutboundDatagram, Stored};
+use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, OutboundDatagram, Stored, bounded};
 use crate::channel::{MailboxAccess, Pacing};
 
 /// Bound on the bytes a signed envelope adds to its payload: the payload's
@@ -63,6 +63,20 @@ const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
 const PAGES_PER_SYNC: usize = 4;
 const BINDINGS_PER_FRAME: usize = 32;
+/// Longest time a peer goes without this node's transport bindings while
+/// rounds continue, in case a frame that carried them was lost.
+const BINDINGS_RESEND_MS: u64 = 60_000;
+
+/// When this node last sent its transport bindings to a peer.
+pub(super) struct BindingsSent {
+    at_ms: u64,
+    /// The identities bound then, with their expiries.
+    bound: Vec<(PublicKey, u64)>,
+    /// Whether the peer has since summarized a page with held positions,
+    /// which it does only for a channel it shares with an identity it
+    /// knows of this node.
+    acknowledged: bool,
+}
 /// Retry direct channel discovery if a peer restores an older journal.
 const DIRECT_SUMMARY_TTL_MS: u64 = 60_000;
 /// The daemon's interval between maintenance rounds. A node that started
@@ -601,6 +615,24 @@ impl Node {
             }
         }
         let identities: BTreeSet<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
+        // A participant's page with held positions shows it knows an
+        // identity of this node. A keyless mailbox has no identities and
+        // summarizes to any peer it serves, so it never acknowledges. A
+        // peer that summarizes nothing although they share a channel does
+        // not know this node: it restarted or missed the frame with them.
+        if let Some(sent) = self.bindings_sent.get_mut(from) {
+            if !identities.is_empty() && summaries.iter().any(|summary| !summary.have.is_empty()) {
+                sent.acknowledged = true;
+            } else if !reply
+                && summaries.is_empty()
+                && self
+                    .channels
+                    .values_mut()
+                    .any(|replica| replica.shared_with(&identities))
+            {
+                sent.acknowledged = false;
+            }
+        }
         let mut out = Vec::new();
         let mut mailbox_reports = Vec::new();
         // A peer cannot summarize an unopened direct channel. For an open
@@ -1097,6 +1129,41 @@ impl Node {
                 local.binding = Some((binding.not_after_ms, signed));
             }
             bindings.extend(local.binding.as_ref().map(|(_, signed)| signed.clone()));
+        }
+        // A peer keeps bindings until they expire, so they are sent until
+        // the peer shows it holds them, when an identity is added, removed
+        // or renewed, and at least every minute, not in every frame
+        // (ADR 0089).
+        let bound: Vec<(PublicKey, u64)> = self
+            .locals
+            .iter()
+            .filter_map(|(identity, local)| {
+                local
+                    .binding
+                    .as_ref()
+                    .map(|(expires, _)| (identity.clone(), *expires))
+            })
+            .collect();
+        let due = self.bindings_sent.get(peer).is_none_or(|sent| {
+            !sent.acknowledged
+                || sent.bound != bound
+                || now_ms.saturating_sub(sent.at_ms) >= BINDINGS_RESEND_MS
+        });
+        if due {
+            if bounded::make_room(&mut self.bindings_sent, peer, bounded::MAX_PEERS, |sent| {
+                Some(sent.at_ms)
+            }) {
+                self.bindings_sent.insert(
+                    peer.clone(),
+                    BindingsSent {
+                        at_ms: now_ms,
+                        bound,
+                        acknowledged: false,
+                    },
+                );
+            }
+        } else {
+            bindings.clear();
         }
         let peers = &self.peers;
         let mailbox_scope = self.mailbox_scope.as_ref();

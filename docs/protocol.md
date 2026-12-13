@@ -809,9 +809,16 @@ byte comes first, followed by the encoding.
 - On `Sync`, a peer records the identities whose bindings name the sending
   endpoint and are unexpired and authorized. Each use of a cached binding
   for summaries, pushed entries, or history fetches checks its expiry.
-  A sender repeats its bindings in every `Sync` frame; a node verifies the
-  signature of the same bytes once, keeping the 256 bindings received
-  most recently, and checks expiry, endpoint, and authorization each time.
+  A sender includes its bindings in the frames of a round until the peer
+  shows it holds them, by summarizing a page with held positions to the
+  sender, which it does only for an identity it knows; again when an
+  identity is added, removed or renewed; when a peer that shares a
+  channel with it sends a `Sync` without summaries; and at least every
+  60 s. A keyless mailbox has no identities and never shows it, so it
+  receives them in every round ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
+  A node verifies the signature of the same bytes once, keeping the 256
+  bindings received most recently, and checks expiry, endpoint, and
+  authorization each time.
   The peer sends the envelopes the sender lacks and may read and answers
   with its own `Sync` unless `reply` is set, or unless it started a sync
   round that carried a summary page to the sender in the past 2 s: its

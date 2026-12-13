@@ -202,6 +202,9 @@ pub struct Node {
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     /// When this node last started a sync round with each peer.
     own_rounds: BTreeMap<PeerId, u64>,
+    /// When this node last sent its transport bindings to each peer, their
+    /// latest expiry then, and whether the peer has shown it holds them.
+    bindings_sent: BTreeMap<PeerId, sync::BindingsSent>,
     /// Entries recently sent to each peer, by channel.
     in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
     /// Peers whose earlier responses still wait in the driver's queue.
@@ -295,6 +298,7 @@ impl Node {
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
             own_rounds: BTreeMap::new(),
+            bindings_sent: BTreeMap::new(),
             in_transit: BTreeMap::new(),
             bulk_waiting: BTreeSet::new(),
             pending_pages: BTreeMap::new(),

@@ -301,8 +301,10 @@ fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: Str
     c.world.node(&a).take_outbox();
     c.world.node(&b).take_outbox();
     c.world.node(&a).sync(&b, now).unwrap();
+    let mut summary = Vec::new();
     for datagram in c.world.node(&a).take_outbox() {
         if datagram.to == b {
+            summary.extend(Wire::from_bytes(&datagram.bytes).ok());
             c.world.node(&b).handle(&datagram, now);
         }
     }
@@ -337,6 +339,16 @@ fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: Str
         }
     }
     s.last_answer = frames;
+    s.last_summary = summary;
+}
+
+#[then(regex = r"^the summary carries (no transport bindings|transport bindings)$")]
+fn summary_bindings(s: &mut Scenario, content: String) {
+    let bound = s
+        .last_summary
+        .iter()
+        .any(|wire| matches!(wire, Wire::Sync { bindings, .. } if !bindings.is_empty()));
+    assert_eq!(bound, content == "transport bindings");
 }
 
 #[then(

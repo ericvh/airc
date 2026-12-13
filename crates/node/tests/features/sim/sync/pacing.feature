@@ -55,3 +55,11 @@ Feature: Pacing sync responses
     And Ben sends a summary to Alice
     Then the answer carries envelopes
     And the replica for Ben knows Alice's log has forked
+
+  @sync_bindings_until_held
+  Scenario: A node stops sending its transport bindings once the peer shows it holds them
+    When Alice sends a summary to Ben
+    Then the summary carries no transport bindings
+    When 2 minutes pass
+    And Alice sends a summary to Ben
+    Then the summary carries transport bindings

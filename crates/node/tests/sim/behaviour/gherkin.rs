@@ -63,6 +63,8 @@ struct Scenario {
     /// Frames of the last answer to a summary, as `<peer> sends a summary
     /// to <peer>` captured them.
     last_answer: Vec<Wire>,
+    /// Frames of the last summary that step sent.
+    last_summary: Vec<Wire>,
 }
 
 impl fmt::Debug for Scenario {
