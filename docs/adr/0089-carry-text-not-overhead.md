@@ -3,14 +3,16 @@
 ## Status
 
 Proposed on 2026-12-13, extended the same day with a trace of every path
-an entry takes, and implemented the same day in part. Steps 1, 2, 4, 5, 6
-and 7 are implemented; envelope version 22, which step 7 needs and
-earlier builds cannot read, was agreed the same day. Step 3 keeps signed
-bytes out of memory; its gate needs the compact entries its section
-designs. Of step 8, verifying at the head was weighed and is not adopted;
-signing runs is proposed in [ADR 0090](0090-signed-runs.md). Step 9 is
-implemented in part. [Outcome](#outcome) gives the results, the gates met
-and missed, and what remains.
+an entry takes, and implemented the same day. Steps 1 to 8 are
+implemented; envelope version 22, which step 7 needs and earlier builds
+cannot read, was agreed the same day. Step 3 met its gate without the
+compact entry of its design. Of step 8, verifying at the head was weighed
+and is not adopted; signing runs is decided in
+[ADR 0090](0090-signed-runs.md). Step 9 is implemented in part. Of the
+gates, step 1's three are missed: the footprint against the live heap,
+allocations per entry, and tail replay against a checkpoint row.
+[Outcome](#outcome) gives the results, the gates met and missed, and what
+remains.
 
 > "So 606 MB of footprint went to exchanging 32 MB that carried 0.65 MB of
 > text. Classic moved 6.0 MB with a 37 MB footprint."
@@ -410,30 +412,46 @@ Medians of three alternating runs.
 | Local API page, per message | 520 B | 386 B | 8,593 B | 395 B |
 | Receiver allocations (2,000 messages) | | | 196 KB | 79 KB |
 
+With signed runs and the later steps (`1cedd3da`), against the same
+`df189318`; bytes, CPU, catch-up, heap, footprint and state are medians
+of three alternating runs:
+
+| Per message, 4,000 messages | Classic before | Classic now | Hybrid before | Hybrid now |
+|---|---:|---:|---:|---:|
+| Bytes on loopback | 1,324 | 1,213 | 6,388 | 1,757 |
+| Receiver CPU | 223 µs | 142 µs | 1,290 µs | 125 µs |
+| Catch-up, total | 3.1 s | 3.2 s | 15.9 s | 3.0 s |
+| Receiver live heap, total | 19.2 MB | 10.4 MB | 53.3 MB | 11.1 MB |
+| Receiver footprint, total | 33.6 MB | 18.6 MB | 198.8 MB | 24.4 MB |
+| Receiver state on disk | about 1,100 B | 793 B | about 6,400 B | 1,310 B |
+| Local API page, per message | 520 B | | 8,593 B | 290 B |
+| Receiver allocations (2,000 messages, one run) | | | 196 KB | 55 KB |
+
 Receiver state on disk, as `du` reports it, was unchanged at `3fc9008f`:
 about 1.1 KB per classic and 6.4 KB per hybrid message. Rows that leave
 out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 
 | Step | Gate | Result | Met |
 |---|---|---|---|
-| 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic at `3fc9008f`; 1.95 and 1.80 at `8cf8d2e9`, as the heap fell and the footprint, its peak during catch-up, did not | No |
-| 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB; 74 KiB at `8cf8d2e9` | No |
-| 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages, tail replayed from rows as a daemon writes it (`b13dca60`): 5.1 µs per classic and 10.1–10.5 µs per hybrid record, from 49 and 867, against 1.7 and 4.2 µs per row: 2.9 and 2.5 times. With the first read, which decrypts what a row restore left sealed: 1.5 and 1.3 times | No |
+| 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic at `3fc9008f`; 2.19 and 1.79 at `f86d383f`: the heap fell and the footprint, the peak of catch-up, did not, and batches of whole runs raised the hybrid peak | No |
+| 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB at `a127bd17`; 55 KiB at `1cedd3da` | No |
+| 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages, tail replayed from rows as a daemon writes it: 5.1 µs per classic and 9.6 µs per hybrid record at `1cedd3da`, from 49 and 867, against 1.74 and 4.13 µs per row: 2.9 and 2.3 times; at 20,000 classic messages 2.3 times. With the first read, which decrypts what a row restore left sealed: 1.4 and 1.2 times | No |
 | 2 | Hybrid receiver CPU per entry at most 1.0 ms | 662 µs | Yes |
 | 2 | Hybrid signing at most 1.0 ms | 479 µs, with `p384`'s precomputed table of the generator; it keeps RFC 6979 nonces, which AWS-LC's signing does not | Yes |
 | 3 | Live heap per held entry at most 1 KiB | What grows with each held entry, attributed from live allocations between 1,000 and 3,000 messages (`8cf8d2e9`): about 940 bytes hybrid and 965 classic, from 12.2 KB. Caches with fixed caps fill over that range and add 485 and 1,124 bytes per entry to the slope of the total: SQLite's page cache, the inspection ring and the zstd context | Yes, counting fixed caches as the fixed cost the design names them |
 | 4 | Checkpoint state per hybrid entry at most 300 bytes | 116 bytes | Yes |
 | 4 | One write per entry | Its row, with a tail record that names it | Yes |
 | 4 | Receiver state on disk per hybrid entry about 2 KB less | 4,438 bytes per message from 6,373, rows naming their author (`6b85b61e`) | Yes |
-| 5 | Hybrid wire bytes per entry about 2 KB less | About 1.8 KB less in a batch of eight; 1.3 KB less in the run, whose live pushes carry one entry per frame | In batches |
+| 5 | Hybrid wire bytes per entry about 2 KB less | About 1.8 KB less in a batch of eight at `3fc9008f`; 4.6 KB less with signed runs, 1,757 bytes per message from 6,388 (`f86d383f`) | Yes |
 | 5 | Summary bytes per hybrid author at most 120 | At most 120 | Yes |
-| 6 | A page of 1,000 hybrid messages at most 300 KB | 317 KB with default fields left out (`ab76aa1d`), from 395 KB | No |
+| 6 | A page of 1,000 hybrid messages at most 300 KB | 290 KB, with a chat message's kind and a self-owned author's owner left out too (`026c0e33`), from 395 KB | Yes |
 | 7 | A key update for 256 hybrid recipients at most 350 KB | 327 KB, from 840 KB (`3c398bb7`) | Yes |
 | 8 | Hybrid bytes per entry at most twice classic | 1.45 times with signed runs ([ADR 0090](0090-signed-runs.md#outcome)), from 3.9 | Yes |
 | 8 | Hybrid CPU per entry at most three times classic | 0.9 times with signed runs, from 2.8 | Yes |
 
 In the yardstick's terms: the hybrid receiver's footprint went from 199
-MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
+MB to 24 MB, against 7.0 MB on the wire, from 25.6 MB, carrying 0.52 MB
+of text.
 
 ### Remaining
 
@@ -442,9 +460,13 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   retry key, about 135. Views, indexes and the checkpoint state name
   entries by arrival index (`0f3d38ce`, `8cf8d2e9`). The decrypted bodies
   are bounded at 512 per replica.
-- Allocations per entry: transport receive buffers, about 16 KiB; ML-DSA
-  signature decoding, about 7 KiB; each decryption's associated data, which
-  encodes the author's full key, about 6 KiB.
+- Allocations per hybrid entry, 55 KiB: joining a sync batch rebuilds each
+  run entry's whole proof, the run's 3.4 KB signature included, about 19
+  KiB, as `Signed` holds an entry's signature as bytes of its own; the
+  envelope's signing input and its decoded author key, each holding the
+  2 KB key, about 9 KiB; each decryption's associated data, which encodes
+  the key too, 2 KiB. A `Signed` that shares a run's signature among its
+  entries, and keys decoded once per batch, are the route to 30 KiB.
 - Fixed costs: SQLite's page cache and the reused zstd context, 1 MB each,
   and the daemon's inspection ring of up to 32,768 events, about 250 bytes
   each for a recorded message. A journal opens by reading every row into
@@ -454,8 +476,6 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
 - The daemon sends after each API request, so a sender's writes leave one
   per frame. Grouping the appends and sends of requests that arrive
   together would let them share frames and keys.
-- Pages: the text and the message ID are most of the 395 bytes; reaching
-  300 needs another page encoding.
 - Replaying a tail record runs the admission of a received entry,
   decryption included, which revision state relies on; a checkpoint row
   restores the entry directly. Of what remains, Poly1305 over associated
@@ -472,8 +492,12 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   order, in about forty runs of builds from step 9 on: the outbox sends
   several datagrams to one peer at once. Whether earlier builds do the
   same is not established.
-- Step 8, as [ADR 0090](0090-signed-runs.md) decides; and the rest of
-  step 9.
+- The footprint: a hybrid catch-up decodes batches of up to 64 entries,
+  each with its key and its run's signature joined, while the entries of
+  the previous ones are stored; the peak, not the live heap, sets the
+  footprint. Decoding a batch's entries one at a time as they are stored
+  would bound it by one entry.
+- The rest of step 9.
 
 ## Consequences
 
