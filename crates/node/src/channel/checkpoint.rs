@@ -57,10 +57,12 @@ struct RunHeld {
 
 /// The name of a run's signature, which keys the row that holds it.
 fn run_name(signature: &Signature) -> KeyFingerprint {
-    KeyFingerprint::of(
-        "airc/run-signature/v1",
-        &[&signature.suite.0.to_be_bytes(), &signature.bytes],
-    )
+    run_name_of(signature.suite, &signature.bytes)
+}
+
+/// [`run_name`] of a signature of `suite` with `bytes`.
+fn run_name_of(suite: airc_crypto::SuiteId, bytes: &[u8]) -> KeyFingerprint {
+    KeyFingerprint::of("airc/run-signature/v1", &[&suite.0.to_be_bytes(), bytes])
 }
 
 /// The key of the row that holds the signature `run` names, of `channel`.
@@ -77,30 +79,28 @@ pub(crate) fn run_row_of(key: &[u8]) -> Option<(ChannelId, KeyFingerprint)> {
 }
 
 impl RunHeld {
-    /// The entry's row state and its run's signature, for an entry whose
-    /// signature is a run proof; `None` for any other.
-    fn of(
-        signed: &Signed<Envelope>,
+    /// The entry's row state, for an entry of `author` whose signature is
+    /// a run proof, and the proof read in place; `None` for any other.
+    fn of<'a>(
+        signed: &'a Signed<Envelope>,
+        author: &PublicKey,
         arrived_ms: Option<u64>,
-    ) -> Option<(Self, PublicKey, Signature)> {
+    ) -> Option<(Self, airc_proto::RunProofView<'a>)> {
         if signed.payload().first() != Some(&airc_proto::RUN_ENVELOPE_VERSION) {
             return None;
         }
-        let proof = airc_proto::RunProof::decode(signed.signature()).ok()?;
-        let (payload, author) = airc_proto::cut_author(signed.payload())?;
-        Some((
-            Self {
-                author: airc_proto::author_name(&author),
-                payload,
-                first: proof.first,
-                count: proof.count,
-                path: proof.path,
-                run: run_name(&proof.signature),
-                arrived_ms,
-            },
-            author,
-            proof.signature,
-        ))
+        let proof = airc_proto::RunProofView::of(signed.signature()).ok()?;
+        let payload = airc_proto::cut_author_key(signed.payload())?;
+        let held = Self {
+            author: airc_proto::author_name(author),
+            payload,
+            first: proof.first(),
+            count: proof.count(),
+            path: Vec::new(),
+            run: run_name_of(signed.signature().suite, proof.signature_bytes()),
+            arrived_ms,
+        };
+        Some((held, proof))
     }
 
     /// The signed envelope, with the author's key and the run's signature
@@ -164,17 +164,14 @@ struct KeylessHeld {
 }
 
 impl KeylessHeld {
-    fn of(signed: &Signed<Envelope>, arrived_ms: Option<u64>) -> Option<(Self, PublicKey)> {
-        let (payload, author) = airc_proto::cut_author(signed.payload())?;
-        Some((
-            Self {
-                author: airc_proto::author_name(&author),
-                payload,
-                signature: signed.signature().clone(),
-                arrived_ms,
-            },
-            author,
-        ))
+    /// The row state of an entry of `author` held with `signed`.
+    fn of(signed: &Signed<Envelope>, author: &PublicKey, arrived_ms: Option<u64>) -> Option<Self> {
+        Some(Self {
+            author: airc_proto::author_name(author),
+            payload: airc_proto::cut_author_key(signed.payload())?,
+            signature: signed.signature().clone(),
+            arrived_ms,
+        })
     }
 
     /// The signed envelope, with the key of the author the row names.
@@ -273,12 +270,21 @@ pub(crate) fn row_key(id: &MsgId) -> airc_proto::Result<Vec<u8>> {
 
 /// The row of an entry, and for one held with its signed envelope the row
 /// that holds its author's key, which the entry's row leaves out.
+/// The rows of authors' keys and runs' signatures the store holds: those
+/// [`entry_rows`] leaves out, and notes as it writes the others.
+struct Saved<'a> {
+    authors: &'a mut std::collections::HashSet<KeyFingerprint>,
+    runs: &'a mut std::collections::HashSet<KeyFingerprint>,
+}
+
 fn entry_rows(
     id: &MsgId,
     entry: &Entry,
     signed: Option<&Signed<Envelope>>,
+    mut saved: Option<Saved<'_>>,
 ) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let key = row_key(id)?;
+    let (author, channel) = (&entry.envelope.author, &entry.envelope.channel);
     let arrival = u32::try_from(entry.arrival)
         .map_err(|_| airc_proto::Error::Invalid("an entry has no arrival index"))?;
     // Inside [`order_ids`], rows as versions 3 to 18 wrote them.
@@ -289,27 +295,44 @@ fn entry_rows(
             EntryState::Placed(arrival, Box::new(state))
         }
     };
+    // The row of the author's key, or of a run's signature, is written
+    // unless the store holds it.
     if !ORDER_IDS.get()
         && let Some(signed) = signed
-        && let Some((held, author, run)) = RunHeld::of(signed, entry.arrived_ms)
+        && let Some((mut held, proof)) = RunHeld::of(signed, author, entry.arrived_ms)
     {
-        let channel = &entry.envelope.channel;
-        let run_row = (run_row_key(channel, &held.run)?, encode(&run)?);
+        let mut rows = Vec::with_capacity(3);
+        if saved
+            .as_mut()
+            .is_none_or(|saved| saved.authors.insert(held.author))
+        {
+            rows.push(author_row(channel, author)?);
+        }
+        if saved
+            .as_mut()
+            .is_none_or(|saved| saved.runs.insert(held.run))
+        {
+            let run = Signature::new(signed.signature().suite, proof.signature_bytes().to_vec());
+            rows.push((run_row_key(channel, &held.run)?, encode(&run)?));
+        }
+        held.path = proof.into_path();
         let state = place(EntryState::<(), ()>::RunKeyless(held));
-        return Ok(vec![
-            (key, encode(&state)?),
-            author_row(channel, &author)?,
-            run_row,
-        ]);
+        rows.insert(0, (key, encode(&state)?));
+        return Ok(rows);
     }
     if let Some(signed) = signed
-        && let Some((keyless, author)) = KeylessHeld::of(signed, entry.arrived_ms)
+        && let Some(keyless) = KeylessHeld::of(signed, author, entry.arrived_ms)
     {
+        let name = keyless.author;
         let state = place(EntryState::<(), ()>::Keyless(keyless));
-        return Ok(vec![
-            (key, encode(&state)?),
-            author_row(&entry.envelope.channel, &author)?,
-        ]);
+        let mut rows = vec![(key, encode(&state)?)];
+        if saved
+            .as_mut()
+            .is_none_or(|saved| saved.authors.insert(name))
+        {
+            rows.push(author_row(channel, author)?);
+        }
+        return Ok(rows);
     }
     let state = match (signed, entry.arrived_ms) {
         (Some(signed), None) => EntryState::Held(signed),
@@ -675,7 +698,7 @@ impl Channel {
                         .ok_or(airc_proto::Error::Invalid("a saved row cannot be read"))?,
                 ),
             };
-            entry_rows(id, entry, signed.as_ref())
+            entry_rows(id, entry, signed.as_ref(), None)
         };
         let mut all_rows = BTreeMap::new();
         let mut add = |rows: Vec<(Vec<u8>, Vec<u8>)>| all_rows.extend(rows);
@@ -703,21 +726,17 @@ impl Channel {
             .entries
             .get(id)
             .ok_or(airc_proto::Error::Invalid("no such entry"))?;
-        let rows = entry_rows(id, entry, Some(signed))?;
         // The rows of authors' keys and runs' signatures this process
         // wrote before are not written again.
-        Ok(rows
-            .into_iter()
-            .filter(|(key, _)| {
-                if let Some((_, author)) = author_row_of(key) {
-                    return self.saved_authors.insert(author);
-                }
-                if let Some((_, run)) = run_row_of(key) {
-                    return self.saved_runs.insert(run);
-                }
-                true
-            })
-            .collect())
+        entry_rows(
+            id,
+            entry,
+            Some(signed),
+            Some(Saved {
+                authors: &mut self.saved_authors,
+                runs: &mut self.saved_runs,
+            }),
+        )
     }
 
     /// Keys of the rows of every held entry and of the rows that hold its

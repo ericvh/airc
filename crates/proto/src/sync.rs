@@ -26,7 +26,7 @@ pub const KEYLESS_WIRE_VERSION: u8 = 11;
 /// Most author names [`author_name`] keeps; at the bound all are dropped.
 const MAX_AUTHOR_NAMES: usize = 4_096;
 
-pub use keyless::{cut_author, join_author, payload_channel};
+pub use keyless::{cut_author, cut_author_key, join_author, payload_channel};
 
 /// The name of `key` in a sync 11 summary: a SHA-384 fingerprint of its
 /// suite and bytes, 48 bytes instead of up to 2 KB. Kept per process, as a
@@ -894,6 +894,18 @@ mod keyless {
     pub fn cut_author(payload: &[u8]) -> Option<(Vec<u8>, PublicKey)> {
         let (start, end, author) = author_span(payload)?;
         Some(([&payload[..start], &payload[end..]].concat(), author))
+    }
+
+    /// [`cut_author`] without the key, which it does not decode: for a
+    /// caller that holds the key already.
+    pub fn cut_author_key(payload: &[u8]) -> Option<Vec<u8>> {
+        let (_, rest) = postcard::take_from_bytes::<u8>(payload).ok()?;
+        let (_, rest) = postcard::take_from_bytes::<ChannelId>(rest).ok()?;
+        let start = payload.len() - rest.len();
+        let (_, rest) = postcard::take_from_bytes::<airc_crypto::SuiteId>(rest).ok()?;
+        let (_, rest) = postcard::take_from_bytes::<&[u8]>(rest).ok()?;
+        let end = payload.len() - rest.len();
+        Some([&payload[..start], &payload[end..]].concat())
     }
 
     /// The channel an envelope payload names, whole or cut by

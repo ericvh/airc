@@ -45,6 +45,18 @@ pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T>
     Ok(value)
 }
 
+/// [`decode_strict`] for a value that borrows from `bytes`.
+pub(crate) fn decode_strict_borrowed<'a, T: Serialize + serde::Deserialize<'a>>(
+    bytes: &'a [u8],
+) -> Result<T> {
+    let (value, rest) =
+        postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
+    if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {
+        return Err(Error::NonCanonical);
+    }
+    Ok(value)
+}
+
 /// Decodes `bytes` and rejects trailing bytes, without checking that the
 /// input is the canonical encoding. For containers that are never hashed
 /// or signed, such as a datagram: each signed value inside keeps its

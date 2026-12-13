@@ -70,7 +70,7 @@ pub use quorum::{
 };
 pub use revision::{Reason, ReasonCode, Visibility, check_edit};
 pub use rotation::Rotation;
-pub use run::{RunProof, run_pays};
+pub use run::{ProofView as RunProofView, RunProof, run_pays};
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{
     ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,
@@ -78,8 +78,8 @@ pub use subchannel::{
 pub use sync::{
     AuthorLog, BARE_WIRE_VERSION, BareLog, JoinRequest, KEYLESS_WIRE_VERSION, LogWindow,
     MIN_WIRE_VERSION, NamedBare, NamedLog, NamedSummary, PeerRelease, Summary, SyncParts,
-    VersionNotice, WIRE_VERSION, Wire, author_name, cut_author, join_author, payload_channel,
-    supports_wire_version,
+    VersionNotice, WIRE_VERSION, Wire, author_name, cut_author, cut_author_key, join_author,
+    payload_channel, supports_wire_version,
 };
 
 /// Workspace release version with commit metadata when built from a Git checkout.

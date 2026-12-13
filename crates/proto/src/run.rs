@@ -70,6 +70,65 @@ impl RunProof {
     }
 }
 
+/// A run proof read in place from an entry's signature bytes, the run's
+/// signature left in them: what verifying an entry of a run checked before
+/// needs, without copying the signature.
+#[derive(Serialize, Deserialize)]
+pub struct ProofView<'a> {
+    first: u64,
+    count: u32,
+    path: Vec<Digest>,
+    #[serde(borrow)]
+    signature: SignatureView<'a>,
+}
+
+/// A signature's suite and bytes, borrowed: encoded as [`Signature`] is.
+#[derive(Serialize, Deserialize)]
+struct SignatureView<'a> {
+    suite: airc_crypto::SuiteId,
+    #[serde(borrow)]
+    bytes: &'a [u8],
+}
+
+impl<'a> ProofView<'a> {
+    /// The proof an entry's signature holds, checked as [`RunProof::decode`]
+    /// checks it.
+    pub fn of(signature: &'a Signature) -> Result<Self> {
+        let proof: Self = crate::encoding::decode_strict_borrowed(&signature.bytes)?;
+        if proof.signature.suite != signature.suite {
+            return Err(Error::Invalid(
+                "a run proof's signature is of another suite",
+            ));
+        }
+        if proof.count == 0 {
+            return Err(Error::Invalid("an empty run"));
+        }
+        check_max("run entries", limits::MAX_RUN_ENTRIES, proof.count as usize)?;
+        check_max("run path", path_bound(), proof.path.len())?;
+        Ok(proof)
+    }
+
+    /// The run's signature bytes, in the entry's signature.
+    pub fn signature_bytes(&self) -> &'a [u8] {
+        self.signature.bytes
+    }
+
+    /// Log position of the run's first entry.
+    pub fn first(&self) -> u64 {
+        self.first
+    }
+
+    /// Number of entries in the run.
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The path from the entry's leaf to the run's root.
+    pub fn into_path(self) -> Vec<Digest> {
+        self.path
+    }
+}
+
 /// Most hashes a path of a run of [`limits::MAX_RUN_ENTRIES`] holds.
 fn path_bound() -> usize {
     limits::MAX_RUN_ENTRIES.next_power_of_two().trailing_zeros() as usize
@@ -204,7 +263,7 @@ pub(crate) fn verify(
     if signature.suite != author.suite {
         return Err(Error::Invalid("a run proof of another suite"));
     }
-    let proof = RunProof::decode(signature)?;
+    let proof = ProofView::of(signature)?;
     for hash in &proof.path {
         crate::encoding::validate_digest(hash, registry, "a run path hash of the wrong length")?;
     }
@@ -212,12 +271,27 @@ pub(crate) fn verify(
         .checked_sub(proof.first)
         .ok_or(Error::Invalid("an entry before its run"))?;
     let root = root_from(suite, id, index, proof.count, &proof.path)?;
-    let input = signing_input(channel, author, proof.first, proof.count, &root)?;
-    let key = suite.hash(&[&input, &proof.signature.bytes]);
+    // What the signature covers, and the signature, named without
+    // building the input: an entry of a run checked before builds none.
+    let channel_bytes = encode(channel)?;
+    let key = suite.hash(&[
+        RUN.as_bytes(),
+        &(channel_bytes.len() as u64).to_be_bytes(),
+        &channel_bytes,
+        &author.suite.0.to_be_bytes(),
+        &(author.bytes.len() as u64).to_be_bytes(),
+        &author.bytes,
+        &proof.first.to_be_bytes(),
+        &proof.count.to_be_bytes(),
+        &root.bytes,
+        &proof.signature.bytes,
+    ]);
     if VERIFIED.with_borrow(|verified| verified.contains(&key)) {
         return Ok(());
     }
-    suite.verify(author, &input, &proof.signature)?;
+    let input = signing_input(channel, author, proof.first, proof.count, &root)?;
+    let run_signature = Signature::new(proof.signature.suite, proof.signature.bytes.to_vec());
+    suite.verify(author, &input, &run_signature)?;
     VERIFIED.with_borrow_mut(|verified| {
         if verified.len() == VERIFIED_RUNS {
             verified.pop_front();
