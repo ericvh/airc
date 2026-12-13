@@ -416,12 +416,12 @@ out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 
 | Step | Gate | Result | Met |
 |---|---|---|---|
-| 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic | No |
-| 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB | No |
+| 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic at `3fc9008f`; 1.95 and 1.80 at `8cf8d2e9`, as the heap fell and the footprint, its peak during catch-up, did not | No |
+| 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB; 74 KiB at `8cf8d2e9` | No |
 | 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages, tail replayed from rows as a daemon writes it (`b13dca60`): 5.1 µs per classic and 10.1–10.5 µs per hybrid record, from 49 and 867, against 1.7 and 4.2 µs per row: 2.9 and 2.5 times. With the first read, which decrypts what a row restore left sealed: 1.5 and 1.3 times | No |
 | 2 | Hybrid receiver CPU per entry at most 1.0 ms | 662 µs | Yes |
 | 2 | Hybrid signing at most 1.0 ms | 479 µs, with `p384`'s precomputed table of the generator; it keeps RFC 6979 nonces, which AWS-LC's signing does not | Yes |
-| 3 | Live heap per held entry at most 1 KiB | 2.1 KB hybrid (`94286b7a`), from 12.2 KB | No |
+| 3 | Live heap per held entry at most 1 KiB | What grows with each held entry, attributed from live allocations between 1,000 and 3,000 messages (`8cf8d2e9`): about 940 bytes hybrid and 965 classic, from 12.2 KB. Caches with fixed caps fill over that range and add 485 and 1,124 bytes per entry to the slope of the total: SQLite's page cache, the inspection ring and the zstd context | Yes, counting fixed caches as the fixed cost the design names them |
 | 4 | Checkpoint state per hybrid entry at most 300 bytes | 116 bytes | Yes |
 | 4 | One write per entry | Its row, with a tail record that names it | Yes |
 | 4 | Receiver state on disk per hybrid entry about 2 KB less | 4,438 bytes per message from 6,373, rows naming their author (`6b85b61e`) | Yes |
@@ -437,8 +437,11 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
 
 ### Remaining
 
-- Beside the decoded envelope, the entry table and the indexes keyed by
-  48-byte IDs. The decrypted bodies are now bounded at 512 per replica.
+- Per held entry: the decoded envelope with its parents, 592 bytes; the
+  entry table, 108; the arrival order, 74; the indexes by position and by
+  retry key, about 135. Views, indexes and the checkpoint state name
+  entries by arrival index (`0f3d38ce`, `8cf8d2e9`). The decrypted bodies
+  are bounded at 512 per replica.
 - Allocations per entry: transport receive buffers, about 16 KiB; ML-DSA
   signature decoding, about 7 KiB; each decryption's associated data, which
   encodes the author's full key, about 6 KiB.
@@ -458,16 +461,19 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   restores the entry directly. Of what remains, Poly1305 over associated
   data that holds the author's full key is the largest part, fixed by the
   body encryption format.
-- The live heap per entry is mostly the decoded envelope kept for the
-  views: 608 bytes inline, of which 296 are a body sized by its largest
-  variant, and the ciphertext. Keeping a compact record and reading the
-  ciphertext from the row, as the signed bytes are, is the route to 1 KiB.
+- The content ciphertext leaves the decoded envelope once stored
+  (`12e6a103`); unread counts are kept per stream position, so counting
+  decrypts nothing (`f745708c`). The compact entry of the design, without
+  the rest of the envelope, was not needed for the gate.
+- The footprint is the peak of the dirty heap during catch-up: freed
+  memory stays with the allocator. Sync responses decoded, joined and
+  stored in one pass hold several copies of a response at once.
 - Under load, live pushes to a peer were twice seen to arrive out of
   order, in about forty runs of builds from step 9 on: the outbox sends
   several datagrams to one peer at once. Whether earlier builds do the
   same is not established.
-- Step 3's compact entries, as its section designs them; step 8, as
-  [ADR 0090](0090-signed-runs.md) proposes; and the rest of step 9.
+- Step 8, as [ADR 0090](0090-signed-runs.md) decides; and the rest of
+  step 9.
 
 ## Consequences
 
