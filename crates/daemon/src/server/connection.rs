@@ -169,12 +169,16 @@ impl Connection {
         let stream = self.stream.get_mut().get_mut();
         // Keep small replies in one write. A large pre-encoded result can
         // cross the socket without copying it into another line buffer.
-        if let Ok(Answer::Text(text)) = &outcome
-            && text.len() >= 64 * 1024
-        {
-            stream.write_all(RESULT_PREFIX).await?;
-            stream.write_all(text).await?;
-            return stream.write_all(b"}\n").await;
+        if let Ok(Answer::Text(text)) = outcome {
+            if text.len() >= 64 * 1024 {
+                stream.write_all(RESULT_PREFIX).await?;
+                stream.write_all(&text).await?;
+                stream.write_all(b"}\n").await?;
+            } else {
+                stream.write_all(&text_line(&text)).await?;
+            }
+            super::sorted_json::give_back(text);
+            return Ok(());
         }
         stream.write_all(&response_line(outcome)).await
     }
@@ -204,19 +208,22 @@ const RESULT_PREFIX: &[u8] = br#"{"ok":true,"result":"#;
 /// result is placed where `Response` serializes its value.
 fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     let mut bytes = match outcome {
-        Ok(Answer::Text(text)) => {
-            let mut bytes = Vec::with_capacity(text.len() + 24);
-            bytes.extend_from_slice(RESULT_PREFIX);
-            bytes.extend_from_slice(&text);
-            bytes.push(b'}');
-            bytes
-        }
+        Ok(Answer::Text(text)) => return text_line(&text),
         Ok(Answer::Value(value)) => {
             serde_json::to_vec(&Response::from(Ok(value))).expect("response serializes")
         }
         Err(error) => serde_json::to_vec(&Response::from(Err(error))).expect("response serializes"),
     };
     bytes.push(b'\n');
+    bytes
+}
+
+/// The response line, with its newline, of a result given as JSON text.
+fn text_line(text: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + RESULT_PREFIX.len() + 2);
+    bytes.extend_from_slice(RESULT_PREFIX);
+    bytes.extend_from_slice(text);
+    bytes.extend_from_slice(b"}\n");
     bytes
 }
 

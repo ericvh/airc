@@ -13,12 +13,40 @@ use serde::Serialize;
 use serde::ser::{self, Serializer as _};
 use serde_json::{Error, Value};
 
+/// Largest buffer a thread keeps for its next result: a page is
+/// encoded into it instead of into a new buffer, so that paging through
+/// history does not leave freed large buffers with the allocator
+/// (ADR 0089).
+const MAX_SPARE_BYTES: usize = 4 << 20;
+
+thread_local! {
+    static SPARE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The JSON text of `value`, with the bytes `serde_json::to_value` and then
-/// `serde_json::to_vec` would give.
+/// `serde_json::to_vec` would give. Pass the text to [`give_back`] once it
+/// is written.
 pub(super) fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
-    let mut writer = Writer::default();
+    let mut writer = Writer {
+        out: SPARE.take(),
+        ..Writer::default()
+    };
     value.serialize(&mut writer)?;
     Ok(writer.out)
+}
+
+/// Keeps `text`, written, for the next result encoded on this thread,
+/// unless it is larger than [`MAX_SPARE_BYTES`] or a larger one is kept.
+pub(super) fn give_back(mut text: Vec<u8>) {
+    if text.capacity() > MAX_SPARE_BYTES {
+        return;
+    }
+    text.clear();
+    SPARE.with_borrow_mut(|spare| {
+        if spare.capacity() < text.capacity() {
+            *spare = text;
+        }
+    });
 }
 
 /// An object key: a field name, or a map key kept in [`Writer::keys`].
