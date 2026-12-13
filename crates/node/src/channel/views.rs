@@ -8,7 +8,7 @@ use airc_proto::{
     Body, Envelope, EpochKeys, MsgId, ParticipantKind, Role, Sealed, Verified, verify_chain,
 };
 
-use super::{Channel, Locals, Revision, View};
+use super::{Channel, Locals, MAX_OPENED, Revision, View};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
@@ -292,10 +292,21 @@ impl Channel {
         if self.note_body(id, &body, registry) {
             return None;
         }
-        if !matches!(body, Body::BlobChunk(_)) {
-            self.opened.insert(id.clone(), body.clone());
-        }
+        self.keep_opened(id, &body);
         Some(body)
+    }
+
+    /// Keeps a body that a reader may see, decrypted as entry `id`, so
+    /// that it is not decrypted again, within [`MAX_OPENED`]. Attachment
+    /// pieces are not kept.
+    pub(super) fn keep_opened(&mut self, id: &MsgId, body: &Body) {
+        if matches!(body, Body::BlobChunk(_)) {
+            return;
+        }
+        self.opened.insert(id.clone(), body.clone());
+        if self.opened.len() > MAX_OPENED {
+            self.opened.pop_front();
+        }
     }
 
     /// The keys of `reader` for the epoch of `sealed`, if they include the
@@ -349,7 +360,12 @@ impl Channel {
             .then_some(body)
     }
 
-    fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
+    pub(super) fn valid_decrypted(
+        &self,
+        envelope: &Envelope,
+        body: &Body,
+        registry: &Registry,
+    ) -> bool {
         if envelope.opened(body).is_err() {
             return false;
         }
@@ -443,9 +459,15 @@ impl Channel {
         if !entry.holds_body() {
             return None;
         }
-        let envelope = &entry.envelope;
-        let body = if let Some(sealed) = envelope.body.sealed() {
+        if let Some(sealed) = entry.envelope.body.sealed() {
             self.sealing_keys(reader.identity, sealed)?;
+            if !self.opened.contains_key(id) {
+                // Dropped from the bounded cache, or never kept.
+                self.held_body(reader.identity, id, registry)?;
+            }
+        }
+        let envelope = &self.entries.get(id)?.envelope;
+        let body = if envelope.body.sealed().is_some() {
             self.opened.get(id)?
         } else {
             &envelope.body

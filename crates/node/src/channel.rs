@@ -47,6 +47,14 @@ use crate::subchannel::{self, Subchannel};
 /// entries orders them itself.
 pub(crate) type IdMap<V> = HashMap<MsgId, V, hashlink::DefaultHashBuilder>;
 
+/// Decrypted bodies in the order they were opened, the oldest dropped
+/// first beyond [`MAX_OPENED`].
+pub(crate) type OpenedBodies = hashlink::LinkedHashMap<MsgId, Body, hashlink::DefaultHashBuilder>;
+
+/// Most decrypted bodies a replica keeps. A body dropped is decrypted
+/// again when it is next read (ADR 0089).
+pub(crate) const MAX_OPENED: usize = 4_096;
+
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
 
@@ -164,9 +172,9 @@ pub(crate) struct Channel {
     /// Epoch keys held by each local identity.
     #[serde(skip)]
     keyring: BTreeMap<PublicKey, BTreeMap<MsgId, EpochKeys>>,
-    /// Decrypted bodies.
+    /// Decrypted bodies, at most [`MAX_OPENED`].
     #[serde(skip)]
-    opened: IdMap<Body>,
+    opened: OpenedBodies,
     views: BTreeMap<PublicKey, View>,
     /// Resolved sub-channel metadata, invalidated when controls change.
     #[serde(skip)]
@@ -329,7 +337,7 @@ impl Channel {
             idem: BTreeMap::new(),
             epochs: BTreeMap::new(),
             keyring: BTreeMap::new(),
-            opened: IdMap::default(),
+            opened: OpenedBodies::default(),
             views: BTreeMap::new(),
             subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
@@ -512,7 +520,7 @@ impl Channel {
     /// Drops opened and transient history, keeping signed evidence until purge.
     pub(crate) fn discard_opened_history(&mut self) {
         self.keyring.clear();
-        self.opened = IdMap::default();
+        self.opened = OpenedBodies::default();
         self.pending.clear();
         self.views.clear();
         self.subchannel_cache.clear();

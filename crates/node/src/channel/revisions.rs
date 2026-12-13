@@ -315,8 +315,12 @@ impl Channel {
         if !content {
             return;
         }
-        if let Some(body) = self.peek_body(id, registry) {
-            self.note_body(id, &body, registry);
+        if let Some(body) = self.peek_body(id, registry)
+            && !self.note_body(id, &body, registry)
+            && self.valid_decrypted(&self.entries[id].envelope, &body, registry)
+        {
+            // Kept for the views, which would otherwise decrypt it again.
+            self.keep_opened(id, &body);
         }
     }
 
