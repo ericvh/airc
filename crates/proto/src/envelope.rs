@@ -9,7 +9,15 @@ use crate::{
 
 /// Protocol revision implemented by this build. Revision 22 adds an
 /// encrypted channel guide while keeping the version-20 outer envelope.
-pub const PROTOCOL_VERSION: u8 = 22;
+/// Revision 23 adds envelope version 22, whose key updates name their
+/// recipients.
+pub const PROTOCOL_VERSION: u8 = 23;
+
+/// Envelope version whose key updates name each recipient by a 48-byte
+/// fingerprint of its key, which the channel's membership holds, instead
+/// of carrying the key: a group channel's membership and key operations
+/// (ADR 0089).
+pub const NAMED_RECIPIENTS_ENVELOPE_VERSION: u8 = 22;
 
 /// First envelope version whose sealed bodies are detachable, with edits,
 /// retractions, moderation notices, and channel policies.
@@ -38,7 +46,7 @@ pub const FORWARD_VERSION: u8 = 16;
 pub const LEGACY_ENVELOPE_VERSION: u8 = 15;
 
 /// Highest envelope version this build can open.
-pub const MAX_ENVELOPE_VERSION: u8 = DETACHABLE_ENVELOPE_VERSION;
+pub const MAX_ENVELOPE_VERSION: u8 = NAMED_RECIPIENTS_ENVELOPE_VERSION;
 
 /// One entry in an author's log of one channel.
 ///
@@ -48,6 +56,7 @@ pub const MAX_ENVELOPE_VERSION: u8 = DETACHABLE_ENVELOPE_VERSION;
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Envelope {
     /// Format version of the signed content.
+    #[serde(deserialize_with = "version_names_recipients")]
     pub version: u8,
     /// Channel the entry belongs to.
     pub channel: ChannelId,
@@ -89,7 +98,27 @@ pub struct Envelope {
     /// Retry key. See [`IdemKey`].
     pub idem: Option<IdemKey>,
     /// Payload.
+    #[serde(deserialize_with = "body_then_keys")]
     pub body: Body,
+}
+
+/// Reads the version, and with it the form of the wrap recipients in the
+/// body that follows.
+fn version_names_recipients<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u8, D::Error> {
+    let version = u8::deserialize(deserializer)?;
+    crate::keys::decode_named_recipients(version == NAMED_RECIPIENTS_ENVELOPE_VERSION);
+    Ok(version)
+}
+
+/// Reads the body, then reads wrap recipients as keys again.
+fn body_then_keys<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Body, D::Error> {
+    let body = Body::deserialize(deserializer);
+    crate::keys::decode_named_recipients(false);
+    body
 }
 
 /// An envelope whose signature and structure have been checked.
@@ -235,6 +264,7 @@ impl Envelope {
                 | HISTORY_KEYS_ENVELOPE_VERSION
                 | FORGE_ENVELOPE_VERSION
                 | DETACHABLE_ENVELOPE_VERSION
+                | NAMED_RECIPIENTS_ENVELOPE_VERSION
         )
     }
 
@@ -333,7 +363,13 @@ impl Envelope {
                 "retraction target differs from the envelope's",
             ));
         }
+        let named =
+            matches!(body, Body::Acl(op) if op.keys().is_some_and(crate::KeyUpdate::is_named));
+        if named != (self.version == NAMED_RECIPIENTS_ENVELOPE_VERSION) {
+            return Err(Error::Invalid("recipients are named in version 22 alone"));
+        }
         let legal = match self.version {
+            NAMED_RECIPIENTS_ENVELOPE_VERSION => !self.channel.is_direct(),
             DETACHABLE_ENVELOPE_VERSION => {
                 revision
                     || matches!(

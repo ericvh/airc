@@ -802,6 +802,9 @@ impl Body {
     /// The version used when writing an envelope for this body.
     pub fn version(&self) -> u8 {
         match self {
+            Self::Acl(op) if op.keys().is_some_and(crate::KeyUpdate::is_named) => {
+                crate::NAMED_RECIPIENTS_ENVELOPE_VERSION
+            }
             Self::Chat { .. }
             | Self::Reaction { .. }
             | Self::BlobChunk(_)

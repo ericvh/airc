@@ -429,7 +429,7 @@ impl Case {
                 };
                 let wrap = Wrap::seal(
                     slot,
-                    &identity("identity 1"),
+                    airc_proto::Recipient::Key(identity("identity 1")),
                     &kem("a key"),
                     &bundle,
                     &registry(),
@@ -886,7 +886,9 @@ impl Case {
                     other => panic!("a lease grant or extension has no field {other:?}"),
                 },
                 (Body::HistoryKeys { cutover, .. }, "cutover") => cutover.0 = reference(value).0,
-                (Body::HistoryKeys { wrap, .. }, "recipient") => wrap.recipient = identity(value),
+                (Body::HistoryKeys { wrap, .. }, "recipient") => {
+                    wrap.recipient = airc_proto::Recipient::Key(identity(value))
+                }
                 (Body::HistoryKeys { wrap, .. }, "encapsulation") => {
                     wrap.encapsulation.suite = suite(value).1;
                 }
@@ -922,7 +924,16 @@ impl Case {
         let mut wraps: Vec<Wrap> = self
             .recipients
             .iter()
-            .map(|recipient| Wrap::seal(slot, recipient, &key, &bundle, &registry, &mut entropy))
+            .map(|recipient| {
+                Wrap::seal(
+                    slot,
+                    airc_proto::Recipient::Key(recipient.clone()),
+                    &key,
+                    &bundle,
+                    &registry,
+                    &mut entropy,
+                )
+            })
             .collect::<Result<_, _>>()
             .unwrap();
         wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));

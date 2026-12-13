@@ -666,7 +666,11 @@ mod keyless {
             return spans;
         };
         for wrap in op.keys().map_or(&[][..], |update| &update.wraps) {
-            let Ok(encoded) = crate::encode(&wrap.recipient) else {
+            // A recipient named by its fingerprint carries no key to cut.
+            let Some(recipient) = wrap.recipient.key() else {
+                continue;
+            };
+            let Ok(encoded) = crate::encode(recipient) else {
                 continue;
             };
             // Wraps follow one another, so each recipient lies shortly
@@ -677,7 +681,7 @@ mod keyless {
             {
                 let start = from + offset;
                 from = start + encoded.len();
-                spans.push((start, from, wrap.recipient.clone()));
+                spans.push((start, from, recipient.clone()));
             }
         }
         spans

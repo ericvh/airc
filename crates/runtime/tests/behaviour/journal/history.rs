@@ -210,7 +210,9 @@ fn survives(w: &mut Disk) {
     h.node = restored;
 }
 
-#[then("the envelopes have versions 17, 21 and 21")]
+/// The genesis this build writes names its key update's recipients
+/// (version 22); chats are version 21.
+#[then("the envelopes have versions 22, 21 and 21")]
 fn versions(w: &mut Disk) {
     let h = w.history.as_mut().unwrap();
     let (_, me) = seeded_node(SEED);
@@ -220,7 +222,7 @@ fn versions(w: &mut Disk) {
             .iter()
             .map(|item| item.envelope.version)
             .collect::<Vec<_>>(),
-        [17, 21, 21]
+        [22, 21, 21]
     );
 }
 

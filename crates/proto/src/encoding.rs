@@ -34,6 +34,9 @@ pub(crate) fn encode_frame<T: Serialize>(prefix: &[u8], value: &T) -> Result<Vec
 /// against the input, without a copy, and the check stops at the first
 /// differing byte.
 pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    // Wrap recipients are keys outside an envelope of version 22, also
+    // after a decode that failed inside one.
+    crate::keys::decode_named_recipients(false);
     let (value, rest) =
         postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
     if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {

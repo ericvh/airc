@@ -190,7 +190,7 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 | Content | Every other sealed entry: conversation, tasks, forwards, reactions, attachment pieces | Every observer: all epochs. Members: the epochs their history access covers |
 
 - An epoch is created by an ACL operation that carries a fresh key update, and is identified by that operation's envelope ID. Its recipients are the identities the update is wrapped to.
-- A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient.
+- A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient. From envelope version 22 a group channel's wrap names its recipient by the SHA-384 fingerprint of the recipient's key (`airc/wrap-recipient/v1`), and binds that fingerprint; a direct channel's wrap carries the key.
 - KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting member asserts the subject's KEM key. The subject confirms it by writing under that admission: a node writes nothing where the key recorded for its identity is not its own. A build without that rule confirms nothing by writing; [trust.md](trust.md) states who that exposes.
 - A KEM key belongs to the identity that introduced it. Rotation transfers
   the seat to a new signing identity and its KEM key.

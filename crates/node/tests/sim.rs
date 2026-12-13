@@ -17,8 +17,8 @@ use airc_proto::owner::OwnerKeys;
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, ChannelScope, Content, ContractOp, Declaration, Delegation,
     Envelope, EpochKeys, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
-    MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signed, Slot, TransportKind,
-    Wire, Wrap,
+    MentionTarget, MsgId, Observer, ParticipantKind, Recipient, Role, Sealed, Signed, Slot,
+    TransportKind, Wire, Wrap,
 };
 
 mod common;

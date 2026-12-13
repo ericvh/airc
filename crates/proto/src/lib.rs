@@ -45,12 +45,15 @@ pub use encoding::{decode_strict, encode};
 pub use envelope::{
     DEMOTION_ENVELOPE_VERSION, DETACHABLE_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION,
     FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION,
-    LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION,
-    Verified,
+    LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, NAMED_RECIPIENTS_ENVELOPE_VERSION,
+    OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
 };
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
-pub use keys::{Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
+pub use keys::{
+    Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Recipient, Sealed, Slot, Wrap,
+    recipient_name,
+};
 pub use limits::MAX_PEER_AUTH_PROOF_BYTES;
 pub use mailbox::{
     MailboxAddress, MailboxRegistration, MailboxRegistrationFrame, MailboxStatistics,

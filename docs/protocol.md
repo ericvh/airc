@@ -49,6 +49,7 @@ checked against its signed version after decryption. (stateless)
 | 19 | `HistoryKeys` | Yes |
 | 20 | `Subchannel` entries that set a forge or publish a channel guide: `SubOp::Channel` and `SubChange::Forge` | Yes |
 | 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
+| 22 | `Acl` operations of a group channel whose key update names each recipient by the SHA-384 fingerprint of its key (`airc/wrap-recipient/v1`), 48 bytes, which the membership the operation cites holds | Yes |
 
 Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
 `BlobChunk` stay readable and valid. This build writes those bodies in
@@ -60,6 +61,20 @@ that predate the guide can retain and forward the signed envelope and
 track its log position. A guide reader decodes the inner change after
 decrypting it. The highest supported envelope version remains 21, and
 the sync encoding is unchanged.
+
+Protocol revision 23 adds envelope version 22: a group channel's key
+update names its recipients instead of carrying their keys, so a key
+update for 256 hybrid recipients is 327 KB instead of 840 KB
+([ADR 0089](adr/0089-carry-text-not-overhead.md)). A replica resolves
+each name among the identities the operation can deliver to: the members
+at the membership it cites, a grant's subject, a rotation's replacement,
+and its author; a name that resolves to none of them fails the
+recipient check. A direct channel's key updates keep carrying the keys,
+which tell each party the other's. Builds before revision 23 refuse an
+envelope of version 22: a member on such a build cannot open an epoch
+that a version 22 update creates until it upgrades. This break for
+mixed channels was agreed with ADR 0089. Envelopes of earlier versions
+stay valid, and this build still reads key updates that carry keys.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)

@@ -53,7 +53,7 @@ Feature: Read earlier checkpoints and their tails
       Given journal 21 with checkpoint 5 and a later message
       When I open the journal
       Then the original checkpoint and one later message survive
-      And the envelopes have versions 17, 21 and 21
+      And the envelopes have versions 22, 21 and 21
 
     Scenario: Learn a recovered owner after upgrading
       Given journal 20 with checkpoint 4 and a later message

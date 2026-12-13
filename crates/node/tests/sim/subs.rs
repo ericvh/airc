@@ -108,7 +108,15 @@ fn a_writer_keeps_its_helper_when_control_keys_need_another_delivery() {
         let wraps = recipients
             .iter()
             .map(|(identity, kem)| {
-                Wrap::seal(slot, identity, kem, &bundle, &registry, &mut entropy).unwrap()
+                Wrap::seal(
+                    slot,
+                    Recipient::Key((*identity).clone()),
+                    kem,
+                    &bundle,
+                    &registry,
+                    &mut entropy,
+                )
+                .unwrap()
             })
             .collect();
         let key = world.fresh();

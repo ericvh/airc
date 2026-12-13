@@ -281,7 +281,10 @@ fn direct_parties(
     let Body::Acl(AclOp::Rekey(keys)) = &envelope.body else {
         return None;
     };
-    let other = keys.recipients().find(|r| **r != envelope.author)?;
+    let other = keys
+        .recipients()
+        .filter_map(airc_proto::Recipient::key)
+        .find(|r| **r != envelope.author)?;
     ChannelId::direct(&envelope.author, other, registry)
         .is_ok_and(|id| id == envelope.channel)
         .then(|| (envelope.author.clone(), other.clone()))

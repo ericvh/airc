@@ -141,7 +141,9 @@ fn split_votes_unlock_by_a_joint_abandonment_and_then_certify_once() {
         assert_eq!(replica.prepare_migration_unlock(&unlock).unwrap(), None);
         let mut abandoned = replica.abandoned_migrations(&source);
         abandoned.sort();
-        assert_eq!(abandoned, ids);
+        let mut expected = ids.clone();
+        expected.sort();
+        assert_eq!(abandoned, expected);
     }
     // No owner votes for an abandoned proposal again.
     assert!(
@@ -233,7 +235,9 @@ fn split_votes_unlock_by_a_joint_abandonment_and_then_certify_once() {
     restarted.restore_checkpoint(&checkpoint).unwrap();
     let mut abandoned = restarted.abandoned_migrations(&source);
     abandoned.sort();
-    assert_eq!(abandoned, ids);
+    let mut expected = ids;
+    expected.sort();
+    assert_eq!(abandoned, expected);
     assert!(
         restarted
             .prepare_migration_vote(&first, &key("supervisor").0)

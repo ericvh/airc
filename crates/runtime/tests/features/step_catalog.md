@@ -59,7 +59,7 @@ with a link to the Rust binding for each runner.
 |---|---|---|
 | Given | `^journal (\d+) with checkpoint (\d+) and a later message( saved in its row)?$` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the original checkpoint and one later message survive` | [Runtime](../behaviour/journal/history.rs) |
-| Then | `the envelopes have versions 17, 21 and 21` | [Runtime](../behaviour/journal/history.rs) |
+| Then | `the envelopes have versions 22, 21 and 21` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the old vote repeats and a competing vote is refused` | [Runtime](../behaviour/journal/history.rs) |
 | When | `I checkpoint the restored node` | [Runtime](../behaviour/journal/history.rs) |
 | Then | `the journal holds a current checkpoint` | [Runtime](../behaviour/journal/history.rs) |

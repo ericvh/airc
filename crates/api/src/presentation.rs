@@ -184,11 +184,14 @@ pub fn describe(body: &Body) -> Presentation {
         }
         Body::HistoryKeys { source, wrap, .. } => Presentation::new(
             kind,
-            format!(
-                "delivered keys of {} to {}",
-                text::channel(source),
-                text::identity(&wrap.recipient)
-            ),
+            match wrap.recipient.key() {
+                Some(recipient) => format!(
+                    "delivered keys of {} to {}",
+                    text::channel(source),
+                    text::identity(recipient)
+                ),
+                None => format!("delivered keys of {}", text::channel(source)),
+            },
             None,
         ),
         Body::Contract(op) => {

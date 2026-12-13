@@ -318,8 +318,7 @@ impl Channel {
             );
             if !keys.fresh && !archive_excludes {
                 // A delivery of earlier keys answers its recipients' requests.
-                let served: BTreeSet<&PublicKey> = keys.recipients().collect();
-                self.requests.retain(|_, author| !served.contains(author));
+                self.requests.retain(|_, author| !keys.delivers_to(author));
             }
         }
         if matches!(envelope.body, Body::KeyRequest { .. }) {

@@ -228,7 +228,7 @@ fn retained_delivery(s: &mut Scenario) {
         };
         assert_eq!(source, h.source.source);
         assert_eq!(cutover, succession.migration);
-        assert_eq!(wrap.recipient, h.key);
+        assert!(wrap.recipient.is(&h.key));
     }
 }
 
