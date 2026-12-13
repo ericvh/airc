@@ -162,6 +162,14 @@ struct View {
     quorum: Vec<MsgId>,
     announcements: Vec<MsgId>,
     tagged: BTreeMap<MsgId, Vec<MsgId>>,
+    /// Whether the entry at each position of the main stream counts as
+    /// unread for this reader, as far as known: kept so that counting does
+    /// not open every unread body again (ADR 0089).
+    #[serde(skip)]
+    counted: views::Counted,
+    /// The same for each sub-channel stream.
+    #[serde(skip)]
+    tagged_counted: BTreeMap<MsgId, views::Counted>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]

@@ -349,6 +349,7 @@ impl Channel {
             self.dirty.insert(me.clone());
             self.opened.clear();
             self.forget_refs();
+            self.forget_counted();
         }
         added
     }

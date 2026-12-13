@@ -55,7 +55,46 @@ fn claimed_hops(body: &Body, kind: Option<ParticipantKind>) -> bool {
         && kind != Some(ParticipantKind::Agent)
 }
 
+/// Whether each position of a stream counts as unread, as far as known: one
+/// byte per position, unknown until counted.
+#[derive(Default)]
+pub(super) struct Counted(Vec<u8>);
+
+impl Counted {
+    const NO: u8 = 1;
+    const YES: u8 = 2;
+
+    fn get(&self, position: usize) -> Option<bool> {
+        match self.0.get(position) {
+            Some(&Self::NO) => Some(false),
+            Some(&Self::YES) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn set(&mut self, position: usize, counts: bool) {
+        if self.0.len() <= position {
+            self.0.resize(position + 1, 0);
+        }
+        self.0[position] = if counts { Self::YES } else { Self::NO };
+    }
+}
+
 impl View {
+    /// Forgets what counts as unread: a change can alter an entry's
+    /// validity, revision or visibility.
+    pub(super) fn forget_counted(&mut self) {
+        self.counted = Counted::default();
+        self.tagged_counted.clear();
+    }
+
+    fn counted(&mut self, sub: Option<&MsgId>) -> &mut Counted {
+        match sub {
+            Some(sub) => self.tagged_counted.entry(sub.clone()).or_default(),
+            None => &mut self.counted,
+        }
+    }
+
     pub(super) fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
         match sub {
             Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
@@ -483,6 +522,13 @@ impl Channel {
         }
     }
 
+    /// Forgets every reader's kept unread counts.
+    pub(super) fn forget_counted(&mut self) {
+        for view in self.views.values_mut() {
+            view.forget_counted();
+        }
+    }
+
     /// Validates and reads an explicitly requested entry without inserting it.
     pub fn history(
         &mut self,
@@ -823,27 +869,87 @@ impl Channel {
         else {
             return 0;
         };
-        ids.iter()
-            .filter(|id| {
-                if self
-                    .entries
-                    .get(*id)
-                    .is_none_or(|entry| entry.envelope.author == *reader.identity)
-                {
-                    return false;
-                }
-                match self.readable(&reader, sub, id, registry, false) {
-                    None => false,
-                    // A card that keeps its author's name is not counted.
-                    Some((Body::Card(card), ..)) => {
-                        let envelope = &self.entries[*id].envelope;
-                        let (author, seq) = (envelope.author.clone(), envelope.seq);
-                        self.card_change(reader, &author, seq, &card, registry)
-                            != super::CardChange::Unchanged
+        // Each position is counted once and kept, so that a count opens
+        // only bodies it has not counted since the last change.
+        let mut count = 0;
+        for (offset, id) in ids.iter().enumerate() {
+            let position = start + offset;
+            let known = self
+                .views
+                .get_mut(reader.identity)
+                .and_then(|view| view.counted(sub).get(position));
+            let counts = match known {
+                Some(counts) => counts,
+                None => {
+                    let (counts, lasting) = self.counts_unread(&reader, sub, id, registry);
+                    if lasting && let Some(view) = self.views.get_mut(reader.identity) {
+                        view.counted(sub).set(position, counts);
                     }
-                    Some(_) => true,
+                    counts
                 }
-            })
-            .count()
+            };
+            count += usize::from(counts);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let fresh = ids
+                .iter()
+                .filter(|id| self.counts_unread(&reader, sub, id, registry).0)
+                .count();
+            assert_eq!(count, fresh, "a kept unread count went stale");
+        }
+        count
+    }
+
+    /// Whether entry `id` counts as unread for `reader`, and whether that
+    /// lasts until a change forgets it: not for a card, which compares with
+    /// its author's other cards, nor for an agent reader where the hops of
+    /// the entry's reply chain decide it.
+    fn counts_unread(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> (bool, bool) {
+        if self
+            .entries
+            .get(id)
+            .is_none_or(|entry| entry.envelope.author == *reader.identity)
+        {
+            return (false, true);
+        }
+        // A body of these kinds never counts, whatever changes later.
+        let raw = self.raw_body(reader.identity, id, registry);
+        if raw.as_ref().is_some_and(|body| {
+            matches!(
+                body,
+                Body::Reaction { .. } | Body::Status(_) | Body::Edit { .. } | Body::Retract { .. }
+            )
+        }) {
+            return (false, true);
+        }
+        // A sub-channel entry's visibility depends on other entries.
+        let linked = raw
+            .as_ref()
+            .is_some_and(|body| matches!(body, Body::Subchannel(_) | Body::SubMention { .. }));
+        match self.readable(reader, sub, id, registry, false) {
+            None => (false, !reader.agent && !linked),
+            // A card that keeps its author's name is not counted.
+            Some((Body::Card(card), ..)) => {
+                let envelope = &self.entries[id].envelope;
+                let (author, seq) = (envelope.author.clone(), envelope.seq);
+                let changed = self.card_change(*reader, &author, seq, &card, registry)
+                    != super::CardChange::Unchanged;
+                (changed, false)
+            }
+            Some((body, _, _, principal)) => {
+                let kind = principal.and_then(|(_, kind)| kind);
+                (
+                    true,
+                    claimed_hops(&body, kind) || (!reader.agent && !linked),
+                )
+            }
+        }
     }
 }

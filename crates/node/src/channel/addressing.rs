@@ -61,6 +61,9 @@ impl View {
     fn invalidate_addresses(&mut self) {
         self.addressed.dirty = true;
         self.sub_addressed.rebuild = true;
+        // What changes addressing, membership, revisions, forks, retention
+        // or the archive, can change what counts as unread.
+        self.forget_counted();
     }
 }
 
