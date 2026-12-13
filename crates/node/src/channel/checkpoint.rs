@@ -26,6 +26,23 @@ enum EntryState<Held, Pruned> {
     /// Journal version 38: a held entry whose row leaves out its author's
     /// key, which the channel's author row holds once (ADR 0089).
     Keyless(KeylessHeld),
+    /// Checkpoint version 19: the entry's index in its replica's arrival
+    /// order, around its state. The replica's state then keeps only the
+    /// number of entries it orders (ADR 0089).
+    Placed(u32, Box<EntryState<Held, Pruned>>),
+}
+
+impl<Held, Pruned> EntryState<Held, Pruned> {
+    /// The state a row holds, and the arrival index it places it at.
+    fn unplaced(self) -> airc_proto::Result<(Option<u32>, Self)> {
+        match self {
+            Self::Placed(arrival, state) => match *state {
+                Self::Placed(..) => Err(airc_proto::Error::Invalid("a row places its entry twice")),
+                state => Ok((Some(arrival), state)),
+            },
+            state => Ok((None, state)),
+        }
+    }
 }
 
 /// A held entry's signed envelope without its author's key, and its
@@ -116,6 +133,9 @@ impl EntryState<Signed<Envelope>, Envelope> {
                 (Some(signed), envelope, Some(arrived_ms))
             }
             Self::TimedPruned(envelope, arrived_ms) => (None, envelope, Some(arrived_ms)),
+            Self::Placed(..) => {
+                return Err(airc_proto::Error::Invalid("a row places its entry twice"));
+            }
         };
         if !Envelope::supports_version(envelope.version) {
             return Err(airc_proto::Error::Invalid(
@@ -145,11 +165,22 @@ fn entry_rows(
     signed: Option<&Signed<Envelope>>,
 ) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
     let key = row_key(id)?;
+    let arrival = u32::try_from(entry.arrival)
+        .map_err(|_| airc_proto::Error::Invalid("an entry has no arrival index"))?;
+    // Inside [`order_ids`], rows as versions 3 to 18 wrote them.
+    let place = |state| {
+        if ORDER_IDS.get() {
+            state
+        } else {
+            EntryState::Placed(arrival, Box::new(state))
+        }
+    };
     if let Some(signed) = signed
         && let Some((keyless, author)) = KeylessHeld::of(signed, entry.arrived_ms)
     {
+        let state = place(EntryState::<(), ()>::Keyless(keyless));
         return Ok(vec![
-            (key, encode(&EntryState::<(), ()>::Keyless(keyless))?),
+            (key, encode(&state)?),
             author_row(&entry.envelope.channel, &author)?,
         ]);
     }
@@ -158,6 +189,11 @@ fn entry_rows(
         (None, None) => EntryState::Pruned(&entry.envelope),
         (Some(signed), Some(arrived_ms)) => EntryState::TimedHeld(signed, arrived_ms),
         (None, Some(arrived_ms)) => EntryState::TimedPruned(&entry.envelope, arrived_ms),
+    };
+    let state = if ORDER_IDS.get() {
+        state
+    } else {
+        EntryState::Placed(arrival, Box::new(state))
     };
     Ok(vec![(key, encode(&state)?)])
 }
@@ -168,7 +204,8 @@ pub(crate) fn held_in_row(
     value: &[u8],
     rows: &dyn crate::SavedRows,
 ) -> Option<(Signed<Envelope>, Option<u64>)> {
-    match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
+    let state = decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()?;
+    match state.unplaced().ok()?.1 {
         EntryState::Held(signed) => Some((signed, None)),
         EntryState::TimedHeld(signed, arrived_ms) => Some((signed, Some(arrived_ms))),
         EntryState::Keyless(keyless) => {
@@ -176,30 +213,33 @@ pub(crate) fn held_in_row(
             let author: PublicKey = decode_strict(&rows.row(&key)?).ok()?;
             Some((keyless.signed(&author)?, keyless.arrived_ms))
         }
-        EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
+        EntryState::Pruned(_) | EntryState::TimedPruned(..) | EntryState::Placed(..) => None,
     }
 }
 
 /// The signed envelope a row of `author`'s entry holds, if the entry is
 /// not pruned.
 pub(super) fn signed_in_row(value: &[u8], author: &PublicKey) -> Option<Signed<Envelope>> {
-    match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
+    let state = decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()?;
+    match state.unplaced().ok()?.1 {
         EntryState::Held(signed) | EntryState::TimedHeld(signed, _) => Some(signed),
         EntryState::Keyless(keyless) => keyless.signed(author),
-        EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
+        EntryState::Pruned(_) | EntryState::TimedPruned(..) | EntryState::Placed(..) => None,
     }
 }
 
-/// Decodes a row into the entry's ID and the entry, with the authors' keys
-/// `authors` names.
+/// Decodes a row into the entry's ID, the entry, with the authors' keys
+/// `authors` names, and the arrival index the row places it at, which rows
+/// since checkpoint version 19 hold.
 pub(crate) fn decode_row(
     key: &[u8],
     value: &[u8],
     authors: &dyn Fn(&KeyFingerprint) -> Option<PublicKey>,
-) -> airc_proto::Result<(MsgId, Entry)> {
+) -> airc_proto::Result<(MsgId, Entry, Option<u32>)> {
     let id: MsgId = decode_strict(key)?;
     let state: EntryState<Signed<Envelope>, Envelope> = decode_strict(value)?;
-    Ok((id, state.into_entry(authors)?))
+    let (arrival, state) = state.unplaced()?;
+    Ok((id, state.into_entry(authors)?, arrival))
 }
 
 thread_local! {
@@ -406,6 +446,34 @@ impl Channel {
     pub(crate) fn finish_restore(&mut self) {
         self.restore_arrival_order();
         self.rebuild_key_indexes();
+        self.rebuild_tips();
+    }
+
+    /// Builds the tips, the entries no held entry refers to, and the
+    /// references to entries not held, from the restored entries.
+    fn rebuild_tips(&mut self) {
+        let mut referenced = std::collections::HashSet::new();
+        for entry in self.entries.values() {
+            let envelope = &entry.envelope;
+            referenced.extend(
+                envelope
+                    .prev
+                    .iter()
+                    .chain(&envelope.parents)
+                    .chain(&envelope.auth),
+            );
+        }
+        self.tips = self
+            .entries
+            .keys()
+            .filter(|id| !referenced.contains(id))
+            .cloned()
+            .collect();
+        self.awaited = referenced
+            .into_iter()
+            .filter(|id| !self.entries.contains_key(*id))
+            .cloned()
+            .collect();
     }
 
     /// Checkpoint rows can arrive in any order, including inside a version 3 snapshot.
@@ -533,6 +601,42 @@ impl Channel {
         &self.order
     }
 
+    /// Restores entry `id` from its row at arrival index `arrival` of the
+    /// order a version 19 state sized. A row past it belongs to an entry
+    /// the journal's tail stores again, and is left: false.
+    pub(crate) fn place_restored(
+        &mut self,
+        arrival: u32,
+        id: MsgId,
+        entry: Entry,
+    ) -> airc_proto::Result<bool> {
+        let Some(position) = self.order.get_mut(arrival as usize) else {
+            return Ok(false);
+        };
+        if *position != unplaced_id() {
+            return Err(airc_proto::Error::Invalid(
+                "two rows hold one arrival index",
+            ));
+        }
+        *position = id.clone();
+        self.restore_entry(id, entry);
+        Ok(true)
+    }
+
+    /// Fails when the restored order has a position no row filled.
+    pub(crate) fn check_placed(&self) -> airc_proto::Result<()> {
+        if self.order.iter().any(|id| *id == unplaced_id()) {
+            return Err(airc_proto::Error::Invalid("an ordered entry has no row"));
+        }
+        Ok(())
+    }
+
+    /// Marks every entry's row due: rows written before checkpoint version
+    /// 19 do not hold their arrival index.
+    pub(crate) fn rewrite_rows(&mut self) {
+        self.unsaved = self.entries.keys().cloned().collect();
+    }
+
     /// Notes that the driver wrote the row of entry `id` as it was stored:
     /// the next checkpoint does not write it again. An entry changed since,
     /// as a discarded body changes it, keeps its row due. Whether the row
@@ -651,8 +755,70 @@ fn remember_arrivals(order: &[MsgId]) {
     }));
 }
 
-/// The arrival order of a replica, encoded as it is; inside [`view_ids`]
-/// also remembered for its views.
+thread_local! {
+    /// Whether replicas encode and decode their arrival order as checkpoint
+    /// versions 3 to 18 did: every entry's ID.
+    static ORDER_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `encoding` with each replica's arrival order encoded and decoded
+/// as checkpoint versions 3 to 18 did: as the IDs of its entries. Since
+/// version 19 the state holds the number of entries, and each entry's row
+/// its index (ADR 0089).
+pub(crate) fn order_ids<T>(encoding: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ORDER_IDS.set(self.0);
+        }
+    }
+    let _reset = Reset(ORDER_IDS.replace(true));
+    encoding()
+}
+
+/// What a position of a restored arrival order holds until its entry's
+/// row fills it: no entry has this ID, as a suite ID is never zero.
+pub(crate) fn unplaced_id() -> MsgId {
+    MsgId(airc_crypto::Digest::from_slice(
+        airc_crypto::SuiteId(0),
+        &[],
+    ))
+}
+
+/// A replica's tips: since checkpoint version 19 nothing, as restoring
+/// builds them from the entries; inside [`order_ids`] the set earlier
+/// versions wrote, which restoring replaces.
+pub(super) mod tips {
+    use std::collections::BTreeSet;
+
+    use airc_proto::MsgId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        tips: &BTreeSet<MsgId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::ORDER_IDS.get() {
+            return tips.serialize(serializer);
+        }
+        serializer.serialize_unit()
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeSet<MsgId>, D::Error> {
+        if super::ORDER_IDS.get() {
+            return BTreeSet::deserialize(deserializer);
+        }
+        <()>::deserialize(deserializer)?;
+        Ok(BTreeSet::new())
+    }
+}
+
+/// The arrival order of a replica: since checkpoint version 19 the number
+/// of its entries, each placed again from its row as the state is restored;
+/// inside [`order_ids`] its entries' IDs, inside [`view_ids`] also
+/// remembered for its views.
 pub(super) mod arrival_order {
     use airc_proto::MsgId;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -661,16 +827,25 @@ pub(super) mod arrival_order {
         order: &[MsgId],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        super::remember_arrivals(order);
-        order.serialize(serializer)
+        if super::ORDER_IDS.get() {
+            super::remember_arrivals(order);
+            return order.serialize(serializer);
+        }
+        u32::try_from(order.len())
+            .map_err(|_| serde::ser::Error::custom("a replica holds 2^32 entries"))?
+            .serialize(serializer)
     }
 
     pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<MsgId>, D::Error> {
-        let order = Vec::<MsgId>::deserialize(deserializer)?;
-        super::remember_arrivals(&order);
-        Ok(order)
+        if super::ORDER_IDS.get() {
+            let order = Vec::<MsgId>::deserialize(deserializer)?;
+            super::remember_arrivals(&order);
+            return Ok(order);
+        }
+        let len = u32::deserialize(deserializer)?;
+        Ok(vec![super::unplaced_id(); len as usize])
     }
 }
 

@@ -370,6 +370,16 @@ fn compressed(s: &mut Journal) {
     );
 }
 
+#[then("the database stores the checkpoint value as it is")]
+fn stored_as_given(s: &mut Journal) {
+    let written = s.written.as_ref().expect("write a checkpoint first");
+    let stored: Vec<u8> = scalar(
+        &s.log.as_ref().unwrap().connection,
+        "SELECT contents FROM checkpoint",
+    );
+    assert_eq!(&stored, written);
+}
+
 /// The write-ahead log of the database at `path`.
 fn wal_of(path: &Path) -> PathBuf {
     let mut wal = path.as_os_str().to_owned();

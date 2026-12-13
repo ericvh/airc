@@ -32,7 +32,8 @@ pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{
-    author_row_of, decode_row, held_in_row, inline_key_indexes, row_key, version_3, view_ids,
+    author_row_of, decode_row, held_in_row, inline_key_indexes, order_ids, row_key, version_3,
+    view_ids,
 };
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
@@ -217,8 +218,14 @@ pub(crate) struct Channel {
     mailbox_statistics: mailbox::Statistics,
     #[serde(skip)]
     pending: Vec<Incoming>,
-    /// Entries no held entry refers to.
+    /// Entries no held entry refers to. Since checkpoint version 19 built
+    /// again from the entries at restore: see [`checkpoint::tips`].
+    #[serde(with = "checkpoint::tips")]
     tips: BTreeSet<MsgId>,
+    /// Entries held entries refer to that this replica does not hold: one
+    /// that arrives later is no tip.
+    #[serde(skip)]
+    awaited: std::collections::HashSet<MsgId>,
     /// Each author's latest entry under a retry key, as an arrival index.
     #[serde(with = "checkpoint::key_index")]
     idem_index: BTreeMap<(PublicKey, IdemKey), u32>,
@@ -452,6 +459,7 @@ impl Channel {
             mailbox_statistics: mailbox::Statistics::default(),
             pending: Vec::new(),
             tips: BTreeSet::new(),
+            awaited: std::collections::HashSet::new(),
             idem_index: BTreeMap::new(),
             epochs: BTreeMap::new(),
             keyring: BTreeMap::new(),
@@ -697,6 +705,12 @@ impl Channel {
 
     pub fn acl_heads(&self) -> Vec<MsgId> {
         self.acl.heads()
+    }
+
+    /// The entries no held entry refers to.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn tips(&self) -> impl Iterator<Item = &MsgId> {
+        self.tips.iter()
     }
 
     /// Up to [`limits::MAX_PARENTS`] tips, ascending, excluding `skip`.

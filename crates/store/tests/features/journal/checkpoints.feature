@@ -105,16 +105,27 @@ Feature: Checkpoints
         | with incompressible data |
         | with repeating data      |
 
-  Rule: The store keeps the checkpoint value compressed
+  Rule: The store compresses the checkpoint value only where that saves an eighth of it
+
+    A value shorter than the compression threshold is stored as it is. A longer value is stored compressed when compression saves at least an eighth of it, and as it is otherwise.
 
     Scenario: The store keeps a long repetitive checkpoint value in fewer bytes
       When the caller writes the checkpoint with repeating data
       Then the database stores the checkpoint value in fewer bytes than the value
 
-  Rule: The store refuses to open a log whose checkpoint value does not decompress
+    Scenario Outline: The store keeps the checkpoint <value> as it is
+      When the caller writes the checkpoint <value>
+      Then the database stores the checkpoint value as it is
+
+      Examples:
+        | value                    |
+        | "state"                  |
+        | with incompressible data |
+
+  Rule: The store refuses to open a log whose compressed checkpoint value does not decompress
 
     Scenario: The store reports a log with such a checkpoint value as damaged
-      Given the caller writes the checkpoint "state"
+      Given the caller writes the checkpoint with repeating data
       And the stored checkpoint value of the log does not decompress
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged

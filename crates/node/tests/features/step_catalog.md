@@ -362,6 +362,7 @@ frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 | Then | `^(Alice and Ben\|Alice\|Ben) reads? (no messages\|these messages in order) in the direct (source\|successor)(?: with her (original\|recovered) key)?:?$` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | When | `Ben delivers the source history keys to Alice's recovered key` | [Simulator](../sim/behaviour/gherkin/direct_recovery.rs) |
 | Then | `^the replicas for (\w+) and (\w+) have the same valid entries$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
+| Then | `^the replicas for (\w+) and (\w+) have the same tips$` | [Simulator](../sim/behaviour/gherkin/membership.rs) |
 | Then | `^the recovered device holds the encrypted body of "([^"]+)"$` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `the observer delivers the source history keys` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |
 | When | `the recovered device records the source deletion` | [Simulator](../sim/behaviour/gherkin/recovery.rs) |

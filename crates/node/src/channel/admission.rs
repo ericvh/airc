@@ -281,9 +281,14 @@ impl Channel {
             .chain(&envelope.parents)
             .chain(&envelope.auth)
         {
-            self.tips.remove(reference);
+            if !self.tips.remove(reference) && !self.entries.contains_key(reference) {
+                self.awaited.insert(reference.clone());
+            }
         }
-        self.tips.insert(id.clone());
+        // An entry that a held entry already refers to arrived after it.
+        if !self.awaited.remove(id) {
+            self.tips.insert(id.clone());
+        }
         if let Some(key) = envelope.idem {
             let slot = self
                 .idem_index

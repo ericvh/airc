@@ -6,8 +6,9 @@
 //! rows are opaque here: the daemon stores the canonical encoding of what its
 //! node accepted, its replica state, and one row per held entry. SQLite
 //! supplies atomic, durable appends and the recovery of an interrupted one.
-//! The checkpoint value is stored compressed with zstd; rows and records
-//! are stored as given. Deleted content is overwritten with zeros
+//! The checkpoint value is stored as given, or compressed with zstd where
+//! that saves at least an eighth of it, tagged with its encoding; rows and
+//! records are stored as given. Deleted content is overwritten with zeros
 //! (`secure_delete`), so a body a checkpoint replaces leaves the file once
 //! the checkpoint and the following compaction are written.
 
@@ -22,7 +23,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 38;
+pub const VERSION: u32 = 39;
 
 const PRIVATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS private_state (
     key BLOB PRIMARY KEY,
@@ -48,6 +49,17 @@ const WAL_LIMIT: u64 = 1 << 20;
 
 /// zstd level of the checkpoint value.
 const LEVEL: i32 = 3;
+
+/// The encoding of a checkpoint value stored as given.
+const RAW: i64 = 0;
+/// The encoding of a checkpoint value stored as a zstd frame: every value
+/// before version 39.
+const ZSTD: i64 = 1;
+
+/// The length from which a checkpoint value is offered to zstd. A value
+/// that zstd does not shrink by an eighth is stored as given, and the next
+/// value is offered once it is twice as long.
+pub const COMPRESS_FROM: usize = 4096;
 
 /// Storage failure.
 #[derive(Debug, thiserror::Error)]
@@ -138,10 +150,13 @@ pub struct Log {
     path: PathBuf,
     connection: Connection,
     /// The compressor of checkpoints and its output, kept between
-    /// checkpoints: allocating and freeing a buffer of the compressed state
-    /// at each one leaves the freed memory with the allocator (ADR 0089).
+    /// checkpoints while compression saves enough: allocating and freeing
+    /// a buffer of the compressed state at each one leaves the freed memory
+    /// with the allocator (ADR 0089).
     compressor: Option<zstd::bulk::Compressor<'static>>,
     compressed: Vec<u8>,
+    /// The length from which the next checkpoint value is offered to zstd.
+    compress_from: usize,
 }
 
 /// The contents of a database of version `from`, rewritten for the next
@@ -408,6 +423,19 @@ fn step(
         // its own holds once per channel. Rows of earlier versions keep
         // their meaning and need no rewrite.
         37 => Ok(()),
+        // 39: the checkpoint value is tagged with its encoding, and stored
+        // as given unless zstd shrinks it enough. The value of 38 is a zstd
+        // frame, which the column's default names.
+        38 => {
+            if has_encoding(transaction).map_err(sqlite)? {
+                return Ok(());
+            }
+            transaction
+                .execute_batch(
+                    "ALTER TABLE checkpoint ADD COLUMN encoding INTEGER NOT NULL DEFAULT 1",
+                )
+                .map_err(sqlite)
+        }
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -481,6 +509,16 @@ fn private_value(connection: &Connection, key: &[u8]) -> rusqlite::Result<Option
         .optional()
 }
 
+/// Whether the checkpoint table tags its value with an encoding, as it
+/// does since version 39.
+fn has_encoding(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT count(*) FROM pragma_table_info('checkpoint') WHERE name = 'encoding'",
+        [],
+        |row| row.get(0),
+    )
+}
+
 fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {
     let sqlite = sqlite_at(path);
     let records = {
@@ -493,10 +531,21 @@ fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error
         rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
     };
     // Decode while SQLite still owns the blob so the compressed checkpoint
-    // never needs a second allocation.
+    // never needs a second allocation. Before version 39 the table has no
+    // encoding, and every value is a zstd frame.
+    let select = if has_encoding(connection).map_err(sqlite)? {
+        "SELECT contents, encoding FROM checkpoint WHERE id = 1"
+    } else {
+        "SELECT contents, 1 FROM checkpoint WHERE id = 1"
+    };
     let checkpoint = connection
-        .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
-            Ok(zstd::decode_all(row.get_ref(0)?.as_blob()?))
+        .query_row(select, [], |row| {
+            let contents = row.get_ref(0)?.as_blob()?;
+            Ok(match row.get::<_, i64>(1)? {
+                RAW => Ok(contents.to_vec()),
+                ZSTD => zstd::decode_all(contents),
+                other => Err(std::io::Error::other(format!("encoding {other}"))),
+            })
         })
         .optional()
         .map_err(sqlite)?
@@ -593,7 +642,8 @@ impl Log {
                  PRAGMA secure_delete = ON;
                  CREATE TABLE IF NOT EXISTS checkpoint (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
-                     contents BLOB NOT NULL
+                     contents BLOB NOT NULL,
+                     encoding INTEGER NOT NULL DEFAULT 1
                  ) STRICT;
                  CREATE TABLE IF NOT EXISTS rows (
                      key BLOB PRIMARY KEY,
@@ -647,6 +697,7 @@ impl Log {
             connection,
             compressor: None,
             compressed: Vec::new(),
+            compress_from: COMPRESS_FROM,
         };
         Ok((
             log,
@@ -838,23 +889,20 @@ impl Log {
         bytes: &[u8],
         changes: impl IntoIterator<Item = Change<'a>>,
     ) -> Result<(), Error> {
+        let compressed = self.compress(bytes)?;
         let sqlite = sqlite_at(&self.path);
-        let compressor = match &mut self.compressor {
-            Some(compressor) => compressor,
-            empty => empty.insert(zstd::bulk::Compressor::new(LEVEL).map_err(io_at(&self.path))?),
+        let (stored, encoding) = if compressed {
+            (&self.compressed[..], ZSTD)
+        } else {
+            (bytes, RAW)
         };
-        self.compressed.clear();
-        self.compressed
-            .reserve(zstd::zstd_safe::compress_bound(bytes.len()));
-        compressor
-            .compress_to_buffer(bytes, &mut self.compressed)
-            .map_err(io_at(&self.path))?;
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         transaction
             .execute(
-                "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET contents = excluded.contents",
-                [&self.compressed[..]],
+                "INSERT INTO checkpoint (id, contents, encoding) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET contents = excluded.contents,
+                 encoding = excluded.encoding",
+                rusqlite::params![stored, encoding],
             )
             .map_err(&sqlite)?;
         {
@@ -879,6 +927,33 @@ impl Log {
             .execute("DELETE FROM records", [])
             .map_err(&sqlite)?;
         transaction.commit().map_err(&sqlite)
+    }
+
+    /// Compresses `bytes` into the kept output when it is long enough to be
+    /// offered and zstd shrinks it by an eighth: whether it did. Otherwise
+    /// the compressor and its output are released, and the next value is
+    /// offered once it is twice as long.
+    fn compress(&mut self, bytes: &[u8]) -> Result<bool, Error> {
+        if bytes.len() < self.compress_from {
+            return Ok(false);
+        }
+        let compressor = match &mut self.compressor {
+            Some(compressor) => compressor,
+            empty => empty.insert(zstd::bulk::Compressor::new(LEVEL).map_err(io_at(&self.path))?),
+        };
+        self.compressed.clear();
+        self.compressed
+            .reserve(zstd::zstd_safe::compress_bound(bytes.len()));
+        compressor
+            .compress_to_buffer(bytes, &mut self.compressed)
+            .map_err(io_at(&self.path))?;
+        if self.compressed.len() <= bytes.len() - bytes.len() / 8 {
+            return Ok(true);
+        }
+        self.compressor = None;
+        self.compressed = Vec::new();
+        self.compress_from = bytes.len().saturating_mul(2);
+        Ok(false)
     }
 
     /// A reader of this log's checkpoint rows on a connection of its own,

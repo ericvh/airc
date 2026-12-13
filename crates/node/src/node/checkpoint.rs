@@ -25,7 +25,7 @@ use super::{
 };
 use crate::acl::inline_ancestry;
 use crate::channel::{Channel, Retention, decode_row, version_3};
-use crate::channel::{inline_key_indexes, view_ids};
+use crate::channel::{inline_key_indexes, order_ids, view_ids};
 
 /// Selected group closures read from journal metadata.
 #[derive(Default)]
@@ -74,7 +74,11 @@ const VERSION_WITHOUT_KEY_INDEXES: u8 = 17;
 /// Version 18 names the entries of each view by their index in the
 /// replica's arrival order, and its seen entries as a bitmap of those
 /// indices (ADR 0089). Versions 3 to 17 name them by ID: see [`view_ids`].
-const VERSION: u8 = 18;
+const VERSION_WITH_VIEW_ARRIVALS: u8 = 18;
+/// Version 19 keeps each replica's arrival order in its entries' rows, as
+/// each entry's index, and only the number of entries in the state (ADR
+/// 0089). Versions 3 to 18 hold the order's IDs: see [`order_ids`].
+const VERSION: u8 = 19;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -84,7 +88,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 13] = [
+const EARLIER_VERSIONS: [(u8, Guard); 14] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -108,6 +112,7 @@ const EARLIER_VERSIONS: [(u8, Guard); 13] = [
     (VERSION_WITH_MAILBOX_REGISTRATIONS, |_| Ok(())),
     (VERSION_WITH_PURGED_GROUPS, |_| Ok(())),
     (VERSION_WITHOUT_KEY_INDEXES, |_| Ok(())),
+    (VERSION_WITH_VIEW_ARRIVALS, |_| Ok(())),
     (VERSION_WITH_LIFECYCLE, |node| {
         refuse(
             !node.purged_groups.is_empty(),
@@ -158,8 +163,10 @@ impl Checkpoint {
         if value.first() != Some(&3) {
             return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
         }
-        let mut snapshot: Snapshot = view_ids(|| {
-            inline_key_indexes(|| inline_ancestry(|| version_3(|| decode_strict(value))))
+        let mut snapshot: Snapshot = order_ids(|| {
+            view_ids(|| {
+                inline_key_indexes(|| inline_ancestry(|| version_3(|| decode_strict(value))))
+            })
         })?;
         snapshot.version = VERSION_WITH_ROWS;
         let mut rows = BTreeMap::new();
@@ -168,7 +175,9 @@ impl Checkpoint {
             rows.extend(replica.rows(true)?);
         }
         Ok(Self {
-            state: view_ids(|| inline_key_indexes(|| inline_ancestry(|| encode(&snapshot))))?,
+            state: order_ids(|| {
+                view_ids(|| inline_key_indexes(|| inline_ancestry(|| encode(&snapshot))))
+            })?,
             rows,
             removed: BTreeSet::new(),
         })
@@ -314,18 +323,21 @@ layouts! {
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
     VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
     VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
-    VERSION_WITH_PURGED_GROUPS | VERSION_WITHOUT_KEY_INDEXES => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
+    VERSION_WITH_PURGED_GROUPS | VERSION_WITHOUT_KEY_INDEXES | VERSION_WITH_VIEW_ARRIVALS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
     @current VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
         Some(VERSION) => decode_state(state),
-        Some(VERSION_WITHOUT_KEY_INDEXES) => view_ids(|| decode_state(state)),
+        Some(VERSION_WITH_VIEW_ARRIVALS) => order_ids(|| decode_state(state)),
+        Some(VERSION_WITHOUT_KEY_INDEXES) => order_ids(|| view_ids(|| decode_state(state))),
         Some(version) if version >= VERSION_WITHOUT_ANCESTRY => {
-            view_ids(|| inline_key_indexes(|| decode_state(state)))
+            order_ids(|| view_ids(|| inline_key_indexes(|| decode_state(state))))
         }
-        _ => view_ids(|| inline_key_indexes(|| inline_ancestry(|| decode_state(state)))),
+        _ => order_ids(|| {
+            view_ids(|| inline_key_indexes(|| inline_ancestry(|| decode_state(state))))
+        }),
     }
 }
 
@@ -392,6 +404,15 @@ impl Node {
         self.channels.values().map(Channel::signed_in_memory).sum()
     }
 
+    /// The entries of `channel` that no held entry refers to, which new
+    /// entries cite as parents. For tests.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn tips(&self, channel: &ChannelId) -> Vec<MsgId> {
+        self.channels
+            .get(channel)
+            .map_or_default(|replica| replica.tips().cloned().collect())
+    }
+
     /// Records that the last [`Node::checkpoint_changes`] is stored.
     pub fn checkpoint_written(&mut self) {
         for replica in self
@@ -410,18 +431,20 @@ impl Node {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
         self.ensure_migration_restore_at_startup()?;
-        Ok(view_ids(|| {
-            inline_key_indexes(|| {
-                inline_ancestry(|| {
-                    crate::channel::version_3_reading(self.saved_rows.clone(), || {
-                        encode(&State {
-                            version: 3,
-                            mailbox: self.mailbox,
-                            channels: &self.channels,
-                            cursors: &self.cursors,
-                            renewing: &self.renewing,
-                            subscriptions: &self.subscriptions,
-                            retention_retries: &self.retention_retries,
+        Ok(order_ids(|| {
+            view_ids(|| {
+                inline_key_indexes(|| {
+                    inline_ancestry(|| {
+                        crate::channel::version_3_reading(self.saved_rows.clone(), || {
+                            encode(&State {
+                                version: 3,
+                                mailbox: self.mailbox,
+                                channels: &self.channels,
+                                cursors: &self.cursors,
+                                renewing: &self.renewing,
+                                subscriptions: &self.subscriptions,
+                                retention_retries: &self.retention_retries,
+                            })
                         })
                     })
                 })
@@ -442,16 +465,21 @@ impl Node {
                 "no fixture for this checkpoint version",
             ))?;
         guard(self)?;
-        self.write_checkpoint(true, |parts| {
-            self.ensure_version_stores(version)?;
-            parts.snapshot.version = version;
-            view_ids(|| {
-                if version == VERSION_WITHOUT_KEY_INDEXES {
+        // Rows as these versions wrote them, without arrival indices.
+        order_ids(|| {
+            self.write_checkpoint(true, |parts| {
+                self.ensure_version_stores(version)?;
+                parts.snapshot.version = version;
+                if version == VERSION_WITH_VIEW_ARRIVALS {
                     encode_state(version, parts)
+                } else if version == VERSION_WITHOUT_KEY_INDEXES {
+                    view_ids(|| encode_state(version, parts))
                 } else if version >= VERSION_WITHOUT_ANCESTRY {
-                    inline_key_indexes(|| encode_state(version, parts))
+                    view_ids(|| inline_key_indexes(|| encode_state(version, parts)))
                 } else {
-                    inline_key_indexes(|| inline_ancestry(|| encode_state(version, parts)))
+                    view_ids(|| {
+                        inline_key_indexes(|| inline_ancestry(|| encode_state(version, parts)))
+                    })
                 }
             })
         })
@@ -703,11 +731,18 @@ impl Node {
         }
         // Rows the driver wrote with the tail's records are restored as the
         // tail replays: only the entries the state orders come from rows.
-        let ordered: std::collections::HashSet<&MsgId> = snapshot
-            .channels
-            .values()
-            .flat_map(|replica| replica.ordered_ids())
-            .collect();
+        // Since version 19 a row places its entry by arrival index, within
+        // the number of entries the state holds; earlier states name them.
+        let placed = snapshot.version >= VERSION;
+        let ordered: std::collections::HashSet<&MsgId> = if placed {
+            std::collections::HashSet::new()
+        } else {
+            snapshot
+                .channels
+                .values()
+                .flat_map(|replica| replica.ordered_ids())
+                .collect()
+        };
         // Rows of version 38 leave out their author's key, which a row of
         // the channel holds once (ADR 0089).
         let mut rows = Vec::new();
@@ -721,6 +756,10 @@ impl Node {
                 saved_authors.entry(channel).or_default().push(author);
                 continue;
             }
+            if placed {
+                rows.push((key, value));
+                continue;
+            }
             let id: MsgId = airc_proto::decode_strict(key)?;
             if ordered.contains(&id) {
                 rows.push((key, value));
@@ -728,12 +767,29 @@ impl Node {
         }
         drop(ordered);
         for (key, value) in rows {
-            let (id, entry) = decode_row(key, value, &|author| authors.get(author).cloned())?;
-            let replica = snapshot
-                .channels
-                .get_mut(&entry.envelope.channel)
-                .ok_or_else(incompatible)?;
-            replica.restore_entry(id, entry);
+            let (id, entry, arrival) =
+                decode_row(key, value, &|author| authors.get(author).cloned())?;
+            let Some(replica) = snapshot.channels.get_mut(&entry.envelope.channel) else {
+                // A version 19 state skips no row by its ID: a row of a
+                // channel the tail creates again is left for the tail.
+                if placed {
+                    continue;
+                }
+                return Err(incompatible().into());
+            };
+            if !placed {
+                replica.restore_entry(id, entry);
+                continue;
+            }
+            let arrival = arrival.ok_or(airc_proto::Error::Invalid(
+                "a version 19 checkpoint row has no arrival index",
+            ))?;
+            replica.place_restored(arrival, id, entry)?;
+        }
+        if placed {
+            for replica in snapshot.channels.values() {
+                replica.check_placed()?;
+            }
         }
         for (channel, authors) in saved_authors {
             if let Some(replica) = snapshot.channels.get_mut(&channel) {
@@ -742,6 +798,9 @@ impl Node {
         }
         for replica in snapshot.channels.values_mut() {
             replica.finish_restore();
+            if !placed {
+                replica.rewrite_rows();
+            }
         }
         // Startup can pre-join channels from settings before the journal
         // tells it that one of those groups was already purged.

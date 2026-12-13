@@ -1008,11 +1008,16 @@ mod tests {
             if super::super::author_row_of(&key).is_some() {
                 continue;
             }
-            let (id, entry) =
+            let (id, entry, arrival) =
                 super::super::decode_row(&key, &value, &|author| authors.get(author).cloned())
                     .unwrap();
-            restored.restore_entry(id, entry);
+            assert!(
+                restored
+                    .place_restored(arrival.unwrap(), id, entry)
+                    .unwrap()
+            );
         }
+        restored.check_placed().unwrap();
         restored.finish_restore();
 
         // Every subset of the two authors' positions, including disjoint gaps.

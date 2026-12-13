@@ -32,3 +32,4 @@ Feature: Catch-up after a long absence
 
     When the replicas synchronize
     Then the replicas for Ben and Alice have the same valid entries
+    And the replicas for Ben and Alice have the same tips

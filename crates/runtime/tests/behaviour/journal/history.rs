@@ -251,6 +251,19 @@ fn layout(w: &mut Disk) {
     assert_eq!(checkpoint.state.first(), Some(&Checkpoint::VERSION));
 }
 
+/// A checkpoint written after restoring an earlier layout rewrites the
+/// rows it needs: a further restart reads the same history from it.
+#[then("the history survives another restart")]
+fn survives_again(w: &mut Disk) {
+    let mut restored = w.restored(SEED);
+    let h = w.history.as_mut().unwrap();
+    let (_, me) = seeded_node(SEED);
+    assert_eq!(
+        restored.read(&me, &h.channel, 0, usize::MAX).unwrap(),
+        h.node.read(&me, &h.channel, 0, usize::MAX).unwrap()
+    );
+}
+
 #[when("I pin an owner and learn its recovery after a checkpoint")]
 fn recovery(w: &mut Disk) {
     use airc_crypto::Digest;

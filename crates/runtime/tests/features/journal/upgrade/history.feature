@@ -13,6 +13,7 @@ Feature: Read earlier checkpoints and their tails
       And I open the journal
       Then the journal holds a current checkpoint
       And the journal tail has 0 records
+      And the history survives another restart
 
       Examples:
         | journal | layout |
@@ -38,14 +39,31 @@ Feature: Read earlier checkpoints and their tails
         | 36      | 16     |
         | 36      | 17     |
         | 37      | 17     |
+        | 38      | 17     |
+        | 38      | 18     |
+        | 38      | 19     |
+
+    Scenario Outline: Rewrite checkpoint <layout> in the current layout
+      Given journal 39 with checkpoint <layout> and a later message
+      When I open the journal
+      Then the original checkpoint and one later message survive
+      When I checkpoint the restored node
+      And I open the journal
+      Then the journal holds a current checkpoint
+      And the history survives another restart
+
+      Examples:
+        | layout |
+        | 17     |
+        | 18     |
 
     Scenario: Recover the current layout
-      Given journal 38 with checkpoint 18 and a later message
+      Given journal 39 with checkpoint 19 and a later message
       When I open the journal
       Then the original checkpoint and one later message survive
 
     Scenario: Recover a later message saved in its row
-      Given journal 38 with checkpoint 18 and a later message saved in its row
+      Given journal 39 with checkpoint 19 and a later message saved in its row
       When I open the journal
       Then the original checkpoint and one later message survive
 
@@ -91,3 +109,4 @@ Feature: Read earlier checkpoints and their tails
         | 37      | 17     |
         | 38      | 17     |
         | 38      | 18     |
+        | 39      | 19     |
