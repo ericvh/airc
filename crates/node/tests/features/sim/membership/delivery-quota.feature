@@ -28,3 +28,15 @@ Feature: Limits on message delivery
       | Second report |
       | Third report  |
       | Fourth report |
+
+  @delivery_quota_before_verification
+  Scenario: The replica refuses an entry over the allowance before it checks the signature
+    Given Alice creates a channel
+    And Ben joins as a reader
+    And the replicas synchronize
+    And Ben accepts 0 messages immediately and 0 per second from each owner
+    When Ben goes offline
+    And Alice sends "Unchecked"
+    And Ben comes online
+    And Ben receives "Unchecked" from Alice with a damaged signature
+    Then Ben has refused 1 entry over its quota

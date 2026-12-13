@@ -373,3 +373,34 @@ fn responses_waiting(s: &mut Scenario, sender: String, receiver: String, state: 
     let node = c.world.node(&c.participants[&sender].0.clone());
     node.set_bulk_waiting(&peer, state == "are still waiting");
 }
+
+#[when(regex = r#"^(\w+) receives "([^"]+)" from (\w+) with a damaged signature$"#)]
+fn damaged_copy(s: &mut Scenario, recipient: String, message: String, sender: String) {
+    let c = s.channel();
+    let now = c.world.now_ms;
+    let from = c.participants[&sender].0.clone();
+    let to = c.participants[&recipient].0.clone();
+    let entry = c
+        .world
+        .node(&from)
+        .export(&c.id, &c.messages[&message])
+        .unwrap();
+    // The signature's bytes end the encoding, so the last byte is one of them.
+    let mut bytes = Wire::Envelopes(vec![entry]).to_bytes().unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    c.world.node(&to).handle(
+        &airc_net::Datagram {
+            from,
+            to: to.clone(),
+            bytes: bytes.into(),
+        },
+        now,
+    );
+}
+
+#[then(regex = r"^(\w+) has refused (\d+) entr(?:y|ies) over its quota$")]
+fn refused_over_quota(s: &mut Scenario, actor: String, count: u64) {
+    let c = s.channel();
+    let peer = c.participants[&actor].0.clone();
+    assert_eq!(c.world.node(&peer).throttled(), count);
+}

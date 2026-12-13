@@ -825,6 +825,18 @@ impl Node {
         first: Signed<Envelope>,
         second: Signed<Envelope>,
     ) {
+        // A proof of a fork already proven at or before its position
+        // changes nothing; it is recognised before the two signature checks.
+        if let Ok(peeked) = first.peek(&self.registry) {
+            let header = peeked.value();
+            if self
+                .channels
+                .get(&header.channel)
+                .is_some_and(|replica| replica.forked_at(&header.author, header.seq))
+            {
+                return;
+            }
+        }
         let (Ok(a), Ok(b)) = (
             Envelope::open(&first, &self.registry),
             Envelope::open(&second, &self.registry),

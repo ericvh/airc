@@ -563,6 +563,11 @@ impl Channel {
         self.acl.current().members.clone()
     }
 
+    /// The current membership of `key`, without copying the others.
+    pub(crate) fn member(&mut self, key: &PublicKey) -> Option<Member> {
+        self.acl.current().members.get(key).cloned()
+    }
+
     /// The subject's admission in a group whose creator seat the caller holds.
     pub(crate) fn creator_membership(
         &mut self,

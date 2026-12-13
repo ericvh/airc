@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed on 2026-12-13. Nothing is implemented. The measurements below
+Proposed on 2026-12-13. Step 2 is implemented, with step 1 of
+[ADR 0089](0089-carry-text-not-overhead.md). The measurements below
 were taken with a build that differs from the working tree only by a
 switch that turns the quota off; step 1 commits the harnesses that took
 them. Follows [ADR 0086](0086-paced-catch-up.md#results), whose release

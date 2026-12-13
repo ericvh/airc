@@ -199,6 +199,8 @@ remains a separate step.
 | When | `^(\w+) (receives\|replays) only "([^"]+)" from (\w+)( without optional causal parents)?$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | When | `^(\w+) receives a different signed entry at the position of "([^"]+)" from (\w+)$` | [Simulator](../sim/behaviour/gherkin/archive.rs) |
 | When | `^(\w+) sends a summary to (\w+)( and the answer is lost)?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+) receives "([^"]+)" from (\w+) with a damaged signature$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^(\w+) has refused (\d+) entr(?:y\|ies) over its quota$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\w+)'s earlier responses to (\w+) (are still waiting\|have been sent)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\d+) minutes pass$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^the answer carries (no envelopes\|envelopes\|no summary of its own\|a summary of its own)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |

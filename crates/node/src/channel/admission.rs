@@ -70,10 +70,6 @@ impl Incoming {
     pub(crate) fn verified(&self) -> &Verified {
         &self.verified
     }
-
-    pub(crate) fn payload_len(&self) -> usize {
-        self.signed.payload().len()
-    }
 }
 
 /// Result of offering one envelope to a replica.
@@ -173,14 +169,9 @@ impl Channel {
         let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
         let signed = &incoming.signed;
         if matches!(incoming.source, EntrySource::Peer(_))
-            && !self.retains_at(envelope, self.retention.epoch_ms)
+            && let Some(reject) = self.refuses_from_peer(id, envelope)
         {
-            return Outcome::Rejected(Reject::OutsideRetention);
-        }
-        if matches!(incoming.source, EntrySource::Peer(_))
-            && !self.expects_archive_entry(id, envelope)
-        {
-            return Outcome::Rejected(Reject::OutsideArchive);
+            return Outcome::Rejected(reject);
         }
         if let Some(entry) = self.entries.get(id) {
             // A copy brings back a pruned entry, or the body of one held as
@@ -198,11 +189,7 @@ impl Channel {
             return Outcome::Accepted;
         }
         let author = &envelope.author;
-        if self
-            .forks
-            .get(author)
-            .is_some_and(|f| envelope.seq >= f.seq)
-        {
+        if self.forked_at(author, envelope.seq) {
             return Outcome::Rejected(Reject::Forked);
         }
         if let Some(held) = self.slots.get(&(author.clone(), envelope.seq)) {
@@ -578,6 +565,28 @@ impl Channel {
     ///
     /// Records that `author` signed two entries at `seq`. Returns whether
     /// this lowered the author's fork point.
+    /// Why an entry from a peer is refused on its header alone: outside
+    /// the retained or archived history, or at or after a proven fork of
+    /// its author when not already held. The fields need not be verified:
+    /// a refusal changes no state, and a copy with other fields is another
+    /// entry (ADR 0089).
+    pub(crate) fn refuses_from_peer(&self, id: &MsgId, envelope: &Envelope) -> Option<Reject> {
+        if !self.retains_at(envelope, self.retention.epoch_ms) {
+            return Some(Reject::OutsideRetention);
+        }
+        if !self.expects_archive_entry(id, envelope) {
+            return Some(Reject::OutsideArchive);
+        }
+        (!self.entries.contains_key(id) && self.forked_at(&envelope.author, envelope.seq))
+            .then_some(Reject::Forked)
+    }
+
+    /// Whether `author`'s log is proven forked at or before `seq`. An entry
+    /// there is refused, and a further proof there adds nothing.
+    pub(crate) fn forked_at(&self, author: &PublicKey, seq: u64) -> bool {
+        self.forks.get(author).is_some_and(|f| seq >= f.seq)
+    }
+
     pub fn record_fork(
         &mut self,
         author: PublicKey,
@@ -585,7 +594,7 @@ impl Channel {
         first: Signed<Envelope>,
         second: Signed<Envelope>,
     ) -> bool {
-        if self.forks.get(&author).is_some_and(|f| f.seq <= seq) {
+        if self.forked_at(&author, seq) {
             return false;
         }
         self.acl.remove_from(&author, seq);

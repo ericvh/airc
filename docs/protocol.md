@@ -194,6 +194,7 @@ A group channel's genesis sets `max_hops` (default 8); direct channels use the d
 A node bounds what it accepts from peers per owner and channel: a token bucket of entries and of bytes (default: 4096 entries and 16 MiB at once, 32 entries and 128 KiB per second sustained). Identity keys are free to create, so the bound is on the owner key.
 
 - An entry over the quota is not stored and not forwarded. It is offered again by later sync rounds and accepted when the bucket has refilled.
+- The bucket is asked before the signature is checked, using the author named in the unverified header, and charged only once the entry is stored. A refused entry costs no verification ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 - Only an entry that is stored uses up allowance. One that is refused or held back uses none, so replaying an owner's entries to a node does not spend that owner's allowance there. Entries of non-members are not metered: they are refused, or held back within the bound on held-back entries.
 - All identities of one owner share the allowance. An owner whose agents together write faster than the sustained rate falls behind at its peers by the difference.
 - A quota is local policy. It delays entries and never decides validity, so replicas still converge.
