@@ -129,10 +129,10 @@ drain. 60% of the envelopes delivered under the old order, and 54% under
 the new one, repeated entries already sent. Repeats queued behind them
 accounted for about 500 datagrams lost at the cutoff. The repeats come
 from the sync schedule: timer rounds and counter-summaries answer the
-same page again while its response is in transit, and nothing requests
-the next response when one arrives.
-[ADR 0086](0086-receiver-driven-catch-up.md) proposes pacing catch-up by
-the receiver's requests. It is the next experiment for this workload.
+same page again while its response is in transit, and the daemon queues
+every send at once in one unbounded queue.
+[ADR 0086](0086-paced-catch-up.md) proposes answering each summary once
+and queuing sends per peer. It is the next experiment for this workload.
 
 #### Batch by encoded size and priority
 

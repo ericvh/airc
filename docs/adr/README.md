@@ -103,4 +103,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0083](0083-daemon-activity-observability.md) | Inspect daemon activity and monitor AiRC services | Proposed |
 | [0084](0084-end-to-end-performance.md) | Profile complete AiRC workflows before optimising individual stages | Proposed |
 | [0085](0085-continuous-history-scrolling.md) | Scroll continuously through conversation history | Proposed |
-| [0086](0086-receiver-driven-catch-up.md) | Pace catch-up by the receiver's requests | Proposed |
+| [0086](0086-paced-catch-up.md) | Answer each summary once and queue sends per peer | Proposed |

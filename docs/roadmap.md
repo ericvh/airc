@@ -6,6 +6,8 @@ their rationale, and the evidence behind them.
 
 ## Recommended next work
 
+[Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: catch-up
+repeats responses and queues sends without a bound.
 Archive and deletion (0075) proceeds separately. After
 [private references and introductions](#private-references-and-introductions)
 (0078) and [MCP message delivery](#mcp-message-delivery) (0074), the
@@ -73,10 +75,12 @@ a returning member read 120 of 120 recent messages in 30 seconds once a
 response sent membership and keys, then the newest entries, then the
 oldest. The previous order allowed it to read none. Repeated responses
 still made up over half the delivered envelopes.
-[ADR 0086](adr/0086-receiver-driven-catch-up.md) proposes pacing
-catch-up by the receiver's requests instead of the 2 s timer. Prototype
-it in the simulator first. Then measure release daemons over a controlled
-link, an iroh relay and a restarted mailbox. Follow with attachment
+[ADR 0086](adr/0086-paced-catch-up.md) takes priority. Its first step
+sends one answer per summary and queues sends per peer by class, without
+changing the wire format. Measure it in the simulator with a harness that
+follows the daemon's rules before considering its third step. Then
+measure release daemons over a controlled link, an iroh relay and a
+restarted mailbox. Follow with attachment
 upload through verified retrieval on a second peer.
 
 [ADR 0085](adr/0085-continuous-history-scrolling.md) proposes continuous
