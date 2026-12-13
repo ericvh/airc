@@ -328,6 +328,29 @@ impl Node {
         self.write_checkpoint(false, |parts| encode_current_state(parts))
     }
 
+    /// Reads the signed envelopes of saved entries back from `rows`, the
+    /// rows of the checkpoints this node's driver stores, instead of
+    /// keeping them in memory. Call it before [`Node::restore_checkpoint`]:
+    /// entries restored then, and entries saved by each later checkpoint,
+    /// leave their signed envelopes in their rows (ADR 0089).
+    pub fn read_saved_rows(&mut self, rows: std::sync::Arc<dyn crate::SavedRows>) {
+        for replica in self
+            .channels
+            .values_mut()
+            .chain(self.retired_channels.values_mut())
+        {
+            replica.read_saved_rows(&rows);
+        }
+        self.saved_rows = Some(rows);
+    }
+
+    /// Number of held entries whose signed envelope is in memory. For tests
+    /// of [`Node::read_saved_rows`].
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn signed_envelopes_in_memory(&self) -> usize {
+        self.channels.values().map(Channel::signed_in_memory).sum()
+    }
+
     /// Records that the last [`Node::checkpoint_changes`] is stored.
     pub fn checkpoint_written(&mut self) {
         for replica in self
@@ -335,7 +358,7 @@ impl Node {
             .values_mut()
             .chain(self.retired_channels.values_mut())
         {
-            replica.saved();
+            replica.saved(self.saved_rows.as_ref());
         }
         self.removed_rows.clear();
         self.clear_notices = false;
@@ -348,7 +371,7 @@ impl Node {
         self.ensure_migration_restore_at_startup()?;
         Ok(inline_key_indexes(|| {
             inline_ancestry(|| {
-                version_3(|| {
+                crate::channel::version_3_reading(self.saved_rows.clone(), || {
                     encode(&State {
                         version: 3,
                         mailbox: self.mailbox,
@@ -632,6 +655,9 @@ impl Node {
         }
         for replica in snapshot.channels.values_mut() {
             replica.reserve_checkpoint_entries();
+            if let Some(rows) = &self.saved_rows {
+                replica.read_saved_rows(rows);
+            }
         }
         for (key, value) in &checkpoint.rows {
             let (id, entry) = decode_row(key, value)?;

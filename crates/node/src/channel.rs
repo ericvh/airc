@@ -29,6 +29,8 @@ mod views;
 
 pub(crate) use admission::{EntrySource, Incoming, Outcome};
 pub use attachments::Attachment;
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{decode_row, inline_key_indexes, row_key, version_3};
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
@@ -100,17 +102,34 @@ pub enum Reject {
 pub(crate) struct Entry {
     /// Index in the channel's arrival order, rebuilt from that order on restore.
     pub(crate) arrival: usize,
-    pub signed: Option<Signed<Envelope>>,
+    /// Where the signed envelope is; [`Channel::signed`] reads it.
+    pub(crate) held: Held,
     /// Shared with the items reads return.
     pub envelope: Arc<Envelope>,
     pub arrived_ms: Option<u64>,
 }
 
+/// Where an entry's signed envelope is held.
+pub(crate) enum Held {
+    /// Pruned: the entry is held without its signature.
+    Unsigned,
+    /// In memory: not yet saved, or the node reads no saved rows.
+    Memory(Signed<Envelope>),
+    /// Only in the entry's checkpoint row, read through
+    /// [`SavedRows`](crate::SavedRows) when it is needed (ADR 0089).
+    Saved,
+}
+
 impl Entry {
+    /// Whether the entry is held with its signature, in memory or saved.
+    pub fn is_signed(&self) -> bool {
+        !matches!(self.held, Held::Unsigned)
+    }
+
     /// Whether the entry is held with its signature and its body: not
     /// pruned, retracted, or received as a header alone.
     pub fn holds_body(&self) -> bool {
-        self.signed.is_some() && self.envelope.has_body()
+        self.is_signed() && self.envelope.has_body()
     }
 }
 
@@ -225,6 +244,9 @@ pub(crate) struct Channel {
     /// from it.
     #[serde(skip)]
     summary: std::cell::OnceCell<airc_proto::Summary>,
+    /// Reads the signed envelopes of saved entries back from their rows.
+    #[serde(skip)]
+    saved_rows: Option<Arc<dyn crate::SavedRows>>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -359,6 +381,7 @@ impl Channel {
             pending_archive: None,
             revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
+            saved_rows: None,
         }
     }
 
@@ -472,6 +495,19 @@ impl Channel {
 
     pub fn entry(&self, id: &MsgId) -> Option<&Entry> {
         self.entries.get(id)
+    }
+
+    /// The signed envelope of entry `id`, from memory or read back from its
+    /// checkpoint row. `None` when it is pruned, or its row cannot be read.
+    pub(crate) fn signed(&self, id: &MsgId) -> Option<Signed<Envelope>> {
+        match &self.entries.get(id)?.held {
+            Held::Unsigned => None,
+            Held::Memory(signed) => Some(signed.clone()),
+            Held::Saved => {
+                let value = self.saved_rows.as_ref()?.row(&row_key(id).ok()?)?;
+                checkpoint::signed_in_row(&value)
+            }
+        }
     }
 
     pub fn len(&self) -> usize {

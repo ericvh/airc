@@ -78,7 +78,7 @@ impl Node {
             .ok_or(Error::UnknownChannel)?;
         let fetched = replica
             .entry(message)
-            .filter(|entry| entry.signed.is_some())
+            .filter(|entry| entry.is_signed())
             .map(|entry| Verified {
                 id: message.clone(),
                 envelope: Envelope::clone(&entry.envelope),
@@ -124,7 +124,7 @@ impl Node {
             .any(|reader| replica.sent_to(reader, message));
         if allowed
             && replica.is_valid(message)
-            && let Some(signed) = replica.entry(message).and_then(|e| e.signed.clone())
+            && let Some(signed) = replica.signed(message)
         {
             self.emit(from, &Wire::History(signed))?;
         }

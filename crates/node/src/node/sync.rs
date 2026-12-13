@@ -935,7 +935,7 @@ impl Node {
             let Some(entry) = replica.entry(id) else {
                 continue;
             };
-            let Some(signed) = entry.signed.clone() else {
+            let Some(signed) = replica.signed(id) else {
                 continue;
             };
             self.stored_envelopes.push((channel.clone(), id.clone()));

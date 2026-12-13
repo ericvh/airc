@@ -26,6 +26,18 @@ pub struct JournalContents {
     pub checkpoint: Option<airc_node::Checkpoint>,
     /// Records written after the checkpoint.
     pub records: Vec<Stored>,
+    /// Reads the journal's checkpoint rows back for the node, so that it
+    /// keeps no saved signed envelope in memory (ADR 0089).
+    pub rows: Option<Arc<dyn airc_node::SavedRows>>,
+}
+
+/// The rows of a journal's checkpoints, read on a connection of their own.
+struct StoreRows(airc_store::RowReader);
+
+impl airc_node::SavedRows for StoreRows {
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.0.row(key).ok().flatten()
+    }
 }
 
 impl JournalContents {
@@ -33,6 +45,9 @@ impl JournalContents {
     /// the driver starts serving. A mailbox can otherwise retain them until
     /// the end of its long-running task.
     pub fn restore(self, node: &mut Node) -> airc_node::Result<()> {
+        if let Some(rows) = self.rows {
+            node.read_saved_rows(rows);
+        }
         node.restore_journal(self.checkpoint.as_ref(), self.records)?;
         drop(self.checkpoint);
         node.restored();
@@ -237,6 +252,7 @@ impl Journal {
             _ => Err("this build holds no upgrade from that version".to_owned()),
         };
         let (log, held) = airc_store::Log::open_upgrading(&path, &mut upgrade)?;
+        let rows: Arc<dyn airc_node::SavedRows> = Arc::new(StoreRows(log.row_reader()?));
         let records = held
             .records
             .iter()
@@ -265,6 +281,7 @@ impl Journal {
                     removed: BTreeSet::new(),
                 }),
                 records,
+                rows: Some(rows),
             },
         ))
     }

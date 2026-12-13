@@ -118,3 +118,29 @@ Feature: Checkpoints
       And the stored checkpoint value of the log does not decompress
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged
+
+  Rule: A row reader reads the rows of the latest committed checkpoint by key
+
+    A row reader has a connection of its own: its reads wait neither for appends nor for compaction.
+
+    Scenario: A row reader reads a row by its key
+      Given the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      When the row reader reads the row "a"
+      Then the row reader gives "one"
+
+    Scenario: A row reader gives no row for a key that the checkpoint does not hold
+      Given the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | one   |
+      When the row reader reads the row "b"
+      Then the row reader gives no row
+
+    Scenario: A row reader reads a row of a checkpoint written after the reader was made
+      Given the caller has a row reader of the log
+      When the caller writes the checkpoint "" with these row changes:
+        | Change | Key | Value |
+        | put    | a   | two   |
+      And the row reader reads the row "a"
+      Then the row reader gives "two"

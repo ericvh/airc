@@ -423,3 +423,25 @@ fn still_readable(s: &mut Journal) {
     let mode = std::fs::metadata(&s.path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o644, "mode of {}", s.path.display());
 }
+
+#[given("the caller has a row reader of the log")]
+fn row_reader(s: &mut Journal) {
+    s.row_reader = Some(s.log.as_ref().expect("an open log").row_reader().unwrap());
+}
+
+#[when(regex = r#"^the row reader reads the row "([^"]+)"$"#)]
+fn read_row(s: &mut Journal, key: String) {
+    if s.row_reader.is_none() {
+        row_reader(s);
+    }
+    s.row = Some(s.row_reader.as_ref().unwrap().row(key.as_bytes()));
+}
+
+#[then(regex = r#"^the row reader gives (no row|"[^"]*")$"#)]
+fn row_given(s: &mut Journal, expected: String) {
+    let row = s.row.take().expect("a row read").unwrap();
+    let expected = expected
+        .strip_prefix('"')
+        .map(|value| value.trim_end_matches('"').as_bytes().to_vec());
+    assert_eq!(row, expected);
+}

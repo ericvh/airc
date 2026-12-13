@@ -148,6 +148,28 @@ pub struct Log {
 /// version by [`Log::open_upgrading`]'s caller, or why they cannot be.
 pub type Upgrade<'a> = &'a mut dyn FnMut(u32, Contents) -> Result<Contents, String>;
 
+/// Reads checkpoint rows by key, from [`Log::row_reader`].
+pub struct RowReader {
+    path: PathBuf,
+    connection: std::sync::Mutex<Connection>,
+}
+
+impl RowReader {
+    /// The value of the row `key` in the latest committed checkpoint, if
+    /// there is one.
+    pub fn row(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        // A panic while the lock was held leaves the connection usable.
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        connection
+            .prepare_cached("SELECT value FROM rows WHERE key = ?1")
+            .and_then(|mut statement| statement.query_row([key], |row| row.get(0)).optional())
+            .map_err(sqlite_at(&self.path))
+    }
+}
+
 /// Suffix of the copy [`Log::open_upgrading`] keeps of a database of
 /// version `from` before it changes it: `.v` and the version.
 pub fn backup_suffix(from: u32) -> String {
@@ -799,6 +821,17 @@ impl Log {
             .execute("DELETE FROM records", [])
             .map_err(&sqlite)?;
         transaction.commit().map_err(&sqlite)
+    }
+
+    /// A reader of this log's checkpoint rows on a connection of its own,
+    /// so that its reads wait neither for appends nor for compaction. It
+    /// reads the rows of the latest committed checkpoint.
+    pub fn row_reader(&self) -> Result<RowReader, Error> {
+        let connection = connect(&self.path, false).map_err(sqlite_at(&self.path))?;
+        Ok(RowReader {
+            path: self.path.clone(),
+            connection: std::sync::Mutex::new(connection),
+        })
     }
 
     /// Reclaims unused database pages and truncates its write-ahead log.

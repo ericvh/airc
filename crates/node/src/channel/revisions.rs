@@ -740,7 +740,7 @@ impl Channel {
     ) -> Option<(MsgId, RetractionKind)> {
         let found = self.authorized_retraction(target, registry)?;
         let entry = self.entries.get(target)?;
-        self.applies_to(&entry.envelope, entry.signed.is_some(), registry)
+        self.applies_to(&entry.envelope, entry.is_signed(), registry)
             .then_some(found)
     }
 
@@ -1020,20 +1020,16 @@ impl Channel {
     /// and forms fork proofs. An earlier one is kept as retention keeps a
     /// pruned entry. The store deletes the bytes at the next checkpoint.
     pub(super) fn discard_body(&mut self, id: &MsgId) {
-        let Some(entry) = self.entries.get_mut(id) else {
-            return;
-        };
-        if !entry.holds_body() {
+        if !self.entries.get(id).is_some_and(super::Entry::holds_body) {
             return;
         }
-        if entry.envelope.version >= airc_proto::DETACHABLE_ENVELOPE_VERSION {
-            entry.signed = entry
-                .signed
-                .as_ref()
-                .and_then(|signed| Envelope::detach(signed).ok());
-        } else {
-            entry.signed = None;
-        }
+        let detached = (self.entries[id].envelope.version
+            >= airc_proto::DETACHABLE_ENVELOPE_VERSION)
+            .then(|| self.signed(id))
+            .flatten()
+            .and_then(|signed| Envelope::detach(&signed).ok());
+        let entry = self.entries.get_mut(id).expect("held");
+        entry.held = detached.map_or(super::Held::Unsigned, super::Held::Memory);
         if let Some(sealed) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {
             sealed.ciphertext = Vec::new();
         }

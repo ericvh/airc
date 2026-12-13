@@ -326,19 +326,22 @@ impl Channel {
     /// authenticates a detachable header. Keep older voided bodies local.
     pub(crate) fn archive_transfer(&self, id: &MsgId) -> Option<Signed<Envelope>> {
         let entry = self.entries.get(id)?;
-        let signed = entry.signed.as_ref()?;
+        if !entry.is_signed() {
+            return None;
+        }
         if !self.in_archive(id, &entry.envelope)
             || (self.is_archived()
                 && self.outside_boundary(&entry.envelope.author, entry.envelope.seq))
         {
             return None;
         }
+        let signed = self.signed(id)?;
         if self.archive_voids(id) {
             return matches!(entry.envelope.body, Body::Detachable(_))
-                .then(|| Envelope::detach(signed).ok())
+                .then(|| Envelope::detach(&signed).ok())
                 .flatten();
         }
-        Some(signed.clone())
+        Some(signed)
     }
 
     /// An epoch can travel through history delivery once its own record is

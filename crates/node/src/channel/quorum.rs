@@ -95,8 +95,8 @@ impl Channel {
             if matches!(op, QuorumOp::Declare { .. }) {
                 if let Some(item) = self.declaration_move(id.clone(), &envelope, op, valid) {
                     heads.insert(auth);
-                    if let Some(signed) = &self.entries[&id].signed {
-                        declarations.insert(id.clone(), signed.clone());
+                    if let Some(signed) = self.signed(&id) {
+                        declarations.insert(id.clone(), signed);
                     }
                     moves.insert(id, item);
                 }

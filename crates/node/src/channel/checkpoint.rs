@@ -11,7 +11,7 @@ use airc_crypto::PublicKey;
 use airc_proto::{Envelope, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
-use super::{Channel, Entry};
+use super::{Channel, Entry, Held};
 
 #[derive(Serialize, Deserialize)]
 enum EntryState<Held, Pruned> {
@@ -42,7 +42,7 @@ impl EntryState<Signed<Envelope>, Envelope> {
         }
         Ok(Entry {
             arrival: usize::MAX,
-            signed,
+            held: signed.map_or(Held::Unsigned, Held::Memory),
             envelope: Arc::new(envelope),
             arrived_ms,
         })
@@ -54,14 +54,22 @@ pub(crate) fn row_key(id: &MsgId) -> airc_proto::Result<Vec<u8>> {
     encode(id)
 }
 
-fn row_value(entry: &Entry) -> airc_proto::Result<Vec<u8>> {
-    let state = match (&entry.signed, entry.arrived_ms) {
+fn row_value(entry: &Entry, signed: Option<&Signed<Envelope>>) -> airc_proto::Result<Vec<u8>> {
+    let state = match (signed, entry.arrived_ms) {
         (Some(signed), None) => EntryState::Held(signed),
         (None, None) => EntryState::Pruned(&entry.envelope),
         (Some(signed), Some(arrived_ms)) => EntryState::TimedHeld(signed, arrived_ms),
         (None, Some(arrived_ms)) => EntryState::TimedPruned(&entry.envelope, arrived_ms),
     };
     encode(&state)
+}
+
+/// The signed envelope a row holds, if the entry is not pruned.
+pub(super) fn signed_in_row(value: &[u8]) -> Option<Signed<Envelope>> {
+    match decode_strict::<EntryState<Signed<Envelope>, Envelope>>(value).ok()? {
+        EntryState::Held(signed) | EntryState::TimedHeld(signed, _) => Some(signed),
+        EntryState::Pruned(_) | EntryState::TimedPruned(..) => None,
+    }
 }
 
 /// Decodes a row into the entry's ID and the entry.
@@ -89,6 +97,30 @@ pub(crate) fn version_3<T>(encoding: impl FnOnce() -> T) -> T {
     VERSION_3.set(true);
     let _reset = Reset;
     encoding()
+}
+
+thread_local! {
+    /// Where [`entries`] reads the signed envelopes of saved entries back
+    /// while it encodes version 3, which holds them in the state.
+    static VERSION_3_ROWS: std::cell::RefCell<Option<Arc<dyn crate::SavedRows>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs [`version_3`] encoding with `rows` to read saved entries back from.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn version_3_reading<T>(
+    rows: Option<Arc<dyn crate::SavedRows>>,
+    encoding: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VERSION_3_ROWS.set(None);
+        }
+    }
+    VERSION_3_ROWS.set(rows);
+    let _reset = Reset;
+    version_3(encoding)
 }
 
 thread_local! {
@@ -168,8 +200,10 @@ pub(super) mod entries {
     use airc_proto::{Envelope, MsgId, Signed};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-    use super::{EntryState, VERSION_3};
-    use crate::channel::{Entry, IdMap};
+    use std::borrow::Cow;
+
+    use super::{EntryState, VERSION_3, VERSION_3_ROWS, row_key, signed_in_row};
+    use crate::channel::{Entry, Held, IdMap};
 
     pub(in crate::channel) fn serialize<S: Serializer>(
         entries: &IdMap<Entry>,
@@ -178,16 +212,25 @@ pub(super) mod entries {
         if !VERSION_3.get() {
             return serializer.serialize_unit();
         }
-        let states: BTreeMap<_, _> = entries
+        let states = entries
             .iter()
             .map(|(id, entry)| {
-                let state = match &entry.signed {
-                    Some(signed) => EntryState::Held(signed),
-                    None => EntryState::Pruned(&entry.envelope),
+                let state = match &entry.held {
+                    Held::Memory(signed) => EntryState::Held(Cow::Borrowed(signed)),
+                    Held::Unsigned => EntryState::Pruned(&*entry.envelope),
+                    Held::Saved => {
+                        let signed = VERSION_3_ROWS.with_borrow(|rows| {
+                            let value = rows.as_ref()?.row(&row_key(id).ok()?)?;
+                            signed_in_row(&value)
+                        });
+                        EntryState::Held(Cow::Owned(signed.ok_or_else(|| {
+                            serde::ser::Error::custom("a saved row cannot be read")
+                        })?))
+                    }
                 };
-                (id, state)
+                Ok((id, state))
             })
-            .collect();
+            .collect::<Result<BTreeMap<_, _>, S::Error>>()?;
         states.serialize(serializer)
     }
 
@@ -274,7 +317,17 @@ impl Channel {
 
     /// Rows of every held entry, or of those not yet saved.
     pub(crate) fn rows(&self, all: bool) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {
-        let row = |(id, entry): (&MsgId, &Entry)| Ok((row_key(id)?, row_value(entry)?));
+        let row = |(id, entry): (&MsgId, &Entry)| {
+            let signed = match &entry.held {
+                Held::Unsigned => None,
+                Held::Memory(signed) => Some(signed.clone()),
+                Held::Saved => Some(
+                    self.signed(id)
+                        .ok_or(airc_proto::Error::Invalid("a saved row cannot be read"))?,
+                ),
+            };
+            Ok((row_key(id)?, row_value(entry, signed.as_ref())?))
+        };
         if all {
             self.entries.iter().map(row).collect()
         } else {
@@ -290,13 +343,41 @@ impl Channel {
         self.entries.keys()
     }
 
-    /// Marks every entry as saved.
-    pub(crate) fn saved(&mut self) {
+    /// Marks every entry as saved. With `rows` to read them back from,
+    /// the signed envelopes leave memory: every entry now has its row
+    /// (ADR 0089).
+    pub(crate) fn saved(&mut self, rows: Option<&Arc<dyn crate::SavedRows>>) {
         self.unsaved.clear();
+        if let Some(rows) = rows {
+            self.read_saved_rows(rows);
+            for entry in self.entries.values_mut() {
+                if matches!(entry.held, Held::Memory(_)) {
+                    entry.held = Held::Saved;
+                }
+            }
+        }
     }
 
-    /// Adds an entry read from a checkpoint row. It counts as saved.
-    pub(crate) fn restore_entry(&mut self, id: MsgId, entry: Entry) {
+    /// Number of entries whose signed envelope is in memory.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn signed_in_memory(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| matches!(entry.held, Held::Memory(_)))
+            .count()
+    }
+
+    /// Reads the signed envelopes of saved entries from `rows`.
+    pub(crate) fn read_saved_rows(&mut self, rows: &Arc<dyn crate::SavedRows>) {
+        self.saved_rows = Some(Arc::clone(rows));
+    }
+
+    /// Adds an entry read from a checkpoint row. It counts as saved, and
+    /// leaves its signed envelope in the row when the replica reads rows.
+    pub(crate) fn restore_entry(&mut self, id: MsgId, mut entry: Entry) {
+        if self.saved_rows.is_some() && matches!(entry.held, Held::Memory(_)) {
+            entry.held = Held::Saved;
+        }
         // Nothing enforced a restored retraction since the restart: check
         // them all at the next recheck.
         if self.index_revision(&id, &entry.envelope) {

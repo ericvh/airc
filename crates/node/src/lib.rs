@@ -28,6 +28,16 @@ pub use channel::{
 };
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use error::Error;
+
+/// Reads the rows of the driver's checkpoint by key, so that a node need
+/// not keep the signed envelopes of saved entries in memory (ADR 0089).
+/// See [`Node::read_saved_rows`].
+pub trait SavedRows: Send + Sync {
+    /// The value of the row `key`, if the store holds one and it can be
+    /// read. A row that cannot be read leaves its entry unavailable to
+    /// send until the next restart, as a pruned entry is.
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>>;
+}
 pub use node::activity_feed::{
     ActivityEntry, ActivityKind, ActivityOrder, ActivityPreview, ActivityReaction,
 };

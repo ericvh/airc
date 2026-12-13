@@ -39,7 +39,7 @@ impl Channel {
             .entries
             .iter()
             .filter(|(_, entry)| {
-                entry.signed.is_some() && !self.retains_at(&entry.envelope, Some(floor))
+                entry.is_signed() && !self.retains_at(&entry.envelope, Some(floor))
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -49,7 +49,7 @@ impl Channel {
         }
         for id in pruned {
             let entry = self.entries.get_mut(&id).expect("held");
-            entry.signed = None;
+            entry.held = super::Held::Unsigned;
             self.summary.take();
             self.unsaved.insert(id.clone());
             if let Some(body) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {

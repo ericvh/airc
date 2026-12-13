@@ -4,34 +4,57 @@
 
 use super::*;
 use airc_node::Checkpoint;
+use std::sync::Arc;
 
-/// Keeps the latest state and applies row changes, as `airc-store` does.
+/// Keeps the latest state and applies row changes, as `airc-store` does,
+/// and lets the nodes it saves read their saved rows back, as a driver
+/// does: they keep no saved signed envelope in memory.
 #[derive(Default)]
 pub(super) struct Saved {
     state: Vec<u8>,
-    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    rows: Arc<std::sync::Mutex<BTreeMap<Vec<u8>, Vec<u8>>>>,
+}
+
+/// The rows of a [`Saved`], read by key.
+struct SharedRows(Arc<std::sync::Mutex<BTreeMap<Vec<u8>, Vec<u8>>>>);
+
+impl airc_node::SavedRows for SharedRows {
+    fn row(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().get(key).cloned()
+    }
 }
 
 impl Saved {
     /// Writes the node's changes and returns how many rows they put.
     pub(super) fn write(&mut self, node: &mut Node) -> usize {
+        node.read_saved_rows(self.reader());
         let changes = node.checkpoint_changes().unwrap();
+        let mut rows = self.rows.lock().unwrap();
         for key in &changes.removed {
-            self.rows.remove(key);
+            rows.remove(key);
         }
         let put = changes.rows.len();
-        self.rows.extend(changes.rows);
+        rows.extend(changes.rows);
+        drop(rows);
         self.state = changes.state;
         node.checkpoint_written();
         put
     }
 
+    pub(super) fn reader(&self) -> Arc<dyn airc_node::SavedRows> {
+        Arc::new(SharedRows(Arc::clone(&self.rows)))
+    }
+
     pub(super) fn checkpoint(&self) -> Checkpoint {
         Checkpoint {
             state: self.state.clone(),
-            rows: self.rows.clone(),
+            rows: self.rows.lock().unwrap().clone(),
             removed: BTreeSet::new(),
         }
+    }
+
+    fn len(&self) -> usize {
+        self.rows.lock().unwrap().len()
     }
 }
 
@@ -47,6 +70,11 @@ fn save_and_restart(
 ) -> usize {
     let me = key(name).1;
     let put = saved.write(world.node(peer));
+    assert_eq!(
+        world.node(peer).signed_envelopes_in_memory(),
+        0,
+        "saved entries keep their signed envelopes in memory"
+    );
     let full = world.node(peer).checkpoint().unwrap();
     assert!(
         saved.checkpoint() == full,
@@ -65,11 +93,12 @@ fn save_and_restart(
             peer.clone(),
             TransportKind::InMemory,
             Box::new(SeededEntropy::new(
-                format!("restart {}", saved.rows.len()).as_bytes(),
+                format!("restart {}", saved.len()).as_bytes(),
             )),
         );
         node.add_identity(key(name).0, kem(name).0, &[], NOW)
             .unwrap();
+        node.read_saved_rows(saved.reader());
         node.restore_checkpoint(checkpoint).unwrap();
         node.restored();
         node
@@ -84,6 +113,11 @@ fn save_and_restart(
         "a node restored from version 8 encodes another checkpoint"
     );
     let mut restarted = restart(&saved.checkpoint());
+    assert_eq!(
+        restarted.signed_envelopes_in_memory(),
+        0,
+        "restored entries keep their signed envelopes in memory"
+    );
     assert!(
         restarted.checkpoint().unwrap() == full,
         "the restarted node encodes another checkpoint"
@@ -240,7 +274,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         "bob",
         std::slice::from_ref(&channel),
     );
-    let rows_before = saved.rows.clone();
+    let rows_before = saved.rows.lock().unwrap().clone();
 
     // Retention removes the content of the old entries: their rows change.
     world
@@ -258,12 +292,21 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
     assert_eq!(put, old.len());
     let changed = saved
         .rows
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(key, value)| rows_before.get(*key) != Some(*value))
         .count();
     assert_eq!(changed, old.len());
     assert!(
-        saved.rows.values().map(Vec::len).sum::<usize>() < rows_before.values().map(Vec::len).sum()
+        saved
+            .rows
+            .lock()
+            .unwrap()
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            < rows_before.values().map(Vec::len).sum()
     );
     assert_eq!(world.chats(&b, &bob, &channel), ["new"]);
     world.node(&b).prepare_addressing();
@@ -302,7 +345,10 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         "bob",
         std::slice::from_ref(&channel),
     );
-    assert!(saved.rows == rows_before, "the refetched rows differ");
+    assert!(
+        *saved.rows.lock().unwrap() == rows_before,
+        "the refetched rows differ"
+    );
     for id in &old {
         assert!(world.node(&b).export(&channel, id).is_some());
     }

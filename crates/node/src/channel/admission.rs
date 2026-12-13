@@ -186,12 +186,12 @@ impl Channel {
             // A copy brings back a pruned entry, or the body of one held as
             // a header alone, unless a retraction removed it.
             let restores =
-                entry.signed.is_none() || (!entry.envelope.has_body() && envelope.has_body());
+                !entry.is_signed() || (!entry.envelope.has_body() && envelope.has_body());
             if !restores || self.refuses_body(id, envelope, registry) {
                 return Outcome::Duplicate;
             }
             let entry = self.entries.get_mut(id).expect("held");
-            entry.signed = Some(signed.clone());
+            entry.held = super::Held::Memory(signed.clone());
             self.summary.take();
             entry.envelope = Arc::clone(&incoming.envelope);
             self.unsaved.insert(id.clone());
@@ -202,7 +202,7 @@ impl Channel {
             return Outcome::Rejected(Reject::Forked);
         }
         if let Some(held) = self.slots.get(&(author.clone(), envelope.seq)) {
-            let Some(first) = self.entries[held].signed.clone() else {
+            let Some(first) = self.signed(held) else {
                 return Outcome::Rejected(Reject::BrokenChain);
             };
             if self.record_fork(author.clone(), envelope.seq, first, signed.clone()) {
@@ -332,7 +332,7 @@ impl Channel {
             id.clone(),
             Entry {
                 arrival,
-                signed: Some(incoming.signed.clone()),
+                held: super::Held::Memory(incoming.signed.clone()),
                 envelope: Arc::clone(&incoming.envelope),
                 arrived_ms,
             },

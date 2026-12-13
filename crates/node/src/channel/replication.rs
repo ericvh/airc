@@ -151,7 +151,7 @@ impl Channel {
                 .zip(&log.heads)
                 .find_map(|(&(_, end), head)| {
                     let held = self.slots.get(&(log.author.clone(), end))?;
-                    (held != head && self.entries[held].signed.is_some()).then(|| held.clone())
+                    (held != head && self.entries[held].is_signed()).then(|| held.clone())
                 });
             if let Some(held) = differing {
                 disputed.insert(&log.author, held);
@@ -302,7 +302,7 @@ impl Channel {
         let mut bare: Vec<BareLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
             let entry = &self.entries[id];
-            if entry.signed.is_none()
+            if !entry.is_signed()
                 || (self.is_archived()
                     && (!self.in_archive(id, &entry.envelope)
                         || self.outside_boundary(author, *seq)
@@ -966,7 +966,7 @@ mod tests {
             id,
             Entry {
                 arrival: replica.order.len() - 1,
-                signed: Some(signed),
+                held: crate::channel::Held::Memory(signed),
                 envelope: envelope.into(),
                 arrived_ms: None,
             },
@@ -1053,11 +1053,7 @@ mod tests {
         for gap in [1, COUNT - 2] {
             let mut theirs = replica.summary();
             theirs.have[0].ranges = vec![(0, gap - 1), (gap + 1, COUNT - 1)];
-            let expected = replica.entries[&digest(gap)]
-                .signed
-                .as_ref()
-                .unwrap()
-                .clone();
+            let expected = replica.signed(&digest(gap)).unwrap();
             let readers = BTreeSet::new();
             for _ in 0..3 {
                 let start = std::time::Instant::now();

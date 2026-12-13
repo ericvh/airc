@@ -77,6 +77,9 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 |---|---|---|
 | Given | `^a (record\|row) of the log holds a body$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given, When | `^the caller writes the checkpoint ("[^"]*"\|with (?:incompressible\|repeating) data)( with these row changes:)?$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given | `the caller has a row reader of the log` | [Store](../../src/tests/gherkin/journal.rs) |
+| When | `^the row reader reads the row "([^"]+)"$` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `^the row reader gives (no row\|"[^"]*")$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `a row of the log holds a value of several pages` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the stored checkpoint value of the log does not decompress` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the store refuses to open the log because it is damaged` | [Store](../../src/tests/gherkin/journal.rs) |

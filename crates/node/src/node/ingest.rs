@@ -236,7 +236,7 @@ impl Node {
             .get(&peeked.value().channel)
             .and_then(|replica| replica.entry(&MsgId(peeked.id().clone())))
             .is_some_and(|entry| {
-                entry.signed.is_some() && (entry.envelope.has_body() || !peeked.value().has_body())
+                entry.is_signed() && (entry.envelope.has_body() || !peeked.value().has_body())
             })
     }
 

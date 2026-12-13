@@ -244,7 +244,7 @@ impl Channel {
         let mut smallest: BTreeMap<(MsgId, Chain), (usize, MsgId)> = BTreeMap::new();
         let held: BTreeMap<&MsgId, &EpochKeys> = keys.iter().map(|(id, k)| (id, k)).collect();
         for (id, entry) in &self.entries {
-            let (Some(signed), Some(sealed)) = (&entry.signed, entry.envelope.body.sealed()) else {
+            let (true, Some(sealed)) = (entry.is_signed(), entry.envelope.body.sealed()) else {
                 continue;
             };
             if !entry.envelope.has_body()
@@ -259,6 +259,9 @@ impl Channel {
             {
                 continue;
             }
+            let Some(signed) = self.signed(id) else {
+                continue;
+            };
             let size = signed.payload().len();
             smallest
                 .entry((sealed.epoch.clone(), sealed.chain))

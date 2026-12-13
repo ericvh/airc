@@ -202,6 +202,8 @@ pub struct Node {
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     /// When this node last started a sync round with each peer.
     own_rounds: BTreeMap<PeerId, u64>,
+    /// Where the signed envelopes of saved entries are read back from.
+    saved_rows: Option<Arc<dyn crate::SavedRows>>,
     /// When this node last sent its transport bindings to each peer, their
     /// latest expiry then, and whether the peer has shown it holds them.
     bindings_sent: BTreeMap<PeerId, sync::BindingsSent>,
@@ -298,6 +300,7 @@ impl Node {
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
             own_rounds: BTreeMap::new(),
+            saved_rows: None,
             bindings_sent: BTreeMap::new(),
             in_transit: BTreeMap::new(),
             bulk_waiting: BTreeSet::new(),
