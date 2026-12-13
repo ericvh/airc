@@ -169,13 +169,15 @@ impl Connection {
         let stream = self.stream.get_mut().get_mut();
         // Keep small replies in one write. A large pre-encoded result can
         // cross the socket without copying it into another line buffer.
-        if let Ok(Answer::Text(text)) = outcome {
+        if let Ok(Answer::Text(text, identities)) = outcome {
             if text.len() >= 64 * 1024 {
                 stream.write_all(RESULT_PREFIX).await?;
                 stream.write_all(&text).await?;
-                stream.write_all(b"}\n").await?;
+                stream.write_all(&line_end(identities.as_deref())).await?;
             } else {
-                stream.write_all(&text_line(&text)).await?;
+                stream
+                    .write_all(&text_line(&text, identities.as_deref()))
+                    .await?;
             }
             super::sorted_json::give_back(text);
             return Ok(());
@@ -208,7 +210,7 @@ const RESULT_PREFIX: &[u8] = br#"{"ok":true,"result":"#;
 /// result is placed where `Response` serializes its value.
 fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     let mut bytes = match outcome {
-        Ok(Answer::Text(text)) => return text_line(&text),
+        Ok(Answer::Text(text, identities)) => return text_line(&text, identities.as_deref()),
         Ok(Answer::Value(value)) => {
             serde_json::to_vec(&Response::from(Ok(value))).expect("response serializes")
         }
@@ -218,13 +220,27 @@ fn response_line(outcome: Result<Answer, api::Error>) -> Vec<u8> {
     bytes
 }
 
-/// The response line, with its newline, of a result given as JSON text.
-fn text_line(text: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(text.len() + RESULT_PREFIX.len() + 2);
+/// The response line, with its newline, of a result given as JSON text
+/// and the identities it names.
+fn text_line(text: &[u8], identities: Option<&[String]>) -> Vec<u8> {
+    let end = line_end(identities);
+    let mut bytes = Vec::with_capacity(RESULT_PREFIX.len() + text.len() + end.len());
     bytes.extend_from_slice(RESULT_PREFIX);
     bytes.extend_from_slice(text);
-    bytes.extend_from_slice(b"}\n");
+    bytes.extend_from_slice(&end);
     bytes
+}
+
+/// What follows a result's text on its line: the table of identities it
+/// names, if any, the end of the response and the newline.
+fn line_end(identities: Option<&[String]>) -> Vec<u8> {
+    let mut end = Vec::new();
+    if let Some(identities) = identities {
+        end.extend_from_slice(br#","identities":"#);
+        end.extend(serde_json::to_vec(identities).expect("strings serialize"));
+    }
+    end.extend_from_slice(b"}\n");
+    end
 }
 
 /// Completes at expiry or when the daemon forgets the admission. Renewal
@@ -597,7 +613,7 @@ mod tests {
             let text = serde_json::to_vec(&value).unwrap();
             let mut line = Vec::new();
             let (written, read) = tokio::join!(
-                connection.write(Ok(Answer::Text(text))),
+                connection.write(Ok(Answer::Text(text, None))),
                 reader.read_until(b'\n', &mut line)
             );
             written.unwrap();
@@ -612,7 +628,7 @@ mod tests {
         let mut line = serde_json::to_vec(&Response::from(Ok(value.clone()))).unwrap();
         line.push(b'\n');
         let text = serde_json::to_vec(&value).unwrap();
-        assert_eq!(response_line(Ok(Answer::Text(text))), line);
+        assert_eq!(response_line(Ok(Answer::Text(text, None))), line);
         assert_eq!(response_line(Ok(Answer::Value(value))), line);
         let error = api::Error::argument("limit");
         assert!(response_line(Err(error)).starts_with(br#"{"ok":false,"error":"#));

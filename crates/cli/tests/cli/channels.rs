@@ -226,7 +226,7 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
     bob.start();
     let a = alice.json(&["daemon", "status"]);
     let b = bob.json(&["daemon", "status"]);
-    assert_eq!(a["api_version"], 1);
+    assert_eq!(a["api_version"], airc_api::api::API_VERSION);
     assert_eq!(a["contact"], shown["contact"]);
     assert_eq!(
         alice.error(&["daemon", "run", "--no-relay"]).0,

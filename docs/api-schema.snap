@@ -2,7 +2,7 @@
 source: crates/cli/tests/cli/output.rs
 ---
 {
-  "api_version": 1,
+  "api_version": 2,
   "as": "Optional field of a trusted request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds. Connections bound with sub_bind reject identity overrides.",
   "operations": {
     "activity_list": "ActivityPage",
@@ -5688,6 +5688,16 @@ source: crates/cli/tests/cli/output.rs
           }
         ],
         "description": "The failure, when not `ok`."
+      },
+      "identities": {
+        "description": "Long identities that `result` names once each (ADR 0089). When\npresent, a string of the result that is `~` and a number is the\nidentity at that index, and a string that starts with `~~` stands\nfor the same string with one `~` less. The client restores both\nbefore it reads the result.",
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
       },
       "ok": {
         "description": "Whether the request succeeded.",

@@ -1810,7 +1810,14 @@ Send one request at a time on a bound connection. Keep the write side open
 until the reply arrives. Closing it or disconnecting cancels an outstanding
 wait. The bound stream also closes at removal or expiry. Renewal extends a
 live stream along with the admission. `message_read` and `message_wait`
-accept up to 100 entries per bound request. `status` reports `api_version`, currently 1.
+accept up to 100 entries per bound request. `status` reports `api_version`, currently 2.
+Version 2 names each long identity of a page once: a response may carry
+`identities`, a table of the identities its result names, and then a string `~N` of the result stands for the identity at
+index N and a string that starts with `~~` for the same string with one `~`
+less. `airc_api::client` restores both before it returns the result, so a
+page no longer repeats each author's and owner's key per message: 394
+bytes per hybrid message instead of 8,592
+([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 The CLI, MCP server and desktop check `api_version` before relying on
 other answers (`airc_api::client::check_version`).
 The optional `private_dm_references` flag indicates that the node filters

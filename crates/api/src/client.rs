@@ -416,7 +416,8 @@ mod tests {
         assert!(check_version(&status(api::API_VERSION)).is_ok());
         let error = check_version(&status(api::API_VERSION + 1)).unwrap_err();
         assert!(matches!(error, Error::Version { daemon } if daemon == api::API_VERSION + 1));
-        assert!(error.to_string().contains("version 2"), "{error}");
+        let expected = format!("version {}", api::API_VERSION + 1);
+        assert!(error.to_string().contains(&expected), "{error}");
     }
 
     #[test]

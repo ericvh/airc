@@ -545,8 +545,10 @@ fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
 /// The result of a request, as a value or as the JSON text of one.
 pub(super) enum Answer {
     Value(Value),
-    /// JSON text with the bytes the value would serialize to.
-    Text(Vec<u8>),
+    /// JSON text with the bytes the value would serialize to, except that
+    /// long identities may be named by their index in the table that
+    /// follows, as [`api::Response::identities`] states.
+    Text(Vec<u8>, Option<Vec<String>>),
 }
 
 impl From<Value> for Answer {
@@ -560,8 +562,8 @@ impl From<Value> for Answer {
 /// this path: building the value and serializing it took about 9% of a
 /// page request each.
 fn encoded<T: serde::Serialize>(value: &T) -> Result<Answer, api::Error> {
-    sorted_json::to_vec(value)
-        .map(Answer::Text)
+    sorted_json::to_interned(value)
+        .map(|encoded| Answer::Text(encoded.text, encoded.identities))
         .map_err(api::Error::internal)
 }
 

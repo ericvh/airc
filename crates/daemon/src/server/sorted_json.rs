@@ -24,8 +24,8 @@ thread_local! {
 }
 
 /// The JSON text of `value`, with the bytes `serde_json::to_value` and then
-/// `serde_json::to_vec` would give. Pass the text to [`give_back`] once it
-/// is written.
+/// `serde_json::to_vec` would give.
+#[cfg(test)]
 pub(super) fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut writer = Writer {
         out: SPARE.take(),
@@ -33,6 +33,27 @@ pub(super) fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error>
     };
     value.serialize(&mut writer)?;
     Ok(writer.out)
+}
+
+/// The JSON text of `value`, with the bytes `serde_json::to_value` and then
+/// `serde_json::to_vec` would give, except that each long identity is
+/// written once, in a table beside the
+/// text, and named in the text by `~` and its index; a string that starts
+/// with `~` gets one more. A page of hybrid messages names each author's
+/// 4 KB key once instead of twice per message (ADR 0089). Pass the text to
+/// [`give_back`] once it is written.
+pub(super) fn to_interned<T: Serialize + ?Sized>(value: &T) -> Result<Encoded, Error> {
+    let mut writer = Writer {
+        out: SPARE.take(),
+        intern: true,
+        ..Writer::default()
+    };
+    value.serialize(&mut writer)?;
+    let identities = (writer.escaped || !writer.identities.is_empty()).then_some(writer.identities);
+    Ok(Encoded {
+        text: writer.out,
+        identities,
+    })
 }
 
 /// Keeps `text`, written, for the next result encoded on this thread,
@@ -85,6 +106,36 @@ struct Writer {
     /// The members to write of objects whose keys are these field names,
     /// or `None` when they are in order already.
     orders: Vec<(Vec<&'static str>, Option<Vec<usize>>)>,
+    /// Long identities written once, each string naming one as `~` and its
+    /// index; and whether a string was escaped (ADR 0089).
+    identities: Vec<String>,
+    identity_index: std::collections::HashMap<String, usize>,
+    escaped: bool,
+    /// Whether strings are interned and escaped, by [`to_interned`].
+    intern: bool,
+}
+
+/// The JSON text of a result, and the table of identities its strings
+/// name, when it names any or escapes a string.
+pub(super) struct Encoded {
+    pub(super) text: Vec<u8>,
+    pub(super) identities: Option<Vec<String>>,
+}
+
+/// Shortest identity text written once per result: a classic key's, 69
+/// characters, the shortest of any suite. A hybrid key's is 4,103.
+const MIN_INTERNED_IDENTITY: usize = 69;
+
+/// Whether `text` is an identity's text form long enough to intern:
+/// four hexadecimal digits of suite, a colon, and the key in hexadecimal.
+fn long_identity(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= MIN_INTERNED_IDENTITY
+        && bytes[4] == b':'
+        && bytes[..4]
+            .iter()
+            .chain(&bytes[5..])
+            .all(u8::is_ascii_hexdigit)
 }
 
 impl Writer {
@@ -94,6 +145,28 @@ impl Writer {
 
     fn string(&mut self, text: &str) -> Result<(), Error> {
         text.serialize(&mut self.json())
+    }
+
+    /// Writes a string value: a long identity as `~` and its index in the
+    /// table, a string that starts with `~` with one more, any other as
+    /// it is.
+    fn value_string(&mut self, text: &str) -> Result<(), Error> {
+        if !self.intern {
+            return self.string(text);
+        }
+        if long_identity(text) {
+            let next = self.identities.len();
+            let index = *self.identity_index.entry(text.to_owned()).or_insert(next);
+            if index == next {
+                self.identities.push(text.to_owned());
+            }
+            return self.string(&format!("~{index}"));
+        }
+        if text.starts_with('~') {
+            self.escaped = true;
+            return self.string(&format!("~{text}"));
+        }
+        self.string(text)
     }
 
     fn object(&mut self) -> Object<'_> {
@@ -194,6 +267,7 @@ impl Object<'_> {
             scratch,
             order,
             orders,
+            ..
         } = self.writer;
         let own = &members[self.members..];
         // Objects of one type with the same fields present are reordered
@@ -400,8 +474,11 @@ impl<'a> ser::Serializer for &'a mut Writer {
         serialize_u32: u32,
         serialize_u64: u64,
         serialize_f64: f64,
-        serialize_str: &str,
     );
+
+    fn serialize_str(self, value: &str) -> Result<(), Error> {
+        self.value_string(value)
+    }
 
     fn serialize_i128(self, value: i128) -> Result<(), Error> {
         if let Ok(value) = u64::try_from(value) {
@@ -541,6 +618,30 @@ impl<'a> ser::Serializer for &'a mut Writer {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn interned_identities_restore_to_the_same_value() {
+        let long = format!("0003:{}", "ab".repeat(2049));
+        let value = serde_json::json!({
+            "items": [
+                {"author": long, "owner": long, "text": "~2"},
+                {"author": long, "text": "~~x", "note": "~"},
+            ],
+        });
+        let encoded = super::to_interned(&value).unwrap();
+        assert_eq!(
+            encoded.identities.as_deref(),
+            Some(std::slice::from_ref(&long))
+        );
+        assert!(encoded.text.len() < long.len());
+        let response = airc_api::api::Response {
+            ok: true,
+            result: Some(serde_json::from_slice(&encoded.text).unwrap()),
+            error: None,
+            identities: encoded.identities,
+        };
+        assert_eq!(response.into_result().unwrap().unwrap(), value);
+    }
     use std::collections::{BTreeMap, HashMap};
 
     use serde::Serialize;

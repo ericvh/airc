@@ -221,6 +221,13 @@ pub struct Response {
     /// The failure, when not `ok`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Error>,
+    /// Long identities that `result` names once each (ADR 0089). When
+    /// present, a string of the result that is `~` and a number is the
+    /// identity at that index, and a string that starts with `~~` stands
+    /// for the same string with one `~` less. The client restores both
+    /// before it reads the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for Response {
@@ -243,11 +250,13 @@ impl From<Result<serde_json::Value, Error>> for Response {
                 ok: true,
                 result: Some(value),
                 error: None,
+                identities: None,
             },
             Err(error) => Self {
                 ok: false,
                 result: None,
                 error: Some(error),
+                identities: None,
             },
         }
     }
@@ -256,12 +265,41 @@ impl From<Result<serde_json::Value, Error>> for Response {
 impl Response {
     /// The outcome the line reports; `None` when `ok` does not match the
     /// field that is present.
+    /// The strings that [`Response::identities`] names are restored; a
+    /// name without an identity also gives `None`.
     pub fn into_result(self) -> Option<Result<serde_json::Value, Error>> {
         match (self.ok, self.result, self.error) {
-            (true, Some(result), _) => Some(Ok(result)),
+            (true, Some(mut result), _) => {
+                if let Some(identities) = &self.identities {
+                    restore_identities(&mut result, identities)?;
+                }
+                Some(Ok(result))
+            }
             (false, _, Some(error)) => Some(Err(error)),
             _ => None,
         }
+    }
+}
+
+/// Puts back the strings that `value` names by their index in
+/// `identities`, and removes the extra `~` of escaped ones.
+fn restore_identities(value: &mut serde_json::Value, identities: &[String]) -> Option<()> {
+    match value {
+        serde_json::Value::String(text) => {
+            if let Some(escaped) = text.strip_prefix("~~") {
+                *text = format!("~{escaped}");
+            } else if let Some(index) = text.strip_prefix('~') {
+                text.clone_from(identities.get(index.parse::<usize>().ok()?)?);
+            }
+            Some(())
+        }
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| restore_identities(item, identities)),
+        serde_json::Value::Object(members) => members
+            .values_mut()
+            .try_for_each(|member| restore_identities(member, identities)),
+        _ => Some(()),
     }
 }
 

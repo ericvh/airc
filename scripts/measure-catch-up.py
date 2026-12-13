@@ -120,6 +120,24 @@ def allocations(pid):
     return totals
 
 
+def page_bytes(peer, channel, limit=1000):
+    """Bytes of the daemon's answer line to one page of the channel's
+    messages, read from the socket as it is sent."""
+    import socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.connect(str(peer.directory / "daemon.sock"))
+        request = {"op": "message_read", "channel": channel, "after": 0, "limit": limit}
+        client.sendall((json.dumps(request) + "\n").encode())
+        answer = b""
+        while not answer.endswith(b"\n"):
+            chunk = client.recv(1 << 20)
+            require(chunk, "the daemon closed the connection")
+            answer += chunk
+    reply = json.loads(answer)
+    require(reply.get("ok"), f"page refused: {reply.get('error')}")
+    return len(answer), len(reply["result"]["items"])
+
+
 def unread(peer, channel):
     listed = peer.call("channel", "list")
     channels = listed if isinstance(listed, list) else listed.get("channels", [])
@@ -174,6 +192,8 @@ def measure(binary, suite, messages, with_allocations):
                 "member_live_heap_bytes": live_heap_bytes(pid),
                 **{f"member_{key}": value for key, value in footprint(pid).items()},
             }
+            size, items = page_bytes(member, channel)
+            result["page_bytes_per_message"] = round(size / max(items, 1))
             if with_allocations:
                 totals = allocations(pid)
                 result["member_allocated_bytes_per_message"] = {
