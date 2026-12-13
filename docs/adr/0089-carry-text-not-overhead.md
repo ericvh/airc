@@ -4,9 +4,8 @@
 
 Proposed on 2026-12-13, extended the same day with a trace of every path
 an entry takes, and implemented the same day in part. Steps 1, 2, 3, 5
-and 6 are implemented. Step 4 is implemented except journal rows without
-the author key. Step 7 is implemented within a sync 11 batch rather than
-as an envelope version. Of step 8, verifying at the head was weighed and
+4 and 6 are implemented. Step 7 is implemented within a sync 11 batch
+rather than as an envelope version. Of step 8, verifying at the head was weighed and
 is not adopted, and signing batches is not started. Step 9 is implemented
 in part. [Outcome](#outcome) gives the results, the gates met and missed,
 and what remains.
@@ -284,7 +283,14 @@ Implemented instead within sync 11: a batch carries each key once, and
 each payload refers to the keys it repeats, its author's and, in a key
 update, each recipient's that occurs more than once in the batch. One
 update names each recipient once, so its size is unchanged and the gate
-is not met; the envelope version remains the route to it.
+is not met; the envelope version remains the route to it. That version
+reaches further than the wrap: a key update's recipient keys tell a
+direct channel its other party, make up the epoch recipient sets that
+history-key delivery reads, and are checked against the membership on
+admission, so each of these would resolve names against the membership
+the update cites. Builds that predate the version cannot read such an
+update and would lose the epochs it opens: a break for mixed channels
+that needs agreement first.
 
 ### Step 8: amortise signatures
 
@@ -363,23 +369,24 @@ Medians of three alternating runs.
 | Local API page, per message | 520 B | 386 B | 8,593 B | 395 B |
 | Receiver allocations (2,000 messages) | | | 196 KB | 79 KB |
 
-Receiver state on disk did not change: about 1.1 KB per classic and
-6.4 KB per hybrid message, as `du` reports it.
+Receiver state on disk, as `du` reports it, was unchanged at `3fc9008f`:
+about 1.1 KB per classic and 6.4 KB per hybrid message. Rows that leave
+out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 
 | Step | Gate | Result | Met |
 |---|---|---|---|
 | 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic | No |
 | 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB | No |
-| 1 | Restart per journal tail record within twice a checkpoint row | 22 µs hybrid, 7 µs classic, against 7–9 µs, measured before a tail record named its row | No, hybrid |
+| 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages: 5.7 µs per classic and 19.1 µs per hybrid record, against 2.1 and 6.6 µs per row, from 49 and 867 µs per record | No |
 | 2 | Hybrid receiver CPU per entry at most 1.0 ms | 662 µs | Yes |
-| 2 | Hybrid signing at most 1.0 ms | 1,112–1,249 µs: P-384 signs with `p384`, whose RFC 6979 nonces keep signatures deterministic, which AWS-LC's do not | No |
+| 2 | Hybrid signing at most 1.0 ms | 479 µs, with `p384`'s precomputed table of the generator; it keeps RFC 6979 nonces, which AWS-LC's signing does not | Yes |
 | 3 | Live heap per held entry at most 1 KiB | 2.4 KB hybrid, from 12.2 KB | No |
 | 4 | Checkpoint state per hybrid entry at most 300 bytes | 116 bytes | Yes |
 | 4 | One write per entry | Its row, with a tail record that names it | Yes |
-| 4 | Receiver state on disk per hybrid entry about 2 KB less | Unchanged: rows keep the author key | No |
+| 4 | Receiver state on disk per hybrid entry about 2 KB less | 4,438 bytes per message from 6,373, rows naming their author (`6b85b61e`) | Yes |
 | 5 | Hybrid wire bytes per entry about 2 KB less | About 1.8 KB less in a batch of eight; 1.3 KB less in the run, whose live pushes carry one entry per frame | In batches |
 | 5 | Summary bytes per hybrid author at most 120 | At most 120 | Yes |
-| 6 | A page of 1,000 hybrid messages at most 300 KB | 395 KB | No |
+| 6 | A page of 1,000 hybrid messages at most 300 KB | 317 KB with default fields left out (`ab76aa1d`), from 395 KB | No |
 | 7 | A key update for 256 hybrid recipients at most 350 KB | Unchanged for one update | No |
 | 8 | Hybrid bytes per entry at most twice classic | 3.9 times | No |
 | 8 | Hybrid CPU per entry at most three times classic | 2.8 times | Yes |
@@ -389,8 +396,6 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
 
 ### Remaining
 
-- Rows and journal records without the author key: about 2 KB per hybrid
-  entry on disk.
 - Live heap per entry: the decoded envelope, 608 bytes inline of which 296
   are the body enum sized by its largest variant; the ciphertext; the entry
   table and the indexes keyed by 48-byte IDs. The decrypted bodies are now
@@ -409,6 +414,13 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   together would let them share frames and keys.
 - Pages: the text and the message ID are most of the 395 bytes; reaching
   300 needs another page encoding.
+- Replaying a tail record runs the admission of a received entry,
+  decryption included, which revision state relies on; a checkpoint row
+  restores the entry directly.
+- Under load, live pushes to a peer were twice seen to arrive out of
+  order, in about forty runs of builds from step 9 on: the outbox sends
+  several datagrams to one peer at once. Whether earlier builds do the
+  same is not established.
 - Steps 7 and 8, as their sections record, and the rest of step 9.
 
 ## Consequences
