@@ -12,7 +12,13 @@ their rationale, and the evidence behind them.
 Sync is judged against the text it carries.
 [ADR 0089](adr/0089-carry-text-not-overhead.md) sets the route and its
 baseline: 251 MB of receiver footprint and 31.9 MB on the wire for 0.65 MB
-of hybrid text.
+of hybrid text. Most of its steps are implemented: returning to 4,000
+hybrid messages, the receiver's footprint fell from 199 MB to 25 MB and
+its CPU per message by half. A hybrid entry still costs 3.9 times a
+classic one on the wire, for its signature: amortising signatures needs a
+design of its own. Rows without the author key, the live heap per entry
+and the remaining forwarding work are listed under its
+[Outcome](adr/0089-carry-text-not-overhead.md#outcome).
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
 are implemented and the checks before acceptance remain. Beyond 4,096

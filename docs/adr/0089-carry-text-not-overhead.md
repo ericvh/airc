@@ -3,11 +3,13 @@
 ## Status
 
 Proposed on 2026-12-13, extended the same day with a trace of every path
-an entry takes. Nothing is implemented. This ADR orders the work and sets
-the measurements that gate each step. Steps 1 to 3 change no format; step
-4 changes local storage formats, with upgrade steps; steps 5 to 9 change
-the sync, API or envelope format and each needs a design of its own before
-it starts.
+an entry takes, and implemented the same day in part. Steps 1, 2, 3, 5
+and 6 are implemented. Step 4 is implemented except journal rows without
+the author key. Step 7 is implemented within a sync 11 batch rather than
+as an envelope version. Of step 8, verifying at the head was weighed and
+is not adopted, and signing batches is not started. Step 9 is implemented
+in part. [Outcome](#outcome) gives the results, the gates met and missed,
+and what remains.
 
 > "So 606 MB of footprint went to exchanging 32 MB that carried 0.65 MB of
 > text. Classic moved 6.0 MB with a 37 MB footprint."
@@ -258,6 +260,10 @@ entry; receiver state on disk per hybrid entry reduced by about 2 KB.
 Gate: hybrid bytes per entry on the wire reduced by about 2 KB; hybrid
 summary bytes per author at most 120.
 
+Skipping unchanged summary pages is not implemented: a peer cannot tell
+which pages the other holds without asking, which belongs to step 9's
+design.
+
 ### Step 6: local API pages without repeated keys (API version)
 
 Messages name their author and owner by fingerprint, and a page carries
@@ -274,6 +280,12 @@ versions stay valid.
 
 Gate: a key update for 256 hybrid recipients at most 350 KB.
 
+Implemented instead within sync 11: a batch carries each key once, and
+each payload refers to the keys it repeats, its author's and, in a key
+update, each recipient's that occurs more than once in the batch. One
+update names each recipient once, so its size is unchanged and the gate
+is not met; the envelope version remains the route to it.
+
 ### Step 8: amortise signatures
 
 The largest remaining hybrid cost is one 3.4 KB signature and one
@@ -288,6 +300,16 @@ verification per entry. A design of its own chooses between:
 
 Fork proofs, retraction and forwarding of single entries constrain both.
 
+Verifying at the head is not adopted. An entry admitted on a successor's
+signature keeps signature bytes this node never checked. Relayed alone or
+put in a fork proof, they fail at a receiver that lacks the successor, and
+a run that ends in such an entry cannot be authenticated: a relay that
+alters signatures could stall a peer's catch-up and keep forks from being
+proven. Making that safe needs a mark per entry kept across restarts,
+verification before each send, and fork proofs that carry hash chains. The
+CPU gate is met without it. Signing batches is the route to the bytes gate
+and needs a design of its own.
+
 Gate: hybrid bytes per entry at most twice classic, and hybrid CPU per
 entry at most three times classic, on the baseline workload.
 
@@ -298,6 +320,13 @@ source, so in a mesh each daemon receives each new entry from each
 connected peer, and a returning member forwards its whole catch-up. A
 design of its own replaces this with announcements and requests, or a
 bounded fan-out.
+
+Implemented in part: entries stored in one event are forwarded in shared
+frames when the driver takes the outbound datagrams, and an entry from a
+peer is forwarded only within 60 seconds of its timestamp, so a returning
+member's catch-up reaches other peers through their own sync. The daemon
+sends after each API request, so a sender's writes still leave one per
+frame. Announcements and requests, or a bounded fan-out, remain.
 
 ### Invariants
 
@@ -313,6 +342,74 @@ bounded fan-out.
 - A journal write precedes the sends it enables.
 - Earlier entries, summaries, journals and API clients stay readable and
   valid.
+
+## Outcome
+
+Implemented on 2026-12-13 in `fe41ad81` to `a127bd17`. Measured with
+[`scripts/measure-catch-up.py`](../../scripts/measure-catch-up.py) on the
+machine of the baseline: two release daemons on loopback, a member
+returning to 4,000 messages of 130 characters (0.52 MB of text), within
+the owner quota's burst. Before is `df189318`, the commit this work
+started from; after is `3fc9008f`, and `a127bd17` for allocations.
+Medians of three alternating runs.
+
+| Per message, 4,000 messages | Classic before | Classic after | Hybrid before | Hybrid after |
+|---|---:|---:|---:|---:|
+| Bytes on loopback | 1,324 | 1,301 | 6,388 | 5,126 |
+| Receiver CPU | 223 µs | 240 µs | 1,290 µs | 662 µs |
+| Catch-up, total | 3.1 s | 3.1 s | 15.9 s | 9.6 s |
+| Receiver live heap, total | 19.2 MB | 14.9 MB | 53.3 MB | 15.2 MB |
+| Receiver footprint, total | 33.6 MB | 23.8 MB | 198.8 MB | 25.1 MB |
+| Local API page, per message | 520 B | 386 B | 8,593 B | 395 B |
+| Receiver allocations (2,000 messages) | | | 196 KB | 79 KB |
+
+Receiver state on disk did not change: about 1.1 KB per classic and
+6.4 KB per hybrid message, as `du` reports it.
+
+| Step | Gate | Result | Met |
+|---|---|---|---|
+| 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic | No |
+| 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB | No |
+| 1 | Restart per journal tail record within twice a checkpoint row | 22 µs hybrid, 7 µs classic, against 7–9 µs, measured before a tail record named its row | No, hybrid |
+| 2 | Hybrid receiver CPU per entry at most 1.0 ms | 662 µs | Yes |
+| 2 | Hybrid signing at most 1.0 ms | 1,112–1,249 µs: P-384 signs with `p384`, whose RFC 6979 nonces keep signatures deterministic, which AWS-LC's do not | No |
+| 3 | Live heap per held entry at most 1 KiB | 2.4 KB hybrid, from 12.2 KB | No |
+| 4 | Checkpoint state per hybrid entry at most 300 bytes | 116 bytes | Yes |
+| 4 | One write per entry | Its row, with a tail record that names it | Yes |
+| 4 | Receiver state on disk per hybrid entry about 2 KB less | Unchanged: rows keep the author key | No |
+| 5 | Hybrid wire bytes per entry about 2 KB less | About 1.8 KB less in a batch of eight; 1.3 KB less in the run, whose live pushes carry one entry per frame | In batches |
+| 5 | Summary bytes per hybrid author at most 120 | At most 120 | Yes |
+| 6 | A page of 1,000 hybrid messages at most 300 KB | 395 KB | No |
+| 7 | A key update for 256 hybrid recipients at most 350 KB | Unchanged for one update | No |
+| 8 | Hybrid bytes per entry at most twice classic | 3.9 times | No |
+| 8 | Hybrid CPU per entry at most three times classic | 2.8 times | Yes |
+
+In the yardstick's terms: the hybrid receiver's footprint went from 199
+MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
+
+### Remaining
+
+- Rows and journal records without the author key: about 2 KB per hybrid
+  entry on disk.
+- Live heap per entry: the decoded envelope, 608 bytes inline of which 296
+  are the body enum sized by its largest variant; the ciphertext; the entry
+  table and the indexes keyed by 48-byte IDs. The decrypted bodies are now
+  bounded at 512 per replica.
+- Allocations per entry: transport receive buffers, about 16 KiB; ML-DSA
+  signature decoding, about 7 KiB; each decryption's associated data, which
+  encodes the author's full key, about 6 KiB.
+- Fixed costs: SQLite's page cache and the reused zstd context, 1 MB each,
+  and the daemon's inspection ring of up to 32,768 events, about 250 bytes
+  each for a recorded message. A journal opens by reading every row into
+  memory.
+- Each append now inserts into the rows table and its key index; a rows
+  table without row IDs would halve that.
+- The daemon sends after each API request, so a sender's writes leave one
+  per frame. Grouping the appends and sends of requests that arrive
+  together would let them share frames and keys.
+- Pages: the text and the message ID are most of the 395 bytes; reaching
+  300 needs another page encoding.
+- Steps 7 and 8, as their sections record, and the rest of step 9.
 
 ## Consequences
 
@@ -332,6 +429,10 @@ bounded fan-out.
 - Step 3 makes sending a response read the journal; its cost is measured
   against the memory saved.
 - Steps 5 to 9 change formats and need agreement first.
+- Writing each entry as its row at append inserts into the rows table and
+  its key index at every append: classic receiver CPU rose by about 9%.
+- Sync 11 and API version 2 are new versions; journal version 37 and
+  replica checkpoint version 17 are refused by earlier builds.
 
 ## Verification
 
