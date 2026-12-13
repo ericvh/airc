@@ -126,7 +126,9 @@ five). Before is master at `b4dbe4c`, after is this change:
   measured 244 µs with AWS-LC against 763.5 µs with `p384`, both with the
   key decoded once. Signing stays with `p384`: its RFC 6979 nonces give one
   signature per signer and message, which AWS-LC's randomized signing
-  does not.
+  does not. It multiplies the generator with `p384`'s precomputed table
+  (`precomputed-tables`, which needs `std`): hybrid signing 479 µs against
+  1,112–1,249 µs without it.
 - With `p384`, P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
   verification in a CPU profile; the ML-DSA-65 verification and key decoding
   are under 20%.
