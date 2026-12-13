@@ -10,7 +10,10 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use airc_api::{api::Request, client, text};
+use airc_api::{
+    api::{Request, op},
+    client, text,
+};
 use airc_net::{PeerAddr, PeerId};
 use airc_state::Paths;
 use common::{Daemon, directory};
@@ -455,14 +458,16 @@ async fn benchmark_idle() {
     .expect("admission");
     time::sleep(Duration::from_secs(14)).await;
     assert_eq!(hub.status().await.connected, 1);
-    let start: DaemonActivity = hub.request(Request::DaemonActivity { after: None }).await;
+    let start: DaemonActivity = hub
+        .request(Request::DaemonActivity(op::DaemonActivity { after: None }))
+        .await;
     println!("idle_start pid={} seconds={seconds}", std::process::id());
     time::sleep(Duration::from_secs(seconds)).await;
     println!("idle_end");
     let end: DaemonActivity = hub
-        .request(Request::DaemonActivity {
+        .request(Request::DaemonActivity(op::DaemonActivity {
             after: Some(start.latest),
-        })
+        }))
         .await;
     assert_eq!(start.run, end.run);
     assert_eq!(end.latest - start.latest, end.events.len() as u64);

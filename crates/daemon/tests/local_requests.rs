@@ -153,7 +153,7 @@ async fn a_client_that_reads_no_answer_holds_back_no_datagram() {
 #[tokio::test]
 async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
     use airc_api::{
-        api::{DaemonActivity, DaemonEventKind, Request},
+        api::{DaemonActivity, DaemonEventKind, Request, op},
         text,
     };
 
@@ -178,7 +178,9 @@ async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
     })
     .await
     .expect("dial failure");
-    let activity: DaemonActivity = hub.request(Request::DaemonActivity { after: None }).await;
+    let activity: DaemonActivity = hub
+        .request(Request::DaemonActivity(op::DaemonActivity { after: None }))
+        .await;
     assert!(
         !activity
             .events
@@ -199,7 +201,7 @@ async fn a_failed_dial_queues_no_sync_and_a_corrected_address_syncs() {
             hub.call(json!({"op":"peer_add", "addr":address})).await;
             loop {
                 let activity: DaemonActivity =
-                    hub.request(Request::DaemonActivity { after: None }).await;
+                    hub.request(Request::DaemonActivity(op::DaemonActivity { after: None })).await;
                 if activity.events.iter().any(|e| {
                     matches!(&e.event, DaemonEventKind::Sending(p)
                         if p.frame == "sync" && p.peer == expected)

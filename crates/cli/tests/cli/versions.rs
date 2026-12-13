@@ -49,9 +49,11 @@ fn check_offline_deletion(previous: Option<&Path>) {
     owner.sees(&group, &["Before deletion"]);
     let lifecycle = ["channel", "lifecycle", &group];
     if previous.is_some() {
-        let request = airc_api::api::Request::ChannelLifecycleStatus {
-            channel: group.clone(),
-        };
+        let request = airc_api::api::Request::ChannelLifecycleStatus(
+            airc_api::api::op::ChannelLifecycleStatus {
+                channel: group.clone(),
+            },
+        );
         let error = member.call_result(&request).unwrap_err();
         assert!(
             error.unknown_operation(request.operation().as_str()),

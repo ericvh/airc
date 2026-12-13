@@ -7,7 +7,7 @@ use std::{
 };
 
 use airc_api::{
-    api::{AttachmentData, AttachmentRef, Message, Request},
+    api::{AttachmentData, AttachmentRef, Message, Request, op},
     client::{Client, Error},
 };
 use egui::{
@@ -365,12 +365,12 @@ pub(crate) fn attachment_bytes(
 ) -> Result<Vec<u8>, ErrorKind> {
     let client = client.map_err(|_| ErrorKind::Temporary)?;
     let attachment: AttachmentData = client
-        .call_as(&Request::AttachmentGet {
+        .call_as(&Request::AttachmentGet(op::AttachmentGet {
             channel: channel.to_owned(),
             message: message.to_owned(),
             blob: blob.to_owned(),
             wait_ms: Some(1500),
-        })
+        }))
         .map_err(|error| match error {
             Error::Api(error) if !error.retryable => ErrorKind::Unsupported,
             _ => ErrorKind::Temporary,

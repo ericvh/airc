@@ -102,7 +102,7 @@ pub fn assemble(
         let card = cards.iter().find(|card| card.identity == identity);
         if let Some(member) = member {
             owner.clone_from(&member.owner);
-            participant.kind = participant.kind.take().or_else(|| member.kind.clone());
+            participant.kind = participant.kind.take().or(member.kind);
             if let Some(issuer) = &member.issuer {
                 participant.issuer = Some(link(issuer));
                 participant.expires_ms = member.expires_ms;
@@ -168,9 +168,9 @@ pub fn assemble(
 /// daemon of the same API version without that operation, assembles it
 /// from `status`, `channel_list`, and the roster of each shared channel.
 pub fn get(client: &mut Client, identity: &str) -> Result<api::Participant, Error> {
-    let request = api::Request::ParticipantGet {
+    let request = api::Request::ParticipantGet(api::op::ParticipantGet {
         identity: identity.to_owned(),
-    };
+    });
     match client.call_as(&request) {
         Err(error) if error.unknown_operation("participant_get") => read(client, identity),
         result => result,

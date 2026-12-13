@@ -10,7 +10,6 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio::task::JoinSet;
 use tokio_util::codec::FramedRead;
 
-use super::requests::waits_for_change;
 use super::{Answer, Request, Shared, api, local, node_error, now, result};
 use api::{Call, Response};
 
@@ -162,7 +161,7 @@ impl Connection {
         let line = local::next_line(&mut self.stream).await.ok()??;
         Some(
             serde_json::from_slice(&line)
-                .map_err(|error| api::Error::new("invalid_request", error.to_string())),
+                .map_err(|error| api::Error::new(api::code::INVALID_REQUEST, error.to_string())),
         )
     }
 
@@ -277,7 +276,7 @@ impl Shared {
     /// ends such a wait as `stop` does. [`Self::answering`] counts it once
     /// its dispatch returns.
     fn dispatching(&self, request: &Request, admitted: InProgress) -> Option<InProgress> {
-        (!waits_for_change(request)).then_some(admitted)
+        (!request.waits()).then_some(admitted)
     }
 
     /// Counts a request whose dispatch returned as in progress until its
@@ -384,22 +383,22 @@ impl Shared {
                 Ok(Call {
                     acting: Some(_), ..
                 }) => Err(api::Error::new(
-                    "invalid_request",
+                    api::code::INVALID_REQUEST,
                     "a helper connection cannot override its identity",
                 )),
                 Ok(Call {
                     request:
-                        Request::MessageRead {
+                        Request::MessageRead(api::op::MessageRead {
                             limit: Some(limit), ..
-                        }
-                        | Request::MessageWait {
+                        })
+                        | Request::MessageWait(api::op::MessageWait {
                             limit: Some(limit), ..
-                        },
+                        }),
                     ..
-                }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
+                }) if limit > api::MAX_PAGE => Err(api::Error::argument("limit")),
                 Ok(call) => {
                     let group_wait = matches!(call.request,
-                        Request::MessageRead { wait_ms, .. } if wait_ms > 0);
+                        Request::MessageRead(api::op::MessageRead { wait_ms, .. }) if wait_ms > 0);
                     let dispatching = self.dispatching(&call.request, admitted);
                     let outcome = tokio::select! {
                         biased;
@@ -426,7 +425,10 @@ impl Shared {
             let outcome = self.flush_outcome(outcome);
             let active = self.binding_active(admission);
             let terminal = outcome.as_ref().is_err_and(|error| {
-                matches!(error.code.as_str(), "archived_channel" | "deleted_channel")
+                matches!(
+                    error.code.as_str(),
+                    api::code::ARCHIVED_CHANNEL | api::code::DELETED_CHANNEL
+                )
             });
             // An already authorized request may receive the decision that
             // ended the binding. Returning data requires current admission.
@@ -512,12 +514,12 @@ impl Shared {
             let outcome = match call {
                 Ok(Call {
                     acting,
-                    request: Request::SubBind { identity },
+                    request: Request::SubBind(api::op::SubBind { identity }),
                 }) => match if acting.is_none() {
                     self.bind(&identity)
                 } else {
                     Err(api::Error::new(
-                        "invalid_request",
+                        api::code::INVALID_REQUEST,
                         "sub_bind requires a trusted connection without as",
                     ))
                 } {
@@ -546,7 +548,7 @@ impl Shared {
                         let dispatching = self.dispatching(&call.request, admitted);
                         let stopping = matches!(call.request, Request::Stop);
                         let cancel_on_input = matches!(call.request,
-                            Request::InboxWait { wait_ms, .. } | Request::ChannelArchivePreview { wait_ms, .. }
+                            Request::InboxWait(api::op::InboxWait { wait_ms, .. }) | Request::ChannelArchivePreview(api::op::ChannelArchivePreview { wait_ms, .. })
                             if wait_ms > 0);
                         let outcome = tokio::select! {
                             biased;

@@ -378,7 +378,7 @@ impl Party {
     }
 
     pub fn sees(&self, channel: &str, expected: &[&str]) {
-        let request = Request::MessageRead {
+        let request = Request::MessageRead(api::op::MessageRead {
             include_ignored: false,
             channel: channel.to_owned(),
             sub: None,
@@ -387,7 +387,7 @@ impl Party {
             wait_ms: 0,
             ack: false,
             max_bytes: None,
-        };
+        });
         self.until_rpc(&request, |value| {
             value["items"].as_array().is_some_and(|items| {
                 items
@@ -467,31 +467,31 @@ pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
     let mut bob = Party::new(names.1);
     alice.start();
     bob.start();
-    let channel: api::Channel = alice.call(&Request::ChannelCreate {
+    let channel: api::Channel = alice.call(&Request::ChannelCreate(api::op::ChannelCreate {
         name: "work".to_owned(),
         observers: Vec::new(),
         max_hops: None,
         sub_ttl_ms: None,
         max_subs: None,
         idem: None,
-    });
+    }));
     let channel = channel.channel;
     invite_writer(&alice, &bob, &channel);
     (alice, bob, channel)
 }
 
 pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
-    let invite: api::Invite = owner.call(&Request::ChannelInvite {
+    let invite: api::Invite = owner.call(&Request::ChannelInvite(api::op::ChannelInvite {
         channel: channel.to_owned(),
         role: api::Role::Writer,
         history: api::History::Full,
         ttl_ms: 86_400_000,
         uses: 1,
         name: true,
-    });
-    let _: Value = guest.call(&Request::ChannelJoin {
+    }));
+    let _: Value = guest.call(&Request::ChannelJoin(api::op::ChannelJoin {
         channel: invite.invite,
-    });
+    }));
     guest.until_rpc(&Request::ChannelList, |r| {
         r["channels"].as_array().is_some_and(|channels| {
             channels

@@ -3,7 +3,9 @@ use super::actions::Action;
 use crate::daemon::Workspace;
 use crate::dialog::Content;
 use crate::theme::{caption, literal, short};
-use airc_api::api::{IntroductionActivity, IntroductionRequest, PrivateIntroduction, Request};
+use airc_api::api::{
+    IntroductionActivity, IntroductionRequest, IntroductionStatus, PrivateIntroduction, Request, op,
+};
 use egui::{Context, Ui};
 use std::collections::HashMap;
 
@@ -24,7 +26,7 @@ pub(super) struct Panel {
 
 pub(super) fn new_decline(previous: &IntroductionActivity, current: &IntroductionActivity) -> bool {
     current.outgoing.iter().any(|exchange| {
-        exchange.status == "Declined"
+        exchange.status == IntroductionStatus::Declined
             && previous.outgoing.iter().any(|old| {
                 old.participants == exchange.participants
                     && old.expires_ms == exchange.expires_ms
@@ -57,14 +59,17 @@ pub(super) fn suggest(
         if ui.button("Just mention").clicked() {
             submit(
                 actions,
-                Request::IntroductionSuppress {
+                Request::IntroductionSuppress(op::IntroductionSuppress {
                     first: first.clone(),
                     second: second.clone(),
-                },
+                }),
             );
         }
         if ui.button("Request introduction").clicked() {
-            submit(actions, Request::IntroductionStart { first, second });
+            submit(
+                actions,
+                Request::IntroductionStart(op::IntroductionStart { first, second }),
+            );
         }
     });
     ui.separator();
@@ -162,7 +167,7 @@ impl Panel {
                 }
                 ui.add_enabled_ui(enabled, |ui| {
                     self.picker(ui, &workspace.identity.identity, names, actions);
-                    let agent = workspace.identity.kind.as_deref() == Some("agent");
+                    let agent = workspace.identity.kind == Some(airc_api::api::AssertedKind::Agent);
                     for request in &page.requests {
                         ui.push_id(&request.request, |ui| {
                             self.request(ui, request, names, agent, actions);
@@ -226,10 +231,10 @@ impl Panel {
         {
             submit(
                 actions,
-                Request::IntroductionStart {
+                Request::IntroductionStart(op::IntroductionStart {
                     first: first.clone(),
                     second: second.clone(),
-                },
+                }),
             );
         }
         ui.separator();
@@ -289,7 +294,7 @@ impl Panel {
         for item in &page.outgoing {
             let [a, b] = &item.participants;
             ui.strong(format!("{} → {}", label(names, a), label(names, b)));
-            ui.label(literal(&item.status, false));
+            ui.label(item.status.as_str());
         }
         for (id, outcome) in &page.outcomes {
             ui.label(format!("{} · {}", short(id), literal(outcome, false)));
@@ -336,7 +341,7 @@ impl Panel {
         ui.monospace(&item.introducer);
         ui.label(caption(format!(
             "Expires {}",
-            crate::theme::time(item.expires_ms, "%Y-%m-%d %H:%M UTC")
+            crate::time::utc_minute(item.expires_ms)
         )));
         if !item.approved {
             ui.label("After both approvals, the other participant receives your chosen signing key, encryption key and endpoint. A private identity uses separate keys and a blank profile. Timing may still identify you.");
@@ -371,11 +376,11 @@ impl Panel {
                 {
                     submit(
                         actions,
-                        Request::IntroductionAccept {
+                        Request::IntroductionAccept(op::IntroductionAccept {
                             request: request.clone(),
                             trust_introducer: trust_introducer.clone(),
                             permission: permission.clone(),
-                        },
+                        }),
                     )
                 }
                 if ui.button("Accept with a private identity…").clicked() {
@@ -404,21 +409,24 @@ impl Panel {
             {
                 submit(
                     actions,
-                    Request::IntroductionDecline {
+                    Request::IntroductionDecline(op::IntroductionDecline {
                         request: request.clone(),
-                    },
+                    }),
                 );
             }
             if !item.approved && ui.button("Dismiss silently").clicked() {
                 submit(
                     actions,
-                    Request::IntroductionDismiss {
+                    Request::IntroductionDismiss(op::IntroductionDismiss {
                         request: request.clone(),
-                    },
+                    }),
                 );
             }
             if ui.button("Block introducer").clicked() {
-                submit(actions, Request::IntroductionBlock { request });
+                submit(
+                    actions,
+                    Request::IntroductionBlock(op::IntroductionBlock { request }),
+                );
             }
         });
     }
@@ -469,12 +477,12 @@ impl Panel {
         {
             submit(
                 actions,
-                Request::IntroductionPrivate {
+                Request::IntroductionPrivate(op::IntroductionPrivate {
                     request: request.to_owned(),
                     root: self.root.clone(),
                     passphrase: std::mem::take(&mut self.passphrase),
                     action,
-                },
+                }),
             );
             self.repeat.clear();
         }

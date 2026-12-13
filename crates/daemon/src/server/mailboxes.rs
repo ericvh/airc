@@ -6,22 +6,39 @@ use airc_net::{PeerAddr, PeerId};
 use airc_proto::MailboxAddress;
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, idem, identity_arg, now, result, text};
+use super::{Shared, api, channel, idem, identity_arg, now, result, text};
 
 impl Shared {
-    pub(super) fn handle_mailboxes(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::MailboxRegister { channel, addr, key } => {
-                self.mailbox_register(&channel, &addr, key.as_deref())
-            }
-            Request::MailboxList => self.mailbox_list(),
-            Request::MailboxRetry { channel, addr } => self.mailbox_retry(&channel, &addr),
-            Request::ChannelRevokePlan { identity } => self.channel_revoke_plan(&identity),
-            Request::ChannelRevokeBatch { identity, targets } => {
-                self.channel_revoke_batch(&identity, targets)
-            }
-            _ => unreachable!("request belongs to the mailbox dispatcher"),
-        }
+    pub(super) fn handle_mailbox_register(
+        &self,
+        api::op::MailboxRegister { channel, addr, key }: api::op::MailboxRegister,
+    ) -> Result<Value, api::Error> {
+        self.mailbox_register(&channel, &addr, key.as_deref())
+    }
+
+    pub(super) fn handle_mailbox_list(&self) -> Result<Value, api::Error> {
+        self.mailbox_list()
+    }
+
+    pub(super) fn handle_mailbox_retry(
+        &self,
+        api::op::MailboxRetry { channel, addr }: api::op::MailboxRetry,
+    ) -> Result<Value, api::Error> {
+        self.mailbox_retry(&channel, &addr)
+    }
+
+    pub(super) fn handle_channel_revoke_plan(
+        &self,
+        api::op::ChannelRevokePlan { identity }: api::op::ChannelRevokePlan,
+    ) -> Result<Value, api::Error> {
+        self.channel_revoke_plan(&identity)
+    }
+
+    pub(super) fn handle_channel_revoke_batch(
+        &self,
+        api::op::ChannelRevokeBatch { identity, targets }: api::op::ChannelRevokeBatch,
+    ) -> Result<Value, api::Error> {
+        self.channel_revoke_batch(&identity, targets)
     }
 
     fn mailbox_retry(&self, token: &str, addr: &str) -> Result<Value, api::Error> {

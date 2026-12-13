@@ -884,7 +884,7 @@ fn earlier_daemon_syncs_ordinary_history_and_upgrades_its_journal() {
 #[ignore = "offline attachment recovery through a restarted keyless mailbox"]
 fn benchmark_offline_attachment() {
     use airc_api::{
-        api::{DaemonActivity, DaemonEventKind, Request, Written},
+        api::{DaemonActivity, DaemonEventKind, Request, Written, op},
         attachment::Attachment,
     };
     let mut sender = Party::new("mail-send");
@@ -898,7 +898,8 @@ fn benchmark_offline_attachment() {
     let address = mailbox.start(&channel, &dial);
     sender.json(&["mailbox", "allow", &channel, &address]);
     sender.json(&["peer", "add", &address]);
-    let before: DaemonActivity = sender.call(&Request::DaemonActivity { after: None });
+    let before: DaemonActivity =
+        sender.call(&Request::DaemonActivity(op::DaemonActivity { after: None }));
     let input: Vec<_> = (0..airc_proto::limits::MAX_BLOB_BYTES)
         .map(|i| (i % 251) as u8)
         .collect();
@@ -911,9 +912,9 @@ fn benchmark_offline_attachment() {
         }
         .request(&input),
     );
-    let events: DaemonActivity = sender.call(&Request::DaemonActivity {
+    let events: DaemonActivity = sender.call(&Request::DaemonActivity(op::DaemonActivity {
         after: Some(before.latest),
-    });
+    }));
     let ids: Vec<_> = events
         .events
         .iter()

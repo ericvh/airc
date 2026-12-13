@@ -634,7 +634,7 @@ pub struct Message {
     pub owner: String,
     /// `human` or `agent` as the owner asserts; absent where no delegation
     /// is recorded.
-    pub author_kind: Option<String>,
+    pub author_kind: Option<super::AssertedKind>,
     /// The author's clock when it wrote the entry. Not trusted.
     pub timestamp_ms: u64,
     /// What the entry is.
@@ -678,6 +678,42 @@ pub struct Message {
     /// that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
+    /// What a `contract` entry does. Absent for other kinds and from daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<ContractAction>,
+}
+
+/// What a contract entry does: the operation its `text` summarizes. A
+/// client reads an action a newer daemon adds as
+/// [`ContractAction::Unknown`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ContractAction {
+    /// Declares a contract.
+    Declare,
+    /// Asks for a lease on a token.
+    Request,
+    /// Asks to renew a granted lease.
+    Renew,
+    /// Asks to release a requested or granted lease.
+    Release,
+    /// Grants a requested lease.
+    Grant,
+    /// Extends a granted lease.
+    Extend,
+    /// Ends a lease its holder released.
+    EndReleased,
+    /// Ends a lease that expired.
+    EndExpired,
+    /// Ends a lease whose holder was removed from the channel.
+    EndRemoved,
+    /// Ends a lease an admin released.
+    EndForced,
+    /// An action this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// The message a forward names.

@@ -64,9 +64,9 @@ async fn invitation(s: &mut Lifecycle, format: String) {
 }
 
 async fn wait_for_proof(daemon: &Daemon, s: &Lifecycle) {
-    let request = api::Request::ChannelLifecycleStatus {
+    let request = api::Request::ChannelLifecycleStatus(api::op::ChannelLifecycleStatus {
         channel: s.channel.clone(),
-    };
+    });
     time::timeout(Duration::from_secs(45), async {
         loop {
             match client::call(&daemon.paths, &request).await {
@@ -111,9 +111,9 @@ async fn try_join(s: &mut Lifecycle) {
     }
     let result = client::call(
         &f.invitee.paths,
-        &api::Request::ChannelJoin {
+        &api::Request::ChannelJoin(api::op::ChannelJoin {
             channel: f.invite.invite.clone(),
-        },
+        }),
     )
     .await;
     if f.compact {
@@ -166,9 +166,9 @@ async fn other_join(s: &mut Lifecycle) {
     f.holder.stop().await;
     let pending: api::Channel = f
         .invitee
-        .request(api::Request::ChannelJoin {
+        .request(api::Request::ChannelJoin(api::op::ChannelJoin {
             channel: other.invite,
-        })
+        }))
         .await;
     assert!(!pending.member && pending.join_stage.is_some());
     s.join_progress = airc_store::read_private(&f.invitee.paths.journal(), JOIN_PROGRESS)
@@ -262,9 +262,9 @@ async fn backup(s: &mut Lifecycle) {
     let _: api::Backup = s
         .local
         .running()
-        .request(api::Request::DaemonBackup {
+        .request(api::Request::DaemonBackup(api::op::DaemonBackup {
             to: api::BackupPath::from_path(&recovered),
-        })
+        }))
         .await;
     // Stopped backup checks the copied join records directly.
     airc_daemon::backup(&Paths::at(recovered), &dir.join("verified"))
@@ -479,9 +479,9 @@ async fn cannot_resume(s: &mut Lifecycle) {
     expired_attempt(s).await;
     let result = client::call(
         &s.local.running().paths,
-        &api::Request::ChannelJoinResume {
+        &api::Request::ChannelJoinResume(api::op::ChannelJoinResume {
             channel: s.channel.clone(),
-        },
+        }),
     )
     .await;
     assert!(

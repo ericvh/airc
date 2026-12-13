@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use airc_api::{
-    api::{Inbox, InboxChange, Messages, Request, Status, Written},
+    api::{Inbox, InboxChange, Messages, Request, Status, Written, op},
     client,
 };
 use cucumber::{World, given, then, when};
@@ -233,7 +233,7 @@ async fn inbox_message(s: &mut Waiting, reader: String) {
     let result = client::call_as(
         &s.local.running().paths,
         Some(&s.readers[&reader]),
-        &Request::InboxRead { limit: None },
+        &Request::InboxRead(op::InboxRead { limit: None }),
     )
     .await
     .unwrap();

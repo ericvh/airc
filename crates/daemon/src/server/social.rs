@@ -112,7 +112,7 @@ impl Shared {
             .map_err(super::node_error)?
         else {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "thread is unavailable in local history",
             ));
         };
@@ -158,7 +158,12 @@ impl Shared {
         choice: Option<bool>,
     ) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let unavailable = || api::Error::new("not_found", "thread is unavailable in local history");
+        let unavailable = || {
+            api::Error::new(
+                api::code::NOT_FOUND,
+                "thread is unavailable in local history",
+            )
+        };
         let Some(before) = core
             .node
             .thread_watch(&self.me, channel, target)

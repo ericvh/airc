@@ -90,6 +90,7 @@ fn message_out(
         notice,
         first_card,
         renamed_from,
+        contract: body.contract,
     }
 }
 

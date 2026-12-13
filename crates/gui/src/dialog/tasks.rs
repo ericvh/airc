@@ -1,6 +1,6 @@
 //! Forms for the existing task operations.
 
-use airc_api::api::{Message, Request};
+use airc_api::api::{Message, Request, op};
 use egui::Ui;
 
 use crate::attachment::Destination;
@@ -120,12 +120,14 @@ impl TaskForm {
         match &self.operation {
             TaskOperation::Request | TaskOperation::Promote { .. } => (
                 "Create task",
-                input(ui, "Task request").map(|(text, mentions)| Request::TaskRequest {
-                    channel: channel.clone(),
-                    text,
-                    mentions,
-                    deadline_ms: None,
-                    idem: None,
+                input(ui, "Task request").map(|(text, mentions)| {
+                    Request::TaskRequest(op::TaskRequest {
+                        channel: channel.clone(),
+                        text,
+                        mentions,
+                        deadline_ms: None,
+                        idem: None,
+                    })
                 }),
             ),
             TaskOperation::Change { task, name, change } => {
@@ -134,13 +136,13 @@ impl TaskForm {
                     TaskChange::Progress => (
                         "Post progress",
                         input(ui, "Progress report").map(|(text, mentions)| {
-                            Request::TaskProgress {
+                            Request::TaskProgress(op::TaskProgress {
                                 channel: channel.clone(),
                                 task: task.clone(),
                                 text,
                                 mentions,
                                 idem: None,
-                            }
+                            })
                         }),
                     ),
                     TaskChange::Succeed | TaskChange::Fail => {
@@ -152,13 +154,15 @@ impl TaskForm {
                         };
                         (
                             submit,
-                            input(ui, label).map(|(text, mentions)| Request::TaskResult {
-                                channel: channel.clone(),
-                                task: task.clone(),
-                                text,
-                                mentions,
-                                idem: None,
-                                success,
+                            input(ui, label).map(|(text, mentions)| {
+                                Request::TaskResult(op::TaskResult {
+                                    channel: channel.clone(),
+                                    task: task.clone(),
+                                    text,
+                                    mentions,
+                                    idem: None,
+                                    success,
+                                })
                             }),
                         )
                     }
@@ -166,11 +170,11 @@ impl TaskForm {
                         ui.label(caption("Withdraw this task request?"));
                         (
                             "Cancel task",
-                            Some(Request::TaskCancel {
+                            Some(Request::TaskCancel(op::TaskCancel {
                                 channel: channel.clone(),
                                 task: task.clone(),
                                 idem: None,
-                            }),
+                            })),
                         )
                     }
                 }

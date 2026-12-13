@@ -3,7 +3,7 @@
 use super::card;
 use crate::{people::People, theme};
 use airc_api::{
-    api::{Message, MessageKind, Request, Task},
+    api::{Message, MessageKind, Request, Task, op},
     client::{Client, Error},
 };
 use egui::{Context, Id, Ui};
@@ -64,16 +64,16 @@ impl Key {
                         airc_api::api::Error::new("hidden", "message unavailable").into()
                     });
             }
-            Err(Error::Api(e)) if e.code == "not_found" => {}
+            Err(Error::Api(e)) if e.code == airc_api::api::code::NOT_FOUND => {}
             Err(error) => return Err(error),
         }
         client
-            .call_as(&Request::MessageFetch {
+            .call_as(&Request::MessageFetch(op::MessageFetch {
                 channel: self.channel.clone(),
                 message: id.into(),
                 include_ignored: false,
                 wait_ms: Some(wait_ms),
-            })
+            }))
             .map(|m| (m, None))
     }
 
@@ -86,7 +86,9 @@ impl Key {
             Ok((message, replies)) if message.id == self.id && !message.ignored => {
                 (message, replies)
             }
-            Err(Error::Api(e)) if e.code == "not_found" => return Value::Missing,
+            Err(Error::Api(e)) if e.code == airc_api::api::code::NOT_FOUND => {
+                return Value::Missing;
+            }
             _ => return Value::Unavailable,
         };
         if !self.task {
@@ -228,11 +230,9 @@ fn excerpt(ui: &mut Ui, message: &Message, heading: bool) {
         ui.label(theme::caption(warning));
     }
     let text = &message.text;
-    let end = text.floor_char_boundary(640.min(text.len()));
-    let mut shown = theme::literal(&crate::markdown::plain_text(&text[..end]), true);
-    if end < text.len() {
-        shown.push('…');
-    }
+    let shown = theme::cut_bytes(text, 640, |shown| {
+        theme::literal(&crate::markdown::plain_text(shown), true)
+    });
     card::prose(ui, shown, heading);
 }
 
@@ -257,10 +257,7 @@ fn task_preview(ui: &mut Ui, people: &People, task: &Task) {
             byline.push_str(&format!(" → {}", recipients.join(", ")));
         }
         if let Some(ms) = task.deadline_ms {
-            byline.push_str(&format!(
-                " · Due {}",
-                theme::time(ms, "%-d %b %Y at %H:%M UTC")
-            ));
+            byline.push_str(&format!(" · Due {}", crate::time::utc_long_ms(ms)));
         }
         ui.label(card::meta(ui, byline));
         if let Some(report) = task.ended_by.as_ref().or(task.latest_progress.as_ref()) {
@@ -269,7 +266,7 @@ fn task_preview(ui: &mut Ui, people: &People, task: &Task) {
             } else {
                 "Latest progress"
             };
-            let mut label = format!("{what} · {}", theme::time(report.timestamp_ms, "%H:%M UTC"));
+            let mut label = format!("{what} · {}", crate::time::utc_time(report.timestamp_ms));
             if task.request.mentions.as_slice() != [report.author.as_str()] {
                 label.push_str(&format!(" · {}", name(&report.author)));
             }
@@ -310,7 +307,7 @@ fn original(ui: &mut Ui, people: &People, channel: &str, m: &Message, replies: O
         card::person(ui, people, &m.author, name, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(card::bold(theme::display_name(name, &m.author)));
-                ui.label(card::meta(ui, theme::time(m.timestamp_ms, "%H:%M UTC")));
+                ui.label(card::meta(ui, crate::time::utc_time(m.timestamp_ms)));
             });
             if let Some(lease) = lease {
                 ui.label(lease.job(&crate::typography::Typography::get(ui.ctx())));
@@ -320,7 +317,7 @@ fn original(ui: &mut Ui, people: &People, channel: &str, m: &Message, replies: O
         });
     });
     card::footer(ui, |ui| {
-        let date = theme::time(m.timestamp_ms, "%-d %b %Y");
+        let date = crate::time::utc_date(m.timestamp_ms);
         ui.label(card::meta(
             ui,
             match replies {

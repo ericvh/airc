@@ -6,7 +6,7 @@ use airc_node::Item;
 use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Core, Request, Shared, api, channel, node_error, optional_message, result, text};
+use super::{Core, Shared, api, channel, node_error, optional_message, result, text};
 
 #[derive(Default)]
 pub(super) struct ChannelMutes {
@@ -33,17 +33,26 @@ impl ChannelMutes {
 }
 
 impl Shared {
-    pub(super) fn handle_mute(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) fn handle_mute_set(&self, set: api::op::MuteSet) -> Result<Value, api::Error> {
+        self.mutes(Some(set))
+    }
+
+    pub(super) fn handle_mute_list(&self) -> Result<Value, api::Error> {
+        self.mutes(None)
+    }
+
+    /// Applies `set`, if given, and lists the acting identity's mutes.
+    fn mutes(&self, set: Option<api::op::MuteSet>) -> Result<Value, api::Error> {
         let mut core = self.core();
         if self.me != self.main {
             self.active_helper(&mut core)?;
         }
         let acting = text::identity(&self.me);
-        if let Request::MuteSet {
+        if let Some(api::op::MuteSet {
             channel: token,
             sub,
             active,
-        } = request
+        }) = set
         {
             let id = channel(&token)?;
             let sub = optional_message(sub.as_deref())?;

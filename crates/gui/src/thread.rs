@@ -43,6 +43,19 @@ pub(crate) enum Action {
     Composer(composer::Action),
 }
 
+/// What the reader may do in an open thread.
+#[derive(Clone, Copy)]
+pub(crate) struct Access<'a> {
+    /// Whether the reader may write in the thread's conversation.
+    pub can_write: bool,
+    /// Whether a write is in progress.
+    pub pending: bool,
+    /// A settings window currently blocks the message buttons.
+    pub toolbar_blocked: bool,
+    /// The ignore rules when the app is ready to change them.
+    pub ignores: Option<&'a airc_api::api::Ignores>,
+}
+
 impl Thread {
     pub fn new(stream: Stream, message: String, focus: bool, activity: Option<String>) -> Self {
         Self {
@@ -124,19 +137,21 @@ impl Thread {
         position
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
         people: &crate::mention::People,
         draft: Option<&mut Draft>,
-        can_write: bool,
-        pending: bool,
-        toolbar_blocked: bool,
-        ignores: Option<&airc_api::api::Ignores>,
+        access: Access<'_>,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
+        let Access {
+            can_write,
+            pending,
+            toolbar_blocked,
+            ignores,
+        } = access;
         let watched = self.watch_target().map(|(_, watched)| watched);
         let heading = ui
             .horizontal(|ui| {
@@ -196,15 +211,18 @@ impl Thread {
                     if focus {
                         self.focus = false;
                     }
+                    let writing = composer::Writing {
+                        can_write,
+                        pending,
+                        channel_tasks: false,
+                        hint: "Reply in thread",
+                        reason: "This thread is read only.",
+                    };
                     action = composer::show(
                         ui,
                         draft,
                         people,
-                        can_write && !pending,
-                        can_write,
-                        false,
-                        "Reply in thread",
-                        "This thread is read only.",
+                        writing,
                         focus,
                         Id::unique("send-thread-reply"),
                     );

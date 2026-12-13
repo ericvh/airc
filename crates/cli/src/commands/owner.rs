@@ -178,10 +178,10 @@ pub(super) fn owner(
                 .map(|path| read_limited(path, limits::MAX_OWNER_ENDORSEMENT_BYTES, "endorsement"))
                 .collect::<Result<Vec<_>, _>>()?;
             let history = match Client::connect(paths) {
-                Ok(_) => typed(&session.call(Request::OwnerSubmit {
+                Ok(_) => typed(&session.call(Request::OwnerSubmit(api::op::OwnerSubmit {
                     statement: text::hex(&statement.to_bytes().map_err(invalid("statement"))?),
                     endorsements: endorsements.iter().map(|bytes| text::hex(bytes)).collect(),
-                })?)?,
+                }))?)?,
                 Err(_) => {
                     let endorsements = endorsements
                         .iter()
@@ -205,7 +205,7 @@ pub(super) fn owner(
             ))
         }
         OwnerCommand::Show { owner } => {
-            let value = session.call(Request::OwnerShow { owner })?;
+            let value = session.call(Request::OwnerShow(api::op::OwnerShow { owner }))?;
             let owners: Vec<api::OwnerHistory> = crate::output::list(&value, "owners")?;
             let text = if owners.is_empty() {
                 "This daemon pins no owner key history".to_owned()

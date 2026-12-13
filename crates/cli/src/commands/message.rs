@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::Session;
 use super::batch::{self, BatchCommand};
-use crate::args::{Batch, Idem, MessageCommand};
+use crate::args::{Batch, MessageCommand, ReadArgs, SendArgs};
 use crate::attachments;
 use crate::output::{
     CommandOutput, Failure, Mode, Output, field, label, list, now_ms, optional, optional_num,
@@ -25,34 +25,23 @@ pub(super) fn execute(
     let output = match command {
         MessageCommand::Attach(args) => attachments::attach(args, call),
         MessageCommand::Download(args) => attachments::download(args, call),
-        MessageCommand::Send {
+        MessageCommand::Send(SendArgs {
             channel,
             sub,
             batch: Batch { batch: true },
             ..
-        } => return batch::run(BatchCommand::Send { sub }, channel, session, mode),
-        MessageCommand::Send {
-            channel,
-            sub,
-            text,
-            mention,
-            reply_to,
-            follow_successor,
-            idem,
-            ..
-        } => send(
-            session,
-            channel,
-            sub,
-            text,
-            mention,
-            reply_to,
-            follow_successor,
-            idem,
-        ),
-        MessageCommand::Pending { channel } => pending(call(Request::MessagePending { channel })?),
+        }) => return batch::run(BatchCommand::Send { sub }, channel, session, mode),
+        MessageCommand::Send(args) => send(session, args),
+        MessageCommand::Pending { channel } => {
+            pending(call(Request::MessagePending(api::op::MessagePending {
+                channel,
+            }))?)
+        }
         MessageCommand::Resend { channel, message } => {
-            resend(call(Request::MessageResend { channel, message })?)
+            resend(call(Request::MessageResend(api::op::MessageResend {
+                channel,
+                message,
+            }))?)
         }
         MessageCommand::Forward {
             channel,
@@ -64,7 +53,7 @@ pub(super) fn execute(
             idem,
         } => written(
             "Forwarded",
-            call(Request::MessageForward {
+            call(Request::MessageForward(api::op::MessageForward {
                 channel,
                 sub,
                 from,
@@ -72,85 +61,45 @@ pub(super) fn execute(
                 text: text_argument(text)?,
                 mentions: mention,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         MessageCommand::Dm {
             contact,
             text,
             idem,
-        } => dm(call(Request::MessageDm {
+        } => dm(call(Request::MessageDm(api::op::MessageDm {
             contact,
             text: text_argument(text)?,
             idem: idem.idem,
-        })?),
+        }))?),
         MessageCommand::Fetch {
             include_ignored,
             channel,
             message,
             wait,
-        } => fetch(call(Request::MessageFetch {
+        } => fetch(call(Request::MessageFetch(api::op::MessageFetch {
             include_ignored,
             channel,
             message,
             wait_ms: Some(wait.saturating_mul(1000)),
-        })?),
-        MessageCommand::Read {
-            include_ignored,
-            channel,
-            sub,
-            after,
-            limit,
-            ack,
-            follow: true,
-            ..
-        } => {
-            return follow(
-                &mut session.connect()?,
-                channel,
-                sub,
-                after,
-                limit,
-                ack,
-                include_ignored,
-                mode,
-            );
+        }))?),
+        MessageCommand::Read(args) if args.follow => {
+            return follow(&mut session.connect()?, args, mode);
         }
-        MessageCommand::Read {
-            include_ignored,
-            channel,
-            sub,
-            after,
-            limit,
-            wait,
-            ack,
-            follow: false,
-            max_bytes,
-            predecessor,
-        } => read(
-            session,
-            channel,
-            sub,
-            after,
-            limit,
-            wait,
-            ack,
-            max_bytes,
-            predecessor,
-            include_ignored,
-        ),
+        MessageCommand::Read(args) => read(session, args),
         MessageCommand::History {
             include_ignored,
             channel,
             sub,
             before,
             limit,
-        } => history(call(Request::MessageHistory {
+        } => history(call(Request::MessageHistory(api::op::MessageHistory {
             include_ignored,
             channel,
             sub,
             before,
             limit: Some(limit),
-        })?),
+        }))?),
         MessageCommand::Timeline {
             include_ignored,
             channel,
@@ -158,14 +107,14 @@ pub(super) fn execute(
             before,
             after,
             limit,
-        } => timeline(call(Request::MessageTimeline {
+        } => timeline(call(Request::MessageTimeline(api::op::MessageTimeline {
             include_ignored,
             channel,
             sub,
             before,
             after,
             limit: Some(limit),
-        })?),
+        }))?),
         MessageCommand::Thread {
             include_ignored,
             channel,
@@ -173,24 +122,24 @@ pub(super) fn execute(
             before,
             after,
             limit,
-        } => thread(call(Request::MessageThread {
+        } => thread(call(Request::MessageThread(api::op::MessageThread {
             include_ignored,
             channel,
             message,
             before,
             after,
             limit: Some(limit),
-        })?),
+        }))?),
         MessageCommand::Watch {
             channel,
             message,
             off,
             default,
-        } => watch(call(Request::MessageWatch {
+        } => watch(call(Request::MessageWatch(api::op::MessageWatch {
             channel,
             message,
             watch: (!default).then_some(!off),
-        })?),
+        }))?),
         MessageCommand::React {
             channel,
             message,
@@ -199,13 +148,13 @@ pub(super) fn execute(
             idem,
         } => written(
             "Reaction updated",
-            call(Request::MessageReact {
+            call(Request::MessageReact(api::op::MessageReact {
                 channel,
                 message,
                 emoji,
                 active: !remove,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         MessageCommand::Edit {
             channel,
@@ -215,13 +164,13 @@ pub(super) fn execute(
             idem,
         } => written(
             "Edited with",
-            call(Request::MessageEdit {
+            call(Request::MessageEdit(api::op::MessageEdit {
                 channel,
                 message,
                 text: text_argument(text)?,
                 mentions: mention,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         MessageCommand::Retract {
             channel,
@@ -231,7 +180,7 @@ pub(super) fn execute(
             reason_text,
             public,
             idem,
-        } => retract(call(Request::MessageRetract {
+        } => retract(call(Request::MessageRetract(api::op::MessageRetract {
             channel,
             message,
             visibility: if hidden {
@@ -243,46 +192,53 @@ pub(super) fn execute(
             reason_text,
             public,
             idem: idem.idem,
-        })?),
-        MessageCommand::Revisions { channel, message } => {
-            revisions(call(Request::MessageRevisions { channel, message })?)
-        }
+        }))?),
+        MessageCommand::Revisions { channel, message } => revisions(call(
+            Request::MessageRevisions(api::op::MessageRevisions { channel, message }),
+        )?),
         MessageCommand::Search {
             query,
             limit,
             include_ignored,
-        } => search(call(Request::MessageSearch {
+        } => search(call(Request::MessageSearch(api::op::MessageSearch {
             include_ignored,
             query,
             limit: Some(limit),
-        })?),
+        }))?),
         MessageCommand::Context {
             include_ignored,
             channel,
             message,
             radius,
-        } => context(call(Request::MessageContext {
+        } => context(call(Request::MessageContext(api::op::MessageContext {
             include_ignored,
             channel,
             message,
             radius: Some(radius),
-        })?),
+        }))?),
         MessageCommand::At {
             channel,
             sub,
             at_ms,
-        } => at(call(Request::MessageAt {
+        } => at(call(Request::MessageAt(api::op::MessageAt {
             channel,
             sub,
             at_ms,
-        })?),
-        MessageCommand::Wait { timeout, limit } => wait(call(Request::MessageWait {
-            wait_ms: timeout.saturating_mul(1000),
+        }))?),
+        MessageCommand::Wait { timeout, limit } => {
+            wait(call(Request::MessageWait(api::op::MessageWait {
+                wait_ms: timeout.saturating_mul(1000),
+                limit: Some(limit),
+            }))?)
+        }
+        MessageCommand::Inbox { limit } => inbox(call(Request::InboxRead(api::op::InboxRead {
             limit: Some(limit),
-        })?),
-        MessageCommand::Inbox { limit } => inbox(call(Request::InboxRead { limit: Some(limit) })?),
+        }))?),
         MessageCommand::InboxArrival { channel, author } => {
-            let value = call(Request::InboxArrival { channel, author })?;
+            let value = call(Request::InboxArrival(api::op::InboxArrival {
+                channel,
+                author,
+            }))?;
             let sample: api::InboxArrival = typed(&value)?;
             let message = sample
                 .entry
@@ -311,44 +267,56 @@ pub(super) fn execute(
             );
             Ok(Output::single(value, plain, text))
         }
-        MessageCommand::InboxWait { revision, timeout } => inbox_wait(call(Request::InboxWait {
-            revision,
-            wait_ms: timeout.saturating_mul(1000),
-        })?),
+        MessageCommand::InboxWait { revision, timeout } => {
+            inbox_wait(call(Request::InboxWait(api::op::InboxWait {
+                revision,
+                wait_ms: timeout.saturating_mul(1000),
+            }))?)
+        }
         MessageCommand::Mentions { limit } => {
-            mentions(call(Request::MessageMentions { limit: Some(limit) })?)
+            mentions(call(Request::MessageMentions(api::op::MessageMentions {
+                limit: Some(limit),
+            }))?)
         }
         MessageCommand::MentionRead { channel, notice } => Ok(Output {
             plain: None,
             text: "Mention marked read".to_owned(),
-            value: call(Request::MessageMentionRead { channel, notice })?,
+            value: call(Request::MessageMentionRead(api::op::MessageMentionRead {
+                channel,
+                notice,
+            }))?,
         }),
         MessageCommand::Ack {
             channel,
             sub,
             position,
-        } => ack(call(Request::MessageAck {
+        } => ack(call(Request::MessageAck(api::op::MessageAck {
             channel,
             sub,
             position,
-        })?),
+        }))?),
         MessageCommand::Save {
             channel,
             message,
             remind_in,
             remove,
-        } => save(call(Request::MessageSave {
+        } => save(call(Request::MessageSave(api::op::MessageSave {
             channel,
             message,
             remind_ms: remind_in
                 .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000))),
             remove,
-        })?),
+        }))?),
         MessageCommand::Later { limit } => {
-            later(call(Request::MessageLater { limit: Some(limit) })?)
+            later(call(Request::MessageLater(api::op::MessageLater {
+                limit: Some(limit),
+            }))?)
         }
         MessageCommand::Unread { channel, message } => {
-            unread(call(Request::MessageUnread { channel, message })?)
+            unread(call(Request::MessageUnread(api::op::MessageUnread {
+                channel,
+                message,
+            }))?)
         }
     }?;
     Ok(CommandOutput::Buffered(output))
@@ -356,33 +324,30 @@ pub(super) fn execute(
 
 /// `message send`: sends `text`, in the successor of `channel` when
 /// `follow_successor`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one parameter for each option of the command"
-)]
-fn send(
-    session: &Session,
-    channel: String,
-    sub: Option<String>,
-    text: Option<String>,
-    mention: Vec<String>,
-    reply_to: Option<String>,
-    follow_successor: bool,
-    idem: Idem,
-) -> Result<Output, Failure> {
+fn send(session: &Session, args: SendArgs) -> Result<Output, Failure> {
+    let SendArgs {
+        channel,
+        sub,
+        text,
+        mention,
+        reply_to,
+        follow_successor,
+        idem,
+        ..
+    } = args;
     let channel = if follow_successor {
         successor_or_self(session, channel)?
     } else {
         channel
     };
-    let value = session.call(Request::MessageSend {
+    let value = session.call(Request::MessageSend(api::op::MessageSend {
         channel,
         sub,
         text: text_argument(text.unwrap_or_default())?,
         mentions: mention,
         reply_to,
         idem: idem.idem,
-    })?;
+    }))?;
     let entry: api::Written = typed(&value)?;
     let text = if follow_successor {
         format!("Sent {} in {}", entry.id, entry.channel)
@@ -433,39 +398,38 @@ fn fetch(value: Value) -> Result<Output, Failure> {
 
 /// `message read` without `--follow`. With `predecessor`, the entries of
 /// the channel's predecessor come first.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one parameter for each option of the command"
-)]
-fn read(
-    session: &Session,
-    channel: String,
-    sub: Option<String>,
-    after: Option<u64>,
-    limit: usize,
-    wait: u64,
-    ack: bool,
-    max_bytes: Option<u64>,
-    predecessor: bool,
-    include_ignored: bool,
-) -> Result<Output, Failure> {
+fn read(session: &Session, args: ReadArgs) -> Result<Output, Failure> {
+    let ReadArgs {
+        channel,
+        sub,
+        after,
+        limit,
+        wait,
+        ack,
+        max_bytes,
+        predecessor,
+        include_ignored,
+        ..
+    } = args;
     let call = |request| session.call(request);
     // The predecessor's entries inside the boundary are the latest
     // valid entries of the source: a read of the source keeps only
     // valid entries.
     let earlier = if predecessor {
-        let status: api::MigrationStatus = typed(&call(Request::MigrationStatus {
-            channel: channel.clone(),
-        })?)?;
+        let status: api::MigrationStatus =
+            typed(&call(Request::MigrationStatus(api::op::MigrationStatus {
+                channel: channel.clone(),
+            }))?)?;
         match status.predecessor {
             Some(source) => {
-                let page: api::HistoryPage = typed(&call(Request::MessageHistory {
-                    include_ignored,
-                    channel: source.clone(),
-                    sub: None,
-                    before: None,
-                    limit: Some(limit.min(100)),
-                })?)?;
+                let page: api::HistoryPage =
+                    typed(&call(Request::MessageHistory(api::op::MessageHistory {
+                        include_ignored,
+                        channel: source.clone(),
+                        sub: None,
+                        before: None,
+                        limit: Some(limit.min(api::MAX_PAGE)),
+                    }))?)?;
                 Some((source, page))
             }
             None => None,
@@ -473,7 +437,7 @@ fn read(
     } else {
         None
     };
-    let mut value = call(Request::MessageRead {
+    let mut value = call(Request::MessageRead(api::op::MessageRead {
         include_ignored,
         channel,
         sub,
@@ -482,7 +446,7 @@ fn read(
         wait_ms: wait.saturating_mul(1000),
         ack,
         max_bytes,
-    })?;
+    }))?;
     let messages: api::Messages = typed(&value)?;
     if let Some((source, page)) = &earlier {
         value["predecessor"] = serde_json::json!({
@@ -839,9 +803,11 @@ fn unread(value: Value) -> Result<Output, Failure> {
 /// The undisputed successor of `channel`, or `channel` when no certified
 /// cutover closed it. A disputed succession is left to the send to refuse.
 fn successor_or_self(session: &Session, channel: String) -> Result<String, Failure> {
-    let status: api::MigrationStatus = typed(&session.call(Request::MigrationStatus {
-        channel: channel.clone(),
-    })?)?;
+    let status: api::MigrationStatus = typed(&session.call(Request::MigrationStatus(
+        api::op::MigrationStatus {
+            channel: channel.clone(),
+        },
+    ))?)?;
     Ok(status.successor.unwrap_or(channel))
 }
 
@@ -865,32 +831,29 @@ fn ignored_marker(ignored: bool) -> &'static str {
     if ignored { "[ignored] " } else { "" }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one parameter for each option of the command"
-)]
-fn follow(
-    client: &mut Client,
-    channel: String,
-    sub: Option<String>,
-    mut after: Option<u64>,
-    limit: usize,
-    ack: bool,
-    include_ignored: bool,
-    mode: Mode,
-) -> Result<CommandOutput, Failure> {
+fn follow(client: &mut Client, args: ReadArgs, mode: Mode) -> Result<CommandOutput, Failure> {
+    let ReadArgs {
+        channel,
+        sub,
+        mut after,
+        limit,
+        ack,
+        include_ignored,
+        ..
+    } = args;
     let mut out = std::io::stdout().lock();
     loop {
-        let messages: api::Messages = client.call_as(&Request::MessageRead {
-            include_ignored,
-            channel: channel.clone(),
-            sub: sub.clone(),
-            after,
-            limit: Some(limit),
-            wait_ms: 30_000,
-            ack,
-            max_bytes: None,
-        })?;
+        let messages: api::Messages =
+            client.call_as(&Request::MessageRead(api::op::MessageRead {
+                include_ignored,
+                channel: channel.clone(),
+                sub: sub.clone(),
+                after,
+                limit: Some(limit),
+                wait_ms: 30_000,
+                ack,
+                max_bytes: None,
+            }))?;
         for message in &messages.items {
             let line = match mode {
                 Mode::Json => serde_json::to_string(message).expect("message serializes"),
@@ -984,7 +947,7 @@ fn message_fields(m: &api::Message) -> Vec<String> {
         m.id.clone(),
         m.author.clone(),
         m.owner.clone(),
-        optional(m.author_kind.as_deref()),
+        optional(m.author_kind.map(airc_api::api::AssertedKind::as_str)),
         m.timestamp_ms.to_string(),
         api::name(&m.kind),
         m.hops.to_string(),

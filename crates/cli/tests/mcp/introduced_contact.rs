@@ -882,7 +882,10 @@ fn live_exchange_waits_for_both_capabilities_while_ordinary_chat_keeps_working()
     );
     // 0.3.0 predates the request list. Later builds could list requests
     // before they could receive them over the network.
-    let list = airc_api::api::Request::IntroductionRequests { after: None };
+    let list =
+        airc_api::api::Request::IntroductionRequests(airc_api::api::op::IntroductionRequests {
+            after: None,
+        });
     match bob.call_result(&list) {
         Ok(page) => assert_eq!(page, json!({"requests":[]})),
         Err(error) => assert!(

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use airc_api::api::{ChannelPolicy, Forge, ForgeProvider, History, Request, Role};
+use airc_api::api::{ChannelPolicy, Forge, ForgeProvider, History, Request, Role, op};
 use airc_api::text;
 use egui::{ComboBox, Id, RichText, TextEdit, Ui};
 
@@ -13,7 +13,7 @@ use crate::daemon::{Group, Stream};
 use crate::dialog::{Content, SubEdit};
 use crate::icons::Icon;
 use crate::settings_window::rows::{entry, group, row, rule, switch_row, title};
-use crate::theme::{self, TEXT, caption, literal, short, time};
+use crate::theme::{self, TEXT, caption, literal, short};
 use crate::widgets::{self, Health};
 
 /// A field under its name, as wide as the card.
@@ -153,11 +153,11 @@ impl Following {
             )
             .chain(self.patterns.split_whitespace().map(str::to_owned))
             .collect();
-        Some(Request::SubchannelSubscribe {
+        Some(Request::SubchannelSubscribe(op::SubchannelSubscribe {
             channel: self.channel.clone(),
             patterns,
             idem: None,
-        })
+        }))
     }
 
     pub(super) fn rows(&mut self, ui: &mut Ui, title: &str) {
@@ -243,22 +243,22 @@ impl InviteForm {
 
     pub(super) fn request(&self) -> Request {
         if self.compact {
-            Request::ChannelInviteCompact {
+            Request::ChannelInviteCompact(op::ChannelInviteCompact {
                 channel: self.channel.clone(),
                 role: self.role,
                 history: self.history,
                 ttl_ms: self.minutes * 60_000,
                 uses: self.uses,
-            }
+            })
         } else {
-            Request::ChannelInvite {
+            Request::ChannelInvite(op::ChannelInvite {
                 channel: self.channel.clone(),
                 role: self.role,
                 history: self.history,
                 ttl_ms: self.minutes * 60_000,
                 uses: self.uses,
                 name: true,
-            }
+            })
         }
     }
 
@@ -400,13 +400,13 @@ impl GrantForm {
     }
 
     pub(super) fn request(&self) -> Request {
-        Request::ChannelGrant {
+        Request::ChannelGrant(op::ChannelGrant {
             channel: self.channel.clone(),
             contact: self.contact.trim().to_owned(),
             role: self.role,
             history: self.history,
             idem: None,
-        }
+        })
     }
 
     pub(super) fn rows(&mut self, ui: &mut Ui) {
@@ -511,13 +511,13 @@ impl HelperForm {
     pub(super) fn request(&self) -> Option<Request> {
         let ttl_ms = self.ttl_ms().ok()?;
         Some(match &self.renewing {
-            Some(identity) => Request::SubRenew {
+            Some(identity) => Request::SubRenew(op::SubRenew {
                 channel: self.channel.clone(),
                 identity: identity.clone(),
                 ttl_ms,
                 idem: None,
-            },
-            None => Request::SubCreate {
+            }),
+            None => Request::SubCreate(op::SubCreate {
                 channel: self.channel.clone(),
                 role: Some(self.role),
                 kind: None,
@@ -530,7 +530,7 @@ impl HelperForm {
                     .map(str::to_owned)
                     .collect(),
                 idem: None,
-            },
+            }),
         })
     }
 
@@ -559,7 +559,7 @@ impl HelperForm {
                         .is_ok_and(|held| held.contains(&member.identity));
                     let expiry = member.expires_ms.map_or_else(
                         || "expiry unreported".to_owned(),
-                        |at| format!("ends {}", time(at, "%Y-%m-%d %H:%M UTC")),
+                        |at| format!("ends {}", crate::time::utc_minute(at)),
                     );
                     let detail = format!("{} · {expiry}", theme::role(member.role));
                     let name = short(&member.identity);
@@ -691,11 +691,13 @@ impl PolicyForm {
         let edits = (policy.edits != self.edits).then_some(self.edits);
         let operator_retraction = (policy.operator_retraction != self.operator_retraction)
             .then_some(self.operator_retraction);
-        (edits.is_some() || operator_retraction.is_some()).then(|| Request::ChannelPolicySet {
-            channel: channel.to_owned(),
-            edits,
-            operator_retraction,
-            idem: None,
+        (edits.is_some() || operator_retraction.is_some()).then(|| {
+            Request::ChannelPolicySet(op::ChannelPolicySet {
+                channel: channel.to_owned(),
+                edits,
+                operator_retraction,
+                idem: None,
+            })
         })
     }
 
@@ -744,12 +746,14 @@ pub(super) struct SubchannelForm {
 
 impl SubchannelForm {
     pub(super) fn request(&self, stream: &Stream) -> Option<Request> {
-        (!self.name.trim().is_empty()).then(|| Request::SubchannelCreate {
-            channel: stream.channel.clone(),
-            parent: stream.sub.clone(),
-            name: self.name.trim().to_owned(),
-            description: self.description.trim().to_owned(),
-            idem: None,
+        (!self.name.trim().is_empty()).then(|| {
+            Request::SubchannelCreate(op::SubchannelCreate {
+                channel: stream.channel.clone(),
+                parent: stream.sub.clone(),
+                name: self.name.trim().to_owned(),
+                description: self.description.trim().to_owned(),
+                idem: None,
+            })
         })
     }
 
@@ -908,11 +912,13 @@ impl ForgeForm {
 
     pub(super) fn request(&self, stream: &Stream) -> Option<Request> {
         let forge = self.forge();
-        (self.problem().is_none() && forge != self.basis).then(|| Request::ChannelForge {
-            channel: stream.channel.clone(),
-            sub: stream.sub.clone(),
-            forge,
-            idem: None,
+        (self.problem().is_none() && forge != self.basis).then(|| {
+            Request::ChannelForge(op::ChannelForge {
+                channel: stream.channel.clone(),
+                sub: stream.sub.clone(),
+                forge,
+                idem: None,
+            })
         })
     }
 
@@ -1032,9 +1038,9 @@ mod tests {
         form.subs[0].2 = true;
         form.subs[1].2 = false;
         form.touched = true;
-        let Some(Request::SubchannelSubscribe {
+        let Some(Request::SubchannelSubscribe(op::SubchannelSubscribe {
             channel, patterns, ..
-        }) = form.request()
+        })) = form.request()
         else {
             panic!("the form sets subscriptions");
         };

@@ -67,19 +67,19 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     let quiet = owner_api.create("Quiet");
     owner_api.share(&friend_api, &shared);
     owner_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Olive"),
-        })
+        }))
         .unwrap();
     friend_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Frank"),
-        })
+        }))
         .unwrap();
     owner_api.until(
-        &Request::CardList {
+        &Request::CardList(api::op::CardList {
             channel: shared.clone(),
-        },
+        }),
         "the friend's card did not sync",
         |value| {
             value["cards"]
@@ -113,13 +113,13 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     // An edit that no longer mentions the owner takes the unread row and
     // its notification back.
     friend_api
-        .call(&Request::MessageEdit {
+        .call(&Request::MessageEdit(api::op::MessageEdit {
             channel: shared.clone(),
             message: edited.0.clone(),
             text: "final text".into(),
             mentions: Vec::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     withdrawn(&mut screen, &edited.1);
 
@@ -128,7 +128,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     let event = owner_api.mention_event(&retracted);
     notified(&mut screen, &event);
     friend_api
-        .call(&Request::MessageRetract {
+        .call(&Request::MessageRetract(api::op::MessageRetract {
             channel: shared.clone(),
             message: retracted,
             visibility: api::Visibility::Shown,
@@ -136,7 +136,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
             reason_text: None,
             public: false,
             idem: None,
-        })
+        }))
         .unwrap();
     withdrawn(&mut screen, &event);
 
@@ -224,9 +224,9 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     screen.until("Removed by moderator Olive");
 
     let direct = friend_api
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: owner_key.clone(),
-        })
+        }))
         .unwrap()
         .channel;
     let mut author = Screen::new(&friend);
@@ -262,9 +262,9 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
     let owner_api = fixture.start_with(&owner, true);
     let friend_api = fixture.start_with(&friend, true);
     friend_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: card("Frank"),
-        })
+        }))
         .unwrap();
     let status: api::Status = friend_api.call_as(&Request::Status).unwrap();
     let mut address = airc_api::text::parse_peer_addr(&status.addr).unwrap();
@@ -277,9 +277,9 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
         *route = std::net::SocketAddr::new(ip, route.port());
     }
     owner_api
-        .call(&Request::PeerAdd {
+        .call(&Request::PeerAdd(api::op::PeerAdd {
             addr: airc_api::text::peer_addr(&address),
-        })
+        }))
         .unwrap();
     owner_api.until(
         &Request::PeerList,
@@ -460,13 +460,13 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     a.share(&b, &ab);
     let synced = |group: &str, text: &str| {
         a.until(
-            &Request::MessageHistory {
+            &Request::MessageHistory(api::op::MessageHistory {
                 channel: group.into(),
                 sub: None,
                 before: None,
                 include_ignored: false,
                 limit: Some(20),
-            },
+            }),
             text,
             |page| {
                 page["items"]
@@ -484,13 +484,13 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     c.send(&ac, "Charlie joined", &[]);
     synced(&ac, "Charlie joined");
     let direct = a
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: bob_key.clone(),
-        })
+        }))
         .unwrap()
         .channel;
     let message = a.send(&direct, "Ask @Charlie", &[&charlie_key, &bob_key]);
-    let activity = Request::IntroductionActivity { after: None };
+    let activity = Request::IntroductionActivity(api::op::IntroductionActivity { after: None });
     let view = |api: &super::fixture::FixtureApi<'_>| {
         api.call_as::<api::IntroductionActivity>(&activity).unwrap()
     };
@@ -508,18 +508,18 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
         v.get("suggestion").is_none()
     });
     drop(suggestion);
-    let revisions = Request::MessageRevisions {
+    let revisions = Request::MessageRevisions(api::op::MessageRevisions {
         channel: direct.clone(),
         message: message.clone(),
-    };
+    });
     let edit = |text: &str| {
-        a.call(&Request::MessageEdit {
+        a.call(&Request::MessageEdit(api::op::MessageEdit {
             channel: direct.clone(),
             message: message.clone(),
             text: text.into(),
             mentions: vec![charlie_key.clone()],
             idem: None,
-        })
+        }))
         .unwrap();
     };
     edit("Check with @Charlie");
@@ -551,15 +551,15 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
             .iter()
             .any(|(line, _)| line.contains("Late card for @Charlie"))
     );
-    c.call(&Request::ProfileSet {
+    c.call(&Request::ProfileSet(api::op::ProfileSet {
         card: card("Charlie"),
-    })
+    }))
     .unwrap();
     for daemon in [&a, &b] {
         daemon.until(
-            &Request::CardList {
+            &Request::CardList(api::op::CardList {
                 channel: ab.clone(),
-            },
+            }),
             "shared Charlie card",
             |page| {
                 page["cards"].as_array().unwrap().iter().any(|card| {
@@ -592,10 +592,10 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     let shared = a.send(&direct, "Update from @Charlie", &[&charlie_key]);
     reader.until("Update from @Charlie");
     let latest: api::Revisions = b
-        .call_as(&Request::MessageRevisions {
+        .call_as(&Request::MessageRevisions(api::op::MessageRevisions {
             channel: direct.clone(),
             message: shared.clone(),
-        })
+        }))
         .unwrap();
     assert_eq!(latest.items[0].mentions, std::slice::from_ref(&charlie_key));
     let highlighted = |screen: &Screen, text: &str| {
@@ -678,19 +678,19 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     sender.click("Save edit");
     reader.until("Still ambiguous @Charlie");
     let edits: api::Revisions = b
-        .call_as(&Request::MessageRevisions {
+        .call_as(&Request::MessageRevisions(api::op::MessageRevisions {
             channel: direct.clone(),
             message: id,
-        })
+        }))
         .unwrap();
     assert_eq!(edits.items.len(), 2);
     assert!(edits.items.iter().all(|item| item.mentions.is_empty()));
 
-    a.call(&Request::ChannelRevoke {
+    a.call(&Request::ChannelRevoke(api::op::ChannelRevoke {
         channel: ab,
         identity: charlie_key.clone(),
         idem: None,
-    })
+    }))
     .unwrap();
     edit("Ask @Charlie later");
     wait(5);
@@ -700,21 +700,21 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     assert!(!highlighted(&reader, "Ask @Charlie later"));
     assert!(highlighted(&reader, "Update from @Charlie"));
     let c = fixture.start(&charlie);
-    c.call(&Request::PeerAdd {
+    c.call(&Request::PeerAdd(api::op::PeerAdd {
         addr: a.call_as::<api::Status>(&Request::Status).unwrap().addr,
-    })
+    }))
     .unwrap();
     let barrier = a.send(&ac, "Back online", &[&charlie_key]);
     c.mention_event(&barrier);
     let activity: api::ActivityPage = c
-        .call_as(&Request::ActivityList {
+        .call_as(&Request::ActivityList(api::op::ActivityList {
             include_mutes: false,
             kind: None,
             unread_only: false,
             query: None,
             before: None,
             limit: Some(100),
-        })
+        }))
         .unwrap();
     assert!(
         !activity
@@ -731,9 +731,9 @@ fn dm_references_recheck_shared_membership_for_sends_and_edits() {
     }
     let a = fixture.start(&alice);
     let reverse = a
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: charlie_key.clone(),
-        })
+        }))
         .unwrap()
         .channel;
     a.send(&reverse, "Ask @Bob", &[&bob_key]);
@@ -766,13 +766,13 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
         a.share(guest, &group);
         let written = guest.send(&group, "joined", &[]);
         a.until(
-            &Request::MessageHistory {
+            &Request::MessageHistory(api::op::MessageHistory {
                 channel: group,
                 sub: None,
                 before: None,
                 limit: Some(20),
                 include_ignored: false,
-            },
+            }),
             "join converged",
             |v| {
                 v["items"]
@@ -784,9 +784,9 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
         );
     }
     let direct = a
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: bob_key.clone(),
-        })
+        }))
         .unwrap()
         .channel;
     a.send(&direct, "Ask @Charlie", &[&charlie_key]);
@@ -795,7 +795,7 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
     sender.chat.select(Stream::main(direct));
     sender.click("Request introduction");
     sender.until("Introductions");
-    let list = Request::IntroductionRequests { after: None };
+    let list = Request::IntroductionRequests(api::op::IntroductionRequests { after: None });
     let mut declining = Screen::new(&charlie);
     declining.click("Introductions (1)");
     declining.click("Decline");
@@ -807,10 +807,10 @@ fn desktop_introduction_needs_a_separate_trust_click_on_each_leg() {
             .is_empty()
     );
     drop(declining);
-    a.call(&Request::IntroductionStart {
+    a.call(&Request::IntroductionStart(api::op::IntroductionStart {
         first: charlie_key,
         second: bob_key,
-    })
+    }))
     .unwrap();
     let accept = |paths: &airc_daemon::state::Paths, api: &super::fixture::FixtureApi<'_>| {
         let mut screen = Screen::new(paths);

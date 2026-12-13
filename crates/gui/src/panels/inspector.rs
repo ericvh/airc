@@ -451,9 +451,9 @@ fn member_row(
     status: Option<&api::StatusText>,
 ) -> InfoRow {
     let title = name(names, &member.identity);
-    let kind = member.kind.as_deref().map_or_else(
+    let kind = member.kind.map_or_else(
         || "Unspecified kind".to_owned(),
-        |kind| format!("{} (owner claim)", literal(kind, false)),
+        |kind| format!("{} (owner claim)", kind.as_str()),
     );
     let role = theme::role(member.role);
     let observer = member.permanent && member.role == api::Role::Reader;
@@ -518,7 +518,7 @@ fn task_row(task: &Task, actor: Option<&Member>) -> InfoRow {
     if let Some(deadline) = task.deadline_ms {
         full.push_str(&format!(
             "\n\nDeadline · {}",
-            theme::time(deadline, "%Y-%m-%d %H:%M UTC")
+            crate::time::utc_minute(deadline)
         ));
     }
     for (heading, entry) in [
@@ -582,7 +582,7 @@ fn lease_rows(
                 "\n\n{state}\n{}\nFence {} · deadline {}",
                 lease.holder,
                 lease.counter,
-                theme::time(lease.deadline_ms, "%Y-%m-%d %H:%M:%S UTC")
+                crate::time::utc_second(lease.deadline_ms)
             ));
         }
         for waiting in &token.waiting {
@@ -682,7 +682,7 @@ fn quorum_rows(quorum: &api::Quorum, actor: Option<&Member>) -> Vec<InfoRow> {
             "Holder\n{}\n\nFence {} · deadline {}",
             lease.holder,
             lease.fence,
-            theme::time(lease.deadline_ms, "%Y-%m-%d %H:%M:%S UTC")
+            crate::time::utc_second(lease.deadline_ms)
         ),
         copy: None,
         administration: Administration::None,

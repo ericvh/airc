@@ -40,7 +40,10 @@ fn check_drain(party: &Party, mut after: u64, deadline: Instant) -> (u64, usize)
             "outstanding sends: {}",
             sending.len()
         );
-        let page: api::DaemonActivity = party.call(&Request::DaemonActivity { after: Some(after) });
+        let page: api::DaemonActivity =
+            party.call(&Request::DaemonActivity(api::op::DaemonActivity {
+                after: Some(after),
+            }));
         assert!(page.dropped_through <= after);
         for row in page.events {
             match row.event {
@@ -68,7 +71,7 @@ fn check_drain(party: &Party, mut after: u64, deadline: Instant) -> (u64, usize)
 }
 
 fn page(party: &Party, channel: &str, after: u64) -> api::Messages {
-    party.call(&Request::MessageRead {
+    party.call(&Request::MessageRead(api::op::MessageRead {
         channel: channel.into(),
         sub: None,
         after: Some(after),
@@ -77,7 +80,7 @@ fn page(party: &Party, channel: &str, after: u64) -> api::Messages {
         ack: false,
         max_bytes: None,
         include_ignored: false,
-    })
+    }))
 }
 
 pub(super) fn receive(
@@ -95,12 +98,12 @@ pub(super) fn receive(
         after = entries.next;
         if let Some(item) = entries.items.iter().find(|item| item.id == id) {
             let visible = start.elapsed();
-            let fetch = Request::AttachmentGet {
+            let fetch = Request::AttachmentGet(api::op::AttachmentGet {
                 channel: channel.into(),
                 message: id.into(),
                 blob: item.attachments[0].blob.clone(),
                 wait_ms: Some(20_000),
-            };
+            });
             if interrupt {
                 // Abandon a response after its first bytes, then retry on a
                 // new connection. Only the complete response can be used.
@@ -141,14 +144,15 @@ fn text_stream(sender: &Party, reader: &Party, channel: &str, start: Instant) {
                 .map(|index| {
                     let due = start + Duration::from_millis(10 * index as u64);
                     thread::sleep(due.saturating_duration_since(Instant::now()));
-                    let sent: api::Written = sender.call(&Request::MessageSend {
-                        channel: channel.into(),
-                        text: format!("probe {index}"),
-                        mentions: vec![],
-                        sub: None,
-                        reply_to: None,
-                        idem: None,
-                    });
+                    let sent: api::Written =
+                        sender.call(&Request::MessageSend(api::op::MessageSend {
+                            channel: channel.into(),
+                            text: format!("probe {index}"),
+                            mentions: vec![],
+                            sub: None,
+                            reply_to: None,
+                            idem: None,
+                        }));
                     (sent.id, due)
                 })
                 .collect::<Vec<_>>()
@@ -330,9 +334,9 @@ fn benchmark_invitation_delivery() {
         let issue = start.elapsed();
         let length = invitation.len();
         assert_eq!(invitation.starts_with("invite:v4."), compact);
-        let _: api::Channel = holder.call(&Request::ChannelJoin {
+        let _: api::Channel = holder.call(&Request::ChannelJoin(api::op::ChannelJoin {
             channel: invitation,
-        });
+        }));
         loop {
             let list: serde_json::Value = holder.call(&Request::ChannelList);
             if list["channels"]
@@ -365,25 +369,25 @@ fn benchmark_local_history() {
     let channel = crate::common::text(&party.json(&["channel", "create", "profile"]), "channel");
     for depth in [80, 800] {
         for i in (if depth == 80 { 0 } else { 80 })..depth {
-            let _: api::Written = party.call(&Request::MessageSend {
+            let _: api::Written = party.call(&Request::MessageSend(api::op::MessageSend {
                 channel: channel.clone(),
                 text: format!("Café {i} {}", if i == 42 { "naïve" } else { "" }),
                 mentions: vec![],
                 sub: None,
                 reply_to: None,
                 idem: None,
-            });
+            }));
         }
         for (query, expected, more) in [
             ("absent", 0, false),
             ("NAÏVE", 1, false),
             ("CAFÉ", 10, true),
         ] {
-            let request = Request::MessageSearch {
+            let request = Request::MessageSearch(api::op::MessageSearch {
                 query: query.into(),
                 include_ignored: false,
                 limit: Some(10),
-            };
+            });
             let mut times = Vec::new();
             for _ in 0..31 {
                 let start = Instant::now();

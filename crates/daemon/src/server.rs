@@ -78,20 +78,29 @@ pub(crate) fn stopped_invitation_reclamation_pending(
 const TICK: Duration = Duration::from_millis(500);
 /// Longest wait of one `message_read`.
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
-/// Entries returned by `message_read` when no limit is given.
-const DEFAULT_LIMIT: usize = 100;
 /// Longest time the daemon's loop lets local requests being dispatched go
 /// first before it handles the next datagram.
 const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
-/// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
+/// The number of items a page request asks for: [`api::MAX_PAGE`] when it
 /// names none, refused when it names zero or more than that.
 fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if (1..=DEFAULT_LIMIT).contains(&limit) {
-        Ok(limit)
-    } else {
-        Err(api::Error::argument("limit"))
+    read_limit(limit).and_then(|limit| {
+        if limit <= api::MAX_PAGE {
+            Ok(limit)
+        } else {
+            Err(api::Error::argument("limit"))
+        }
+    })
+}
+
+/// The number of entries `message_read` or `message_wait` asks for:
+/// [`api::MAX_PAGE`] when it names none, refused when it names zero. A
+/// helper connection also refuses more than [`api::MAX_PAGE`].
+fn read_limit(limit: Option<usize>) -> Result<usize, api::Error> {
+    match limit.unwrap_or(api::MAX_PAGE) {
+        0 => Err(api::Error::argument("limit")),
+        limit => Ok(limit),
     }
 }
 
@@ -477,15 +486,15 @@ fn node_error(error: airc_node::Error) -> api::Error {
         | E::NoLease
         | E::UnknownSubchannel
         | E::UnknownAttachment
-        | E::UnknownMessage => ("not_found", false),
+        | E::UnknownMessage => (api::code::NOT_FOUND, false),
         E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
         E::Proto(_) => ("invalid_argument", false),
         E::UnknownIdentity | E::Crypto(_) => ("internal", false),
-        E::NotEditable(_) => ("not_editable", false),
-        E::NotRetractable(_) => ("not_retractable", false),
+        E::NotEditable(_) => (api::code::NOT_EDITABLE, false),
+        E::NotRetractable(_) => (api::code::NOT_RETRACTABLE, false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
-        E::ArchivedChannel => ("archived_channel", false),
-        E::DeletedChannel => ("deleted_channel", false),
+        E::ArchivedChannel => (api::code::ARCHIVED_CHANNEL, false),
+        E::DeletedChannel => (api::code::DELETED_CHANNEL, false),
         // Clears once a peer shows the identity's latest entry, or after
         // `daemon release-signing`.
         E::SigningHeld => ("signing_held", true),
@@ -521,8 +530,8 @@ fn channel(text: &str) -> Result<ChannelId, api::Error> {
 }
 
 /// A participant kind as its API name, `human` or `agent`.
-fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
-    kind.map(|kind| api::name(&api::Kind::from(kind)))
+fn kind_out(kind: Option<ParticipantKind>) -> Option<api::AssertedKind> {
+    kind.map(api::AssertedKind::from)
 }
 
 fn contact(text: &str) -> Result<text::Contact, api::Error> {
@@ -854,7 +863,7 @@ impl Shared {
             && self.find_task(&mut core, id, task)?.is_none()
         {
             return Err(api::Error::new(
-                "not_found",
+                api::code::NOT_FOUND,
                 "no task with that token in the channel",
             ));
         }

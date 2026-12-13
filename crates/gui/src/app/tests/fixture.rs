@@ -152,14 +152,14 @@ impl FixtureApi<'_> {
 
     /// Creates a channel named `name` and returns its token.
     pub(super) fn create(&self, name: &str) -> String {
-        self.call_as::<api::Channel>(&Request::ChannelCreate {
+        self.call_as::<api::Channel>(&Request::ChannelCreate(api::op::ChannelCreate {
             name: name.into(),
             observers: Vec::new(),
             max_hops: None,
             sub_ttl_ms: None,
             max_subs: None,
             idem: None,
-        })
+        }))
         .unwrap()
         .channel
     }
@@ -168,19 +168,19 @@ impl FixtureApi<'_> {
     /// it.
     pub(super) fn share(&self, guest: &FixtureApi<'_>, channel: &str) {
         let invite: Invite = self
-            .call_as(&Request::ChannelInvite {
+            .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
                 channel: channel.to_owned(),
                 role: api::Role::Writer,
                 history: api::History::Full,
                 ttl_ms: 60_000,
                 uses: 1,
                 name: true,
-            })
+            }))
             .unwrap();
         guest
-            .call(&Request::ChannelJoin {
+            .call(&Request::ChannelJoin(api::op::ChannelJoin {
                 channel: super::loopback_ticket(&invite),
-            })
+            }))
             .unwrap();
     }
 
@@ -189,14 +189,14 @@ impl FixtureApi<'_> {
     pub(super) fn send(&self, channel: &str, text: &str, mentions: &[&str]) -> String {
         let deadline = Instant::now() + SYNC;
         loop {
-            match self.call_as::<Written>(&Request::MessageSend {
+            match self.call_as::<Written>(&Request::MessageSend(api::op::MessageSend {
                 channel: channel.to_owned(),
                 sub: None,
                 text: text.to_owned(),
                 mentions: mentions.iter().map(|key| (*key).to_owned()).collect(),
                 reply_to: None,
                 idem: None,
-            }) {
+            })) {
                 Ok(written) => return written.id,
                 Err(error) => assert!(Instant::now() < deadline, "{error}"),
             }
@@ -218,14 +218,14 @@ impl FixtureApi<'_> {
         let deadline = Instant::now() + SYNC;
         loop {
             let page: api::ActivityPage = self
-                .call_as(&Request::ActivityList {
+                .call_as(&Request::ActivityList(api::op::ActivityList {
                     include_mutes: false,
                     kind: Some(api::ActivityKind::Mention),
                     unread_only: true,
                     query: None,
                     before: None,
                     limit: Some(20),
-                })
+                }))
                 .unwrap();
             if let Some(item) = page
                 .items

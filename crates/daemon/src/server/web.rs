@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::{
-    Core, Request, Shared, api, channel, compact, idem, identity_arg, node_error, now, text,
-};
+use super::{Core, Shared, api, channel, compact, idem, identity_arg, node_error, now, text};
 use crate::state::{self, Journal, Paths};
+
+// The browser refuses a draft over its limit before sending it.
+const _: () = assert!(airc_web::MAX_TEXT_BYTES == airc_proto::limits::MAX_TEXT_BYTES);
 
 mod guest;
 mod socket;
@@ -215,135 +216,165 @@ impl Shared {
         Ok(())
     }
 
-    pub(super) fn handle_web(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) fn handle_web_issue(
+        &self,
+        api::op::WebIssue {
+            identity,
+            origin,
+            ttl_ms,
+            public_key,
+            replace,
+        }: api::op::WebIssue,
+    ) -> Result<Value, api::Error> {
+        self.change_web(|core| {
+            let helper = identity_arg(&identity, "identity")?;
+            if !origin_ok(&origin)
+                || !airc_web::valid_key(&public_key)
+                || ttl_ms == Some(0)
+                || core.web.seats.values().any(|s| s.helper == helper)
+            {
+                return Err(refused());
+            }
+            let Core { subs, node, .. } = &mut *core;
+            let held = subs.get(&helper).ok_or_else(refused)?;
+            let group = held.channel.clone();
+            node.require_lifecycle_writable(&group)
+                .map_err(node_error)?;
+            let (grant, end) = held
+                .effective_admission(node, &helper)
+                .ok_or_else(refused)?;
+            let at = now();
+            if held.generation.as_ref() != Some(&grant) || held.issuer != self.main || at >= end
+            {
+                return Err(refused());
+            }
+            let expires_ms = end.min(at.saturating_add(ttl_ms.unwrap_or(u64::MAX)));
+            let writer = node
+                .member_role(&group, &helper)
+                .ok_or_else(refused)?
+                .min(node.member_role(&group, &self.main).ok_or_else(refused)?)
+                >= Role::Writer;
+            let id = idem(None)?.0;
+            if core.web.logins.contains_key(&id) || core.web.seats.contains_key(&id) {
+                return Err(refused());
+            }
+            if let Some(previous) = replace {
+                let previous = idem(Some(&previous))?.0;
+                if !core
+                    .web
+                    .logins
+                    .get(&previous)
+                    .is_some_and(|l| l.helper == helper && l.guest.is_none())
+                {
+                    return Err(refused());
+                }
+                core.web.logins.remove(&previous);
+            } else if core.web.logins.len() >= 128 {
+                return Err(refused());
+            }
+            let result = json!({"id":text::hex(&id),"expires_ms":expires_ms,"writer":writer,"channel":text::channel(&group)});
+            core.web.logins.insert(
+                id,
+                Login {
+                    key: public_key,
+                    origin,
+                    group,
+                    helper,
+                    issuer: self.main.clone(),
+                    grant,
+                    writer,
+                    expires_ms,
+                    guest: None,
+                },
+            );
+            Ok(result)
+        })
+    }
+
+    pub(super) fn handle_web_revoke(
+        &self,
+        api::op::WebRevoke { id }: api::op::WebRevoke,
+    ) -> Result<Value, api::Error> {
+        self.change_web(|core| {
+            core.web.logins.remove(&idem(Some(&id))?.0);
+            Ok(json!({}))
+        })
+    }
+
+    pub(super) fn handle_web_offer(
+        &self,
+        api::op::WebOffer {
+            channel: token,
+            origin,
+            ttl_ms,
+        }: api::op::WebOffer,
+    ) -> Result<Value, api::Error> {
+        self.change_web(|core| {
+            let group = channel(&token)?;
+            core.node
+                .require_lifecycle_writable(&group)
+                .map_err(node_error)?;
+            if !origin_ok(&origin)
+                || ttl_ms == 0
+                || core.node.member_role(&group, &self.main).is_none()
+                || (core.web.offers.len() >= 16 && !core.web.offers.contains_key(&group))
+            {
+                return Err(refused());
+            }
+            let (limit, count) = core.node.sub_limits(&group).map_err(node_error)?;
+            if count == 0 || limit == 0 {
+                return Err(refused());
+            }
+            let ttl_ms = ttl_ms.min(limit).min(HOUR);
+            let id = idem(None)?.0;
+            let revision = idem(None)?.0;
+            core.web.withdraw(&group);
+            core.web.offers.insert(
+                group,
+                Offer {
+                    id,
+                    revision,
+                    origin,
+                    issuer: self.main.clone(),
+                    ttl_ms,
+                },
+            );
+            Ok(json!({"id":text::hex(&id),"channel":token,"ttl_ms":ttl_ms}))
+        })
+    }
+
+    pub(super) fn handle_web_withdraw(
+        &self,
+        api::op::WebWithdraw { channel: token }: api::op::WebWithdraw,
+    ) -> Result<Value, api::Error> {
+        self.change_web(|core| {
+            core.web.withdraw(&channel(&token)?);
+            Ok(json!({}))
+        })
+    }
+
+    pub(super) fn handle_web_list(&self) -> Result<Value, api::Error> {
         let mut core = self.core();
         self.sweep_web(&mut core)?;
-        let answer = match request {
-            Request::WebIssue {
-                identity,
-                origin,
-                ttl_ms,
-                public_key,
-                replace,
-            } => {
-                let helper = identity_arg(&identity, "identity")?;
-                if !origin_ok(&origin)
-                    || !airc_web::valid_key(&public_key)
-                    || ttl_ms == Some(0)
-                    || core.web.seats.values().any(|s| s.helper == helper)
-                {
-                    return Err(refused());
-                }
-                let Core { subs, node, .. } = &mut *core;
-                let held = subs.get(&helper).ok_or_else(refused)?;
-                let group = held.channel.clone();
-                node.require_lifecycle_writable(&group)
-                    .map_err(node_error)?;
-                let (grant, end) = held
-                    .effective_admission(node, &helper)
-                    .ok_or_else(refused)?;
-                let at = now();
-                if held.generation.as_ref() != Some(&grant) || held.issuer != self.main || at >= end
-                {
-                    return Err(refused());
-                }
-                let expires_ms = end.min(at.saturating_add(ttl_ms.unwrap_or(u64::MAX)));
-                let writer = node
-                    .member_role(&group, &helper)
-                    .ok_or_else(refused)?
-                    .min(node.member_role(&group, &self.main).ok_or_else(refused)?)
-                    >= Role::Writer;
-                let id = idem(None)?.0;
-                if core.web.logins.contains_key(&id) || core.web.seats.contains_key(&id) {
-                    return Err(refused());
-                }
-                if let Some(previous) = replace {
-                    let previous = idem(Some(&previous))?.0;
-                    if !core
-                        .web
-                        .logins
-                        .get(&previous)
-                        .is_some_and(|l| l.helper == helper && l.guest.is_none())
-                    {
-                        return Err(refused());
-                    }
-                    core.web.logins.remove(&previous);
-                } else if core.web.logins.len() >= 128 {
-                    return Err(refused());
-                }
-                let result = json!({"id":text::hex(&id),"expires_ms":expires_ms,"writer":writer,"channel":text::channel(&group)});
-                core.web.logins.insert(
-                    id,
-                    Login {
-                        key: public_key,
-                        origin,
-                        group,
-                        helper,
-                        issuer: self.main.clone(),
-                        grant,
-                        writer,
-                        expires_ms,
-                        guest: None,
-                    },
-                );
-                result
-            }
-            Request::WebRevoke { id } => {
-                core.web.logins.remove(&idem(Some(&id))?.0);
-                json!({})
-            }
-            Request::WebOffer {
-                channel: token,
-                origin,
-                ttl_ms,
-            } => {
-                let group = channel(&token)?;
-                core.node
-                    .require_lifecycle_writable(&group)
-                    .map_err(node_error)?;
-                if !origin_ok(&origin)
-                    || ttl_ms == 0
-                    || core.node.member_role(&group, &self.main).is_none()
-                    || (core.web.offers.len() >= 16 && !core.web.offers.contains_key(&group))
-                {
-                    return Err(refused());
-                }
-                let (limit, count) = core.node.sub_limits(&group).map_err(node_error)?;
-                if count == 0 || limit == 0 {
-                    return Err(refused());
-                }
-                let ttl_ms = ttl_ms.min(limit).min(HOUR);
-                let id = idem(None)?.0;
-                let revision = idem(None)?.0;
-                core.web.withdraw(&group);
-                core.web.offers.insert(
-                    group,
-                    Offer {
-                        id,
-                        revision,
-                        origin,
-                        issuer: self.main.clone(),
-                        ttl_ms,
-                    },
-                );
-                json!({"id":text::hex(&id),"channel":token,"ttl_ms":ttl_ms})
-            }
-            Request::WebWithdraw { channel: token } => {
-                core.web.withdraw(&channel(&token)?);
-                json!({})
-            }
-            Request::WebList => {
-                let mut entries = Vec::new();
-                for (group, o) in &core.web.offers {
-                    entries.push(json!({"kind":"offer","id":text::hex(&o.id),"channel":text::channel(group),"origin":o.origin}));
-                }
-                for (id, l) in &core.web.logins {
-                    entries.push(json!({"kind":if l.guest.is_some(){"guest"}else{"login"},"id":text::hex(id),"channel":text::channel(&l.group),"origin":l.origin}));
-                }
-                return Ok(json!({"entries":entries}));
-            }
-            _ => unreachable!("browser administration requests only"),
-        };
+        let mut entries = Vec::new();
+        for (group, o) in &core.web.offers {
+            entries.push(json!({"kind":"offer","id":text::hex(&o.id),"channel":text::channel(group),"origin":o.origin}));
+        }
+        for (id, l) in &core.web.logins {
+            entries.push(json!({"kind":if l.guest.is_some(){"guest"}else{"login"},"id":text::hex(id),"channel":text::channel(&l.group),"origin":l.origin}));
+        }
+        Ok(json!({"entries":entries}))
+    }
+
+    /// Applies a change to the browser registrations and offers and
+    /// commits it.
+    fn change_web(
+        &self,
+        change: impl FnOnce(&mut Core) -> Result<Value, api::Error>,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        self.sweep_web(&mut core)?;
+        let answer = change(&mut core)?;
         self.commit_web(&mut core)?;
         Ok(answer)
     }

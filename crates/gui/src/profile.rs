@@ -1,7 +1,7 @@
 //! The account panes of the settings window: how others see this
 //! identity, its status, and the keys and contact token others need.
 
-use airc_api::api::{self, Request, StatusText};
+use airc_api::api::{self, AssertedKind, Request, StatusText};
 use egui::{Align, Layout, RichText, Sense, TextEdit, TextureHandle, Ui, pos2, vec2};
 
 use crate::daemon::Workspace;
@@ -9,7 +9,7 @@ use crate::icons::Icon;
 use crate::people;
 use crate::preferences::Preferences;
 use crate::settings_window::rows::{copied, field, group, row, rule, wide_row};
-use crate::theme::{BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, accent, caption, primary, short};
+use crate::theme::{BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, accent, caption, primary};
 
 const AVATAR: f32 = 56.0;
 
@@ -145,7 +145,9 @@ impl ProfilePane {
         if pending {
             ui.spinner();
         }
-        save.then_some(ProfileAction::Submit(Request::ProfileSet { card }))
+        save.then_some(ProfileAction::Submit(Request::ProfileSet(
+            api::op::ProfileSet { card },
+        )))
     }
 
     /// The Status pane: an emoji and a line of text, when they clear, and
@@ -264,7 +266,9 @@ impl ProfilePane {
             .add_enabled(idle && !status.is_clear(), primary("Set status"))
             .clicked()
         {
-            action = Some(ProfileAction::Submit(Request::ProfileStatus { status }));
+            action = Some(ProfileAction::Submit(Request::ProfileStatus(
+                api::op::ProfileStatus { status },
+            )));
         }
         if workspace.profile.status.is_some()
             && ui
@@ -273,9 +277,11 @@ impl ProfilePane {
         {
             self.emoji = None;
             self.status.clear();
-            action = Some(ProfileAction::Submit(Request::ProfileStatus {
-                status: StatusText::default(),
-            }));
+            action = Some(ProfileAction::Submit(Request::ProfileStatus(
+                api::op::ProfileStatus {
+                    status: StatusText::default(),
+                },
+            )));
         }
         if pending {
             ui.spinner();
@@ -285,18 +291,6 @@ impl ProfilePane {
 }
 
 /// The start and end of a long key, so that two keys are told apart.
-fn abbreviated(key: &str) -> String {
-    let chars: Vec<char> = key.chars().collect();
-    if chars.len() <= 30 {
-        return key.to_owned();
-    }
-    let head: String = chars[..short(key).chars().count().max(13) + 4]
-        .iter()
-        .collect();
-    let tail: String = chars[chars.len() - 10..].iter().collect();
-    format!("{head}…{tail}")
-}
-
 /// The Identity pane: the contact token and the keys of this identity.
 pub(crate) fn identity(ui: &mut Ui, status: &api::Status) {
     group(ui, |ui| {
@@ -304,7 +298,7 @@ pub(crate) fn identity(ui: &mut Ui, status: &api::Status) {
             ui,
             "Contact token",
             "Others need it to invite you or to send you a direct message.",
-            &abbreviated(&status.contact),
+            &crate::theme::abbreviate(&status.contact),
             &status.contact,
         );
     });
@@ -313,7 +307,7 @@ pub(crate) fn identity(ui: &mut Ui, status: &api::Status) {
             ui,
             "Identity",
             "The key that signs everything you write.",
-            &abbreviated(&status.identity),
+            &crate::theme::abbreviate(&status.identity),
             &status.identity,
         );
         rule(ui);
@@ -326,16 +320,16 @@ pub(crate) fn identity(ui: &mut Ui, status: &api::Status) {
                 ui,
                 "Accountable owner",
                 "The key that delegated this identity and answers for it.",
-                &abbreviated(&status.owner),
+                &crate::theme::abbreviate(&status.owner),
                 &status.owner,
             );
         }
-        if let Some(kind) = &status.kind {
+        if let Some(kind) = status.kind {
             rule(ui);
-            let kind = match kind.as_str() {
-                "agent" => "An agent",
-                "human" => "A person",
-                other => other,
+            let kind = match kind {
+                AssertedKind::Agent => "An agent",
+                AssertedKind::Human => "A person",
+                AssertedKind::Unknown => kind.as_str(),
             };
             row(
                 ui,

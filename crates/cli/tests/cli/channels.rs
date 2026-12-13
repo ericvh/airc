@@ -862,7 +862,9 @@ fn a_history_archive_in_parts_resumes_an_interrupted_import() {
     );
     assert!(
         alice
-            .call_result(&airc_api::api::Request::HistoryExportPart { export, index: 0 })
+            .call_result(&airc_api::api::Request::HistoryExportPart(
+                airc_api::api::op::HistoryExportPart { export, index: 0 }
+            ))
             .is_err()
     );
     let epochs = exported["epochs"].as_u64().unwrap();

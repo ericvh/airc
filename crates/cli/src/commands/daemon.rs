@@ -40,10 +40,10 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
     match command {
         DaemonCommand::Run(_) => unreachable!("handled by execute"),
         DaemonCommand::Changes { after, wait } => {
-            let value = session.call(Request::Changes {
+            let value = session.call(Request::Changes(api::op::Changes {
                 after,
                 wait_ms: wait.saturating_mul(1000),
-            })?;
+            }))?;
             let changes: api::Changes = typed(&value)?;
             Ok(Output::single(
                 value,
@@ -52,7 +52,7 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
             ))
         }
         DaemonCommand::Activity { after } => {
-            let value = session.call(Request::DaemonActivity { after })?;
+            let value = session.call(Request::DaemonActivity(api::op::DaemonActivity { after }))?;
             let page: api::DaemonActivity = typed(&value)?;
             let lines = page
                 .events
@@ -244,7 +244,8 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
             Ok(output)
         }
         DaemonCommand::ReleaseSigning { channel } => {
-            let value = session.call(Request::SigningRelease { channel })?;
+            let value =
+                session.call(Request::SigningRelease(api::op::SigningRelease { channel }))?;
             let release: api::SigningRelease = typed(&value)?;
             let mut text = if release.ended {
                 "Signing hold ended".to_owned()
@@ -268,9 +269,9 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 Ok(made) => (made.files, made.journal_version),
                 Err(airc_daemon::BackupError::Running) => {
                     let destination = std::path::absolute(&to).map_err(api::Error::internal)?;
-                    let value = session.call(Request::DaemonBackup {
+                    let value = session.call(Request::DaemonBackup(api::op::DaemonBackup {
                         to: api::BackupPath::from_path(&destination),
-                    })?;
+                    }))?;
                     let made: api::Backup = typed(&value)?;
                     (made.files, made.journal_version)
                 }

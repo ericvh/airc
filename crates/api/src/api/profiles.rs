@@ -18,6 +18,42 @@ mirror!(Kind <=> airc_proto::ParticipantKind {
     Agent <=> Agent,
 });
 
+/// `human` or `agent`, as an owner asserts for an identity in a result. A
+/// client reads a kind a newer daemon adds as [`AssertedKind::Unknown`];
+/// a request names a [`Kind`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AssertedKind {
+    /// A person.
+    Human,
+    /// A program acting for its owner.
+    Agent,
+    /// A kind this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl AssertedKind {
+    /// The kind as the daemon writes it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Agent => "agent",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl From<airc_proto::ParticipantKind> for AssertedKind {
+    fn from(kind: airc_proto::ParticipantKind) -> Self {
+        match kind {
+            airc_proto::ParticipantKind::Human => Self::Human,
+            airc_proto::ParticipantKind::Agent => Self::Agent,
+        }
+    }
+}
+
 /// A card: what an identity says about itself in a channel. Everything
 /// but `identity`, `owner`, and `kind_verified` is the author's claim.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
@@ -186,7 +222,7 @@ pub struct Participant {
     pub owner: ParticipantLink,
     /// `human` or `agent` as the owner's delegation states, from the first
     /// shared channel whose membership records one.
-    pub kind: Option<String>,
+    pub kind: Option<AssertedKind>,
     /// For a sub-identity, the member that issued it.
     pub issuer: Option<ParticipantLink>,
     /// For a sub-identity, when its membership ends unless renewed, Unix

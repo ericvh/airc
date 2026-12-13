@@ -101,7 +101,7 @@ fn open_connections(party: &Party, number: usize) {
 
 #[test]
 fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notice() {
-    use airc_api::api::Request;
+    use airc_api::api::{Request, op};
 
     let (mut sender, mut receiver, channel) = pair(("sub-watch-sender", "sub-watch-receiver"));
     let identity = text(&receiver.json(&["identity", "show"]), "identity");
@@ -111,14 +111,14 @@ fn a_watched_subchannel_reply_uses_its_own_cursor_and_its_mention_uses_the_notic
     );
     receiver.json(&["subchannel", "subscribe", &channel, &sub]);
     let send = |body: &str, parent: Option<&str>, mention: bool| -> String {
-        let sent: Value = sender.call(&Request::MessageSend {
+        let sent: Value = sender.call(&Request::MessageSend(op::MessageSend {
             channel: channel.clone(),
             sub: Some(sub.clone()),
             text: body.to_owned(),
             mentions: mention.then(|| identity.clone()).into_iter().collect(),
             reply_to: parent.map(str::to_owned),
             idem: None,
-        });
+        }));
         text(&sent, "id")
     };
     let author = text(&sender.json(&["identity", "show"]), "identity");
@@ -593,14 +593,16 @@ fn an_arrival_beyond_the_resource_page_updates_the_subscription() {
     let (mut sender, mut receiver, channel) = pair(("full-inbox-sender", "full-inbox-receiver"));
     let identity = text(&receiver.json(&["identity", "show"]), "identity");
     for index in 0..100 {
-        let _: Value = sender.call(&airc_api::api::Request::MessageSend {
-            channel: channel.clone(),
-            sub: None,
-            text: format!("page entry {index}"),
-            mentions: vec![identity.clone()],
-            reply_to: None,
-            idem: None,
-        });
+        let _: Value = sender.call(&airc_api::api::Request::MessageSend(
+            airc_api::api::op::MessageSend {
+                channel: channel.clone(),
+                sub: None,
+                text: format!("page entry {index}"),
+                mentions: vec![identity.clone()],
+                reply_to: None,
+                idem: None,
+            },
+        ));
     }
     receiver.until(&["message", "inbox"], |value| {
         items(value, "items").len() == 100
@@ -613,14 +615,16 @@ fn an_arrival_beyond_the_resource_page_updates_the_subscription() {
     let route = json!({"channel":channel, "author":author});
     assert_eq!(mcp.call("inbox_arrival", route.clone())["sequence"], 0);
 
-    let sent: Value = sender.call(&airc_api::api::Request::MessageSend {
-        channel,
-        sub: None,
-        text: "beyond the first page".to_owned(),
-        mentions: vec![identity],
-        reply_to: None,
-        idem: None,
-    });
+    let sent: Value = sender.call(&airc_api::api::Request::MessageSend(
+        airc_api::api::op::MessageSend {
+            channel,
+            sub: None,
+            text: "beyond the first page".to_owned(),
+            mentions: vec![identity],
+            reply_to: None,
+            idem: None,
+        },
+    ));
     observe(&mut mcp, Some(id));
     let after = snapshot(&mut mcp);
     assert_eq!(before["items"], after["items"]);

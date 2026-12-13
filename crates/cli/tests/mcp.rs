@@ -547,7 +547,7 @@ fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
         &identity,
     ]);
     receiver.until_rpc(
-        &airc_api::api::Request::MessageRead {
+        &airc_api::api::Request::MessageRead(airc_api::api::op::MessageRead {
             channel,
             sub: None,
             after: None,
@@ -556,7 +556,7 @@ fn the_inbox_changes_for_addressed_arrivals_beyond_its_page() {
             ack: false,
             max_bytes: None,
             include_ignored: true,
-        },
+        }),
         |result| {
             items(result, "items")
                 .iter()

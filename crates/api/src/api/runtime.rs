@@ -105,7 +105,7 @@ pub struct Status {
     pub owner: String,
     /// `human` or `agent` as asserted by the owner; absent without a
     /// delegation.
-    pub kind: Option<String>,
+    pub kind: Option<super::AssertedKind>,
     /// Contact token: what to give someone who is to admit this identity
     /// or message it directly. Of version 2, carrying the advertised name,
     /// when `name` is set.

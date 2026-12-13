@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use airc_api::{
-    api::{Channel, Request, Status},
+    api::{Channel, Request, Status, op},
     client,
 };
 use airc_daemon::{Options, run, state::Keys};
@@ -149,14 +149,14 @@ impl Daemon {
     /// Creates a group with the daemon's default channel settings.
     pub async fn create_group(&self, name: &str) -> Channel {
         let channel: Channel = self
-            .request(Request::ChannelCreate {
+            .request(Request::ChannelCreate(op::ChannelCreate {
                 name: name.into(),
                 observers: Vec::new(),
                 max_hops: None,
                 sub_ttl_ms: None,
                 max_subs: None,
                 idem: None,
-            })
+            }))
             .await;
         assert!(channel.member);
         channel

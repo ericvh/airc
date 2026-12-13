@@ -17,7 +17,7 @@ use super::connection::admission_ended;
 use super::mutes::ChannelMutes;
 use super::reading::interleave;
 use super::waiting::{self, Wait};
-use super::{Core, Request, Shared, api, page_limit, result, text};
+use super::{Core, Shared, api, page_limit, result, text};
 
 const REVISION_PREFIX: &str = "inbox:v1.";
 
@@ -81,22 +81,30 @@ fn reference(channel: &str, item: &Item) -> api::InboxEntry {
 }
 
 impl Shared {
-    pub(super) async fn handle_inbox(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::InboxRead { limit } => self.inbox_read(page_limit(limit)?),
-            Request::InboxArrival { channel, author } => self.inbox_arrival(&channel, &author),
-            Request::InboxWait { revision, wait_ms } => {
-                let revision = revision
-                    .strip_prefix(REVISION_PREFIX)
-                    .filter(|value| {
-                        value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                    .and_then(|value| u64::from_str_radix(value, 16).ok())
-                    .ok_or_else(|| api::Error::argument("inbox revision"))?;
-                self.inbox_wait(revision, wait_ms).await
-            }
-            _ => unreachable!(),
-        }
+    pub(super) async fn handle_inbox_read(
+        &self,
+        api::op::InboxRead { limit }: api::op::InboxRead,
+    ) -> Result<Value, api::Error> {
+        self.inbox_read(page_limit(limit)?)
+    }
+
+    pub(super) async fn handle_inbox_arrival(
+        &self,
+        api::op::InboxArrival { channel, author }: api::op::InboxArrival,
+    ) -> Result<Value, api::Error> {
+        self.inbox_arrival(&channel, &author)
+    }
+
+    pub(super) async fn handle_inbox_wait(
+        &self,
+        api::op::InboxWait { revision, wait_ms }: api::op::InboxWait,
+    ) -> Result<Value, api::Error> {
+        let revision = revision
+            .strip_prefix(REVISION_PREFIX)
+            .filter(|value| value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|value| u64::from_str_radix(value, 16).ok())
+            .ok_or_else(|| api::Error::argument("inbox revision"))?;
+        self.inbox_wait(revision, wait_ms).await
     }
 
     /// Wakes inbox observers when readability or an ignore can change their
@@ -289,7 +297,7 @@ impl Shared {
                 } else {
                     pending::<()>().await;
                 }
-            } => Err(api::Error::new("unknown_identity", "this daemon holds no active helper with that identity")),
+            } => Err(api::Error::new(api::code::UNKNOWN_IDENTITY, "this daemon holds no active helper with that identity")),
         }
     }
 }

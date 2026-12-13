@@ -145,6 +145,7 @@ The documents that state the rules are linked from each section.
 | Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why. One that waits for its direct channel is kept sealed under the moderator's key | `Body::ModerationNotice`, `PendingNotice`, `SealedNotice`, API `notice` and kind `moderation_notice` |
 | Name advertisement frame | The control frame, family `05`, in which a daemon sends its primary identity's signed name to connected endpoints | `NameAdvertisement` |
 | Name source | Where a shown name comes from: `card` (a card in a shared channel, or the daemon's own profile card), `advertised` (the name advertisement frame), or `token` (a contact token or an invitation) | API `name_source`, `NameSource`; a peer entry's name with its identity and source is `PeerName`, flattened into `Peer` |
+| Page | The items one request of a paged list returns, at most `MAX_PAGE` and that many when the request names no limit | `limit`, `more`, `MAX_PAGE` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Participant reference | A third participant named in a DM without addressing them | [DM references](protocol.md#mentions) |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |

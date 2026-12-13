@@ -72,13 +72,13 @@ fn ignored_chat_uses_settings_and_contextual_header_controls() {
     let channel = daemon.create("Channel with an ignored message");
     let root = daemon.send(&channel, "An ignored message", &[]);
     daemon.send(&channel, "A visible message", &[]);
-    let ignore = Request::IgnoreSet {
+    let ignore = Request::IgnoreSet(api::op::IgnoreSet {
         scope: api::IgnoreScope::Message {
             channel: channel.clone(),
             message: root.clone(),
         },
         active: true,
-    };
+    });
     daemon.call(&ignore).unwrap();
 
     let reveal = Id::unique("conversation-ignored");
@@ -158,13 +158,13 @@ fn hiding_ignored_chat_discards_revealed_search_results() {
     let hidden = daemon.send(&channel, "A private search result", &[]);
     daemon.send(&channel, "A visible message", &[]);
     daemon
-        .call(&Request::IgnoreSet {
+        .call(&Request::IgnoreSet(api::op::IgnoreSet {
             scope: api::IgnoreScope::Message {
                 channel,
                 message: hidden,
             },
             active: true,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("A visible message");
@@ -382,9 +382,9 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let agent_invite = screen.invite(false);
     let channel = agent_invite.channel.clone();
     agent_api
-        .call(&Request::ChannelJoin {
+        .call(&Request::ChannelJoin(api::op::ChannelJoin {
             channel: loopback_ticket(&agent_invite),
-        })
+        }))
         .unwrap();
     let observer_invite = screen.invite(true);
     let mut reader = Screen::new(&observer);
@@ -404,13 +404,13 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.until("Second line");
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel: channel.clone(),
             sub: None,
             before: None,
             limit: Some(1),
-        })
+        }))
         .unwrap();
     assert_eq!(sent.items[0].text, "First line\nSecond line");
 
@@ -418,14 +418,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let sub = screen.create_subchannel("build", "Release workflow  /  release  /  build");
     let send_context = |client: &FixtureApi<'_>, text: &str| -> Written {
         client
-            .call_as(&Request::MessageSend {
+            .call_as(&Request::MessageSend(api::op::MessageSend {
                 channel: channel.clone(),
                 sub: Some(sub.clone()),
                 text: text.to_owned(),
                 mentions: Vec::new(),
                 reply_to: None,
                 idem: None,
-            })
+            }))
             .unwrap()
     };
     let previous = send_context(&owner_api, "Started smoke tests");
@@ -445,13 +445,13 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             .then_some(())
     });
     let nested: api::HistoryPage = owner_api
-        .call_as(&Request::MessageHistory {
+        .call_as(&Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel: channel.clone(),
             sub: Some(sub.clone()),
             before: None,
             limit: Some(1),
-        })
+        }))
         .unwrap();
     assert_eq!(nested.items[0].text, "Smoke tests passed");
     let next = send_context(&owner_api, "Packaged the build");
@@ -503,14 +503,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.click_control(egui::Id::unique("conversation-latest"));
 
     owner_api
-        .call(&Request::MessageSend {
+        .call(&Request::MessageSend(api::op::MessageSend {
             channel: channel.clone(),
             sub: Some(sub.clone()),
             text: "Review thread started".to_owned(),
             mentions: Vec::new(),
             reply_to: Some(nested.items[0].id.clone()),
             idem: None,
-        })
+        }))
         .unwrap();
     screen.until("1 reply");
     screen.click("1 reply");
@@ -540,14 +540,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             .all(|item| !item.text.contains("from the discussion"))
     );
     let thread: api::ThreadPage = owner_api
-        .call_as(&Request::MessageThread {
+        .call_as(&Request::MessageThread(api::op::MessageThread {
             include_ignored: false,
             channel: channel.clone(),
             message: nested.items[0].id.clone(),
             before: None,
             after: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert_eq!(thread.replies.len(), 2);
     assert_eq!(thread.replies[1].text, "**Verified** from the discussion");
@@ -559,13 +559,13 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let message = &nested.items[0].id;
     for emoji in ["👍", "🎉"] {
         owner_api
-            .call(&Request::MessageReact {
+            .call(&Request::MessageReact(api::op::MessageReact {
                 channel: channel.clone(),
                 message: message.clone(),
                 emoji: emoji.to_owned(),
                 active: true,
                 idem: None,
-            })
+            }))
             .unwrap();
     }
     screen.click_reaction(message, "🎉");
@@ -582,14 +582,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     }];
     screen.wait_for("only the thumbs-up reaction remains", |_| {
         let page: api::TimelinePage = owner_api
-            .call_as(&Request::MessageTimeline {
+            .call_as(&Request::MessageTimeline(api::op::MessageTimeline {
                 include_ignored: false,
                 channel: channel.clone(),
                 sub: Some(sub.clone()),
                 before: None,
                 after: None,
                 limit: None,
-            })
+            }))
             .unwrap();
         let activity = page
             .activity
@@ -604,14 +604,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let send_mention =
         |client: &FixtureApi<'_>, text: &str, destination: Option<String>| -> Written {
             client
-                .call_as(&Request::MessageSend {
+                .call_as(&Request::MessageSend(api::op::MessageSend {
                     channel: channel.clone(),
                     sub: destination,
                     text: text.to_owned(),
                     mentions: vec![observer_status.identity.clone()],
                     reply_to: None,
                     idem: None,
-                })
+                }))
                 .unwrap()
         };
     let incoming = send_mention(&owner_api, "Can you check this build?", Some(sub.clone()));
@@ -629,14 +629,14 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         (context.y > preview.y).then_some(())
     });
     let activity: api::ActivityPage = observer_api
-        .call_as(&Request::ActivityList {
+        .call_as(&Request::ActivityList(api::op::ActivityList {
             include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: true,
             query: None,
             before: None,
             limit: Some(1),
-        })
+        }))
         .unwrap();
     let event = &activity.items[0].cursor.event;
     let selected = reader.chat.app.stream.clone();
@@ -662,11 +662,13 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert!(!reader.chat.command_enabled(crate::commands::Command::Watch));
 
     observer_api
-        .call(&Request::SubchannelSubscribe {
-            channel: channel.clone(),
-            patterns: vec![sub.clone()],
-            idem: None,
-        })
+        .call(&Request::SubchannelSubscribe(
+            api::op::SubchannelSubscribe {
+                channel: channel.clone(),
+                patterns: vec![sub.clone()],
+                idem: None,
+            },
+        ))
         .unwrap();
     let after_mention = send_context(&owner_api, "Ready for installation");
     reader.until("Ready for installation");
@@ -678,21 +680,21 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert!(reader.chat.app.activity.open);
     assert!(!reader.chat.app.finder.open);
     let activity: api::ActivityPage = observer_api
-        .call_as(&Request::ActivityList {
+        .call_as(&Request::ActivityList(api::op::ActivityList {
             include_mutes: false,
             kind: Some(api::ActivityKind::Mention),
             unread_only: false,
             query: Some("Can you check this build?".into()),
             before: None,
             limit: None,
-        })
+        }))
         .unwrap();
     assert_eq!(activity.items.len(), 1);
     assert_eq!(activity.items[0].cursor.event, *event);
     assert!(!activity.items[0].unread);
     assert_eq!(
         observer_api
-            .call(&Request::MessageRead {
+            .call(&Request::MessageRead(api::op::MessageRead {
                 include_ignored: false,
                 channel: channel.clone(),
                 sub: Some(sub.clone()),
@@ -701,7 +703,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
                 wait_ms: 0,
                 ack: false,
                 limit: Some(1),
-            })
+            }))
             .unwrap()["cursor"],
         0
     );
@@ -718,7 +720,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         .write_to(&mut file, image::ImageFormat::Png)
         .unwrap();
     let attached: Written = owner_api
-        .call_as(&Request::MessageAttach {
+        .call_as(&Request::MessageAttach(api::op::MessageAttach {
             channel: channel.clone(),
             sub: Some(sub.clone()),
             text: "Build report attachment".to_owned(),
@@ -727,7 +729,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             media_type: Some("image/png".to_owned()),
             name: Some("build-report.png".to_owned()),
             idem: None,
-        })
+        }))
         .unwrap();
     screen.until("build-report.png");
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -741,34 +743,34 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     }
 
     let task: Written = owner_api
-        .call_as(&Request::TaskRequest {
+        .call_as(&Request::TaskRequest(api::op::TaskRequest {
             channel: channel.clone(),
             text: "Review the release fixture".to_owned(),
             mentions: Vec::new(),
             deadline_ms: None,
             idem: None,
-        })
+        }))
         .unwrap();
     wait_api(
         &agent_api,
-        Request::TaskList {
+        Request::TaskList(api::op::TaskList {
             channel: channel.clone(),
             state: None,
-        },
+        }),
         "tasks",
     );
     agent_api
-        .call(&Request::TaskProgress {
+        .call(&Request::TaskProgress(api::op::TaskProgress {
             channel: channel.clone(),
             task: task.id,
             text: "Verification running".to_owned(),
             mentions: Vec::new(),
             idem: None,
-        })
+        }))
         .unwrap();
     let owner_status: Status = owner_api.call_as(&Request::Status).unwrap();
     let contract: Written = owner_api
-        .call_as(&Request::ContractDeclare {
+        .call_as(&Request::ContractDeclare(api::op::ContractDeclare {
             channel: channel.clone(),
             name: "Release gate".to_owned(),
             arbiter: owner_status.identity.clone(),
@@ -776,23 +778,23 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             slots: 1,
             margin_ms: 0,
             idem: None,
-        })
+        }))
         .unwrap();
     wait_api(
         &agent_api,
-        Request::ContractList {
+        Request::ContractList(api::op::ContractList {
             channel: channel.clone(),
-        },
+        }),
         "contracts",
     );
     agent_api
-        .call(&Request::LeaseRequest {
+        .call(&Request::LeaseRequest(api::op::LeaseRequest {
             channel: channel.clone(),
             contract: contract.id,
             token: "smoke-suite".to_owned(),
             auto_renew: false,
             idem: None,
-        })
+        }))
         .unwrap();
 
     screen.click_control(Id::unique("conversation-details"));
@@ -865,13 +867,13 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.until("Only for the agent");
     wait_api(
         &agent_api,
-        Request::MessageHistory {
+        Request::MessageHistory(api::op::MessageHistory {
             include_ignored: false,
             channel: direct.clone(),
             sub: None,
             before: None,
             limit: Some(10),
-        },
+        }),
         "items",
     );
     // The same name leads to the same channel.
@@ -1138,10 +1140,10 @@ fn tasks_can_be_requested_reported_and_cancelled_from_the_inspector() {
     screen.input("Verify the task interface");
     screen.click("Create task");
     screen.until("Verify the task interface");
-    let list = Request::TaskList {
+    let list = Request::TaskList(api::op::TaskList {
         channel,
         state: None,
-    };
+    });
     let tasks = api.call(&list).unwrap();
     let task = tasks["tasks"][0]["task"].as_str().unwrap();
     let menu = Id::unique(("task-options", task));
@@ -1165,13 +1167,13 @@ fn an_eligible_owner_casts_a_ballot_from_the_desktop() {
     let api = fixture.start(&paths);
     let channel = api.create("Votes");
     let _: Written = api
-        .call_as(&Request::VoteDeclare {
+        .call_as(&Request::VoteDeclare(api::op::VoteDeclare {
             channel: channel.clone(),
             name: "Approve the fixture proposal".into(),
             deadline_ms: airc_api::text::now_ms() + 60_000,
             options: api::QuorumOptions::default(),
             idem: None,
-        })
+        }))
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("Message #Votes");
@@ -1184,9 +1186,9 @@ fn an_eligible_owner_casts_a_ballot_from_the_desktop() {
     let status: Status = api.call_as(&Request::Status).unwrap();
     screen.wait_for("daemon records an owner ballot", |_| {
         let listed = api
-            .call(&Request::VoteList {
+            .call(&Request::VoteList(api::op::VoteList {
                 channel: channel.clone(),
-            })
+            }))
             .unwrap();
         (listed["quorums"][0]["ballots"][&status.owner] == true).then_some(())
     });
@@ -1203,7 +1205,7 @@ fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
     for index in 0..=crate::daemon::PAGE_SIZE {
         api.send(&channel, &format!("Later message {index}"), &[]);
     }
-    let read = Request::MessageRead {
+    let read = Request::MessageRead(api::op::MessageRead {
         include_ignored: false,
         channel: channel.clone(),
         sub: None,
@@ -1212,14 +1214,14 @@ fn reading_from_first_unread_and_opening_a_reference_preserve_the_cursor() {
         wait_ms: 0,
         ack: false,
         max_bytes: None,
-    };
+    });
     let mut screen = Screen::new(&paths);
     screen.until("Message #Unread history");
     screen.chat.history(Anchor::Around(baseline.clone()));
-    api.call(&Request::MessageUnread {
+    api.call(&Request::MessageUnread(api::op::MessageUnread {
         channel,
         message: first.clone(),
-    })
+    }))
     .unwrap();
     let cursor = api.call(&read).unwrap()["cursor"].clone();
     screen
@@ -1277,14 +1279,14 @@ fn join_explains_expiry_and_an_unreachable_inviter() {
     let _reader = fixture.start(&reader);
     let channel = issuer.create("Invited");
     let invite: Invite = issuer
-        .call_as(&Request::ChannelInvite {
+        .call_as(&Request::ChannelInvite(api::op::ChannelInvite {
             channel,
             role: api::Role::Writer,
             history: api::History::New,
             ttl_ms: 120_000,
             uses: 1,
             name: false,
-        })
+        }))
         .unwrap();
     let usable = loopback_ticket(&invite);
     let mut ticket = airc_api::text::parse_invite(&usable).unwrap();
@@ -1329,19 +1331,21 @@ fn the_desktop_cancels_a_pending_compact_join() {
     let joiner = fixture.start(&reader);
     let channel = issuer.create("Invited");
     let invite: Invite = issuer
-        .call_as(&Request::ChannelInviteCompact {
-            channel: channel.clone(),
-            role: api::Role::Writer,
-            history: api::History::New,
-            ttl_ms: 120_000,
-            uses: 1,
-        })
+        .call_as(&Request::ChannelInviteCompact(
+            api::op::ChannelInviteCompact {
+                channel: channel.clone(),
+                role: api::Role::Writer,
+                history: api::History::New,
+                ttl_ms: 120_000,
+                uses: 1,
+            },
+        ))
         .unwrap();
     let mut token = airc_api::text::compact::parse_invitation(&invite.invite).unwrap();
     token.capability.direct = vec!["192.0.2.1:443".parse().unwrap()];
     let channel_token = airc_api::text::compact::invitation(&token).unwrap();
     assert!(matches!(
-        joiner.call(&Request::ChannelJoin { channel: channel_token }),
+        joiner.call(&Request::ChannelJoin(api::op::ChannelJoin { channel: channel_token })),
         Err(airc_api::client::Error::Api(error)) if error.code == "compact_route"
     ));
 
@@ -1357,7 +1361,7 @@ fn the_desktop_cancels_a_pending_compact_join() {
             .any(|(label, _)| label == "Cancel join")
     );
     assert!(matches!(
-        joiner.call(&Request::ChannelJoinResume { channel }),
+        joiner.call(&Request::ChannelJoinResume(api::op::ChannelJoinResume { channel })),
         Err(airc_api::client::Error::Api(error)) if error.code == "compact_refused"
     ));
 }
@@ -1453,7 +1457,9 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     struct Statuses {
         statuses: Vec<api::MemberStatus>,
     }
-    let listed: Statuses = api.call_as(&Request::StatusList { channel }).unwrap();
+    let listed: Statuses = api
+        .call_as(&Request::StatusList(api::op::StatusList { channel }))
+        .unwrap();
     assert_eq!(listed.statuses[0].status.text, "Focusing");
 
     screen.click("Appearance");
@@ -1540,9 +1546,9 @@ fn participant_ignores_are_reversible_by_scope_without_opening_the_dm() {
     let shared = owner_api.create("Shared");
     owner_api.share(&friend_api, &shared);
     let chat = friend_api.send(&shared, "Confirming shared membership", &[]);
-    let open_dm = Request::ChannelDirect {
+    let open_dm = Request::ChannelDirect(api::op::ChannelDirect {
         identity: peer.clone(),
-    };
+    });
     owner_api.until(&open_dm, "the friend confirmed its encryption key", |_| {
         true
     });
@@ -1654,10 +1660,10 @@ fn participant_ignores_are_reversible_by_scope_without_opening_the_dm() {
     // Other clients can add rules in either order. Both stay removable.
     for scope in [&everywhere, &local] {
         owner_api
-            .call(&Request::IgnoreSet {
+            .call(&Request::IgnoreSet(api::op::IgnoreSet {
                 scope: scope.clone(),
                 active: true,
-            })
+            }))
             .unwrap();
     }
     check(&mut screen, &[&local, &everywhere], both);
@@ -1665,10 +1671,10 @@ fn participant_ignores_are_reversible_by_scope_without_opening_the_dm() {
     screen.click("Unignore participant in this DM");
     check(&mut screen, &[&everywhere], all);
     owner_api
-        .call(&Request::IgnoreSet {
+        .call(&Request::IgnoreSet(api::op::IgnoreSet {
             scope: everywhere,
             active: false,
-        })
+        }))
         .unwrap();
     check(&mut screen, &[], None);
     open_menu(&mut screen);
@@ -1694,7 +1700,7 @@ fn direct_messages_are_named_before_they_are_opened() {
     owner_api.share(&friend_api, &shared);
 
     friend_api
-        .call(&Request::ProfileSet {
+        .call(&Request::ProfileSet(api::op::ProfileSet {
             card: api::ProfileCard {
                 display_name: "Eric".into(),
                 kind: None,
@@ -1703,13 +1709,13 @@ fn direct_messages_are_named_before_they_are_opened() {
                 about: String::new(),
                 avatar: None,
             },
-        })
+        }))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while !owner_api
-        .call(&Request::CardList {
+        .call(&Request::CardList(api::op::CardList {
             channel: shared.clone(),
-        })
+        }))
         .is_ok_and(|value| {
             value["cards"]
                 .as_array()
@@ -1720,9 +1726,9 @@ fn direct_messages_are_named_before_they_are_opened() {
         std::thread::sleep(Duration::from_millis(30));
     }
     let direct = owner_api
-        .call_as::<api::Channel>(&Request::ChannelDirect {
+        .call_as::<api::Channel>(&Request::ChannelDirect(api::op::ChannelDirect {
             identity: friend_key,
-        })
+        }))
         .unwrap()
         .channel;
     let quiet = owner_api.create("Quiet");

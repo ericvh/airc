@@ -133,7 +133,7 @@ impl Chat {
                 self.select(Stream::main(channel));
             }
             None => self.begin_write(
-                Request::ChannelDirect { identity },
+                Request::ChannelDirect(api::op::ChannelDirect { identity }),
                 PendingWrite::Direct(label),
             ),
         }

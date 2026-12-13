@@ -36,6 +36,8 @@ pub struct Presentation {
     pub forwarded: Option<api::Forwarded>,
     /// Sub-channel the body names, as a message token.
     pub sub: Option<String>,
+    /// What a contract entry does.
+    pub contract: Option<api::ContractAction>,
 }
 
 impl Presentation {
@@ -48,6 +50,7 @@ impl Presentation {
             attachments: Vec::new(),
             forwarded: None,
             sub: None,
+            contract: None,
         }
     }
 
@@ -189,8 +192,10 @@ pub fn describe(body: &Body) -> Presentation {
             None,
         ),
         Body::Contract(op) => {
-            let (text, refers) = match op {
+            use api::ContractAction as A;
+            let (action, text, refers) = match op {
                 ContractOp::Declare(d) => (
+                    A::Declare,
                     format!(
                         "declared contract '{}': {} per token, leases of {} s, arbiter {}",
                         d.name,
@@ -201,24 +206,32 @@ pub fn describe(body: &Body) -> Presentation {
                     None,
                 ),
                 ContractOp::Request { contract, token } => {
-                    (format!("asked for '{token}'"), Some(contract))
+                    (A::Request, format!("asked for '{token}'"), Some(contract))
                 }
-                ContractOp::Renew { grant, .. } => ("asked to renew".to_owned(), Some(grant)),
-                ContractOp::Release { request, .. } => ("released".to_owned(), Some(request)),
-                ContractOp::Grant { request, .. } => ("granted".to_owned(), Some(&request.id)),
-                ContractOp::Extend { grant, .. } => ("extended".to_owned(), Some(grant)),
-                ContractOp::End { grant, reason, .. } => (
-                    match reason {
-                        EndReason::Released => "ended: released",
-                        EndReason::Expired => "ended: expired",
-                        EndReason::Removed => "ended: holder removed",
-                        EndReason::Forced => "ended: released by an admin",
-                    }
-                    .to_owned(),
-                    Some(grant),
-                ),
+                ContractOp::Renew { grant, .. } => {
+                    (A::Renew, "asked to renew".to_owned(), Some(grant))
+                }
+                ContractOp::Release { request, .. } => {
+                    (A::Release, "released".to_owned(), Some(request))
+                }
+                ContractOp::Grant { request, .. } => {
+                    (A::Grant, "granted".to_owned(), Some(&request.id))
+                }
+                ContractOp::Extend { grant, .. } => (A::Extend, "extended".to_owned(), Some(grant)),
+                ContractOp::End { grant, reason, .. } => {
+                    let (action, text) = match reason {
+                        EndReason::Released => (A::EndReleased, "ended: released"),
+                        EndReason::Expired => (A::EndExpired, "ended: expired"),
+                        EndReason::Removed => (A::EndRemoved, "ended: holder removed"),
+                        EndReason::Forced => (A::EndForced, "ended: released by an admin"),
+                    };
+                    (action, text.to_owned(), Some(grant))
+                }
             };
-            Presentation::new(kind, text, refers)
+            Presentation {
+                contract: Some(action),
+                ..Presentation::new(kind, text, refers)
+            }
         }
         Body::Subchannel(op) => {
             let (text, refers) = match op {

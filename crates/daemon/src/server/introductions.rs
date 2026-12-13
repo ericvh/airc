@@ -3,13 +3,13 @@
 mod delivery;
 mod private;
 use airc_node::introduction::{
-    ContactChoice, IntroductionRecord, RecipientRequest, Response, ResponseStatus,
+    Closure, ContactChoice, IntroductionRecord, RecipientRequest, Response, ResponseStatus,
 };
 pub(super) use delivery::State;
 use private::permission;
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, journal_failed, node_error, now, result, text};
+use super::{Core, Shared, api, journal_failed, node_error, now, result, text};
 
 const DISMISSED: &[u8] = b"just mention v1";
 
@@ -79,16 +79,22 @@ impl Shared {
                 IntroductionRecord::Recipient(handle) => handle,
                 IntroductionRecord::Coordinator(saved) => {
                     if activity {
+                        use api::IntroductionStatus as S;
                         let status = if self.delivered(core, &saved) {
-                            "Delivered".into()
+                            S::Delivered
                         } else if let Some(reason) = saved.closed {
-                            format!("{reason:?}")
+                            match reason {
+                                Closure::Declined => S::Declined,
+                                Closure::Withdrawn => S::Withdrawn,
+                                Closure::Expired => S::Expired,
+                                Closure::DeliveryExpired => S::DeliveryExpired,
+                            }
                         } else if saved.committed {
-                            "Exchanging".into()
+                            S::Exchanging
                         } else if saved.requests[1].is_some() {
-                            "Waiting for second participant".into()
+                            S::WaitingForSecond
                         } else {
-                            "Waiting for first participant".into()
+                            S::WaitingForFirst
                         };
                         history.outgoing.push(api::OutgoingIntroduction {
                             participants: saved.recipients.each_ref().map(text::identity),
@@ -267,126 +273,198 @@ impl Shared {
         Ok(json!({}))
     }
 
-    pub(super) fn handle_introduction(&self, operation: Request) -> Result<Value, api::Error> {
-        let mut core = self.core();
+    /// Locks the daemon state for an introduction operation.
+    fn introduction_core(&self) -> Result<std::sync::MutexGuard<'_, Core>, api::Error> {
+        let core = self.core();
         if core.journal_failed {
             return Err(journal_failed());
         }
-        let reference = match operation {
-            Request::IntroductionRequests { after } => {
-                return self.pending_introductions(&mut core, after, false);
+        Ok(core)
+    }
+
+    pub(super) fn handle_introduction_requests(
+        &self,
+        api::op::IntroductionRequests { after }: api::op::IntroductionRequests,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.introduction_core()?;
+        self.pending_introductions(&mut core, after, false)
+    }
+
+    pub(super) fn handle_introduction_activity(
+        &self,
+        api::op::IntroductionActivity { after }: api::op::IntroductionActivity,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.introduction_core()?;
+        self.pending_introductions(&mut core, after, true)
+    }
+
+    pub(super) fn handle_introduction_suppress(
+        &self,
+        api::op::IntroductionSuppress { first, second }: api::op::IntroductionSuppress,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.introduction_core()?;
+        let first = super::identity_arg(&first, "first participant")?;
+        let second = super::identity_arg(&second, "second participant")?;
+        self.suppress_pair(&mut core, &first, &second)
+    }
+
+    pub(super) fn handle_introduction_start(
+        &self,
+        api::op::IntroductionStart { first, second }: api::op::IntroductionStart,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.introduction_core()?;
+        self.start_introduction(&mut core, &first, &second)
+    }
+
+    pub(super) fn handle_introduction_permit(
+        &self,
+        api::op::IntroductionPermit {
+            evidence,
+            agent,
+            contact,
+            trust_introducer,
+        }: api::op::IntroductionPermit,
+    ) -> Result<Value, api::Error> {
+        let core = self.introduction_core()?;
+        self.permit(&core, &evidence, &agent, &contact, &trust_introducer)
+    }
+
+    pub(super) fn handle_introduction_evidence(
+        &self,
+        api::op::IntroductionEvidence { request }: api::op::IntroductionEvidence,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            if !matches!(
+                self.respond(core, handle, Response::Receive)?,
+                ResponseStatus::Waiting
+            ) {
+                return Err(missing_introduction());
             }
-            Request::IntroductionActivity { after } => {
-                return self.pending_introductions(&mut core, after, true);
-            }
-            Request::IntroductionSuppress { first, second } => {
-                let first = super::identity_arg(&first, "first participant")?;
-                let second = super::identity_arg(&second, "second participant")?;
-                return self.suppress_pair(&mut core, &first, &second);
-            }
-            Request::IntroductionStart { first, second } => {
-                return self.start_introduction(&mut core, &first, &second);
-            }
-            Request::IntroductionPermit {
-                evidence,
-                agent,
-                contact,
-                trust_introducer,
-            } => return self.permit(&core, &evidence, &agent, &contact, &trust_introducer),
-            Request::IntroductionEvidence { ref request }
-            | Request::IntroductionPrivate { ref request, .. }
-            | Request::IntroductionAccept { ref request, .. }
-            | Request::IntroductionDecline { ref request }
-            | Request::IntroductionDismiss { ref request }
-            | Request::IntroductionBlock { ref request } => request,
-            _ => unreachable!(),
-        };
+            result(api::IntroductionValue {
+                value: text::hex(
+                    &airc_proto::encode(handle.evidence()).map_err(api::Error::internal)?,
+                ),
+            })
+        })
+    }
+
+    /// Answers `introduction_private` while holding the daemon state.
+    fn introduction_private(
+        &self,
+        api::op::IntroductionPrivate {
+            request,
+            root,
+            passphrase,
+            action,
+        }: api::op::IntroductionPrivate,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            self.private_identity_action(core, handle, &root, passphrase.into(), action)
+        })
+    }
+
+    pub(super) fn handle_introduction_accept(
+        &self,
+        api::op::IntroductionAccept {
+            request,
+            trust_introducer,
+            permission: proof,
+        }: api::op::IntroductionAccept,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            let permission = permission(proof.as_deref())?;
+            let trusted = text::parse_identity(&trust_introducer)
+                .ok_or_else(|| api::Error::argument("introducer identity"))?;
+            answered(matches!(
+                self.respond(
+                    core,
+                    handle,
+                    Response::Accept {
+                        trusted_introducer: &trusted,
+                        contact: ContactChoice::Primary,
+                        permission: permission.as_ref()
+                    }
+                )?,
+                ResponseStatus::Decision(_)
+            ))
+        })
+    }
+
+    pub(super) fn handle_introduction_decline(
+        &self,
+        api::op::IntroductionDecline { request }: api::op::IntroductionDecline,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            answered(matches!(
+                self.respond(core, handle, Response::Decline)?,
+                ResponseStatus::Decision(_)
+                    | ResponseStatus::Withdrawing(_)
+                    | ResponseStatus::RefusalPending
+                    | ResponseStatus::Acknowledged(_)
+            ))
+        })
+    }
+
+    pub(super) fn handle_introduction_dismiss(
+        &self,
+        api::op::IntroductionDismiss { request }: api::op::IntroductionDismiss,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            answered(matches!(
+                self.respond(core, handle, Response::Dismiss)?,
+                ResponseStatus::Closed
+            ))
+        })
+    }
+
+    pub(super) fn handle_introduction_block(
+        &self,
+        api::op::IntroductionBlock { request }: api::op::IntroductionBlock,
+    ) -> Result<Value, api::Error> {
+        self.introduction_request(&request, |core, handle| {
+            let Core { node, journal, .. } = &mut *core;
+            let saved = journal.block_introducer(node, handle);
+            self.introduction_result(core, saved)?;
+            answered(true)
+        })
+    }
+
+    /// Recovers the introduction request `reference` names and applies
+    /// `respond` to it.
+    fn introduction_request(
+        &self,
+        reference: &str,
+        respond: impl FnOnce(&mut Core, &RecipientRequest) -> Result<Value, api::Error>,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.introduction_core()?;
         let selector: [u8; 48] = (reference.len() == 96)
             .then(|| text::unhex(reference))
             .flatten()
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or_else(|| api::Error::argument("introduction request"))?;
-        let missing = || api::Error::new("not_found", "no such introduction request");
         let row = self
             .introduction_row(&mut core, &selector)?
-            .ok_or_else(missing)?;
+            .ok_or_else(missing_introduction)?;
         let handle = core
             .node
             .recover_introduction_request(&self.main, &selector, &row)
-            .map_err(|_| missing())?;
-        let done = match operation {
-            Request::IntroductionEvidence { .. } => {
-                if !matches!(
-                    self.respond(&mut core, &handle, Response::Receive)?,
-                    ResponseStatus::Waiting
-                ) {
-                    return Err(missing());
-                }
-                return result(api::IntroductionValue {
-                    value: text::hex(
-                        &airc_proto::encode(handle.evidence()).map_err(api::Error::internal)?,
-                    ),
-                });
-            }
-            Request::IntroductionPrivate {
-                root,
-                passphrase,
-                action,
-                ..
-            } => {
-                return self.private_identity_action(
-                    &mut core,
-                    &handle,
-                    &root,
-                    passphrase.into(),
-                    action,
-                );
-            }
-            Request::IntroductionAccept {
-                trust_introducer,
-                permission: proof,
-                ..
-            } => {
-                let permission = permission(proof.as_deref())?;
-                let trusted = text::parse_identity(&trust_introducer)
-                    .ok_or_else(|| api::Error::argument("introducer identity"))?;
-                matches!(
-                    self.respond(
-                        &mut core,
-                        &handle,
-                        Response::Accept {
-                            trusted_introducer: &trusted,
-                            contact: ContactChoice::Primary,
-                            permission: permission.as_ref()
-                        }
-                    )?,
-                    ResponseStatus::Decision(_)
-                )
-            }
-            Request::IntroductionDecline { .. } => matches!(
-                self.respond(&mut core, &handle, Response::Decline)?,
-                ResponseStatus::Decision(_)
-                    | ResponseStatus::Withdrawing(_)
-                    | ResponseStatus::RefusalPending
-                    | ResponseStatus::Acknowledged(_)
-            ),
-            Request::IntroductionDismiss { .. } => matches!(
-                self.respond(&mut core, &handle, Response::Dismiss)?,
-                ResponseStatus::Closed
-            ),
-            Request::IntroductionBlock { .. } => {
-                let Core { node, journal, .. } = &mut *core;
-                let saved = journal.block_introducer(node, &handle);
-                self.introduction_result(&mut core, saved)?;
-                true
-            }
-            _ => unreachable!(),
-        };
-        if !done {
-            return Err(api::Error::invalid(
-                "introduction request is no longer available",
-            ));
-        }
-        Ok(json!({}))
+            .map_err(|_| missing_introduction())?;
+        respond(&mut core, &handle)
     }
+}
+
+/// The error for an introduction request this daemon does not hold.
+fn missing_introduction() -> api::Error {
+    api::Error::new(api::code::NOT_FOUND, "no such introduction request")
+}
+
+/// The answer to a response to an introduction request: whether it took
+/// effect.
+fn answered(done: bool) -> Result<Value, api::Error> {
+    if !done {
+        return Err(api::Error::invalid(
+            "introduction request is no longer available",
+        ));
+    }
+    Ok(json!({}))
 }

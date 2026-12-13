@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use airc_api::api::{MemberStatus, ProfileState, Request, StatusText};
+use airc_api::api::{MemberStatus, ProfileState, Request, StatusText, op};
 use airc_runtime::driver::now_ms;
 use cucumber::{World, given, then, when};
 use serde::Deserialize;
@@ -35,9 +35,9 @@ impl ProfileSocket {
             let snapshot: ChannelStatuses = self
                 .local
                 .running()
-                .request(Request::StatusList {
+                .request(Request::StatusList(op::StatusList {
                     channel: channel.clone(),
-                })
+                }))
                 .await;
             if let Some(expected) = expected {
                 let [status] = snapshot.statuses.as_slice() else {
@@ -82,9 +82,9 @@ async fn publish(s: &mut ProfileSocket, text: String, expiry: String) {
     let response: ProfileState = s
         .local
         .running()
-        .request(Request::ProfileStatus {
+        .request(Request::ProfileStatus(op::ProfileStatus {
             status: status.clone(),
-        })
+        }))
         .await;
     s.status = (!clear).then_some(status);
     assert_eq!(response.status, s.status);

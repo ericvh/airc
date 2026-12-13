@@ -51,7 +51,7 @@ pub struct Contract {
     /// Owner accountable for the declarer.
     pub declared_owner: String,
     /// Kind asserted by the declarer's owner, if recorded.
-    pub declared_kind: Option<String>,
+    pub declared_kind: Option<super::AssertedKind>,
     /// Display name.
     pub name: String,
     /// Identity whose log decides leases.
@@ -146,7 +146,7 @@ pub struct Quorum {
     /// Accountable owner.
     pub author_owner: String,
     /// Kind asserted by the owner.
-    pub author_kind: Option<String>,
+    pub author_kind: Option<super::AssertedKind>,
     /// Vote text or contract name.
     pub name: String,
     /// `vote` or `leases`.

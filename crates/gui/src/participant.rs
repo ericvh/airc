@@ -74,7 +74,7 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
             {
                 let mut label = "Published status".to_owned();
                 if let Some(ms) = status.until_ms {
-                    label.push_str(&format!(" · Until {}", theme::time(ms, "%H:%M UTC")));
+                    label.push_str(&format!(" · Until {}", crate::time::utc_time(ms)));
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(ms - now));
                 }
@@ -196,10 +196,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
         ui.add_space(4.0);
         status_row(ui, status);
         if let Some(until) = status.until_ms {
-            ui.label(caption(format!(
-                "Until {}",
-                theme::time(until, "%Y-%m-%d %H:%M UTC")
-            )));
+            ui.label(caption(format!("Until {}", crate::time::utc_minute(until))));
         }
     }
     if profile.unknown() {
@@ -274,8 +271,8 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
                 ui.label(RichText::new(short(&profile.owner)).monospace());
             }
         }
-        if let Some(kind) = &profile.kind {
-            ui.label(caption(format!("Delegated as {}", literal(kind, false))));
+        if let Some(kind) = profile.kind {
+            ui.label(caption(format!("Delegated as {}", kind.as_str())));
         }
         if let Some(issuer) = &profile.issuer {
             heading(ui, "Sub-identity of");
@@ -285,7 +282,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
             if let Some(until) = profile.expires_ms {
                 ui.label(caption(format!(
                     "Member until {} unless renewed",
-                    theme::time(until, "%Y-%m-%d %H:%M UTC")
+                    crate::time::utc_minute(until)
                 )));
             }
         }
@@ -326,7 +323,7 @@ fn body(ui: &mut Ui, profile: &Participant, face: Option<&TextureHandle>) -> Opt
             let title = theme::display_name(sub.name.as_deref(), &sub.identity);
             let channel = theme::channel_label(sub.channel_name.as_deref(), &sub.channel);
             let summary = match sub.expires_ms {
-                Some(until) => format!("{channel} · until {}", theme::time(until, "%d %b %H:%M")),
+                Some(until) => format!("{channel} · until {}", crate::time::utc_minute(until)),
                 None => channel,
             };
             if row(ui, &title, &summary) {

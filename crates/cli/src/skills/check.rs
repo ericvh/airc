@@ -250,7 +250,7 @@ fn daemon_status(paths: &Paths, acting: Option<&str>) -> Daemon {
     let state = match result {
         Err(client::Error::NotRunning(_)) if !held => "not_initialized",
         Err(client::Error::NotRunning(_)) => "stopped",
-        Err(client::Error::Api(error)) if error.code == "unknown_identity" => {
+        Err(client::Error::Api(error)) if error.code == airc_api::api::code::UNKNOWN_IDENTITY => {
             "identity_unavailable"
         }
         _ => "unreachable",

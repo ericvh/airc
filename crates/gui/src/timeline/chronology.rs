@@ -85,7 +85,7 @@ pub(super) fn chronology(
         let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
             Some(day.map_or_else(
                 || "Date unavailable".into(),
-                |day| day.strftime("%A, %B %-d, %Y").to_string(),
+                |day| day.strftime(crate::time::DAY).to_string(),
             ))
         } else {
             None

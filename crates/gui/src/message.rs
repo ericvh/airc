@@ -128,6 +128,7 @@ pub(crate) fn chat_message(id: &str, author: &str) -> Message {
         notice: None,
         first_card: false,
         renamed_from: None,
+        contract: None,
     }
 }
 
@@ -387,15 +388,9 @@ fn header_layout(
         )
     });
     let at = ui.painter().layout_no_wrap(
-        theme::timestamp(message.timestamp_ms).map_or_else(
-            || "—".into(),
-            |stamp| {
-                stamp
-                    .to_zoned_datetime(layout.zone.clone())
-                    .strftime(crate::preferences::Preferences::get(ui.ctx()).time_format())
-                    .to_string()
-            },
-        ),
+        crate::time::Local::in_zone(ui.ctx(), layout.zone.clone())
+            .time(message.timestamp_ms)
+            .unwrap_or_else(|| "—".into()),
         FontId::proportional(typography.time_size()),
         MUTED,
     );
@@ -425,11 +420,9 @@ fn saved_layout(
         Some(at) => (
             format!(
                 "Reminder {}",
-                theme::timestamp(at).map_or_else(String::new, |at| {
-                    at.to_zoned_datetime(zone.clone())
-                        .strftime("%b %d, %H:%M")
-                        .to_string()
-                })
+                crate::time::Local::in_zone(ui.ctx(), zone.clone())
+                    .date_time(at)
+                    .unwrap_or_default()
             ),
             accent(),
         ),
@@ -546,10 +539,7 @@ impl Row {
             crate::reference::hover(&identity, |ui| {
                 crate::participant::glance(ui, &message.author, self.name.as_deref());
                 crate::reference::card::footer(ui, |ui| {
-                    ui.label(caption(theme::time(
-                        message.timestamp_ms,
-                        "%Y-%m-%d %H:%M:%S UTC",
-                    )));
+                    ui.label(caption(crate::time::utc_second(message.timestamp_ms)));
                 });
             });
             if event {

@@ -350,7 +350,7 @@ impl Inspector {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(title).strong());
-            ui.label(caption(theme::time(stamp, "%H:%M:%S%.3f")));
+            ui.label(caption(crate::time::stamp(stamp)));
         });
         if let Some((channel, message)) = target {
             if self.preview_id != Some(seq) {
@@ -365,12 +365,14 @@ impl Inspector {
                 move |client| {
                     client.check_version().map_err(|e| e.to_string())?;
                     let reply = client
-                        .call_as::<api::MessageContext>(&Request::MessageContext {
-                            channel,
-                            message: message.clone(),
-                            include_ignored: false,
-                            radius: Some(0),
-                        })
+                        .call_as::<api::MessageContext>(&Request::MessageContext(
+                            api::op::MessageContext {
+                                channel,
+                                message: message.clone(),
+                                include_ignored: false,
+                                radius: Some(0),
+                            },
+                        ))
                         .map_err(|e| e.to_string())?;
                     Ok((
                         seq,

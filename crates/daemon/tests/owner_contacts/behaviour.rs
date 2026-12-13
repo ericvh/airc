@@ -3,7 +3,10 @@
 use std::fmt;
 use std::time::Duration;
 
-use airc_api::{api::Request, client, text};
+use airc_api::{
+    api::{Request, op},
+    client, text,
+};
 use airc_daemon::{
     run,
     state::{Journal, Keys, Saved},
@@ -464,7 +467,7 @@ async fn add_regular_peer(s: &mut History, peer: String) {
         "contact" => text::peer_addr(&s.private_route.as_ref().unwrap().contact.addr()),
         _ => unreachable!("the peer matches the step"),
     };
-    client::call(&s.watcher.paths, &Request::PeerAdd { addr })
+    client::call(&s.watcher.paths, &Request::PeerAdd(op::PeerAdd { addr }))
         .await
         .unwrap();
 }

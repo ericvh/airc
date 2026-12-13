@@ -116,7 +116,8 @@ fn compose(ui: &mut Ui, v: &mut View) {
                 .desired_width((ui.available_width() - 92.).max(50.))
                 .desired_rows(2),
         );
-        let enabled = ready && !v.draft.trim().is_empty() && v.draft.len() <= 16 * 1024;
+        let enabled =
+            ready && !v.draft.trim().is_empty() && v.draft.len() <= airc_web::MAX_TEXT_BYTES;
         let button = egui::Button::new(RichText::new("Send").color(Color32::WHITE))
             .fill(ACCENT)
             .min_size(vec2(72., 36.));

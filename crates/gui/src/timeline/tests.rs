@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use airc_api::api::{Message, MessageKind};
+use airc_api::api::{ContractAction, Message, MessageKind};
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
@@ -38,7 +38,7 @@ fn fixture(count: u64) -> HistoryPage {
                 ignored: false,
                 position, id: format!("message-{position}"), author: "0001:7a3a780b".to_owned(),
                 owner: "0001:4b719c24".to_owned(), sub: None,
-                author_kind: Some("agent".to_owned()), timestamp_ms: 1_785_000_000_000,
+                author_kind: Some(airc_api::api::AssertedKind::Agent), timestamp_ms: 1_785_000_000_000,
                 kind: serde_json::from_value(serde_json::json!(kind)).unwrap(),
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
@@ -47,6 +47,7 @@ fn fixture(count: u64) -> HistoryPage {
                 edited: None, retraction: None, notice: None,
                 first_card: false,
                 renamed_from: (kind == "card").then(|| "Earlier name".to_owned()),
+                contract: None,
             }
         }).collect(),
     }
@@ -1567,16 +1568,22 @@ fn render_reference_rows() {
 
 fn lease_history() -> HistoryPage {
     let mut page = read_through(4, 4);
-    for (item, (author, text)) in page.items.iter_mut().zip([
+    for (item, (author, action, text)) in page.items.iter_mut().zip([
         (
             "hugo",
+            ContractAction::Declare,
             "declared contract 'Work assignments': 1 per token, leases of 300 s, arbiter hugo",
         ),
-        ("rosa", "asked for 'roadmap.open-adrs'"),
-        ("hugo", "granted"),
-        ("hugo", "ended: expired"),
+        (
+            "rosa",
+            ContractAction::Request,
+            "asked for 'roadmap.open-adrs'",
+        ),
+        ("hugo", ContractAction::Grant, "granted"),
+        ("hugo", ContractAction::EndExpired, "ended: expired"),
     ]) {
         item.kind = MessageKind::Contract;
+        item.contract = Some(action);
         item.author = author.into();
         item.text = text.into();
         item.timestamp_ms = 1_797_094_620_000 + item.position * 300_000;

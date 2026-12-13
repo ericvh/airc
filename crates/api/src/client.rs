@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::bytes::Bytes;
 use tokio_util::codec::FramedRead;
 
-use crate::api::{self, Operation, Request, Response};
+use crate::api::{self, Operation, Request, Response, op};
 use crate::local::{self, BlockingStream};
 use airc_state::Paths;
 
@@ -54,7 +54,7 @@ impl Error {
     pub fn unknown_operation(&self, operation: &str) -> bool {
         matches!(
             self,
-            Self::Api(error) if error.code == "invalid_request"
+            Self::Api(error) if error.code == crate::api::code::INVALID_REQUEST
                 && error.message.strip_prefix("unknown variant `")
                     .and_then(|detail| detail.split_once("`, expected "))
                     .is_some_and(|(variant, _)| variant == operation)
@@ -108,13 +108,15 @@ impl Client {
             let start = offset as usize;
             let end = (start + LIFECYCLE_PAGE_BYTES).min(proof.len());
             let part = &proof[start..end];
-            let value = self.call(&Request::ChannelLifecycleSubmit {
-                channel: channel.clone(),
-                digest: digest.clone(),
-                total_bytes,
-                offset,
-                part: crate::text::hex(part),
-            })?;
+            let value = self.call(&Request::ChannelLifecycleSubmit(
+                op::ChannelLifecycleSubmit {
+                    channel: channel.clone(),
+                    digest: digest.clone(),
+                    total_bytes,
+                    offset,
+                    part: crate::text::hex(part),
+                },
+            ))?;
             let response: api::LifecycleSubmission =
                 serde_json::from_value(value.clone()).map_err(|_| Error::Protocol)?;
             if (response.received as usize) < end || response.received > total_bytes {
@@ -261,9 +263,9 @@ fn async_response(answer: Option<Bytes>, operation: Operation) -> Result<serde_j
 
 async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error> {
     let mut stream = async_connection(paths).await?;
-    let bind = Request::SubBind {
+    let bind = Request::SubBind(op::SubBind {
         identity: identity.to_owned(),
-    };
+    });
     let bound: api::Sub = serde_json::from_value(async_response(
         exchange(&mut stream, &bind, None).await?,
         bind.operation(),
@@ -423,7 +425,7 @@ mod tests {
             let response = serde_json::json!({
                 "ok": false,
                 "error": {
-                    "code": "invalid_request",
+                    "code": crate::api::code::INVALID_REQUEST,
                     "message": format!("unknown variant `{}`, expected `status`", guide.as_str()),
                     "retryable": false,
                 }

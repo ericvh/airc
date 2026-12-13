@@ -13,7 +13,7 @@ use crate::output::{
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
     match command {
         PeerCommand::Add { addr } => {
-            let value = session.call(Request::PeerAdd { addr })?;
+            let value = session.call(Request::PeerAdd(api::op::PeerAdd { addr }))?;
             let peer: api::Peer = typed(&value)?;
             let mut text = format!("Added peer {}", peer.peer);
             if let Some(name) = &peer.name {
@@ -80,7 +80,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             ))
         }
         PeerCommand::Discover { addr } => {
-            let value = session.call(Request::PeerDiscover { addr })?;
+            let value = session.call(Request::PeerDiscover(api::op::PeerDiscover { addr }))?;
             let peers: Vec<api::PeerHint> = list(&value, "peers")?;
             Ok(Output::listing(
                 value,
@@ -91,10 +91,10 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             ))
         }
         PeerCommand::Pin { endpoint, key } => {
-            let value = session.call(Request::PeerPin {
+            let value = session.call(Request::PeerPin(api::op::PeerPin {
                 peer: endpoint,
                 key,
-            })?;
+            }))?;
             let pin: api::PeerPin = typed(&value)?;
             Ok(Output {
                 plain: None,
@@ -103,7 +103,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             })
         }
         PeerCommand::Unpin { endpoint } => {
-            let value = session.call(Request::PeerUnpin { peer: endpoint })?;
+            let value = session.call(Request::PeerUnpin(api::op::PeerUnpin { peer: endpoint }))?;
             let peer = value["peer"].as_str().unwrap_or_default();
             let text = if value["removed"] == true {
                 format!("Removed the pin of {peer}")
@@ -140,7 +140,8 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             Ok(Output::single(value, key.key.clone(), key.key))
         }
         PeerCommand::Lookup { endpoint } => {
-            let value = session.call(Request::PeerLookup { peer: endpoint })?;
+            let value =
+                session.call(Request::PeerLookup(api::op::PeerLookup { peer: endpoint }))?;
             let peer: api::PeerHint = typed(&value)?;
             Ok(Output::single(value, peer.addr.clone(), peer.addr))
         }

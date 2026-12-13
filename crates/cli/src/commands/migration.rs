@@ -142,12 +142,12 @@ pub(super) fn migration(
                     })
                 })
                 .collect::<Result<Vec<_>, Failure>>()?;
-            let mut value = session.call(Request::MigrationPolicy {
+            let mut value = session.call(Request::MigrationPolicy(api::op::MigrationPolicy {
                 channel,
                 voters,
                 threshold,
                 max_faults: faults,
-            })?;
+            }))?;
             let policy: api::MigrationPolicy = typed(&value)?;
             let file = to_file(&mut value, "policy", &to, "policy")?;
             let text = format!(
@@ -161,9 +161,9 @@ pub(super) fn migration(
             Ok(Output::single(value, policy.id, text))
         }
         MigrationCommand::Approve { policy, to } => {
-            let mut value = session.call(Request::MigrationApprove {
+            let mut value = session.call(Request::MigrationApprove(api::op::MigrationApprove {
                 policy: read_limited_hex(&policy, limits::MAX_MIGRATION_POLICY_BYTES, "policy")?,
-            })?;
+            }))?;
             let approvals: api::MigrationApprovals = typed(&value)?;
             let file = to_file(&mut value, "approvals", &to, "approvals")?;
             let text = format!(
@@ -214,7 +214,7 @@ pub(super) fn migration(
             policy,
             id,
         } => {
-            let value = session.call(Request::MigrationPin {
+            let value = session.call(Request::MigrationPin(api::op::MigrationPin {
                 bootstrap: bootstrap
                     .map(|path| {
                         read_limited_hex(
@@ -230,7 +230,7 @@ pub(super) fn migration(
                     })
                     .transpose()?,
                 id,
-            })?;
+            }))?;
             status_output(value)
         }
         MigrationCommand::Propose {
@@ -245,7 +245,7 @@ pub(super) fn migration(
             roster,
             leave_contracts,
         } => {
-            let value = session.call(Request::MigrationPropose {
+            let value = session.call(Request::MigrationPropose(api::op::MigrationPropose {
                 channel,
                 suite: suite.map(|suite| suite_name(suite).to_owned()),
                 name,
@@ -253,7 +253,7 @@ pub(super) fn migration(
                 sub_ttl_ms: sub_ttl.map(|seconds| seconds.saturating_mul(1000)),
                 max_subs,
                 leave_contracts,
-            })?;
+            }))?;
             let drafted: api::MigrationProposal = typed(&value)?;
             let missing = || failure("connection_failed", "unexpected answer from the daemon");
             let files = json!({
@@ -269,7 +269,7 @@ pub(super) fn migration(
             roster,
             leave_contracts,
         } => {
-            let value = session.call(Request::MigrationCheck {
+            let value = session.call(Request::MigrationCheck(api::op::MigrationCheck {
                 proposal: read_limited_hex(
                     &proposal,
                     limits::MAX_MIGRATION_PROPOSAL_BYTES,
@@ -282,7 +282,7 @@ pub(super) fn migration(
                 )?,
                 roster: read_limited_hex(&roster, limits::MAX_MIGRATION_ROSTER_BYTES, "roster")?,
                 leave_contracts,
-            })?;
+            }))?;
             let checked: api::MigrationProposal = typed(&value)?;
             let mut output = proposal_output(checked, value, Value::Null);
             output.text = format!("The proposal holds on this daemon\n{}", output.text);
@@ -352,14 +352,14 @@ pub(super) fn migration(
                 .iter()
                 .map(|path| read_limited_hex(path, limits::MAX_MIGRATION_VOTE_BYTES, "vote"))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut value = session.call(Request::MigrationCertify {
+            let mut value = session.call(Request::MigrationCertify(api::op::MigrationCertify {
                 proposal: read_limited_hex(
                     &proposal,
                     limits::MAX_MIGRATION_PROPOSAL_BYTES,
                     "proposal",
                 )?,
                 votes,
-            })?;
+            }))?;
             let certificate: api::MigrationCertificate = typed(&value)?;
             let file = to_file(&mut value, "certificate", &to, "certificate")?;
             let text = format!(
@@ -376,14 +376,19 @@ pub(super) fn migration(
             roster,
             to,
         } => {
-            let mut value = session.call(Request::MigrationActivation {
-                certificate: read_limited_hex(
-                    &certificate,
-                    limits::MAX_MIGRATION_CERTIFICATE_BYTES,
-                    "certificate",
-                )?,
-                roster: read_limited_hex(&roster, limits::MAX_MIGRATION_ROSTER_BYTES, "roster")?,
-            })?;
+            let mut value =
+                session.call(Request::MigrationActivation(api::op::MigrationActivation {
+                    certificate: read_limited_hex(
+                        &certificate,
+                        limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+                        "certificate",
+                    )?,
+                    roster: read_limited_hex(
+                        &roster,
+                        limits::MAX_MIGRATION_ROSTER_BYTES,
+                        "roster",
+                    )?,
+                }))?;
             let prepared: api::MigrationActivation = typed(&value)?;
             let file = to_file(&mut value, "activation", &to, "activation")?;
             let text = format!(
@@ -395,13 +400,13 @@ pub(super) fn migration(
             Ok(Output::single(value, prepared.successor, text))
         }
         MigrationCommand::Activate { activation } => {
-            let value = session.call(Request::MigrationActivate {
+            let value = session.call(Request::MigrationActivate(api::op::MigrationActivate {
                 activation: read_limited_hex(
                     &activation,
                     limits::MAX_SUCCESSOR_ACTIVATION_BYTES,
                     "activation",
                 )?,
-            })?;
+            }))?;
             let channel: api::Channel = typed(&value)?;
             let text = format!("Started {}", channel.channel);
             Ok(Output::single(value, channel.channel, text))
@@ -484,14 +489,16 @@ pub(super) fn migration(
                 .iter()
                 .map(|path| read_limited_hex(path, limits::MAX_MIGRATION_VOTE_BYTES, "signature"))
                 .collect::<Result<Vec<_>, _>>()?;
-            status_output(session.call(Request::MigrationUnlock {
-                channel,
-                migrations: migration,
-                signatures,
-            })?)
+            status_output(
+                session.call(Request::MigrationUnlock(api::op::MigrationUnlock {
+                    channel,
+                    migrations: migration,
+                    signatures,
+                }))?,
+            )
         }
-        MigrationCommand::Status { channel } => {
-            status_output(session.call(Request::MigrationStatus { channel })?)
-        }
+        MigrationCommand::Status { channel } => status_output(session.call(
+            Request::MigrationStatus(api::op::MigrationStatus { channel }),
+        )?),
     }
 }

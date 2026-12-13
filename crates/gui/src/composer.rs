@@ -199,19 +199,37 @@ fn complete(
     TextEdit::store_state(ui.ctx(), id, state);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Whether a composer accepts input, and what it says when it does not.
+#[derive(Clone, Copy)]
+pub(crate) struct Writing<'a> {
+    /// Whether the reader may write in the conversation.
+    pub can_write: bool,
+    /// Whether a write is in progress: the input stays visible but disabled.
+    pub pending: bool,
+    /// Whether the composer offers channel-wide task requests.
+    pub channel_tasks: bool,
+    /// The input's placeholder while writing is allowed.
+    pub hint: &'a str,
+    /// Why writing is not allowed.
+    pub reason: &'a str,
+}
+
 pub(crate) fn show(
     ui: &mut egui::Ui,
     draft: &mut Draft,
     people: &People,
-    enabled: bool,
-    can_write: bool,
-    channel_tasks: bool,
-    hint: &str,
-    reason: &str,
+    writing: Writing<'_>,
     focus: bool,
     id: Id,
 ) -> Option<Action> {
+    let Writing {
+        can_write,
+        pending,
+        channel_tasks,
+        hint,
+        reason,
+    } = writing;
+    let enabled = can_write && !pending;
     if let Some(error) = &draft.error {
         ui.label(egui::RichText::new(literal(error, true)).color(ERROR));
     } else if let Some(saved) = draft.saved_at {
@@ -751,11 +769,13 @@ mod tests {
                                 ui,
                                 &mut draft,
                                 &people,
-                                true,
-                                true,
-                                false,
-                                "Message",
-                                "",
+                                Writing {
+                                    can_write: true,
+                                    pending: false,
+                                    channel_tasks: false,
+                                    hint: "Message",
+                                    reason: "",
+                                },
                                 true,
                                 Id::unique("draft"),
                             );
@@ -814,11 +834,13 @@ mod tests {
                         ui,
                         &mut draft,
                         &[],
-                        true,
-                        true,
-                        false,
-                        "Message",
-                        "",
+                        Writing {
+                            can_write: true,
+                            pending: false,
+                            channel_tasks: false,
+                            hint: "Message",
+                            reason: "",
+                        },
                         true,
                         Id::unique("draft"),
                     );
@@ -897,11 +919,13 @@ mod tests {
                     ui,
                     &mut draft,
                     &[],
-                    true,
-                    true,
-                    true,
-                    "Message",
-                    "",
+                    Writing {
+                        can_write: true,
+                        pending: false,
+                        channel_tasks: true,
+                        hint: "Message",
+                        reason: "",
+                    },
                     false,
                     Id::unique("draft"),
                 );

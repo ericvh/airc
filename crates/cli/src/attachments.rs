@@ -44,12 +44,12 @@ pub(crate) fn download(
     args: DownloadArgs,
     call: impl FnOnce(Request) -> Result<Value, Failure>,
 ) -> Result<Output, Failure> {
-    let value = call(Request::AttachmentGet {
+    let value = call(Request::AttachmentGet(api::op::AttachmentGet {
         channel: args.channel,
         message: args.message,
         blob: args.blob,
         wait_ms: Some(args.wait.saturating_mul(1000)),
-    })?;
+    }))?;
     let result: api::AttachmentData = typed(&value)?;
     files::save_hex(
         &args.file,

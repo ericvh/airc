@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use airc_api::api::Request;
+use airc_api::api::{Request, op};
 use airc_api::text;
 use airc_net::Relays;
 use airc_state::Paths;
@@ -37,7 +37,7 @@ pub(super) fn execute(
             return registration(session, channel, addr, None);
         }
         MailboxCommand::Retry { channel, addr } => {
-            let value = session.call(Request::MailboxRetry { channel, addr })?;
+            let value = session.call(Request::MailboxRetry(op::MailboxRetry { channel, addr }))?;
             return Ok(CommandOutput::Buffered(Output::single(
                 value,
                 String::new(),
@@ -52,12 +52,12 @@ pub(super) fn execute(
         } else {
             "Removed mailbox with"
         },
-        session.call(Request::MailboxSet {
+        session.call(Request::MailboxSet(op::MailboxSet {
             channel: scope.channel,
             addr: scope.addr,
             enabled,
             idem: scope.idem.idem,
-        })?,
+        }))?,
     )
     .map(CommandOutput::Buffered)
 }
@@ -73,7 +73,11 @@ fn registration(
     } else {
         "Withdrew mailbox registration"
     };
-    let value = session.call(Request::MailboxRegister { channel, addr, key })?;
+    let value = session.call(Request::MailboxRegister(op::MailboxRegister {
+        channel,
+        addr,
+        key,
+    }))?;
     Ok(CommandOutput::Buffered(Output::single(
         value,
         String::new(),

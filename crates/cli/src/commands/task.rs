@@ -40,14 +40,14 @@ pub(super) fn execute(
             ..
         } => written(
             "Requested task",
-            session.call(Request::TaskRequest {
+            session.call(Request::TaskRequest(api::op::TaskRequest {
                 channel,
                 text: text_argument(text.unwrap_or_default())?,
                 mentions: mention,
                 deadline_ms: deadline_in
                     .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000))),
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         TaskCommand::Progress {
             channel,
@@ -58,13 +58,13 @@ pub(super) fn execute(
             ..
         } => written(
             "Reported progress with",
-            session.call(Request::TaskProgress {
+            session.call(Request::TaskProgress(api::op::TaskProgress {
                 channel,
                 task: task.unwrap_or_default(),
                 text: text_argument(text.unwrap_or_default())?,
                 mentions: mention,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         TaskCommand::Result {
             channel,
@@ -76,14 +76,14 @@ pub(super) fn execute(
             ..
         } => written(
             "Reported the result with",
-            session.call(Request::TaskResult {
+            session.call(Request::TaskResult(api::op::TaskResult {
                 channel,
                 task: task.unwrap_or_default(),
                 success: !failed,
                 text: text_argument(text.unwrap_or_default())?,
                 mentions: mention,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         TaskCommand::Cancel {
             channel,
@@ -91,14 +91,14 @@ pub(super) fn execute(
             idem,
         } => written(
             "Cancelled with",
-            session.call(Request::TaskCancel {
+            session.call(Request::TaskCancel(api::op::TaskCancel {
                 channel,
                 task,
                 idem: idem.idem,
-            })?,
+            }))?,
         ),
         TaskCommand::List { channel, state } => {
-            let value = session.call(Request::TaskList {
+            let value = session.call(Request::TaskList(api::op::TaskList {
                 channel,
                 state: state.map(|state| match state {
                     TaskStateArg::Open => api::TaskState::Open,
@@ -106,7 +106,7 @@ pub(super) fn execute(
                     TaskStateArg::Failed => api::TaskState::Failed,
                     TaskStateArg::Cancelled => api::TaskState::Cancelled,
                 }),
-            })?;
+            }))?;
             let tasks: Vec<api::Task> = list(&value, "tasks")?;
             let state = |task: &api::Task| api::name(&task.state);
             let lines: Vec<String> = tasks
@@ -129,7 +129,11 @@ pub(super) fn execute(
                         state(task),
                         task.request.author.clone(),
                         task.request.owner.clone(),
-                        optional(task.request.author_kind.as_deref()),
+                        optional(
+                            task.request
+                                .author_kind
+                                .map(airc_api::api::AssertedKind::as_str),
+                        ),
                         task.deadline_ms
                             .map_or_else(|| "-".to_owned(), |ms| ms.to_string()),
                         task.progress.to_string(),

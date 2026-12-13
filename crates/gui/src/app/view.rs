@@ -470,15 +470,18 @@ impl Chat {
             });
             let ignores = crate::ignores::known(&self.app.ignores)
                 .filter(|_| self.app.online && self.app.pending_write.is_none());
+            let access = crate::thread::Access {
+                can_write,
+                pending: self.app.pending_write.is_some(),
+                toolbar_blocked: self.app.channel_window.is_some() || self.app.settings.is_some(),
+                ignores,
+            };
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
                 &people,
                 draft,
-                can_write,
-                self.app.pending_write.is_some(),
-                self.app.channel_window.is_some() || self.app.settings.is_some(),
-                ignores,
+                access,
                 &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
@@ -743,17 +746,19 @@ impl Chat {
                     reply_to: None,
                 };
                 let draft = self.app.drafts.entry(destination.clone()).or_default();
-                let enabled = can_write && self.app.pending_write.is_none();
+                let writing = composer::Writing {
+                    can_write,
+                    pending: self.app.pending_write.is_some(),
+                    channel_tasks: can_write && group && stream.sub.is_none(),
+                    hint: &hint,
+                    reason: reply_disabled,
+                };
                 let focus = std::mem::take(&mut self.app.focus_composer);
                 if let Some(action) = composer::show(
                     ui,
                     draft,
                     &people,
-                    enabled,
-                    can_write,
-                    can_write && group && stream.sub.is_none(),
-                    &hint,
-                    reply_disabled,
+                    writing,
                     focus,
                     Id::unique("send-message"),
                 ) {
@@ -1061,8 +1066,5 @@ impl Chat {
 /// The first line of a pending message, at most 80 characters.
 fn short_text(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
-    match line.char_indices().nth(80) {
-        Some((at, _)) => format!("{}…", &line[..at]),
-        None => line.to_owned(),
-    }
+    theme::cut_chars(line, 80, str::to_owned)
 }

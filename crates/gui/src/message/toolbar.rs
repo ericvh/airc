@@ -220,7 +220,12 @@ impl<'a> Toolbar<'a> {
                         .and_then(|saved| saved.remind_ms);
                     let label = reminder.map_or_else(
                         || "Add a reminder".to_owned(),
-                        |at| format!("Change reminder · {}", crate::later::local_time(at)),
+                        |at| {
+                            format!(
+                                "Change reminder · {}",
+                                crate::later::local_time(ui.ctx(), at)
+                            )
+                        },
                     );
                     let clock = Icon::Clock.control(
                         ui,
@@ -727,7 +732,7 @@ mod tests {
                 |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label),
             )
         };
-        let label = format!("Change reminder · {}", crate::later::local_time(at));
+        let label = format!("Change reminder · {}", crate::later::local_time(&ctx, at));
         assert!(!has_text(&frame(Vec::new()), &label));
         ctx.memory_mut(|memory| memory.request_focus(Button::Remind.id(id)));
         frame(Vec::new());

@@ -196,7 +196,7 @@ impl Inspector {
                 ui.label(format!(
                     "{} · {} · #{}",
                     self.view.legend()[category],
-                    theme::time(event.at_ms, "%H:%M:%S%.3f"),
+                    crate::time::stamp(event.at_ms),
                     seq
                 ));
             });
@@ -636,7 +636,7 @@ impl Inspector {
     pub(super) fn timeline(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.set_height(CONTROL_SIZE.y);
-            ui.label(caption(theme::time(self.at(), "%H:%M:%S")));
+            ui.label(caption(crate::time::stamp(self.at())));
             let width = ui.available_width() - CONTROL_SIZE.x - ui.spacing().item_spacing.x;
             let (rect, response) =
                 ui.allocate_exact_size(vec2(width.max(70.), 26.), Sense::click_and_drag());

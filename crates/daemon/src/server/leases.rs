@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, identity_arg, kind_out, message, text};
+use super::{Shared, api, channel, identity_arg, kind_out, message, text};
 
 fn contract_out(contract: airc_node::Contract) -> api::Contract {
     let declaration = contract.declaration;
@@ -64,74 +64,96 @@ fn contract_out(contract: airc_node::Contract) -> api::Contract {
 }
 
 impl Shared {
-    pub(super) fn handle_lease(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::ContractDeclare {
-                channel,
+    pub(super) fn handle_contract_declare(
+        &self,
+        api::op::ContractDeclare {
+            channel,
+            name,
+            arbiter,
+            slots,
+            lease_ms,
+            margin_ms,
+            idem,
+        }: api::op::ContractDeclare,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let declaration = airc_proto::Declaration {
+                arbiter: identity_arg(&arbiter, "arbiter identity")?,
                 name,
-                arbiter,
                 slots,
                 lease_ms,
                 margin_ms,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let declaration = airc_proto::Declaration {
-                    arbiter: identity_arg(&arbiter, "arbiter identity")?,
-                    name,
-                    slots,
-                    lease_ms,
-                    margin_ms,
-                };
-                node.declare(me, id, declaration, key, at)
-                    .map_err(super::node_error)
-            }),
-            Request::ContractList { channel: token } => {
-                let contracts = self
-                    .core()
-                    .node
-                    .contracts(&self.me, &channel(&token)?)
-                    .map_err(super::node_error)?
-                    .into_iter()
-                    .map(contract_out)
-                    .collect::<Vec<_>>();
-                Ok(json!({ "contracts": contracts }))
-            }
-            Request::LeaseRequest {
-                channel,
-                contract,
-                token,
-                auto_renew,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let request = airc_node::LeaseRequest {
-                    contract: &message(&contract)?,
-                    token: &token,
-                    renew: auto_renew,
-                };
-                node.lease_request(me, id, request, key, at)
-                    .map_err(super::node_error)
-            }),
-            Request::LeaseRenew {
-                channel,
-                contract,
-                request,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let (contract, request) = (message(&contract)?, message(&request)?);
-                node.lease_renew(me, id, &contract, &request, key, at)
-                    .map_err(super::node_error)
-            }),
-            Request::LeaseRelease {
-                channel,
-                contract,
-                request,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let (contract, request) = (message(&contract)?, message(&request)?);
-                node.lease_release(me, id, &contract, &request, key, at)
-                    .map_err(super::node_error)
-            }),
-            _ => unreachable!("request belongs to the lease dispatcher"),
-        }
+            };
+            node.declare(me, id, declaration, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_contract_list(
+        &self,
+        api::op::ContractList { channel: token }: api::op::ContractList,
+    ) -> Result<Value, api::Error> {
+        let contracts = self
+            .core()
+            .node
+            .contracts(&self.me, &channel(&token)?)
+            .map_err(super::node_error)?
+            .into_iter()
+            .map(contract_out)
+            .collect::<Vec<_>>();
+        Ok(json!({ "contracts": contracts }))
+    }
+
+    pub(super) fn handle_lease_request(
+        &self,
+        api::op::LeaseRequest {
+            channel,
+            contract,
+            token,
+            auto_renew,
+            idem,
+        }: api::op::LeaseRequest,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let request = airc_node::LeaseRequest {
+                contract: &message(&contract)?,
+                token: &token,
+                renew: auto_renew,
+            };
+            node.lease_request(me, id, request, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_lease_renew(
+        &self,
+        api::op::LeaseRenew {
+            channel,
+            contract,
+            request,
+            idem,
+        }: api::op::LeaseRenew,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let (contract, request) = (message(&contract)?, message(&request)?);
+            node.lease_renew(me, id, &contract, &request, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_lease_release(
+        &self,
+        api::op::LeaseRelease {
+            channel,
+            contract,
+            request,
+            idem,
+        }: api::op::LeaseRelease,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let (contract, request) = (message(&contract)?, message(&request)?);
+            node.lease_release(me, id, &contract, &request, key, at)
+                .map_err(super::node_error)
+        })
     }
 }

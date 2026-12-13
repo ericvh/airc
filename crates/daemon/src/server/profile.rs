@@ -4,7 +4,7 @@ use airc_crypto::PublicKey;
 use airc_proto::{Avatar, AvatarFormat, Body, ChannelId, IdemKey, ParticipantKind};
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, channel, identity_arg, now, result, text};
+use super::{Core, Shared, api, channel, identity_arg, now, result, text};
 use crate::identity::Identity;
 
 /// Ticks between attempts to publish the profile where it is missing.
@@ -92,65 +92,110 @@ fn revision_key(nonce: [u8; 7], tag: u8, revision: u64) -> IdemKey {
 }
 
 impl Shared {
-    pub(super) fn handle_profile(&self, request: Request) -> Result<Value, api::Error> {
-        match request {
-            Request::CardSet {
-                channel: token,
-                display_name,
-                kind,
-                model,
-                skills,
-                about,
-                avatar,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let card = {
-                    let core = self.core();
-                    card_body(
-                        self.acting(&core)?,
-                        &api::ProfileCard {
-                            display_name,
-                            kind,
-                            model,
-                            skills,
-                            about,
-                            avatar,
-                        },
-                    )?
-                };
-                self.author(&id, Body::Card(card), key.as_deref())
-            }
-            Request::CardList { channel: token } => {
-                let id = channel(&token)?;
-                let mut core = self.core();
-                let cards = self.cards(&mut core, &id)?;
-                Ok(json!({ "cards": cards }))
-            }
-            Request::CardGet {
-                channel: token,
-                identity,
-            } => self.card_get(&token, &identity),
-            Request::AvatarGet {
-                channel: token,
-                identity,
-            } => self.avatar_get(&token, &identity),
-            Request::ParticipantGet { identity } => self.participant_get(&identity),
-            Request::StatusSet {
-                channel: token,
-                status,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let status = status_body(&status)?;
-                self.author(&id, Body::Status(status), key.as_deref())
-            }
-            Request::StatusList { channel: token } => self.status_list(&token),
-            Request::ProfileGet => self.profile_get(),
-            Request::ProfileSet { card } => self.profile_set(card),
-            Request::ProfileStatus { status } => self.profile_status(status),
-            _ => unreachable!("request belongs to the profile dispatcher"),
-        }
+    pub(super) fn handle_card_set(
+        &self,
+        api::op::CardSet {
+            channel: token,
+            display_name,
+            kind,
+            model,
+            skills,
+            about,
+            avatar,
+            idem: key,
+        }: api::op::CardSet,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let card = {
+            let core = self.core();
+            card_body(
+                self.acting(&core)?,
+                &api::ProfileCard {
+                    display_name,
+                    kind,
+                    model,
+                    skills,
+                    about,
+                    avatar,
+                },
+            )?
+        };
+        self.author(&id, Body::Card(card), key.as_deref())
+    }
+
+    pub(super) fn handle_card_list(
+        &self,
+        api::op::CardList { channel: token }: api::op::CardList,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let mut core = self.core();
+        let cards = self.cards(&mut core, &id)?;
+        Ok(json!({ "cards": cards }))
+    }
+
+    pub(super) fn handle_card_get(
+        &self,
+        api::op::CardGet {
+            channel: token,
+            identity,
+        }: api::op::CardGet,
+    ) -> Result<Value, api::Error> {
+        self.card_get(&token, &identity)
+    }
+
+    pub(super) fn handle_avatar_get(
+        &self,
+        api::op::AvatarGet {
+            channel: token,
+            identity,
+        }: api::op::AvatarGet,
+    ) -> Result<Value, api::Error> {
+        self.avatar_get(&token, &identity)
+    }
+
+    pub(super) fn handle_participant_get(
+        &self,
+        api::op::ParticipantGet { identity }: api::op::ParticipantGet,
+    ) -> Result<Value, api::Error> {
+        self.participant_get(&identity)
+    }
+
+    pub(super) fn handle_status_set(
+        &self,
+        api::op::StatusSet {
+            channel: token,
+            status,
+            idem: key,
+        }: api::op::StatusSet,
+    ) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let status = status_body(&status)?;
+        self.author(&id, Body::Status(status), key.as_deref())
+    }
+
+    pub(super) fn handle_status_list(
+        &self,
+        api::op::StatusList { channel: token }: api::op::StatusList,
+    ) -> Result<Value, api::Error> {
+        self.status_list(&token)
+    }
+
+    pub(super) fn handle_profile_get(&self) -> Result<Value, api::Error> {
+        self.profile_get()
+    }
+
+    pub(super) fn handle_profile_set(
+        &self,
+        api::op::ProfileSet { card }: api::op::ProfileSet,
+    ) -> Result<Value, api::Error> {
+        self.profile_set(card)
+    }
+
+    pub(super) fn handle_profile_status(
+        &self,
+        api::op::ProfileStatus { status }: api::op::ProfileStatus,
+    ) -> Result<Value, api::Error> {
+        self.profile_status(status)
     }
 
     /// The latest card of `identity` in the channel `token`.
@@ -163,7 +208,10 @@ impl Shared {
             .into_iter()
             .find(|card| card.identity == identity)
             .ok_or_else(|| {
-                api::Error::new("not_found", "that identity has no card in the channel")
+                api::Error::new(
+                    api::code::NOT_FOUND,
+                    "that identity has no card in the channel",
+                )
             })?;
         result(card)
     }
@@ -250,7 +298,9 @@ impl Shared {
             .latest_card(&self.me, &id, &identity)
             .map_err(super::node_error)?
             .and_then(|card| card.avatar)
-            .ok_or_else(|| api::Error::new("not_found", "that identity's card has no avatar"))?;
+            .ok_or_else(|| {
+                api::Error::new(api::code::NOT_FOUND, "that identity's card has no avatar")
+            })?;
         result(api::AvatarData {
             identity: text::identity(&identity),
             info: avatar_info(&avatar),

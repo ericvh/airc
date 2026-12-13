@@ -29,10 +29,7 @@ impl Details {
                     .color(presentation.tone),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(caption(theme::time(
-                    message.timestamp_ms,
-                    "%d %b %Y · %H:%M:%S UTC",
-                )));
+                ui.label(caption(crate::time::utc_second(message.timestamp_ms)));
             });
         });
 
@@ -102,8 +99,8 @@ impl Details {
             self.identifier(ui, "Message ID", Some((&message.id, "Copy message ID")));
         });
 
-        if let Some(kind) = &message.author_kind {
-            ui.label(caption(format!("Owner claims {}", literal(kind, false))));
+        if let Some(kind) = message.author_kind {
+            ui.label(caption(format!("Owner claims {}", kind.as_str())));
         }
 
         if !message.attachments.is_empty() {
@@ -153,7 +150,7 @@ impl Details {
         let display = if self.full_ids {
             safe_value
         } else {
-            abbreviated(&safe_value)
+            theme::abbreviate(&safe_value)
         };
         let mut job = LayoutJob::simple(
             display,
@@ -236,29 +233,10 @@ fn row_separator(ui: &mut Ui) {
     );
 }
 
-fn abbreviated(value: &str) -> String {
-    if value.len() > 26
-        && let (Some(start), Some(end)) = (value.get(..16), value.get(value.len() - 8..))
-    {
-        format!("{start}…{end}")
-    } else {
-        value.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::{CentralPanel, Context, Event, Modifiers, OutputCommand, PointerButton, RawInput};
-
-    #[test]
-    fn identifier_preview_keeps_the_prefix_and_suffix() {
-        assert_eq!(
-            abbreviated("0001:8df7bd84a30b767c724b786afc6cb807178cf4c3bce18729348dec563c53e9c4"),
-            "0001:8df7bd84a30…3c53e9c4"
-        );
-        assert_eq!(abbreviated("msg:1234"), "msg:1234");
-    }
 
     #[test]
     fn copy_control_returns_the_full_identifier() {

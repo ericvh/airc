@@ -7,7 +7,7 @@ use airc_node::{Item, Node, SocialActor};
 use airc_proto::{Body, ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Core, Request, Shared, api, channel, identity_arg, message, result, text};
+use super::{Core, Shared, api, channel, identity_arg, message, result, text};
 use api::IgnoreScope;
 
 /// The acting identity's rules for one channel, resolved to the same keys
@@ -94,10 +94,19 @@ impl Shared {
         unread.saturating_sub(hidden)
     }
 
-    pub(super) fn handle_ignore(&self, request: Request) -> Result<Value, api::Error> {
+    pub(super) fn handle_ignore_set(&self, set: api::op::IgnoreSet) -> Result<Value, api::Error> {
+        self.ignores(Some(set))
+    }
+
+    pub(super) fn handle_ignore_list(&self) -> Result<Value, api::Error> {
+        self.ignores(None)
+    }
+
+    /// Applies `set`, if given, and lists the acting identity's ignore rules.
+    fn ignores(&self, set: Option<api::op::IgnoreSet>) -> Result<Value, api::Error> {
         let mut core = self.core();
         let acting = text::identity(&self.me);
-        if let Request::IgnoreSet { scope, active } = request {
+        if let Some(api::op::IgnoreSet { scope, active }) = set {
             let scope = self.normalize_ignore(&mut core, scope, active)?;
             let held = core.saved.ignores.get(&acting);
             if held.is_some_and(|held| held.contains(&scope)) != active {
@@ -178,7 +187,7 @@ impl Shared {
                         .filter(is_chat)
                         .ok_or_else(|| {
                             api::Error::new(
-                                "not_found",
+                                api::code::NOT_FOUND,
                                 "chat message is unavailable in local history",
                             )
                         })?;

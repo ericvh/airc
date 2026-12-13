@@ -2,7 +2,7 @@
 //! mentions, or as an image attachment, a draft run as a slash command,
 //! and images staged from the file chooser.
 
-use airc_api::api::{Request, StatusText};
+use airc_api::api::{Request, StatusText, op};
 
 use crate::attachment::{self, Destination};
 use crate::commands::Command;
@@ -202,7 +202,7 @@ impl Chat {
                 } else if !text.trim().is_empty() {
                     draft
                         .retry
-                        .prepare(Request::MessageSend {
+                        .prepare(Request::MessageSend(op::MessageSend {
                             channel: target.stream.channel.clone(),
                             sub: target.stream.sub.clone(),
                             mentions: countdown_mentions.unwrap_or_else(|| {
@@ -211,7 +211,7 @@ impl Chat {
                             text,
                             reply_to: target.reply_to,
                             idem: None,
-                        })
+                        }))
                         .map(Query::Write)
                 } else {
                     return;
@@ -260,12 +260,12 @@ impl Chat {
                         return Err(unavailable());
                     }
                     self.begin_write(
-                        Request::ProfileStatus {
+                        Request::ProfileStatus(op::ProfileStatus {
                             status: StatusText {
                                 text: argument.to_owned(),
                                 ..StatusText::default()
                             },
-                        },
+                        }),
                         PendingWrite::Profile,
                     );
                 }

@@ -6,7 +6,7 @@ use airc_proto::{
 };
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, identity_arg, kind_out, message};
+use super::{Shared, api, channel, identity_arg, kind_out, message};
 use crate::text;
 
 fn declaration(
@@ -176,143 +176,206 @@ impl Shared {
         })
     }
 
-    pub(super) fn handle_quorum(&self, request: Request) -> Result<Value, api::Error> {
-        let request_lease =
-            |token: &str, contract: &str, request, auto_renew, key: Option<&str>| {
-                self.write(token, key, |node, me, id, key, at| {
-                    let lease = airc_node::QuorumLeaseRequest {
-                        contract: &message(contract)?,
-                        request,
-                        auto_renew,
-                    };
-                    node.request_quorum_lease(me, id, lease, key, at)
-                        .map_err(super::node_error)
-                })
+    /// Requests, renews, or releases a quorum lease.
+    fn request_lease(
+        &self,
+        token: &str,
+        contract: &str,
+        request: QuorumRequest,
+        auto_renew: bool,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(token, key, |node, me, id, key, at| {
+            let lease = airc_node::QuorumLeaseRequest {
+                contract: &message(contract)?,
+                request,
+                auto_renew,
             };
-        match request {
-            Request::VoteDeclare {
-                channel,
-                name,
-                deadline_ms,
-                options,
-                idem,
-            } => {
-                let spec = declaration(name, options, QuorumKind::Vote { deadline_ms })?;
-                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    node.declare_quorum(me, id, spec, key, at)
-                        .map_err(super::node_error)
-                })
-            }
-            Request::QuorumDeclare {
-                channel,
-                name,
+            node.request_quorum_lease(me, id, lease, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    /// Lists the quorums of a channel, or its votes alone.
+    fn list_quorums(&self, token: String, votes: bool) -> Result<Value, api::Error> {
+        let id = channel(&token)?;
+        let quorums: Vec<_> = self
+            .core()
+            .node
+            .quorums(&self.me, &id)
+            .map_err(super::node_error)?
+            .into_iter()
+            .filter(|state| !votes || is_vote(state))
+            .map(quorum_out)
+            .collect();
+        Ok(json!({ "quorums": quorums }))
+    }
+
+    pub(super) fn handle_vote_declare(
+        &self,
+        api::op::VoteDeclare {
+            channel,
+            name,
+            deadline_ms,
+            options,
+            idem,
+        }: api::op::VoteDeclare,
+    ) -> Result<Value, api::Error> {
+        let spec = declaration(name, options, QuorumKind::Vote { deadline_ms })?;
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            node.declare_quorum(me, id, spec, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_quorum_declare(
+        &self,
+        api::op::QuorumDeclare {
+            channel,
+            name,
+            slots,
+            lease_ms,
+            margin_ms,
+            options,
+            idem,
+        }: api::op::QuorumDeclare,
+    ) -> Result<Value, api::Error> {
+        let spec = declaration(
+            name,
+            options,
+            QuorumKind::Leases {
                 slots,
                 lease_ms,
                 margin_ms,
-                options,
-                idem,
-            } => {
-                let spec = declaration(
-                    name,
-                    options,
-                    QuorumKind::Leases {
-                        slots,
-                        lease_ms,
-                        margin_ms,
-                    },
-                )?;
-                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                    node.declare_quorum(me, id, spec, key, at)
-                        .map_err(super::node_error)
-                })
-            }
-            Request::VoteCast {
-                channel,
-                contract,
-                approve,
-                idem,
-            } => self.cast_ballot(&channel, &contract, None, approve, idem.as_deref()),
-            Request::VoteCastInEpoch {
-                channel,
-                contract,
-                epoch,
-                approve,
-                idem,
-            } => self.cast_ballot(&channel, &contract, Some(&epoch), approve, idem.as_deref()),
-            request @ (Request::QuorumList { .. } | Request::VoteList { .. }) => {
-                let (token, votes) = match request {
-                    Request::VoteList { channel } => (channel, true),
-                    Request::QuorumList { channel } => (channel, false),
-                    _ => unreachable!("a quorum or vote list"),
-                };
-                let id = channel(&token)?;
-                let quorums: Vec<_> = self
-                    .core()
-                    .node
-                    .quorums(&self.me, &id)
-                    .map_err(super::node_error)?
-                    .into_iter()
-                    .filter(|state| !votes || is_vote(state))
-                    .map(quorum_out)
-                    .collect();
-                Ok(json!({ "quorums": quorums }))
-            }
-            Request::QuorumAcquire {
-                channel,
-                contract,
-                token,
-                auto_renew,
-                idem,
-            } => request_lease(
-                &channel,
-                &contract,
-                QuorumRequest::Acquire(token),
-                auto_renew,
-                idem.as_deref(),
-            ),
-            Request::QuorumRenew {
-                channel,
-                contract,
-                grant,
-                idem,
-            } => request_lease(
-                &channel,
-                &contract,
-                QuorumRequest::Renew(message(&grant)?),
-                false,
-                idem.as_deref(),
-            ),
-            Request::QuorumRelease {
-                channel,
-                contract,
-                grant,
-                idem,
-            } => request_lease(
-                &channel,
-                &contract,
-                QuorumRequest::Release(message(&grant)?),
-                false,
-                idem.as_deref(),
-            ),
-            Request::QuorumPropose {
-                channel,
-                contract,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                node.propose_quorum(me, id, &message(&contract)?, key, at)
-                    .map_err(super::node_error)
-            }),
-            Request::QuorumAck {
-                channel,
-                contract,
-                candidate,
-                idem,
-            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
-                let (contract, candidate) = (message(&contract)?, message(&candidate)?);
-                node.acknowledge_quorum(me, id, &contract, &candidate, key, at)
-                    .map_err(super::node_error)
-            }),
-            _ => unreachable!("only quorum operations are dispatched here"),
-        }
+            },
+        )?;
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            node.declare_quorum(me, id, spec, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_vote_cast(
+        &self,
+        api::op::VoteCast {
+            channel,
+            contract,
+            approve,
+            idem,
+        }: api::op::VoteCast,
+    ) -> Result<Value, api::Error> {
+        self.cast_ballot(&channel, &contract, None, approve, idem.as_deref())
+    }
+
+    pub(super) fn handle_vote_cast_in_epoch(
+        &self,
+        api::op::VoteCastInEpoch {
+            channel,
+            contract,
+            epoch,
+            approve,
+            idem,
+        }: api::op::VoteCastInEpoch,
+    ) -> Result<Value, api::Error> {
+        self.cast_ballot(&channel, &contract, Some(&epoch), approve, idem.as_deref())
+    }
+
+    pub(super) fn handle_vote_list(
+        &self,
+        api::op::VoteList { channel }: api::op::VoteList,
+    ) -> Result<Value, api::Error> {
+        self.list_quorums(channel, true)
+    }
+
+    pub(super) fn handle_quorum_list(
+        &self,
+        api::op::QuorumList { channel }: api::op::QuorumList,
+    ) -> Result<Value, api::Error> {
+        self.list_quorums(channel, false)
+    }
+
+    pub(super) fn handle_quorum_acquire(
+        &self,
+        api::op::QuorumAcquire {
+            channel,
+            contract,
+            token,
+            auto_renew,
+            idem,
+        }: api::op::QuorumAcquire,
+    ) -> Result<Value, api::Error> {
+        self.request_lease(
+            &channel,
+            &contract,
+            QuorumRequest::Acquire(token),
+            auto_renew,
+            idem.as_deref(),
+        )
+    }
+
+    pub(super) fn handle_quorum_renew(
+        &self,
+        api::op::QuorumRenew {
+            channel,
+            contract,
+            grant,
+            idem,
+        }: api::op::QuorumRenew,
+    ) -> Result<Value, api::Error> {
+        self.request_lease(
+            &channel,
+            &contract,
+            QuorumRequest::Renew(message(&grant)?),
+            false,
+            idem.as_deref(),
+        )
+    }
+
+    pub(super) fn handle_quorum_release(
+        &self,
+        api::op::QuorumRelease {
+            channel,
+            contract,
+            grant,
+            idem,
+        }: api::op::QuorumRelease,
+    ) -> Result<Value, api::Error> {
+        self.request_lease(
+            &channel,
+            &contract,
+            QuorumRequest::Release(message(&grant)?),
+            false,
+            idem.as_deref(),
+        )
+    }
+
+    pub(super) fn handle_quorum_propose(
+        &self,
+        api::op::QuorumPropose {
+            channel,
+            contract,
+            idem,
+        }: api::op::QuorumPropose,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            node.propose_quorum(me, id, &message(&contract)?, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    pub(super) fn handle_quorum_ack(
+        &self,
+        api::op::QuorumAck {
+            channel,
+            contract,
+            candidate,
+            idem,
+        }: api::op::QuorumAck,
+    ) -> Result<Value, api::Error> {
+        self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+            let (contract, candidate) = (message(&contract)?, message(&candidate)?);
+            node.acknowledge_quorum(me, id, &contract, &candidate, key, at)
+                .map_err(super::node_error)
+        })
     }
 }
