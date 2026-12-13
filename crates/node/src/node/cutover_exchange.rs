@@ -21,19 +21,16 @@ use airc_proto::migration::{
 use airc_proto::{ChannelId, decode_strict, encode, limits};
 
 use super::Node;
-use super::exchange::{PULL_TIMEOUT_MS, RateWindow, evidence_page};
+use super::exchange::{
+    MAX_PULLS, PAGES_PER_WINDOW, PULL_TIMEOUT_MS, Page, Progress, RateWindow, Received,
+    evidence_page,
+};
 use super::succession::CutoverEvidence;
 use super::sync::peer_signers;
 
-/// Evidence transfers in flight at once, across every peer.
-const MAX_PULLS: usize = 2;
-/// Pages one peer is answered in each window.
-const PAGES_PER_WINDOW: u8 = 8;
-
 struct Pull {
     source: ChannelId,
-    total: Option<u32>,
-    bytes: Vec<u8>,
+    received: Received,
     last_progress_ms: u64,
 }
 
@@ -118,8 +115,7 @@ impl Node {
                         (from.clone(), cutover.clone()),
                         Pull {
                             source: source.clone(),
-                            total: None,
-                            bytes: Vec::new(),
+                            received: Received::default(),
                             last_progress_ms: now_ms,
                         },
                     );
@@ -163,19 +159,26 @@ impl Node {
                 offset,
                 total,
                 bytes,
-            } => self.on_cutover_page(from, source, cutover, offset, total, bytes, now_ms),
+            } => self.on_cutover_page(
+                from,
+                source,
+                cutover,
+                Page {
+                    offset,
+                    total,
+                    bytes,
+                },
+                now_ms,
+            ),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn on_cutover_page(
         &mut self,
         from: &PeerId,
         source: ChannelId,
         cutover: MigrationId,
-        offset: u32,
-        total: u32,
-        bytes: Vec<u8>,
+        page: Page,
         now_ms: u64,
     ) {
         let key = (from.clone(), cutover.clone());
@@ -186,34 +189,33 @@ impl Node {
         let Some(pull) = self.cutover_pulls.pulls.get_mut(&key) else {
             return;
         };
-        if pull.source != source
-            || bytes.is_empty()
-            || offset as usize != pull.bytes.len()
-            || pull.total.is_some_and(|known| known != total)
-        {
-            self.cutover_pulls.pulls.remove(&key);
-            return;
-        }
-        pull.total = Some(total);
-        pull.bytes.extend(bytes);
-        pull.last_progress_ms = now_ms;
-        if pull.bytes.len() < total as usize {
-            let offset = u32::try_from(pull.bytes.len()).expect("bounded by the total");
-            self.emit_migration(
-                from,
-                &MigrationExchange::Read {
-                    source,
-                    cutover,
-                    offset,
-                },
-            );
-            return;
-        }
-        let Some(pull) = self.cutover_pulls.pulls.remove(&key) else {
-            return;
+        let progress = if pull.source == source {
+            pull.received.accept(page)
+        } else {
+            None
         };
-        // Evidence that does not verify is dropped; another peer can offer it.
-        let _ = self.learn_cutover(from, &source, &cutover, &pull.bytes, now_ms);
+        match progress {
+            None => {
+                self.cutover_pulls.pulls.remove(&key);
+            }
+            Some(Progress::Next(offset)) => {
+                pull.last_progress_ms = now_ms;
+                self.emit_migration(
+                    from,
+                    &MigrationExchange::Read {
+                        source,
+                        cutover,
+                        offset,
+                    },
+                );
+            }
+            Some(Progress::Complete(bytes)) => {
+                self.cutover_pulls.pulls.remove(&key);
+                // Evidence that does not verify is dropped; another peer can
+                // offer it.
+                let _ = self.learn_cutover(from, &source, &cutover, &bytes, now_ms);
+            }
+        }
     }
 
     /// Verifies received evidence and applies it, journaling as it does.
