@@ -3,9 +3,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
-/// Encodes `value` in the canonical wire encoding (postcard).
+/// Encodes `value` in the canonical wire encoding (postcard), into a
+/// buffer of exactly its size: counting reads byte strings by length
+/// only, and growing by doubling would copy a large value several times
+/// and leave up to half its buffer unused (ADR 0089).
 pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    encode_after(Vec::new(), value)
+    encode_frame(&[], value)
 }
 
 /// Appends the canonical encoding of `value` to `prefix`.

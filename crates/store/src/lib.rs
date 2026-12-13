@@ -137,6 +137,11 @@ pub enum Change<'a> {
 pub struct Log {
     path: PathBuf,
     connection: Connection,
+    /// The compressor of checkpoints and its output, kept between
+    /// checkpoints: allocating and freeing a buffer of the compressed state
+    /// at each one leaves the freed memory with the allocator (ADR 0089).
+    compressor: Option<zstd::bulk::Compressor<'static>>,
+    compressed: Vec<u8>,
 }
 
 /// The contents of a database of version `from`, rewritten for the next
@@ -593,6 +598,8 @@ impl Log {
         let log = Self {
             path: path.to_owned(),
             connection,
+            compressor: None,
+            compressed: Vec::new(),
         };
         Ok((
             log,
@@ -752,13 +759,22 @@ impl Log {
         changes: impl IntoIterator<Item = Change<'a>>,
     ) -> Result<(), Error> {
         let sqlite = sqlite_at(&self.path);
-        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(io_at(&self.path))?;
+        let compressor = match &mut self.compressor {
+            Some(compressor) => compressor,
+            empty => empty.insert(zstd::bulk::Compressor::new(LEVEL).map_err(io_at(&self.path))?),
+        };
+        self.compressed.clear();
+        self.compressed
+            .reserve(zstd::zstd_safe::compress_bound(bytes.len()));
+        compressor
+            .compress_to_buffer(bytes, &mut self.compressed)
+            .map_err(io_at(&self.path))?;
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         transaction
             .execute(
                 "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET contents = excluded.contents",
-                [compressed],
+                [&self.compressed[..]],
             )
             .map_err(&sqlite)?;
         {
