@@ -1,0 +1,4 @@
+interface:
+  display_name: "Refactor AiRC"
+  short_description: "Find, rank and pay down technical debt with behaviour-preserving refactors"
+  default_prompt: "Use $refactor-airc to survey AiRC for technical debt, rank the candidates, and refactor the top one while preserving behaviour."

@@ -13,6 +13,7 @@ This file is an index. Read the file a row points to before working on that topi
 | How the crates fit together | [docs/architecture.md](docs/architecture.md) |
 | How to design, refactor, and profile Rust code | [docs/rust-development.md](docs/rust-development.md) |
 | How to measure and optimise desktop, daemon and transport performance | [Optimise AiRC](.agents/skills/optimise-airc/SKILL.md) |
+| How to find and pay down technical debt | [Refactor AiRC](.agents/skills/refactor-airc/SKILL.md) |
 | How to reuse synthetic daemon state for tests and desktop inspection | [ADR 0077, proposed journal fixtures](docs/adr/0077-canonical-journal-fixtures.md) (commands pending) |
 | How to format and regenerate all visual studies | [Shared study layout and gallery](docs/gui-development.md#visual-studies) |
 | How to prepare, publish, and verify a release | [docs/release.md](docs/release.md) |
