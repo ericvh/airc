@@ -107,6 +107,20 @@ pub(super) fn peer_signers<'a>(
 
 type WithProof<T> = (T, Option<KeyFingerprint>);
 
+/// How long after its author wrote it an entry received from a peer is
+/// passed on to other peers: the longest a datagram waits to be sent, 30
+/// seconds, twice over, for a few hops. An older entry, as a returning
+/// member's catch-up is, reaches each peer through that peer's own sync.
+pub const RELAY_WINDOW_MS: u64 = 2 * IN_TRANSIT_MS;
+
+/// Entries stored in one event, to be forwarded together.
+pub(super) struct QueuedPush {
+    channel: ChannelId,
+    ids: Vec<MsgId>,
+    source: Option<PeerId>,
+    now_ms: u64,
+}
+
 fn envelope_batches(envelopes: Vec<WithProof<Signed<Envelope>>>) -> Vec<WithProof<Wire>> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
@@ -919,8 +933,10 @@ impl Node {
         }
     }
 
-    /// Forwards newly stored entries to every connected endpoint that may
-    /// read them, except `source`.
+    /// Records newly stored entries for the journal and queues them to be
+    /// forwarded to every connected endpoint that may read them, except
+    /// `source`. Entries queued in one event share frames: they are sent
+    /// when the driver takes the outbound datagrams (ADR 0089).
     pub(super) fn push(
         &mut self,
         channel: &ChannelId,
@@ -934,15 +950,7 @@ impl Node {
         if !ids.is_empty() {
             self.recheck_archive_after_history(channel);
         }
-        let archive = self
-            .channels
-            .get(channel)
-            .filter(|replica| replica.is_archived())
-            .and_then(|_| {
-                self.offered_lifecycle_proof(channel)
-                    .map(|(proof, _)| proof.clone())
-            });
-        let Some(replica) = self.channels.get_mut(channel) else {
+        let Some(replica) = self.channels.get(channel) else {
             return;
         };
         for id in ids {
@@ -960,6 +968,71 @@ impl Node {
         }
         // Journal replay rebuilds the replica without authorizing transfers.
         let Some(now_ms) = now_ms else { return };
+        // An entry from a peer is passed on while it is new; an older one,
+        // as a returning member's catch-up is, reaches each other peer
+        // through that peer's own sync (ADR 0089).
+        let forwarded: Vec<MsgId> = match source {
+            None => ids.to_vec(),
+            Some(_) => ids
+                .iter()
+                .filter(|id| {
+                    replica.entry(id).is_some_and(|entry| {
+                        now_ms.saturating_sub(entry.envelope.timestamp_ms) <= RELAY_WINDOW_MS
+                    })
+                })
+                .cloned()
+                .collect(),
+        };
+        if forwarded.is_empty() {
+            return;
+        }
+        match self.pushes.last_mut() {
+            Some(queued) if &queued.channel == channel && queued.source.as_ref() == source => {
+                queued.ids.extend(forwarded);
+                queued.now_ms = now_ms;
+            }
+            _ => self.pushes.push(QueuedPush {
+                channel: channel.clone(),
+                ids: forwarded,
+                source: source.cloned(),
+                now_ms,
+            }),
+        }
+    }
+
+    /// Sends the entries [`Node::push`] queued, in the order queued.
+    pub(super) fn send_pushes(&mut self) {
+        for queued in std::mem::take(&mut self.pushes) {
+            self.send_push(
+                &queued.channel,
+                &queued.ids,
+                queued.source.as_ref(),
+                queued.now_ms,
+            );
+        }
+    }
+
+    fn send_push(
+        &mut self,
+        channel: &ChannelId,
+        ids: &[MsgId],
+        source: Option<&PeerId>,
+        now_ms: u64,
+    ) {
+        if !self.mailbox_tracks(channel) {
+            return;
+        }
+        let archive = self
+            .channels
+            .get(channel)
+            .filter(|replica| replica.is_archived())
+            .and_then(|_| {
+                self.offered_lifecycle_proof(channel)
+                    .map(|(proof, _)| proof.clone())
+            });
+        let Some(replica) = self.channels.get_mut(channel) else {
+            return;
+        };
         if self.mailbox
             && !replica.allows_authenticated_mailbox(
                 self.transport,

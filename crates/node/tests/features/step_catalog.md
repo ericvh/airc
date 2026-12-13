@@ -204,11 +204,17 @@ remains a separate step.
 | Then | `^the summary carries (no transport bindings\|transport bindings)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\w+)'s earlier responses to (\w+) (are still waiting\|have been sent)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | When | `^(\d+) minutes pass$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^the relay window passes$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 | Then | `^the answer carries (no envelopes\|envelopes\|no summary of its own\|a summary of its own)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| When | `^(\w+)'s queued frames reach (\w+) alone$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^the answer carries (\d+) envelopes? in (\d+) frames?$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
+| Then | `^(\w+) has queued (no envelopes\|envelopes) for (\w+)$` | [Simulator](../sim/behaviour/gherkin/delivery.rs) |
 
 The summary steps exchange one sync round between two participants and
 keep the answer for the `the answer carries` steps. See
-[sync pacing](sim/sync/pacing.feature).
+[sync pacing](sim/sync/pacing.feature). `queued frames reach` delivers
+what a node queued for one participant, drops the rest, and keeps those
+frames as the answer. See [forwarding](sim/sync/forwarding.feature).
 
 ## Send and read chat in channels or direct conversations
 

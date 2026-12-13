@@ -81,6 +81,7 @@ pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
+pub use sync::RELAY_WINDOW_MS;
 pub use versions::{UnsupportedSuccessor, VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -207,6 +208,9 @@ pub struct Node {
     /// When this node last sent its transport bindings to each peer, their
     /// latest expiry then, and whether the peer has shown it holds them.
     bindings_sent: BTreeMap<PeerId, sync::BindingsSent>,
+    /// Entries stored since the outbound datagrams were last taken, to be
+    /// forwarded in shared frames.
+    pushes: Vec<sync::QueuedPush>,
     /// Entries recently sent to each peer, by channel.
     in_transit: BTreeMap<(PeerId, ChannelId), sync::InTransit>,
     /// Peers whose earlier responses still wait in the driver's queue.
@@ -302,6 +306,7 @@ impl Node {
             own_rounds: BTreeMap::new(),
             saved_rows: None,
             bindings_sent: BTreeMap::new(),
+            pushes: Vec::new(),
             in_transit: BTreeMap::new(),
             bulk_waiting: BTreeSet::new(),
             pending_pages: BTreeMap::new(),
@@ -474,6 +479,7 @@ impl Node {
 
     /// Takes queued datagrams with any proof required by their authorization.
     pub fn take_outbound(&mut self) -> Vec<OutboundDatagram> {
+        self.send_pushes();
         std::mem::take(&mut self.outbox)
     }
 
@@ -483,6 +489,7 @@ impl Node {
         self.outbound_permit.revoke();
         self.outbound_permit = DatagramPermit::default();
         self.outbox.clear();
+        self.pushes.clear();
     }
 
     /// Channels this node holds a live replica of.

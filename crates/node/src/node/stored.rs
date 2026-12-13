@@ -195,7 +195,7 @@ impl Node {
     /// sent and nothing is reported as stored again.
     pub fn restore(&mut self, stored: Stored) -> crate::Result<()> {
         let envelopes = self.stored_envelopes.len();
-        let (outbox, kept) = (self.outbox.len(), self.stored.len());
+        let (outbox, pushes, kept) = (self.outbox.len(), self.pushes.len(), self.stored.len());
         match stored {
             Stored::Envelope(signed) => {
                 self.on_envelope(signed, Arrival::Written(None));
@@ -299,6 +299,7 @@ impl Node {
             }
         }
         self.outbox.truncate(outbox);
+        self.pushes.truncate(pushes);
         self.stored.truncate(kept);
         self.stored_envelopes.truncate(envelopes);
         Ok(())

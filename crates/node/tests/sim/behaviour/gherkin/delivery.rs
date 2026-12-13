@@ -341,6 +341,65 @@ fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: Str
     s.last_summary = summary;
 }
 
+#[when(regex = r"^(\w+)'s queued frames reach (\w+) alone$")]
+fn queued_frames_reach(s: &mut Scenario, sender: String, receiver: String) {
+    let c = s.channel();
+    let now = c.world.now_ms;
+    let from = c.participants[&sender].0.clone();
+    let to = c.participants[&receiver].0.clone();
+    let frames: Vec<_> = c
+        .world
+        .node(&from)
+        .take_outbox()
+        .into_iter()
+        .filter(|datagram| datagram.to == to)
+        .collect();
+    for datagram in &frames {
+        c.world.node(&to).handle(datagram, now);
+    }
+    s.last_answer = frames
+        .iter()
+        .filter_map(|datagram| Wire::from_bytes(&datagram.bytes).ok())
+        .collect();
+}
+
+#[then(regex = r"^the answer carries (\d+) envelopes? in (\d+) frames?$")]
+fn answer_frames(s: &mut Scenario, envelopes: usize, frames: usize) {
+    let batches: Vec<usize> = s
+        .last_answer
+        .iter()
+        .filter_map(|wire| match wire {
+            Wire::Envelopes(batch) => Some(batch.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        (batches.iter().sum::<usize>(), batches.len()),
+        (envelopes, frames),
+        "envelopes and frames"
+    );
+}
+
+#[then(regex = r"^(\w+) has queued (no envelopes|envelopes) for (\w+)$")]
+fn queued_envelopes(s: &mut Scenario, sender: String, state: String, receiver: String) {
+    let c = s.channel();
+    let to = c.participants[&receiver].0.clone();
+    let queued = c
+        .world
+        .node(&c.participants[&sender].0.clone())
+        .take_outbox()
+        .iter()
+        .filter(|datagram| datagram.to == to)
+        .any(|datagram| {
+            matches!(Wire::from_bytes(&datagram.bytes), Ok(Wire::Envelopes(batch)) if !batch.is_empty())
+        });
+    assert_eq!(
+        queued,
+        state == "envelopes",
+        "{sender} queued envelopes for {receiver}"
+    );
+}
+
 #[then(regex = r"^the summary carries (no transport bindings|transport bindings)$")]
 fn summary_bindings(s: &mut Scenario, content: String) {
     let bound = s.last_summary.iter().any(|wire| {
@@ -368,6 +427,13 @@ fn answer_carries(s: &mut Scenario, content: String) {
         "a summary of its own" => assert!(summary, "the answer carries no summary of its own"),
         _ => assert!(!summary, "the answer carries a summary of its own"),
     }
+}
+
+#[when(regex = r"^the relay window passes$")]
+fn relay_window_passes(s: &mut Scenario) {
+    let world = &mut s.channel().world;
+    let now = world.now_ms + airc_node::RELAY_WINDOW_MS + 1;
+    world.advance_to(now);
 }
 
 #[when(regex = r"^(\d+) minutes pass$")]

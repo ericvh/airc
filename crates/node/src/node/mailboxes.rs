@@ -518,6 +518,8 @@ mod tests {
             }),
         )
         .unwrap();
+        // A driver takes what each event queued, pushes among it.
+        node.take_outbound();
 
         let request = Datagram {
             from: peer.clone(),
