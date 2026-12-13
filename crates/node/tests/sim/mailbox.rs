@@ -141,8 +141,10 @@ fn mailbox_exchange(mut world: World) {
         },
     );
     assert!(world.node(&m).take_outbox().iter().all(|packet| {
-        matches!(Wire::from_bytes(&packet.bytes).unwrap(),
-            Wire::Sync { summaries, .. } if summaries.is_empty())
+        Wire::from_bytes(&packet.bytes)
+            .unwrap()
+            .sync_parts()
+            .is_some_and(|sync| sync.channels.is_empty())
     }));
 
     let offline_alice = world.nodes.remove(&a).unwrap();
@@ -258,7 +260,7 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
     let requests = world.node(&b).take_outbox();
     let mut batches = Vec::new();
     for packet in requests {
-        if let Wire::Sync {
+        if let Wire::NamedSync {
             bindings,
             mut summaries,
             ..
@@ -271,7 +273,7 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
             world.inject(
                 &b,
                 &a,
-                &Wire::Sync {
+                &Wire::NamedSync {
                     bindings,
                     summaries,
                     reply: true,

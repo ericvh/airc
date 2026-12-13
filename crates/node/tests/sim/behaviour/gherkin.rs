@@ -309,14 +309,13 @@ fn summaries_only(s: &mut Scenario) {
     let mut requested = false;
     let mut answered = false;
     for bytes in &s.channel().world.sent {
-        match Wire::from_bytes(bytes) {
-            Ok(Wire::Sync {
-                reply, summaries, ..
-            }) if !summaries.is_empty() => {
-                requested |= !reply;
-                answered |= reply;
+        let wire = Wire::from_bytes(bytes);
+        match (&wire, wire.as_ref().ok().and_then(Wire::sync_parts)) {
+            (_, Some(sync)) if !sync.channels.is_empty() => {
+                requested |= !sync.reply;
+                answered |= sync.reply;
             }
-            Ok(Wire::Envelopes(entries)) => panic!("resent {} envelopes", entries.len()),
+            (Ok(Wire::Envelopes(entries)), _) => panic!("resent {} envelopes", entries.len()),
             _ => {}
         }
     }

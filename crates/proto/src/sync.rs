@@ -1,4 +1,4 @@
-use airc_crypto::{KemPublicKey, PublicKey, Registry};
+use airc_crypto::{KemPublicKey, KeyFingerprint, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
@@ -19,8 +19,34 @@ pub const MIN_WIRE_VERSION: u8 = 9;
 pub const BARE_WIRE_VERSION: u8 = 10;
 
 /// First sync version whose envelope batches carry each author's key once
-/// instead of once per envelope (ADR 0089).
+/// instead of once per envelope, and whose summaries name each author by
+/// [`author_name`] instead of its key (ADR 0089).
 pub const KEYLESS_WIRE_VERSION: u8 = 11;
+
+/// Most author names [`author_name`] keeps; at the bound all are dropped.
+const MAX_AUTHOR_NAMES: usize = 4_096;
+
+/// The name of `key` in a sync 11 summary: a SHA-384 fingerprint of its
+/// suite and bytes, 48 bytes instead of up to 2 KB. Kept per process, as a
+/// round names the same authors to every peer.
+pub fn author_name(key: &PublicKey) -> KeyFingerprint {
+    type Names = std::sync::Mutex<std::collections::HashMap<PublicKey, KeyFingerprint>>;
+    static NAMES: std::sync::OnceLock<Names> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(Default::default);
+    if let Some(name) = names.lock().expect("author names").get(key) {
+        return *name;
+    }
+    let name = KeyFingerprint::of(
+        "airc/summary-author/v1",
+        &[&key.suite.0.to_be_bytes(), &key.bytes],
+    );
+    let mut held = names.lock().expect("author names");
+    if held.len() >= MAX_AUTHOR_NAMES {
+        held.clear();
+    }
+    held.insert(key.clone(), name);
+    name
+}
 
 /// Whether this build reads sync datagrams of `version` and can write them.
 pub const fn supports_wire_version(version: u8) -> bool {
@@ -294,9 +320,187 @@ pub enum Wire {
     },
     /// Answer to a fetch. The recipient may read it without retaining it.
     History(Signed<Envelope>),
+    /// [`Wire::Sync`] as sync 11 carries it: its summaries name authors by
+    /// [`author_name`]. Decoding a sync 11 datagram gives it; the receiver
+    /// resolves the names to the keys it holds ([`NamedSummary::resolve`]).
+    #[serde(skip)]
+    NamedSync {
+        /// Proof of the identities the sending endpoint speaks for.
+        bindings: Vec<Signed<TransportBinding>>,
+        /// Channels the sender shares with the receiver.
+        summaries: Vec<NamedSummary>,
+        /// Set on the answer to a round, which is not answered again.
+        reply: bool,
+    },
+}
+
+/// A [`Summary`] whose authors are named by [`author_name`]. The window's
+/// bounds keep their keys.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct NamedSummary {
+    /// The channel.
+    pub channel: ChannelId,
+    /// Held logs, as [`Summary::have`].
+    pub have: Vec<NamedLog>,
+    /// Earliest proven fork position of each forked author.
+    pub forks: std::collections::BTreeMap<KeyFingerprint, u64>,
+    /// As [`Summary::subscribed`].
+    pub subscribed: std::collections::BTreeSet<MsgId>,
+    /// As [`Summary::retain_since_ms`].
+    pub retain_since_ms: Option<u64>,
+    /// As [`Summary::retain_from_ms`].
+    pub retain_from_ms: Option<u64>,
+    /// As [`Summary::window`].
+    pub window: LogWindow,
+    /// As [`Summary::main`].
+    pub main: bool,
+    /// Positions held as a header alone, as [`Summary::bare`].
+    pub bare: Vec<NamedBare>,
+}
+
+/// An [`AuthorLog`] whose author is named by [`author_name`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct NamedLog {
+    /// The author's name.
+    pub author: KeyFingerprint,
+    /// As [`AuthorLog::ranges`].
+    pub ranges: Vec<(u64, u64)>,
+    /// As [`AuthorLog::head`].
+    pub head: MsgId,
+}
+
+/// A [`BareLog`] whose author is named by [`author_name`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct NamedBare {
+    /// The author's name.
+    pub author: KeyFingerprint,
+    /// As [`BareLog::ranges`].
+    pub ranges: Vec<(u64, u64)>,
+    /// As [`BareLog::heads`].
+    pub heads: Vec<MsgId>,
+}
+
+impl From<&Summary> for NamedSummary {
+    fn from(summary: &Summary) -> Self {
+        Self {
+            channel: summary.channel.clone(),
+            have: summary
+                .have
+                .iter()
+                .map(|log| NamedLog {
+                    author: author_name(&log.author),
+                    ranges: log.ranges.clone(),
+                    head: log.head.clone(),
+                })
+                .collect(),
+            forks: summary
+                .forks
+                .iter()
+                .map(|(author, seq)| (author_name(author), *seq))
+                .collect(),
+            subscribed: summary.subscribed.clone(),
+            retain_since_ms: summary.retain_since_ms,
+            retain_from_ms: summary.retain_from_ms,
+            window: summary.window.clone(),
+            main: summary.main,
+            bare: summary
+                .bare
+                .iter()
+                .map(|log| NamedBare {
+                    author: author_name(&log.author),
+                    ranges: log.ranges.clone(),
+                    heads: log.heads.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl NamedSummary {
+    /// The summary with each author's name replaced by the key `key` gives
+    /// for it. An author without a key is left out: the receiver holds
+    /// none of its entries, so nothing it sends or asks for depends on it.
+    /// Logs stay in the order of their keys.
+    pub fn resolve(self, key: impl Fn(&KeyFingerprint) -> Option<PublicKey>) -> Summary {
+        let mut have: Vec<AuthorLog> = self
+            .have
+            .into_iter()
+            .filter_map(|log| {
+                Some(AuthorLog {
+                    author: key(&log.author)?,
+                    ranges: log.ranges,
+                    head: log.head,
+                })
+            })
+            .collect();
+        have.sort_by(|a, b| a.author.cmp(&b.author));
+        let mut bare: Vec<BareLog> = self
+            .bare
+            .into_iter()
+            .filter_map(|log| {
+                Some(BareLog {
+                    author: key(&log.author)?,
+                    ranges: log.ranges,
+                    heads: log.heads,
+                })
+            })
+            .collect();
+        bare.sort_by(|a, b| a.author.cmp(&b.author));
+        Summary {
+            channel: self.channel,
+            have,
+            forks: self
+                .forks
+                .into_iter()
+                .filter_map(|(name, seq)| Some((key(&name)?, seq)))
+                .collect(),
+            subscribed: self.subscribed,
+            retain_since_ms: self.retain_since_ms,
+            retain_from_ms: self.retain_from_ms,
+            window: self.window,
+            main: self.main,
+            bare,
+        }
+    }
+}
+
+/// The parts of a sync message that do not depend on how its summaries
+/// name authors: [`Wire::sync_parts`].
+pub struct SyncParts<'a> {
+    /// Proof of the identities the sending endpoint speaks for.
+    pub bindings: &'a [Signed<TransportBinding>],
+    /// The channel of each summary, in order.
+    pub channels: Vec<&'a ChannelId>,
+    /// Set on the answer to a round.
+    pub reply: bool,
 }
 
 impl Wire {
+    /// The parts of a [`Wire::Sync`] or a [`Wire::NamedSync`].
+    pub fn sync_parts(&self) -> Option<SyncParts<'_>> {
+        match self {
+            Self::Sync {
+                bindings,
+                summaries,
+                reply,
+            } => Some(SyncParts {
+                bindings,
+                channels: summaries.iter().map(|summary| &summary.channel).collect(),
+                reply: *reply,
+            }),
+            Self::NamedSync {
+                bindings,
+                summaries,
+                reply,
+            } => Some(SyncParts {
+                bindings,
+                channels: summaries.iter().map(|summary| &summary.channel).collect(),
+                reply: *reply,
+            }),
+            _ => None,
+        }
+    }
+
     /// Encodes the message as a datagram: the version byte, then the
     /// canonical encoding.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
@@ -329,6 +533,28 @@ impl Wire {
                 &[version, keyless::ENVELOPES_TAG],
                 &keyless::Batch::from(batch.as_slice()),
             ),
+            Self::Sync {
+                bindings,
+                summaries,
+                reply,
+            } if version >= KEYLESS_WIRE_VERSION => encode_frame(
+                &[version, v9::SYNC_TAG],
+                &(
+                    bindings,
+                    summaries.iter().map(NamedSummary::from).collect::<Vec<_>>(),
+                    reply,
+                ),
+            ),
+            Self::NamedSync {
+                bindings,
+                summaries,
+                reply,
+            } if version >= KEYLESS_WIRE_VERSION => {
+                encode_frame(&[version, v9::SYNC_TAG], &(bindings, summaries, reply))
+            }
+            Self::NamedSync { .. } => Err(Error::Encode(
+                "named summaries need sync 11 or later".to_owned(),
+            )),
             _ => encode_frame(&[version], self),
         }
     }
@@ -345,6 +571,14 @@ impl Wire {
                 }
                 [keyless::ENVELOPES_TAG, fields @ ..] if version >= KEYLESS_WIRE_VERSION => {
                     Self::Envelopes(decode_whole::<keyless::Batch>(fields)?.envelopes()?)
+                }
+                [v9::SYNC_TAG, fields @ ..] if version >= KEYLESS_WIRE_VERSION => {
+                    let (bindings, summaries, reply) = decode_whole(fields)?;
+                    Self::NamedSync {
+                        bindings,
+                        summaries,
+                        reply,
+                    }
                 }
                 _ => decode_whole(rest)?,
             },
@@ -405,10 +639,13 @@ mod keyless {
                     let payload = signed.payload();
                     let (key, payload) = match author_span(payload) {
                         Some((start, end, author)) => {
-                            let index = keys.iter().position(|key| *key == author).unwrap_or_else(|| {
-                                keys.push(author);
-                                keys.len() - 1
-                            });
+                            let index =
+                                keys.iter()
+                                    .position(|key| *key == author)
+                                    .unwrap_or_else(|| {
+                                        keys.push(author);
+                                        keys.len() - 1
+                                    });
                             let mut cut = Vec::with_capacity(payload.len() - (end - start));
                             cut.extend_from_slice(&payload[..start]);
                             cut.extend_from_slice(&payload[end..]);

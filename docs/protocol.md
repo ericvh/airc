@@ -18,14 +18,15 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
 | 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Reads; writes to a peer that sends sync 10 or advertises it |
-| 11 | An envelope batch carries each author's key once, and each envelope's payload without it; the receiver puts the key back, so payloads, IDs and signatures are unchanged ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
+| 11 | An envelope batch carries each author's key once, and each envelope's payload without it; the receiver puts the key back, so payloads, IDs and signatures are unchanged. A summary names each author by a 48-byte fingerprint of its suite and key instead of the key; window bounds keep their keys ([ADR 0089](adr/0089-carry-text-not-overhead.md)). Not breaking | Writes |
 
 A node writes to a peer the higher of the supported sync version that
 peer last sent and the one its [release advertisement](#version-notices)
 reports, at most sync 11, and sync 11 when it knows neither. Each peer of
 a pair writes the version it last received, so the advertisement is what
 returns a pair to the newer version after one of them upgrades. Sync 10
-is sync 11 with every envelope of a batch carrying its author's key, and
+is sync 11 with every envelope of a batch carrying its author's key and
+summaries naming authors by key, and
 sync 9 is sync 10 without the summaries' bare positions; every other
 message encodes the same. A peer on sync 9 is served as before: it reports no
 bare positions, and this node's own headers held without a body it still
@@ -790,6 +791,12 @@ byte comes first, followed by the encoding.
   retention cutoff and the effective floor known to its sender. Both ends
   use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
+- Since sync 11, a summary names each author by `author_name`, a SHA-384
+  fingerprint of its suite and key, instead of the key. The receiver
+  resolves the names of the authors whose entries it holds and leaves the
+  others out: nothing it sends or asks for depends on an author it holds
+  nothing of. Window bounds keep their keys, since windows are ordered by
+  key.
 - Since sync 10, a summary also lists, per author, its bare positions as
   ranges, with the ID of the header at the end of each range: headers held
   without a body that the sender still wants (see

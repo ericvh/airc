@@ -1015,10 +1015,8 @@ fn no_lifecycle_frames(s: &mut Scenario, sender: String, receiver: String) {
         let datagram = frame.datagram;
         if datagram.to == *peer {
             assert!(!LifecycleExchange::recognizes(&datagram.bytes));
-            sync |= matches!(
-                Wire::from_bytes(&datagram.bytes),
-                Ok(Wire::Sync { reply: false, .. })
-            );
+            sync |= Wire::from_bytes(&datagram.bytes)
+                .is_ok_and(|wire| wire.sync_parts().is_some_and(|sync| !sync.reply));
         }
     }
     assert!(sync, "expected a sync request to {receiver}");

@@ -53,12 +53,11 @@ fn restore_sync(s: &mut Scenario, seconds: u64, response: String) {
     let mut requested_group = false;
     for request in c.world.node(ben).take_outbox() {
         assert_eq!(&request.to, alice);
-        if let Ok(Wire::Sync {
-            summaries, reply, ..
-        }) = Wire::from_bytes(&request.bytes)
+        if let Ok(wire) = Wire::from_bytes(&request.bytes)
+            && let Some(sync) = wire.sync_parts()
         {
-            assert!(summaries.iter().all(|summary| summary.channel == c.id));
-            requested_group |= !reply && !summaries.is_empty();
+            assert!(sync.channels.iter().all(|channel| **channel == c.id));
+            requested_group |= !sync.reply && !sync.channels.is_empty();
         }
         c.world.node(alice).handle(&request, now);
     }
@@ -344,10 +343,10 @@ fn summary_exchange(s: &mut Scenario, asker: String, answerer: String, lost: Str
 
 #[then(regex = r"^the summary carries (no transport bindings|transport bindings)$")]
 fn summary_bindings(s: &mut Scenario, content: String) {
-    let bound = s
-        .last_summary
-        .iter()
-        .any(|wire| matches!(wire, Wire::Sync { bindings, .. } if !bindings.is_empty()));
+    let bound = s.last_summary.iter().any(|wire| {
+        wire.sync_parts()
+            .is_some_and(|sync| !sync.bindings.is_empty())
+    });
     assert_eq!(bound, content == "transport bindings");
 }
 
@@ -359,10 +358,10 @@ fn answer_carries(s: &mut Scenario, content: String) {
         .last_answer
         .iter()
         .any(|wire| matches!(wire, Wire::Envelopes(batch) if !batch.is_empty()));
-    let summary = s
-        .last_answer
-        .iter()
-        .any(|wire| matches!(wire, Wire::Sync { summaries, .. } if !summaries.is_empty()));
+    let summary = s.last_answer.iter().any(|wire| {
+        wire.sync_parts()
+            .is_some_and(|sync| !sync.channels.is_empty())
+    });
     match content.as_str() {
         "no envelopes" => assert!(!envelopes, "the answer carries envelopes"),
         "envelopes" => assert!(envelopes, "the answer carries no envelopes"),

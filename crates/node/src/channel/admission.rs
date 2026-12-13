@@ -268,6 +268,7 @@ impl Channel {
     ) {
         let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let author = &envelope.author;
+        self.name_author(author);
         self.slots
             .insert((author.clone(), envelope.seq), id.clone());
         let arrival = self.order.len();

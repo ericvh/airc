@@ -354,7 +354,9 @@ impl Node {
         known_address: impl FnOnce() -> bool,
     ) {
         match wire {
-            Wire::Sync { .. } => self.versions.note_current_sync(from, version, now_ms),
+            Wire::Sync { .. } | Wire::NamedSync { .. } => {
+                self.versions.note_current_sync(from, version, now_ms);
+            }
             Wire::Envelopes(batch) => {
                 self.inspect_envelope_versions(batch, from, now_ms, known_address);
             }

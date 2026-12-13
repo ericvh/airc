@@ -213,7 +213,29 @@ impl World {
                         continue;
                     }
                     if self.sync9.contains(&datagram.from) {
-                        let wire = Wire::from_bytes(&datagram.bytes).unwrap();
+                        let mut wire = Wire::from_bytes(&datagram.bytes).unwrap();
+                        // A summary of sync 11 names authors; sync 9 needs
+                        // their keys, which the simulator knows.
+                        if let Wire::NamedSync {
+                            bindings,
+                            summaries,
+                            reply,
+                        } = wire
+                        {
+                            let keys: BTreeMap<_, _> = self
+                                .kems
+                                .keys()
+                                .map(|key| (airc_proto::author_name(key), key.clone()))
+                                .collect();
+                            wire = Wire::Sync {
+                                bindings,
+                                summaries: summaries
+                                    .into_iter()
+                                    .map(|named| named.resolve(|name| keys.get(name).cloned()))
+                                    .collect(),
+                                reply,
+                            };
+                        }
                         datagram.bytes = wire
                             .to_bytes_as(airc_proto::MIN_WIRE_VERSION)
                             .unwrap()

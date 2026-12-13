@@ -8,8 +8,9 @@ use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, SeededEntropy};
 use airc_proto::{
     AclOp, AuthorLog, BARE_WIRE_VERSION, BareLog, Body, Chain, ChannelId, Content, Envelope,
     EpochKeys, Error, FORWARD_VERSION, Grant, HistoryAccess, KEYLESS_WIRE_VERSION, KeyBundle,
-    KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed,
-    Signed, Slot, Summary, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
+    KeyUpdate, MAX_ENVELOPE_VERSION, MIN_WIRE_VERSION, Mention, MentionTarget, MsgId, Observer,
+    ParticipantKind, Role, Sealed, Signed, Slot, Summary, WIRE_VERSION, Wire, Wrap, decode_strict,
+    encode,
 };
 
 use airc_proto::verify_chain;
@@ -379,6 +380,7 @@ fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
 fn wire_messages_round_trip() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
+    let alice_key = alice.clone();
     let channel = group(&alice);
     let signed = chat(&channel, &alice, Content::text("x"))
         .seal(&secret, &registry)
@@ -415,7 +417,28 @@ fn wire_messages_round_trip() {
     ] {
         let mut bytes = wire.to_bytes().unwrap();
         assert_eq!(bytes[0], WIRE_VERSION);
-        assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
+        // Sync 11 names a summary's authors; they resolve to the same keys.
+        let decoded = match Wire::from_bytes(&bytes).unwrap() {
+            Wire::NamedSync {
+                bindings,
+                summaries,
+                reply,
+            } => Wire::Sync {
+                bindings,
+                summaries: summaries
+                    .into_iter()
+                    .map(|named| {
+                        named.resolve(|name| {
+                            (*name == airc_proto::author_name(&alice_key))
+                                .then(|| alice_key.clone())
+                        })
+                    })
+                    .collect(),
+                reply,
+            },
+            other => other,
+        };
+        assert_eq!(decoded, wire);
 
         // Sync 9 is sync 10 without the summaries' bare positions.
         let ten = wire.to_bytes_as(BARE_WIRE_VERSION).unwrap();
@@ -477,6 +500,47 @@ fn keyless_batches_carry_each_author_key_once() {
             keyless.len(),
             full.len()
         );
+    }
+}
+
+#[test]
+fn sync_11_summaries_name_authors_by_fingerprint() {
+    let registry = airc_crypto::Registry::default();
+    let suite = registry.get(airc_crypto::suites::Hybrid::ID).unwrap();
+    let keys: Vec<_> = (0..16u8)
+        .map(|seed| {
+            suite
+                .sig_keygen(&mut SeededEntropy::new(&[seed]))
+                .unwrap()
+                .1
+        })
+        .collect();
+    let channel = group(&keys[0]);
+    let summary = |authors: usize| Wire::Sync {
+        bindings: Vec::new(),
+        summaries: vec![Summary {
+            have: keys[..authors]
+                .iter()
+                .enumerate()
+                .map(|(seq, author)| AuthorLog {
+                    author: author.clone(),
+                    ranges: vec![(0, 1_000 + seq as u64)],
+                    head: MsgId(channel.digest().clone()),
+                })
+                .collect(),
+            ..Summary::empty(channel.clone())
+        }],
+        reply: false,
+    };
+    for version in [BARE_WIRE_VERSION, KEYLESS_WIRE_VERSION] {
+        let per_author = (summary(16).to_bytes_as(version).unwrap().len()
+            - summary(0).to_bytes_as(version).unwrap().len())
+            / 16;
+        if version >= KEYLESS_WIRE_VERSION {
+            assert!(per_author <= 120, "{per_author} bytes per author");
+        } else {
+            assert!(per_author > 2_000, "{per_author} bytes per author");
+        }
     }
 }
 

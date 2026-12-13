@@ -287,6 +287,7 @@ impl Channel {
         let mut keys: BTreeMap<PublicKey, PublicKey> = BTreeMap::new();
         self.slots.clear();
         self.idem.clear();
+        self.author_names.clear();
         for id in &self.order {
             let Some(entry) = self.entries.get_mut(id) else {
                 continue;
@@ -297,6 +298,10 @@ impl Channel {
                 .clone();
             if let Some(envelope) = Arc::get_mut(&mut entry.envelope) {
                 envelope.author = author.clone();
+            }
+            if keys.len() > self.author_names.len() {
+                self.author_names
+                    .insert(airc_proto::author_name(&author), author.clone());
             }
             let seq = entry.envelope.seq;
             self.slots

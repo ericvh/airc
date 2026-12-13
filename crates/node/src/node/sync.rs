@@ -543,6 +543,20 @@ impl Node {
                 summaries,
                 reply,
             } => self.on_sync(from, version, &bindings, &summaries, reply, now_ms),
+            Wire::NamedSync {
+                bindings,
+                summaries,
+                reply,
+            } => {
+                let summaries: Vec<Summary> = summaries
+                    .into_iter()
+                    .map(|named| match self.channels.get(&named.channel) {
+                        Some(replica) => named.resolve(|name| replica.author_key(name)),
+                        None => named.resolve(|_| None),
+                    })
+                    .collect();
+                self.on_sync(from, version, &bindings, &summaries, reply, now_ms)
+            }
             Wire::Envelopes(items) => {
                 let received = items.len();
                 let (mut stored, mut outcomes) = (0, BTreeMap::<&str, usize>::new());

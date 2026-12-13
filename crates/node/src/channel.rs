@@ -247,6 +247,10 @@ pub(crate) struct Channel {
     /// Reads the signed envelopes of saved entries back from their rows.
     #[serde(skip)]
     saved_rows: Option<Arc<dyn crate::SavedRows>>,
+    /// The key of each author of a held entry, by its name in a sync 11
+    /// summary.
+    #[serde(skip)]
+    author_names: HashMap<airc_crypto::KeyFingerprint, PublicKey>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -382,6 +386,7 @@ impl Channel {
             revisions: revisions::State::default(),
             summary: std::cell::OnceCell::new(),
             saved_rows: None,
+            author_names: HashMap::new(),
         }
     }
 
@@ -495,6 +500,20 @@ impl Channel {
 
     pub fn entry(&self, id: &MsgId) -> Option<&Entry> {
         self.entries.get(id)
+    }
+
+    /// The key of the author of a held entry that a sync 11 summary names
+    /// `name`.
+    pub(crate) fn author_key(&self, name: &airc_crypto::KeyFingerprint) -> Option<PublicKey> {
+        self.author_names.get(name).cloned()
+    }
+
+    /// Records the name of `author`, an author of a held entry.
+    fn name_author(&mut self, author: &PublicKey) {
+        let name = airc_proto::author_name(author);
+        self.author_names
+            .entry(name)
+            .or_insert_with(|| author.clone());
     }
 
     /// The signed envelope of entry `id`, from memory or read back from its

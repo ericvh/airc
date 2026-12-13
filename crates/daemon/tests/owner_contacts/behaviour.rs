@@ -438,10 +438,8 @@ async fn regular_sync_reply(s: &mut History) {
         loop {
             let incoming = contact.recv().await.unwrap();
             if incoming.from == watcher.peer
-                && matches!(
-                    airc_proto::Wire::from_bytes(&incoming.bytes),
-                    Ok(airc_proto::Wire::Sync { .. })
-                )
+                && airc_proto::Wire::from_bytes(&incoming.bytes)
+                    .is_ok_and(|wire| wire.sync_parts().is_some())
             {
                 break;
             }

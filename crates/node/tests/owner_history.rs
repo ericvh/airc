@@ -518,9 +518,9 @@ fn an_expired_binding_cannot_receive_fetch_sync_or_pushed_entries() {
 
         node.sync(&endpoint, now_ms).unwrap();
         assert_eq!(
-            take(&mut node)
-                .iter()
-                .any(|wire| matches!(wire, Wire::Sync { summaries, .. } if !summaries.is_empty())),
+            take(&mut node).iter().any(|wire| wire
+                .sync_parts()
+                .is_some_and(|sync| !sync.channels.is_empty())),
             live
         );
 
