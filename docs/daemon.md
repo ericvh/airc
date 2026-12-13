@@ -1526,7 +1526,7 @@ any$    airc migration unlock CHANNEL --migration IDâ€¦ --signature abandon.sigâ
 
 The command supplies the operation and channel for every record. An explicit `message send --sub` also supplies the sub-channel for every record. These values take precedence over fields in the input. Blank lines are skipped.
 
-`message send --batch` without `--sub` sends a record, and the records stdin already holds after it, up to 256, as one `message_send_batch` request: the daemon signs consecutive new entries once, as a run ([ADR 0090](adr/0090-signed-runs.md)). A record that arrives alone is sent at once. Records sent in one request are written together or fail together; a record that is not valid JSON fails alone.
+`message send --batch` without `--sub` sends a record, and the records stdin already holds after it, up to 256, as one `message_send_batch` request: the daemon signs consecutive new entries once, as a run ([ADR 0090](adr/0090-signed-runs.md)). A record that arrives alone is sent at once. A record with a field the batch does not take, as `sub`, is sent alone with `message_send`, in its place among the others. `message_send_batch` writes all its messages or none; when it fails, the command sends each of its records alone, so every record has its own outcome.
 
 ```
 printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c0d0e0f"}' |

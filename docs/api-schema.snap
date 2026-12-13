@@ -3059,7 +3059,8 @@ source: crates/cli/tests/cli/output.rs
           "messages": {
             "description": "The messages, in the order they are written: at most\n[`MAX_BATCH_MESSAGES`].",
             "items": {
-              "description": "One message of a [`MessageSendBatch`], written in the main channel.",
+              "additionalProperties": false,
+              "description": "One message of a [`MessageSendBatch`], written in the main channel. A\nfield it does not name, as `sub`, is refused rather than ignored.",
               "properties": {
                 "idem": {
                   "default": null,

@@ -202,28 +202,15 @@ impl Node {
             new.push((index, body, idem));
             ids.push(None);
         }
-        // A suite whose signatures are short signs each entry (ADR 0090).
-        let suite = self.registry.get(channel.suite())?;
-        let longest = if airc_proto::run_pays(suite, limits::MAX_RUN_ENTRIES.min(new.len())) {
-            limits::MAX_RUN_ENTRIES
-        } else {
-            1
-        };
-        for run in new.chunks(longest) {
-            let written = match run {
-                [(_, body, idem)] => vec![self.author(me, channel, body.clone(), *idem, now_ms)?],
-                run => self.write_run(
-                    me,
-                    channel,
-                    run.iter()
-                        .map(|(_, body, idem)| (body.clone(), *idem))
-                        .collect(),
-                    now_ms,
-                )?,
-            };
-            for ((index, _, _), id) in run.iter().zip(written) {
-                ids[*index] = Some(id);
-            }
+        // Every entry is sealed and signed before any is stored: a message
+        // the protocol refuses writes none of them.
+        let bodies = new
+            .iter()
+            .map(|(_, body, idem)| (body.clone(), *idem))
+            .collect();
+        let prepared = self.prepare_entries(me, channel, bodies, now_ms)?;
+        for ((index, _, _), incoming) in new.iter().zip(prepared) {
+            ids[*index] = Some(self.accept_local(channel, incoming)?);
         }
         for (index, earlier) in repeats {
             let id = ids[earlier].clone();
@@ -235,15 +222,21 @@ impl Node {
             .collect())
     }
 
-    /// Writes `run`, two or more chat messages, as consecutive entries of
-    /// `me` signed once.
-    fn write_run(
+    /// The chat messages `bodies` as the next entries of `me` in the main
+    /// stream of `channel`, sealed and signed, not yet stored. Consecutive
+    /// entries are signed once as runs of up to [`limits::MAX_RUN_ENTRIES`]
+    /// where a run carries fewer bytes than a signature for each; a run of
+    /// one is signed alone, as [`Node::author`] signs (ADR 0090).
+    fn prepare_entries(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        run: Vec<(Body, Option<IdemKey>)>,
+        bodies: Vec<(Body, Option<IdemKey>)>,
         now_ms: u64,
-    ) -> crate::Result<Vec<MsgId>> {
+    ) -> crate::Result<Vec<Incoming>> {
+        if bodies.is_empty() {
+            return Ok(Vec::new());
+        }
         self.require_lifecycle_writable(channel)?;
         let heads = self.replica(channel)?.acl_heads();
         self.own_key(me, channel, &heads)?;
@@ -254,9 +247,17 @@ impl Node {
         let draft = self.draft(me, channel, DraftKind::Next)?;
         self.own_key(me, channel, &draft.auth)?;
         let agent = self.locals[me].agent;
+        // A suite whose signatures are short signs each entry (ADR 0090).
+        let suite = self.registry.get(channel.suite())?;
+        let longest = if airc_proto::run_pays(suite, limits::MAX_RUN_ENTRIES.min(bodies.len())) {
+            limits::MAX_RUN_ENTRIES
+        } else {
+            1
+        };
+        let count = bodies.len();
         let mut prev = draft.prev.clone();
-        let mut envelopes = Vec::with_capacity(run.len());
-        for (offset, (mut body, idem)) in run.into_iter().enumerate() {
+        let mut envelopes = Vec::with_capacity(count);
+        for (offset, (mut body, idem)) in bodies.into_iter().enumerate() {
             if let Some(to) = &direct {
                 self.private_references(me, to, channel, &mut body)?;
             }
@@ -273,6 +274,14 @@ impl Node {
                 hops
             } else {
                 0
+            };
+            // The run this entry belongs to, and whether it has others.
+            let start = offset - offset % longest;
+            let in_run = (count - start).min(longest) > 1;
+            let version = if in_run {
+                RUN_ENVELOPE_VERSION
+            } else {
+                body.version()
             };
             let seq = draft.seq + offset as u64;
             let body = self.seal_body(me, channel, seq, body)?;
@@ -291,20 +300,31 @@ impl Node {
                 auth: draft.auth.clone(),
                 timestamp_ms: now_ms,
                 idem,
-                version: RUN_ENVELOPE_VERSION,
+                version,
                 ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
             };
             prev = Some(envelope.unsigned_id(&self.registry)?);
             envelopes.push(envelope);
         }
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let sealed = Envelope::seal_run(envelopes, &local.secret, &self.registry)?;
-        sealed
-            .into_iter()
-            .map(|(signed, verified)| {
-                self.accept_local(channel, Incoming::signed_here(signed, verified, now_ms))
-            })
-            .collect()
+        let mut prepared = Vec::with_capacity(count);
+        let mut envelopes = envelopes.into_iter().peekable();
+        while envelopes.peek().is_some() {
+            let run: Vec<Envelope> = envelopes.by_ref().take(longest).collect();
+            let sealed = if run.len() > 1 {
+                Envelope::seal_run(run, &local.secret, &self.registry)?
+            } else {
+                run.into_iter()
+                    .map(|envelope| envelope.seal_verified(&local.secret, &self.registry))
+                    .collect::<airc_proto::Result<_>>()?
+            };
+            prepared.extend(
+                sealed
+                    .into_iter()
+                    .map(|(signed, verified)| Incoming::signed_here(signed, verified, now_ms)),
+            );
+        }
+        Ok(prepared)
     }
 
     /// Use only local membership evidence. Looking up a third party on the

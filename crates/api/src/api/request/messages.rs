@@ -38,9 +38,11 @@ pub struct MessageSendBatch {
     pub messages: Vec<BatchMessage>,
 }
 
-/// One message of a [`MessageSendBatch`], written in the main channel.
+/// One message of a [`MessageSendBatch`], written in the main channel. A
+/// field it does not name, as `sub`, is refused rather than ignored.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
+#[serde(deny_unknown_fields)]
 pub struct BatchMessage {
     /// Message text.
     pub text: String,
