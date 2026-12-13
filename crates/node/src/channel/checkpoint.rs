@@ -268,8 +268,6 @@ pub(crate) fn row_key(id: &MsgId) -> airc_proto::Result<Vec<u8>> {
     encode(id)
 }
 
-/// The row of an entry, and for one held with its signed envelope the row
-/// that holds its author's key, which the entry's row leaves out.
 /// The rows of authors' keys and runs' signatures the store holds: those
 /// [`entry_rows`] leaves out, and notes as it writes the others.
 struct Saved<'a> {
@@ -277,6 +275,9 @@ struct Saved<'a> {
     runs: &'a mut std::collections::HashSet<KeyFingerprint>,
 }
 
+/// The row of an entry, and for one held with its signed envelope the rows
+/// that hold its author's key and its run's signature, which the entry's
+/// row leaves out: all of them, or those `saved` does not hold.
 fn entry_rows(
     id: &MsgId,
     entry: &Entry,

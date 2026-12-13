@@ -83,12 +83,14 @@ database's backup path. See [upgrade backups](upgrade/backups.feature).
 | Then | `^the row reader gives (no row\|"[^"]*")$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `a row of the log holds a value of several pages` | [Store](../../src/tests/gherkin/journal.rs) |
 | Given | `the stored checkpoint value of the log does not decompress` | [Store](../../src/tests/gherkin/journal.rs) |
+| Given | `the stored checkpoint value of the log has an encoding the store does not know` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the store refuses to open the log because it is damaged` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the log has no checkpoint, no rows, and no records` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives the checkpoint ("[^"]*"\|value that the caller wrote)$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `^the log gives (no records\|the records? .+?)(?: in order)?$` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the log gives these rows:` | [Store](../../src/tests/gherkin/journal.rs) |
 | Then | `the database stores the checkpoint value in fewer bytes than the value` | [Store](../../src/tests/gherkin/journal.rs) |
+| Then | `the database stores the checkpoint value as it is` | [Store](../../src/tests/gherkin/journal.rs) |
 
 ## Compact the database and verify physical effects
 

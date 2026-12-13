@@ -106,6 +106,10 @@ impl Shared {
             return Err(api::Error::argument("messages"));
         }
         let id = channel(&token)?;
+        // As messages sent one at a time would leave it: from the last.
+        let last_mentions = messages
+            .last()
+            .map_or_default(|message| message.mentions.clone());
         let messages = messages
             .into_iter()
             .map(|message| {
@@ -129,6 +133,7 @@ impl Shared {
                 channel: crate::text::channel(&id),
             })
             .collect();
+        self.suggest_introduction(&token, &last_mentions);
         Ok(json!({ "written": written }))
     }
 
@@ -398,6 +403,13 @@ impl Shared {
             node.author_in(me, id, sub.as_ref(), body, Some(key), at)
                 .map_err(super::node_error)
         })?;
+        self.suggest_introduction(channel, mentions);
+        Ok(written)
+    }
+
+    /// After a write in a direct channel, suggests introducing the one
+    /// other person `mentions` names to the channel's peer, or nothing.
+    fn suggest_introduction(&self, channel: &str, mentions: &[String]) {
         if self.main == self.me
             && let Some(id) = crate::text::parse_channel(channel).filter(|id| id.is_direct())
         {
@@ -411,7 +423,6 @@ impl Shared {
                 people.next().is_none().then_some([first, peer])
             });
         }
-        Ok(written)
     }
 
     pub(super) fn handle_message_forward(

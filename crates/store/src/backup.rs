@@ -74,8 +74,14 @@ fn verifiable_copy(source: &Connection, path: &Path, version: u32) -> rusqlite::
     if quick_check(&backup, path).is_err() || format_version(&backup)? != Some(version) {
         return Ok(false);
     }
+    // Since version 39 the checkpoint value is tagged with its encoding.
+    let checkpoint = if version >= 39 {
+        "SELECT id, contents, encoding FROM checkpoint ORDER BY id"
+    } else {
+        "SELECT id, contents FROM checkpoint ORDER BY id"
+    };
     let queries = [
-        "SELECT id, contents FROM checkpoint ORDER BY id",
+        checkpoint,
         "SELECT position, record FROM records ORDER BY position",
     ];
     for sql in queries {

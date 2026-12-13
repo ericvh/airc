@@ -321,6 +321,13 @@ fn damage_checkpoint(s: &mut Journal) {
     assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
 }
 
+#[given("the stored checkpoint value of the log has an encoding the store does not know")]
+fn unknown_encoding(s: &mut Journal) {
+    // 0 is the value as given and 1 a zstd frame.
+    let sql = "UPDATE checkpoint SET encoding = 7";
+    assert_eq!(s.log().connection.execute(sql, []).unwrap(), 1);
+}
+
 #[then("the store refuses to open the log because it is damaged")]
 fn damaged(s: &mut Journal) {
     let error = s.error();

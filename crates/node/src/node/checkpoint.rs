@@ -357,7 +357,7 @@ impl Node {
     }
 
     /// Notes that the driver appended the rows of these newly stored
-    /// entries, as [`Stored::row`] gave them, in place of their envelope
+    /// entries, as [`Node::stored_rows`] gave them, in place of their envelope
     /// records: the next checkpoint does not write them again. Their signed
     /// envelopes leave memory once [`Node::take_outbound`] has sent them
     /// on (ADR 0089).

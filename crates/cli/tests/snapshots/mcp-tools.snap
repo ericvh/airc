@@ -1808,7 +1808,8 @@ source: crates/cli/tests/mcp.rs
           "messages": {
             "description": "The messages, in the order they are written: at most MAX_BATCH_MESSAGES.",
             "items": {
-              "description": "One message of a MessageSendBatch, written in the main channel.",
+              "additionalProperties": false,
+              "description": "One message of a MessageSendBatch, written in the main channel. A field it does not name, as `sub`, is refused rather than ignored.",
               "properties": {
                 "idem": {
                   "description": "Retry key.",

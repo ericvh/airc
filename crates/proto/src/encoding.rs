@@ -49,6 +49,7 @@ pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T>
 pub(crate) fn decode_strict_borrowed<'a, T: Serialize + serde::Deserialize<'a>>(
     bytes: &'a [u8],
 ) -> Result<T> {
+    crate::keys::decode_named_recipients(false);
     let (value, rest) =
         postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
     if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {
@@ -62,6 +63,9 @@ pub(crate) fn decode_strict_borrowed<'a, T: Serialize + serde::Deserialize<'a>>(
 /// or signed, such as a datagram: each signed value inside keeps its
 /// strict check, which gives it one ID (ADR 0089).
 pub(crate) fn decode_whole<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    // As in [`decode_strict`]: a key update's recipients are keys outside
+    // an envelope of version 22, also after a decode that failed in one.
+    crate::keys::decode_named_recipients(false);
     let (value, rest) =
         postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
     if !rest.is_empty() {

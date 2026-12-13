@@ -130,6 +130,12 @@ Feature: Checkpoints
       When the caller opens the log again
       Then the store refuses to open the log because it is damaged
 
+    Scenario: The store reports a log whose checkpoint value has an unknown encoding as damaged
+      Given the caller writes the checkpoint "state"
+      And the stored checkpoint value of the log has an encoding the store does not know
+      When the caller opens the log again
+      Then the store refuses to open the log because it is damaged
+
   Rule: An append can change rows with its records
 
     An append changes rows as a checkpoint does, in the same transaction as its records. A later checkpoint keeps the rows that it does not name.

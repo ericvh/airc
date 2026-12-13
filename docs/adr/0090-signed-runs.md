@@ -81,9 +81,11 @@ its ID to the root.
   bound one datagram's work, counts signatures to verify, a run's once,
   and a batch holds up to 64 envelopes: a run travels whole. Batches of
   eight envelopes carried 2,470 bytes per hybrid message, as each eighth
-  of a run carried its signature and its author's key again. Earlier
-  sync versions keep eight envelopes; run entries reach only peers that
-  read them, which take sync 11.
+  of a run carried its signature and its author's key again. A batch is
+  split into eights when it is sent to a peer of an earlier sync version.
+  A datagram checks each run signature it holds once: an entry that
+  claims a signature for a root it does not sign fails without another
+  check, and what a datagram failed with is forgotten at the next one.
 - **Storage.** A row keeps an entry's path and names its run; one row per
   run holds the signature, as author rows hold keys (journal version 40).
 - **Verification.** A receiver verifies a run's signature once per batch and
@@ -150,7 +152,9 @@ fork, and a retracted entry of a run leaves the others valid (node
 features); a classic batch signs each message; a restart restores a
 run's entries from rows that hold its signature once; a sync 11 batch
 bounds signatures to verify. `scripts/release-upgrade.py --mixed
-compatible` passes from `df189318`, before ADR 0089, to this build.
+compatible` passes from `df189318`, before ADR 0089, to this build; it
+sends one message each way, so it checks the journal upgrade and mixed
+delivery, not envelope version 22 or 23 or a batch.
 
 ## Verification
 
