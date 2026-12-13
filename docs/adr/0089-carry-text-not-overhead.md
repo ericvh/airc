@@ -377,10 +377,10 @@ out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 |---|---|---|---|
 | 1 | Footprint at most 1.5 times the live heap | 1.65 hybrid, 1.60 classic | No |
 | 1 | Allocations per hybrid entry at most 30 KiB | 77 KiB | No |
-| 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages: 5.7 µs per classic and 19.1 µs per hybrid record, against 2.1 and 6.6 µs per row, from 49 and 867 µs per record | No |
+| 1 | Restart per journal tail record within twice a checkpoint row | `benchmark_retractions`, 2,000 messages, tail replayed from rows as a daemon writes it (`b13dca60`): 5.1 µs per classic and 10.1–10.5 µs per hybrid record, from 49 and 867, against 1.7 and 4.2 µs per row: 2.9 and 2.5 times. With the first read, which decrypts what a row restore left sealed: 1.5 and 1.3 times | No |
 | 2 | Hybrid receiver CPU per entry at most 1.0 ms | 662 µs | Yes |
 | 2 | Hybrid signing at most 1.0 ms | 479 µs, with `p384`'s precomputed table of the generator; it keeps RFC 6979 nonces, which AWS-LC's signing does not | Yes |
-| 3 | Live heap per held entry at most 1 KiB | 2.4 KB hybrid, from 12.2 KB | No |
+| 3 | Live heap per held entry at most 1 KiB | 2.1 KB hybrid (`94286b7a`), from 12.2 KB | No |
 | 4 | Checkpoint state per hybrid entry at most 300 bytes | 116 bytes | Yes |
 | 4 | One write per entry | Its row, with a tail record that names it | Yes |
 | 4 | Receiver state on disk per hybrid entry about 2 KB less | 4,438 bytes per message from 6,373, rows naming their author (`6b85b61e`) | Yes |
@@ -396,10 +396,8 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
 
 ### Remaining
 
-- Live heap per entry: the decoded envelope, 608 bytes inline of which 296
-  are the body enum sized by its largest variant; the ciphertext; the entry
-  table and the indexes keyed by 48-byte IDs. The decrypted bodies are now
-  bounded at 512 per replica.
+- Beside the decoded envelope, the entry table and the indexes keyed by
+  48-byte IDs. The decrypted bodies are now bounded at 512 per replica.
 - Allocations per entry: transport receive buffers, about 16 KiB; ML-DSA
   signature decoding, about 7 KiB; each decryption's associated data, which
   encodes the author's full key, about 6 KiB.
@@ -416,7 +414,13 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   300 needs another page encoding.
 - Replaying a tail record runs the admission of a received entry,
   decryption included, which revision state relies on; a checkpoint row
-  restores the entry directly.
+  restores the entry directly. Of what remains, Poly1305 over associated
+  data that holds the author's full key is the largest part, fixed by the
+  body encryption format.
+- The live heap per entry is mostly the decoded envelope kept for the
+  views: 608 bytes inline, of which 296 are a body sized by its largest
+  variant, and the ciphertext. Keeping a compact record and reading the
+  ciphertext from the row, as the signed bytes are, is the route to 1 KiB.
 - Under load, live pushes to a peer were twice seen to arrive out of
   order, in about forty runs of builds from step 9 on: the outbox sends
   several datagrams to one peer at once. Whether earlier builds do the
