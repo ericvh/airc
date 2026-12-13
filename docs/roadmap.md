@@ -16,7 +16,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 36 proposals. The plan
+The [ADR index](adr/README.md) lists 33 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -79,18 +79,15 @@ end preserves the visible message and the read cursor. It is unranked.
 #### Implemented proposals awaiting review
 
 Run these checks alongside feature work, starting with the shortest
-path to a decision. The seven proposals remain open until reviewed.
+path to a decision. The four proposals remain open until reviewed.
 Combine the last three checks in one packaged desktop session.
 
 | Order | ADR | Evidence so far | Remaining check |
 |---|---|---|---|
-| 1 | [0058 Checklist progress](adr/0058-checklist-progress.md#verification) | Parser and renderer checks recorded. | Review the evidence for acceptance. No further check is listed. |
-| 2 | [0055 Cargo tasks](adr/0055-cargo-aliases-and-xtask.md#verification) | CLI, Node and relay selectors exercised. | Review the recorded selector results for acceptance. |
-| 3 | [0070 Docker mailboxes](adr/0070-docker-mailboxes.md#verification) | SSH provisioning and offline delivery passed. | Exercise local Docker Desktop setup. Confirm partial registration shows both successes and failures and retry reuses the container. |
-| 4 | [0074 MCP message delivery](adr/0074-mcp-message-delivery.md#isolated-subscription-trials) | [Isolated primary and helper sessions](#mcp-message-delivery) handled messages over MCP on both hosts. | Review for acceptance. Repeat the host survey when upgrading either client. |
-| 5 | [0072 Quality of life](adr/0072-quality-of-life-improvements.md#verification) | Automated workflow checks passed. | Check native menus and file choosers for attachments and backups. Cancel and switch daemons to verify the original target stays unchanged. |
-| 6 | [0065 Slash commands](adr/0065-composer-slash-commands.md#verification) | Parsing, command selection and two commands tested. | Check both composers, exercise the remaining commands and confirm that refused status text stays unsent. |
-| 7 | [0066 Countdowns](adr/0066-countdown-messages.md#verification) | Automated two-client delivery checks passed. | Verify notification delivery and clicks, expiry while closed, clock changes, edits, threads and DMs. |
+| 1 | [0070 Docker mailboxes](adr/0070-docker-mailboxes.md#verification) | SSH provisioning and offline delivery passed. | Exercise local Docker Desktop setup. Confirm partial registration shows both successes and failures and retry reuses the container. |
+| 2 | [0072 Quality of life](adr/0072-quality-of-life-improvements.md#verification) | Automated workflow checks passed. | Check native menus and file choosers for attachments and backups. Cancel and switch daemons to verify the original target stays unchanged. |
+| 3 | [0065 Slash commands](adr/0065-composer-slash-commands.md#verification) | Parsing, command selection and two commands tested. | Check both composers, exercise the remaining commands and confirm that refused status text stays unsent. |
+| 4 | [0066 Countdowns](adr/0066-countdown-messages.md#verification) | Automated two-client delivery checks passed. | Verify notification delivery and clicks, expiry while closed, clock changes, edits, threads and DMs. |
 
 #### Test coverage and development tools
 
@@ -544,7 +541,7 @@ for the verification checklist.
 
 ### MCP message delivery
 
-[ADR 0074](adr/0074-mcp-message-delivery.md) remains proposed. The work
+[ADR 0074](adr/0074-mcp-message-delivery.md) was accepted on 2026-12-13. The work
 based on `48c9ec73` adds [arrival observation](daemon.md#addressed-inbox)
 and two [opt-in host clients](mcp.md#opt-in-host-wake-up). An eligible
 arrival is distinct from a revision change. Old unread work stays in
@@ -605,7 +602,7 @@ client](../scripts/examples/airc_subscription.py) and
   passed. The full examples suite passed 28 tests. The MCP process target passed 48
   with one older-daemon case skipped, and all eight MCP library tests passed.
 
-**Remaining review and limits.** ADR 0074 awaits acceptance. The installed
+**Remaining limits.** The installed
 hosts did not request native subscriptions. Recheck that behavior on
 upgrades before enabling any host-native delivery. Use one operator
 receiver per exclusively owned session. If the latest candidate in a

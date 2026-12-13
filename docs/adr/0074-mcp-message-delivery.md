@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
+Accepted on 2026-12-13. Implemented with opt-in host clients. The local API, CLI, and MCP tools expose the inbox snapshot
 and scoped change wait. The inbox resource supports both MCP
 subscription lifecycles. The daemon, CLI, MCP, and desktop share
 notification mutes. Primary MCP connections can redeem full and compact

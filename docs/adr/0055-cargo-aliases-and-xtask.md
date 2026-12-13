@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-10. Four aliases in [Cargo configuration](../../.cargo/config.toml)
+Proposed on 2026-12-10. Accepted on 2026-12-13. Four aliases in [Cargo configuration](../../.cargo/config.toml)
 and four tasks in [`crates/xtask`](../../crates/xtask/AGENTS.md) are
 implemented. No CI job calls them.
 

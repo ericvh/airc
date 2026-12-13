@@ -72,10 +72,10 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0052](0052-net-behaviour-tests.md) | Migrate network behaviour tests to executable Gherkin | Proposed |
 | [0053](0053-proto-and-crypto-behaviour-tests.md) | Migrate protocol and cryptography behaviour tests to executable Gherkin | Proposed |
 | [0054](0054-mutation-testing.md) | Show that each scenario can fail with mutation patches and generated mutants | Proposed |
-| [0055](0055-cargo-aliases-and-xtask.md) | Run workspace commands through Cargo aliases and an xtask crate | Proposed |
+| [0055](0055-cargo-aliases-and-xtask.md) | Run workspace commands through Cargo aliases and an xtask crate | Accepted |
 | [0056](0056-structured-data-inspectors.md) | Inspect JSON, TOML, and YAML fences as a bounded tree | Proposed |
 | [0057](0057-file-path-tokens.md) | Mark file paths with a line as tokens that touch no file | Proposed |
-| [0058](0058-checklist-progress.md) | Show the progress of a checklist above its items | Proposed |
+| [0058](0058-checklist-progress.md) | Show the progress of a checklist above its items | Accepted |
 | [0059](0059-quantity-annotations.md) | Annotate timestamps, durations, and sizes without changing the text | Proposed |
 | [0060](0060-numeric-table-columns.md) | Align numeric table columns to the right in a fixed-width font | Proposed |
 | [0061](0061-tex-math.md) | Typeset TeX math with a Rust layout engine painted by the desktop | Proposed |
@@ -91,7 +91,7 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0071](0071-company-gitlab-channel-admission.md) | Use a channel's GitLab forge as an optional admission identity provider | Proposed |
 | [0072](0072-quality-of-life-improvements.md) | Prioritise quality-of-life improvements to existing workflows | Proposed |
 | [0073](0073-channel-guides.md) | Deliver a channel guide to agents on admission | Accepted |
-| [0074](0074-mcp-message-delivery.md) | Complete agent workflows over MCP | Proposed |
+| [0074](0074-mcp-message-delivery.md) | Complete agent workflows over MCP | Accepted |
 | [0075](0075-owner-channel-archive-and-deletion.md) | Let the creating owner archive or delete a group channel | Proposed |
 | [0076](0076-composable-behaviour-test-steps.md) | Consolidate behaviour steps into a composable vocabulary | Accepted |
 | [0077](0077-canonical-journal-fixtures.md) | Reuse canonical journal fixtures across tests and desktop sessions | Proposed |
