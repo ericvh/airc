@@ -16,7 +16,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 33 proposals. The plan
+The [ADR index](adr/README.md) lists 34 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
@@ -71,9 +71,11 @@ first among performance workloads. In the
 [node simulator](adr/0084-end-to-end-performance.md#catch-up-results),
 a returning member read 120 of 120 recent messages in 30 seconds once a
 response sent membership and keys, then the newest entries, then the
-oldest. The previous order allowed it to read none. Next, bound the
-bulk bytes offered per peer, since repeated responses made up over half
-the delivered envelopes. Then measure release daemons over a controlled
+oldest. The previous order allowed it to read none. Repeated responses
+still made up over half the delivered envelopes.
+[ADR 0086](adr/0086-receiver-driven-catch-up.md) proposes pacing
+catch-up by the receiver's requests instead of the 2 s timer. Prototype
+it in the simulator first. Then measure release daemons over a controlled
 link, an iroh relay and a restarted mailbox. Follow with attachment
 upload through verified retrieval on a second peer.
 

@@ -127,9 +127,12 @@ Each two-second round re-sends the response that is still in transit.
 At this rate the first 256 entries take longer than the window to
 drain. 60% of the envelopes delivered under the old order, and 54% under
 the new one, repeated entries already sent. Repeats queued behind them
-accounted for about 500 datagrams lost at the cutoff. Bounding the bulk
-bytes offered per peer, below, addresses this waste and is the next
-experiment.
+accounted for about 500 datagrams lost at the cutoff. The repeats come
+from the sync schedule: timer rounds and counter-summaries answer the
+same page again while its response is in transit, and nothing requests
+the next response when one arrives.
+[ADR 0086](0086-receiver-driven-catch-up.md) proposes pacing catch-up by
+the receiver's requests. It is the next experiment for this workload.
 
 #### Batch by encoded size and priority
 
