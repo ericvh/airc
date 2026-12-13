@@ -269,14 +269,13 @@ impl Shared {
                     _ => "other",
                 }
             };
-            self.inspection
-                .push(Entry::Recorded(Box::new(Recorded {
-                    record: label,
-                    channel,
-                    message,
-                    kind,
-                    received,
-                })));
+            self.inspection.push(Entry::Recorded(Box::new(Recorded {
+                record: label,
+                channel,
+                message,
+                kind,
+                received,
+            })));
         }
     }
 }
