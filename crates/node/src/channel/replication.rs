@@ -216,7 +216,7 @@ impl Channel {
     /// Whether the held entry `id` is a header without the body this
     /// replica still wants: no retraction that holds removed the body.
     fn is_bare(&self, id: &MsgId) -> bool {
-        !self.entries[id].envelope.has_body() && !self.revisions.is_withheld(id)
+        !self.entries[id].has_body() && !self.revisions.is_withheld(id)
     }
 
     /// Forgets the cached summary after a change of what it describes.
@@ -969,6 +969,7 @@ mod tests {
                 held: crate::channel::Held::Memory(signed),
                 envelope: envelope.into(),
                 arrived_ms: None,
+                shed: None,
             },
         );
     }

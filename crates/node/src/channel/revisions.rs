@@ -457,11 +457,10 @@ impl Channel {
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let entry = self.entries.get(id)?;
-        if !entry.holds_body() {
+        if !self.entries.get(id)?.holds_body() {
             return None;
         }
-        self.open_with_any_key(&entry.envelope, registry)
+        self.open_with_any_key(&*self.full_envelope(id)?, registry)
     }
 
     /// Whether a retraction that its author has authority for applies to
@@ -739,8 +738,9 @@ impl Channel {
         registry: &Registry,
     ) -> Option<(MsgId, RetractionKind)> {
         let found = self.authorized_retraction(target, registry)?;
-        let entry = self.entries.get(target)?;
-        self.applies_to(&entry.envelope, entry.is_signed(), registry)
+        let signed = self.entries.get(target)?.is_signed();
+        let envelope = self.full_envelope(target)?;
+        self.applies_to(&envelope, signed, registry)
             .then_some(found)
     }
 
@@ -1030,6 +1030,7 @@ impl Channel {
             .and_then(|signed| Envelope::detach(&signed).ok());
         let entry = self.entries.get_mut(id).expect("held");
         entry.held = detached.map_or(super::Held::Unsigned, super::Held::Memory);
+        entry.shed = None;
         if let Some(sealed) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {
             sealed.ciphertext = Vec::new();
         }

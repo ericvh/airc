@@ -327,7 +327,8 @@ impl Channel {
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let body = self.open_sealed_valid(reader, envelope, registry)?;
+        let full = self.full_envelope(id)?;
+        let body = self.open_sealed_valid(reader, &full, registry)?;
         if self.note_body(id, &body, registry) {
             return None;
         }

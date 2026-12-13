@@ -108,9 +108,14 @@ pub(crate) struct Entry {
     pub(crate) arrival: usize,
     /// Where the signed envelope is; [`Channel::signed`] reads it.
     pub(crate) held: Held,
-    /// Shared with the items reads return.
+    /// Shared with the items reads return. The ciphertext of a detachable
+    /// content body is left out once the entry is stored: see `shed`.
     pub envelope: Arc<Envelope>,
     pub arrived_ms: Option<u64>,
+    /// The length of the content ciphertext left out of `envelope`, which
+    /// the signed envelope holds, in memory or in the entry's row
+    /// ([`Channel::full_envelope`] reads it back; ADR 0089).
+    pub(crate) shed: Option<u32>,
 }
 
 /// Where an entry's signed envelope is held.
@@ -133,7 +138,13 @@ impl Entry {
     /// Whether the entry is held with its signature and its body: not
     /// pruned, retracted, or received as a header alone.
     pub fn holds_body(&self) -> bool {
-        self.is_signed() && self.envelope.has_body()
+        self.is_signed() && self.has_body()
+    }
+
+    /// Whether the entry's body is held: in the decoded envelope, or left
+    /// out of it and held by the signed envelope.
+    pub fn has_body(&self) -> bool {
+        self.shed.is_some() || self.envelope.has_body()
     }
 }
 
@@ -530,6 +541,45 @@ impl Channel {
         self.author_names
             .entry(name)
             .or_insert_with(|| author.clone());
+    }
+
+    /// Leaves the content ciphertext of stored entry `id` out of its decoded
+    /// envelope: its signed envelope holds it, in memory or in its row. A
+    /// detachable content body alone: what the views decrypt once and keep
+    /// within [`MAX_OPENED`] (ADR 0089).
+    pub(crate) fn shed_body(&mut self, id: &MsgId) {
+        let Some(entry) = self.entries.get_mut(id) else {
+            return;
+        };
+        if entry.shed.is_some() || !entry.is_signed() {
+            return;
+        }
+        let Body::Detachable(body) = &entry.envelope.body else {
+            return;
+        };
+        if body.sealed.chain != airc_proto::Chain::Content || body.sealed.ciphertext.is_empty() {
+            return;
+        }
+        let Ok(length) = u32::try_from(body.sealed.ciphertext.len()) else {
+            return;
+        };
+        if let Body::Detachable(body) = &mut Arc::make_mut(&mut entry.envelope).body {
+            body.sealed.ciphertext = Vec::new();
+        }
+        entry.shed = Some(length);
+    }
+
+    /// The envelope of entry `id` with its body: decoded again from the
+    /// signed envelope when the decoded one left its ciphertext out.
+    pub(crate) fn full_envelope(&self, id: &MsgId) -> Option<std::borrow::Cow<'_, Envelope>> {
+        let entry = self.entries.get(id)?;
+        if entry.shed.is_none() {
+            return Some(std::borrow::Cow::Borrowed(&entry.envelope));
+        }
+        let signed = self.signed(id)?;
+        airc_proto::decode_strict::<Envelope>(signed.payload())
+            .ok()
+            .map(std::borrow::Cow::Owned)
     }
 
     /// The signed envelope of entry `id`, from memory or read back from its

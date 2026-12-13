@@ -148,10 +148,14 @@ pub struct Log {
 /// version by [`Log::open_upgrading`]'s caller, or why they cannot be.
 pub type Upgrade<'a> = &'a mut dyn FnMut(u32, Contents) -> Result<Contents, String>;
 
+/// The page cache of a [`RowReader`]'s connection, in KiB.
+pub const ROW_READER_CACHE_KIB: i32 = 256;
+
 /// Reads checkpoint rows by key, from [`Log::row_reader`].
 pub struct RowReader {
     path: PathBuf,
-    connection: std::sync::Mutex<Connection>,
+    /// The connection, and whether its cache is limited yet.
+    connection: std::sync::Mutex<(Connection, bool)>,
 }
 
 impl RowReader {
@@ -159,10 +163,23 @@ impl RowReader {
     /// there is one.
     pub fn row(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
         // A panic while the lock was held leaves the connection usable.
-        let connection = self
+        let mut guard = self
             .connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (connection, limited) = &mut *guard;
+        // Reads by key touch a few pages each, which the system's file
+        // cache holds as well: SQLite's default cache of 2 MiB would hold
+        // the pages of every row read, as much as the entries themselves.
+        // Set at the first read: a statement attaches the connection to
+        // the write-ahead log, which a writer that closes first then
+        // leaves in place.
+        if !*limited {
+            connection
+                .pragma_update(None, "cache_size", -ROW_READER_CACHE_KIB)
+                .map_err(sqlite_at(&self.path))?;
+            *limited = true;
+        }
         connection
             .prepare_cached("SELECT value FROM rows WHERE key = ?1")
             .and_then(|mut statement| statement.query_row([key], |row| row.get(0)).optional())
@@ -871,7 +888,7 @@ impl Log {
         let connection = connect(&self.path, false).map_err(sqlite_at(&self.path))?;
         Ok(RowReader {
             path: self.path.clone(),
-            connection: std::sync::Mutex::new(connection),
+            connection: std::sync::Mutex::new((connection, false)),
         })
     }
 

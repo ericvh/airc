@@ -33,6 +33,12 @@ fn reopening_a_current_journal_does_not_commit_header_changes() {
         scalar::<i32>(&reopened.connection, "PRAGMA cache_size"),
         scalar::<i32>(&Connection::open(&path).unwrap(), "PRAGMA cache_size")
     );
+    let rows = reopened.row_reader().unwrap();
+    assert_eq!(rows.row(b"absent").unwrap(), None);
+    assert_eq!(
+        scalar::<i32>(&rows.connection.lock().unwrap().0, "PRAGMA cache_size"),
+        -ROW_READER_CACHE_KIB
+    );
     assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA auto_vacuum"), 2);
     assert_eq!(scalar::<u32>(&reopened.connection, "PRAGMA synchronous"), 2);
     assert_eq!(

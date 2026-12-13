@@ -127,6 +127,7 @@ impl EntryState<Signed<Envelope>, Envelope> {
             held: signed.map_or(Held::Unsigned, Held::Memory),
             envelope: Arc::new(envelope),
             arrived_ms,
+            shed: None,
         })
     }
 }
@@ -582,7 +583,8 @@ impl Channel {
         if self.index_revision(&id, &entry.envelope) {
             self.revisions.mark_recheck();
         }
-        self.entries.insert(id, entry);
+        self.entries.insert(id.clone(), entry);
+        self.shed_body(&id);
         self.summary_changed();
     }
 }

@@ -185,8 +185,7 @@ impl Channel {
         if let Some(entry) = self.entries.get(id) {
             // A copy brings back a pruned entry, or the body of one held as
             // a header alone, unless a retraction removed it.
-            let restores =
-                !entry.is_signed() || (!entry.envelope.has_body() && envelope.has_body());
+            let restores = !entry.is_signed() || (!entry.has_body() && envelope.has_body());
             if !restores || self.refuses_body(id, envelope, registry) {
                 return Outcome::Duplicate;
             }
@@ -194,7 +193,9 @@ impl Channel {
             entry.held = super::Held::Memory(signed.clone());
             self.summary.take();
             entry.envelope = Arc::clone(&incoming.envelope);
+            entry.shed = None;
             self.unsaved.insert(id.clone());
+            self.shed_body(id);
             return Outcome::Accepted;
         }
         let author = &envelope.author;
@@ -335,6 +336,7 @@ impl Channel {
                 held: super::Held::Memory(incoming.signed.clone()),
                 envelope: Arc::clone(&incoming.envelope),
                 arrived_ms,
+                shed: None,
             },
         );
         self.unsaved.insert(id.clone());
@@ -370,6 +372,7 @@ impl Channel {
         if op.is_some() {
             self.revision_changed();
         }
+        self.shed_body(id);
     }
 
     /// Translates an ACL operation into the form the ACL graph resolves,

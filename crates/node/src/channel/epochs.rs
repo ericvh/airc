@@ -246,12 +246,14 @@ impl Channel {
         keys: &EpochKeys,
         registry: &Registry,
     ) -> Option<bool> {
-        let (_, envelope, sealed) = self
+        let (id, _, _) = self
             .sealed_entries()
             .filter(|(_, _, sealed)| sealed.epoch == *epoch && sealed.chain == chain)
             .min_by_key(|(id, _, _)| *id)?;
-        let slot = envelope.slot();
-        Some(sealed.open(slot, keys, registry).is_ok())
+        // The held envelope may leave its content ciphertext out.
+        let envelope = self.full_envelope(id)?;
+        let sealed = envelope.body.sealed()?;
+        Some(sealed.open(envelope.slot(), keys, registry).is_ok())
     }
 
     /// The epochs and chains of the sealed entries held with their
@@ -274,7 +276,7 @@ impl Channel {
             let (true, Some(sealed)) = (entry.is_signed(), entry.envelope.body.sealed()) else {
                 continue;
             };
-            if !entry.envelope.has_body()
+            if !entry.has_body()
                 || self.outside_boundary(&entry.envelope.author, entry.envelope.seq)
                 || !self.archive_allows(id)
             {

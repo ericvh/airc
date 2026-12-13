@@ -50,6 +50,7 @@ impl Channel {
         for id in pruned {
             let entry = self.entries.get_mut(&id).expect("held");
             entry.held = super::Held::Unsigned;
+            entry.shed = None;
             self.summary.take();
             self.unsaved.insert(id.clone());
             if let Some(body) = Arc::make_mut(&mut entry.envelope).body.sealed_mut() {

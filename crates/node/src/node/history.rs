@@ -79,9 +79,10 @@ impl Node {
         let fetched = replica
             .entry(message)
             .filter(|entry| entry.is_signed())
-            .map(|entry| Verified {
+            .and_then(|_| replica.full_envelope(message))
+            .map(|envelope| Verified {
                 id: message.clone(),
-                envelope: Envelope::clone(&entry.envelope),
+                envelope: envelope.into_owned(),
             })
             .or_else(|| {
                 let fetch = self.history.get(&(channel.clone(), message.clone()))?;
