@@ -27,6 +27,9 @@ pub(super) enum Arrival<'a> {
     Journal(Option<u64>),
     /// Restored from this node's own journal, which it wrote only after
     /// verifying the entry: not verified again (ADR 0089).
+    /// As `Written`, of an entry restored from its row, whose ID the row
+    /// is stored under: not hashed again (ADR 0089).
+    Saved(Option<u64>, &'a MsgId),
     Written(Option<u64>),
     HistoryImport,
 }
@@ -38,12 +41,16 @@ impl Node {
         arrival: Arrival<'_>,
     ) -> Arrived {
         let history_import = matches!(arrival, Arrival::HistoryImport);
-        let written = matches!(arrival, Arrival::Written(_));
+        let written = matches!(arrival, Arrival::Written(_) | Arrival::Saved(..));
+        let known = match arrival {
+            Arrival::Saved(_, id) => Some(id.0.clone()),
+            _ => None,
+        };
         let (source, network) = match arrival {
             Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
-            Arrival::Journal(arrived_ms) | Arrival::Written(arrived_ms) => {
-                (EntrySource::Journal(arrived_ms), None)
-            }
+            Arrival::Journal(arrived_ms)
+            | Arrival::Written(arrived_ms)
+            | Arrival::Saved(arrived_ms, _) => (EntrySource::Journal(arrived_ms), None),
             Arrival::HistoryImport => (EntrySource::Journal(None), None),
         };
         // Every check up to the signature reads the unverified header. A
@@ -51,7 +58,11 @@ impl Node {
         // entry, so the costly signature check runs only for an entry that
         // would be stored (ADR 0089). A copy of an entry held with its
         // signature is recognised by its ID.
-        let Ok(peeked) = signed.peek(&self.registry) else {
+        let peeked = match known {
+            Some(id) => signed.peek_known(id),
+            None => signed.peek(&self.registry),
+        };
+        let Ok(peeked) = peeked else {
             return Arrived::Skipped("malformed");
         };
         let header = peeked.value();

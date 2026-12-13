@@ -158,6 +158,21 @@ impl<T: Signable> Signed<T> {
         })
     }
 
+    /// Decodes the payload strictly and takes `id` as its ID, without
+    /// hashing it: for bytes stored with their ID, as a checkpoint row is
+    /// stored under it. Nothing is authenticated: use the result only to
+    /// restore what this node verified before it stored it
+    /// ([`Peeked::reopen`]).
+    pub fn peek_known(&self, id: Digest) -> Result<Peeked<'_, T>> {
+        check_max("payload", T::MAX_PAYLOAD_BYTES, self.parts.payload.len())?;
+        Ok(Peeked {
+            signed: self,
+            value: decode_strict(&self.parts.payload)?,
+            id,
+            input: None,
+        })
+    }
+
     /// Decodes strictly, validates, and verifies the signature.
     pub fn open(&self, registry: &Registry) -> Result<Opened<T>> {
         self.peek(registry)?.open(registry)
@@ -204,7 +219,10 @@ impl<T: Signable> Peeked<'_, T> {
         let suite = registry.get(self.value.signer().suite)?;
         let input = match self.input {
             Some(input) => input,
-            None => signing_input(T::DOMAIN, self.signed.payload()),
+            None => match self.value.signed_input()? {
+                Some(input) => input,
+                None => signing_input(T::DOMAIN, self.signed.payload()),
+            },
         };
         suite.verify(self.value.signer(), &input, self.signed.signature())?;
         self.value.validate(registry)?;

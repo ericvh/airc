@@ -345,7 +345,7 @@ impl Node {
                     .ok_or_else(missing)?;
                 let (signed, arrived_ms) =
                     crate::channel::held_in_row(&value, rows.as_ref()).ok_or_else(missing)?;
-                self.on_envelope(signed, Arrival::Written(arrived_ms));
+                self.on_envelope(signed, Arrival::Saved(arrived_ms, &id));
                 if let Some(replica) = self
                     .channels
                     .values_mut()

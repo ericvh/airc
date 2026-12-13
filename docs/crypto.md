@@ -129,6 +129,11 @@ five). Before is master at `b4dbe4c`, after is this change:
   does not. It multiplies the generator with `p384`'s precomputed table
   (`precomputed-tables`, which needs `std`): hybrid signing 479 µs against
   1,112–1,249 µs without it.
+- An entry's body key depends only on the epoch's chain key and the
+  author, so each epoch keeps the keys it derived, by chain and author, up
+  to 1,024, as long as the epoch's keys are held: an author's entries
+  derive theirs once instead of hashing the author's key, 2 KB hybrid, for
+  each entry ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
 - With `p384`, P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
   verification in a CPU profile; the ML-DSA-65 verification and key decoding
   are under 20%.

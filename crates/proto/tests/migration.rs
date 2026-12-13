@@ -847,13 +847,7 @@ fn a_history_archive_seals_its_keys_to_one_kem_key_and_checks_its_envelopes() {
         )
         .is_err()
     );
-    let short = vec![(
-        epoch,
-        EpochKeys {
-            control: vec![0; 3],
-            content: None,
-        },
-    )];
+    let short = vec![(epoch, EpochKeys::new(vec![0; 3], None))];
     assert!(
         HistoryArchive::seal(source, &kem_public, &short, vec![], &registry, &mut entropy).is_err()
     );

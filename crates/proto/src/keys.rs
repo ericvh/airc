@@ -38,7 +38,30 @@ pub struct EpochKeys {
     /// epoch's content.
     #[serde(with = "airc_crypto::bytes::option")]
     pub content: Option<Vec<u8>>,
+    #[serde(skip)]
+    derived: DerivedKeys,
 }
+
+/// Most entry keys an epoch keeps derived: one per chain and author.
+const MAX_DERIVED_KEYS: usize = 1_024;
+
+/// The entry keys derived from an epoch's chain keys, by chain and author.
+/// An entry key depends on nothing else, so an author's entries derive it
+/// once instead of hashing the author's key, up to 2 KB, for each entry
+/// (ADR 0089). Not part of the keys' value: equal keys are equal whatever
+/// they have derived, and clones share what they derive.
+#[derive(Clone, Default)]
+struct DerivedKeys(
+    std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<(Chain, PublicKey), SymmetricKey>>>,
+);
+
+impl PartialEq for DerivedKeys {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DerivedKeys {}
 
 impl fmt::Debug for EpochKeys {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -58,10 +81,41 @@ impl EpochKeys {
         let mut content = vec![0u8; len];
         entropy.fill(&mut control)?;
         entropy.fill(&mut content)?;
-        Ok(Self {
+        Ok(Self::new(control, Some(content)))
+    }
+
+    /// Keys of an epoch: its control key, and its content key if held.
+    pub fn new(control: Vec<u8>, content: Option<Vec<u8>>) -> Self {
+        Self {
             control,
-            content: Some(content),
-        })
+            content,
+            derived: DerivedKeys::default(),
+        }
+    }
+
+    /// The key of `author`'s entries on `chain`, derived once by `derive`.
+    fn entry_key(
+        &self,
+        chain: Chain,
+        author: &PublicKey,
+        derive: impl FnOnce() -> Result<SymmetricKey>,
+    ) -> Result<SymmetricKey> {
+        let lock = || {
+            self.derived
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(key) = lock().get(&(chain, author.clone())) {
+            return Ok(key.clone());
+        }
+        let key = derive()?;
+        let mut derived = lock();
+        if derived.len() >= MAX_DERIVED_KEYS {
+            derived.clear();
+        }
+        derived.insert((chain, author.clone()), key.clone());
+        Ok(key)
     }
 
     /// Key of `chain`, if held.
@@ -74,10 +128,7 @@ impl EpochKeys {
 
     /// The same epoch without its content key.
     pub fn control_only(&self) -> Self {
-        Self {
-            control: self.control.clone(),
-            content: None,
-        }
+        Self::new(self.control.clone(), None)
     }
 }
 
@@ -260,14 +311,17 @@ impl Sealed {
         let epoch_key = keys
             .key(chain)
             .ok_or(Error::Invalid("no key for the chain"))?;
-        let mut material = epoch_key.to_vec();
-        material.extend(encode(slot.author)?);
-        let key = suite.derive_key(ENTRY_CONTEXT, &material, suite.aead_key_len());
+        let key = keys.entry_key(chain, slot.author, || {
+            let mut material = epoch_key.to_vec();
+            material.extend(encode(slot.author)?);
+            let key = suite.derive_key(ENTRY_CONTEXT, &material, suite.aead_key_len());
+            Ok(symmetric(slot.channel.suite(), key.expose()))
+        })?;
         let mut nonce = vec![0u8; suite.aead_nonce_len()];
         let seq = slot.seq.to_le_bytes();
         let n = seq.len().min(nonce.len());
         nonce[..n].copy_from_slice(&seq[..n]);
-        Ok((symmetric(slot.channel.suite(), key.expose()), nonce))
+        Ok((key, nonce))
     }
 
     fn check_class(chain: Chain, body: &Body) -> Result<()> {
