@@ -1548,7 +1548,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - `--json` prints exactly one JSON object on stdout and nothing on stderr: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`. Fields may be added; existing fields keep their names and types.
 - `message read --follow --json` prints one message object per line, and `--batch` one result object per record.
 - `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.snap` is that output; a test fails when the two differ.
-- Every entry in every result names its author and the owner answerable for the author (`author`, `owner`), and the kind the owner asserts (`author_kind`) where a delegation records one.
+- Every entry in every result names its author and the owner answerable for the author (`author`, `owner`), and the kind the owner asserts (`author_kind`) where a delegation records one. From API version 2 `owner` is left out when the author is its own owner.
 - `--quiet` prints nothing on success.
 - A command that writes an entry succeeds when the entry is committed to
   the local journal, before any peer or mailbox holds a copy. The result
@@ -1559,7 +1559,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
 - A `TIME` argument (`--since-ms`, `--at-ms`, `--deadline-ms`) is Unix milliseconds or an RFC 3339 timestamp with an offset, such as `2026-12-08T18:00:00Z` or `2026-12-08T19:00:00+01:00`. A time before 1970 is refused.
 - A message carries `hops`, its effective hop count, when it is not zero. See [Hop limit](protocol.md#hop-limit-node).
-- From API version 2 a message leaves out a field at its default: `author_kind` and `refers_to` when there is none, `mentions` when empty, `addressed` when false, and `hops` when zero, as it already did for `attachments`, `forwarded`, `edited` and the other optional fields ([ADR 0089](adr/0089-carry-text-not-overhead.md)).
+- From API version 2 a message leaves out a field at its default: `kind` for a chat message, `owner` when it is the author, `author_kind` and `refers_to` when there is none, `mentions` when empty, `addressed` when false, and `hops` when zero, as it already did for `attachments`, `forwarded`, `edited` and the other optional fields ([ADR 0089](adr/0089-carry-text-not-overhead.md)). A page of 1,000 hybrid messages of 130 characters is 290 KB.
 - The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
 
 ### Plain records

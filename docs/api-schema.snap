@@ -6411,7 +6411,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -6432,7 +6432,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -6488,9 +6488,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -6500,7 +6498,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -8133,7 +8131,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -8686,7 +8684,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -8707,7 +8705,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -8763,9 +8761,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -8775,7 +8771,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -9909,7 +9905,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -9930,7 +9926,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -9986,9 +9982,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -9998,7 +9992,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -10534,7 +10528,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -10555,7 +10549,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -10611,9 +10605,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -10623,7 +10615,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -11761,7 +11753,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -12047,7 +12039,7 @@ source: crates/cli/tests/cli/output.rs
         },
         "kind": {
           "$ref": "#/$defs/MessageKind",
-          "description": "What the entry is."
+          "description": "What the entry is. Left out for a chat message."
         },
         "mentions": {
           "description": "Identities the entry addresses by key; absent when there are none.",
@@ -12068,7 +12060,7 @@ source: crates/cli/tests/cli/output.rs
           "description": "What an entry of kind `moderation_notice` reports."
         },
         "owner": {
-          "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+          "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
           "type": "string"
         },
         "position": {
@@ -12124,9 +12116,7 @@ source: crates/cli/tests/cli/output.rs
         "position",
         "id",
         "author",
-        "owner",
         "timestamp_ms",
-        "kind",
         "text"
       ],
       "title": "Message",
@@ -12478,7 +12468,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -12499,7 +12489,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -12555,9 +12545,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -12626,7 +12614,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -13094,7 +13082,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -13115,7 +13103,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -13171,9 +13159,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -13218,7 +13204,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -16644,7 +16630,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -16665,7 +16651,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -16721,9 +16707,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -16733,7 +16717,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -17292,7 +17276,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -17313,7 +17297,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -17369,9 +17353,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -17440,7 +17422,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {
@@ -18026,7 +18008,7 @@ source: crates/cli/tests/cli/output.rs
             },
             "kind": {
               "$ref": "#/$defs/MessageKind",
-              "description": "What the entry is."
+              "description": "What the entry is. Left out for a chat message."
             },
             "mentions": {
               "description": "Identities the entry addresses by key; absent when there are none.",
@@ -18047,7 +18029,7 @@ source: crates/cli/tests/cli/output.rs
               "description": "What an entry of kind `moderation_notice` reports."
             },
             "owner": {
-              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted. Empty, and left out, when it is the\nauthor itself: [`Message::owner_key`] gives it either way.",
               "type": "string"
             },
             "position": {
@@ -18103,9 +18085,7 @@ source: crates/cli/tests/cli/output.rs
             "position",
             "id",
             "author",
-            "owner",
             "timestamp_ms",
-            "kind",
             "text"
           ],
           "type": "object"
@@ -18174,7 +18154,7 @@ source: crates/cli/tests/cli/output.rs
           "oneOf": [
             {
               "const": "chat",
-              "description": "A chat message.",
+              "description": "A chat message: the kind of a message that names none.",
               "type": "string"
             },
             {

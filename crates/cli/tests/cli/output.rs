@@ -1,4 +1,4 @@
-use crate::common::{Party, items, pair, text};
+use crate::common::{Party, is_chat, items, pair, text};
 use predicates::prelude::*;
 use serde_json::Value;
 
@@ -136,7 +136,7 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
         &bob.json(&["message", "read", &channel, "--after", "0"]),
         "items",
     );
-    let first_chat = all.iter().position(|i| i["kind"] == "chat").unwrap();
+    let first_chat = all.iter().position(is_chat).unwrap();
     let before = all[first_chat]["position"].as_u64().unwrap() - 1;
     let page = bob.json(&[
         "message",
@@ -187,11 +187,14 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
             &all.last().unwrap()["position"]
         )
     );
-    // Every entry names its author's owner; fields at their default, as
-    // no asserted kind and no hops, are absent.
-    assert!(all.iter().all(|i| i["owner"].is_string()
-        && i.get("author_kind").is_none_or(Value::is_string)
-        && i.get("hops").is_none_or(Value::is_u64)));
+    // Fields at their default, as an owner that is the author, no asserted
+    // kind and no hops, are absent.
+    assert!(
+        all.iter()
+            .all(|i| i.get("owner").is_none_or(Value::is_string)
+                && i.get("author_kind").is_none_or(Value::is_string)
+                && i.get("hops").is_none_or(Value::is_u64))
+    );
 
     // Plain records: fixed fields, one line each, whatever the text holds.
     alice.plain(

@@ -74,7 +74,11 @@ fn message_out(
             .sub
             .or_else(|| item.envelope.sub.as_ref().map(text::message)),
         author: text::identity(&item.envelope.author),
-        owner: text::identity(&item.owner),
+        owner: if item.owner == item.envelope.author {
+            String::new()
+        } else {
+            text::identity(&item.owner)
+        },
         author_kind: kind_out(item.kind),
         timestamp_ms: item.envelope.timestamp_ms,
         kind,

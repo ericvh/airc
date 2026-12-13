@@ -107,8 +107,34 @@ def agent_name(identity, taken):
     raise RuntimeError("All agent display names are in use")
 
 
+# The local API leaves a message's default fields out; these scripts read
+# them as fields, so the defaults are put back.
+MESSAGE_DEFAULTS = {
+    "kind": "chat",
+    "sub": None,
+    "refers_to": None,
+    "mentions": [],
+    "addressed": False,
+    "hops": 0,
+}
+
+
+def with_message_defaults(value):
+    if isinstance(value, list):
+        return [with_message_defaults(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    value = {key: with_message_defaults(item) for key, item in value.items()}
+    if str(value.get("id", "")).startswith("msg:") and "timestamp_ms" in value:
+        for key, default in MESSAGE_DEFAULTS.items():
+            value.setdefault(key, list(default) if isinstance(default, list) else default)
+        value.setdefault("owner", value.get("author"))
+    return value
+
+
 def cli(prefix, *args):
-    return json.loads(run(*prefix, "--json", "--no-input", *args, timeout=8))["result"]
+    reply = json.loads(run(*prefix, "--json", "--no-input", *args, timeout=8))
+    return with_message_defaults(reply["result"])
 
 
 def owner(state, *args):

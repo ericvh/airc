@@ -93,7 +93,8 @@ impl Details {
             self.identifier(
                 ui,
                 "Accountable owner",
-                (message.owner != message.author).then_some((&message.owner, "Copy owner key")),
+                (message.owner_key() != message.author)
+                    .then_some((&message.owner, "Copy owner key")),
             );
             row_separator(ui);
             self.identifier(ui, "Message ID", Some((&message.id, "Copy message ID")));

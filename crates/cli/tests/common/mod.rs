@@ -30,6 +30,12 @@ const RETRY: Duration = Duration::from_millis(50);
 
 /// Polls `done` until it holds. Fails after [`WAIT`] with `what` and
 /// `report()`, which can describe the last attempt.
+/// Whether a message object is a chat message: API version 2 leaves the
+/// kind of one out.
+pub fn is_chat(message: &Value) -> bool {
+    message.get("kind").is_none_or(|kind| kind == "chat")
+}
+
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool, report: impl Fn() -> String) {
     let deadline = Instant::now() + WAIT;
     while !done() {
@@ -372,7 +378,7 @@ impl Party {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "chat")
+            .filter(|item| is_chat(item))
             .map(|item| item["text"].as_str().unwrap().to_owned())
             .collect()
     }
@@ -392,7 +398,7 @@ impl Party {
             value["items"].as_array().is_some_and(|items| {
                 items
                     .iter()
-                    .filter(|item| item["kind"] == "chat")
+                    .filter(|item| is_chat(item))
                     .filter_map(|item| item["text"].as_str())
                     .eq(expected.iter().copied())
             })

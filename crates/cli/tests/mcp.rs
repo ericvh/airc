@@ -1409,7 +1409,7 @@ fn an_agent_creates_a_helper_that_serves_its_own_tools() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["kind"] == "chat")
+        .filter(|item| is_chat(item))
         .collect();
     assert_eq!(chats.len(), 1);
     assert_eq!(chats[0]["text"], "your task: watch");

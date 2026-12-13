@@ -1,4 +1,4 @@
-use crate::common::{Party, items, pair, text};
+use crate::common::{Party, is_chat, items, pair, text};
 use airc_api::api::{Request, op};
 use serde_json::{Value, json};
 
@@ -255,7 +255,7 @@ fn sub_identities_act_in_one_channel_and_survive_a_restart() {
     let seen = alice.json(&["--as", &helper, "message", "read", &channel, "--ack"]);
     let texts: Vec<Value> = items(&seen, "items")
         .iter()
-        .filter(|m| m["kind"] == "chat")
+        .filter(|m| is_chat(m))
         .map(|m| m["text"].clone())
         .collect();
     assert_eq!(texts, [json!("from the helper")]);

@@ -748,7 +748,7 @@ async fn loopback(s: &mut Scenario) {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "chat")
+            .filter(|item| item.get("kind").is_none_or(|kind| kind == "chat"))
             .filter_map(|item| item["text"].as_str())
             .collect();
         assert_eq!(messages, ["hello Cedar", "hello Bob"]);

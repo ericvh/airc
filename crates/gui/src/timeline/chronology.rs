@@ -96,7 +96,7 @@ pub(super) fn chronology(
                 day.is_some()
                     && day == prior_day
                     && item.author == prior.author
-                    && item.owner == prior.owner
+                    && item.owner_key() == prior.owner_key()
                     && item.author_kind == prior.author_kind
                     && item
                         .timestamp_ms

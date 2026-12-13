@@ -1,4 +1,4 @@
-use crate::common::{Party, pair, text};
+use crate::common::{Party, is_chat, pair, text};
 use serde_json::Value;
 
 #[test]
@@ -51,7 +51,7 @@ fn history_pages_backwards_without_acknowledging_either_stream() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|m| m["kind"] != "chat")
+            .all(|m| !is_chat(m))
     );
     party.stop();
 }

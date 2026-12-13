@@ -946,7 +946,7 @@ fn message_fields(m: &api::Message) -> Vec<String> {
         m.position.to_string(),
         m.id.clone(),
         m.author.clone(),
-        m.owner.clone(),
+        m.owner_key().to_owned(),
         optional(m.author_kind.map(airc_api::api::AssertedKind::as_str)),
         m.timestamp_ms.to_string(),
         api::name(&m.kind),

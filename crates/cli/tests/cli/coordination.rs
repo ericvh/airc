@@ -191,9 +191,10 @@ fn tasks_are_requested_reported_and_listed() {
             &true.into()
         )
     );
+    // An author that is its own owner names no other owner.
     assert_eq!(
-        (&message["author"], &message["owner"]),
-        (&alice_id.clone().into(), &alice_id.clone().into())
+        (&message["author"], message.get("owner")),
+        (&alice_id.clone().into(), None)
     );
     assert_eq!(message["author_kind"], Value::Null);
     // Waiting moves no cursor: the entry is still unread.
