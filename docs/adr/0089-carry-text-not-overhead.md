@@ -3,12 +3,14 @@
 ## Status
 
 Proposed on 2026-12-13, extended the same day with a trace of every path
-an entry takes, and implemented the same day in part. Steps 1, 2, 3, 5
-4 and 6 are implemented. Step 7 is implemented within a sync 11 batch
-rather than as an envelope version. Of step 8, verifying at the head was weighed and
-is not adopted, and signing batches is not started. Step 9 is implemented
-in part. [Outcome](#outcome) gives the results, the gates met and missed,
-and what remains.
+an entry takes, and implemented the same day in part. Steps 1, 2, 4, 5, 6
+and 7 are implemented; envelope version 22, which step 7 needs and
+earlier builds cannot read, was agreed the same day. Step 3 keeps signed
+bytes out of memory; its gate needs the compact entries its section
+designs. Of step 8, verifying at the head was weighed and is not adopted;
+signing runs is proposed in [ADR 0090](0090-signed-runs.md). Step 9 is
+implemented in part. [Outcome](#outcome) gives the results, the gates met
+and missed, and what remains.
 
 > "So 606 MB of footprint went to exchanging 32 MB that carried 0.65 MB of
 > text. Classic moved 6.0 MB with a 37 MB footprint."
@@ -233,6 +235,36 @@ from the journal when it sends them.
 
 Gate: live heap per held entry at most 1 KiB in both suites.
 
+Design for the gate, proposed on 2026-12-13 and not implemented. Once the
+signed bytes left memory, a hybrid entry still held 2,064 bytes (catch-up
+harness, between 1,000 and 4,000 messages of 130 characters): the decoded
+envelope, 608 bytes inline of which 296 are a body sized by its largest
+variant, with its ciphertext, about 270 bytes for this text and more for
+longer ones; the entry table, about 150; indexes keyed by 48-byte IDs and
+2 KB keys, about 290; each view's order and seen entries, about 100; the
+inspection ring, about 120 until it is full.
+
+- **Compact entry.** An entry keeps what the replica decides with: its
+  author as an index into the channel's author table, sequence number,
+  timestamp, hops, body kind, the sealed body's epoch and chain, its
+  `prev`, `parents`, `auth` and sub-channel as arrival indices with a side
+  table for IDs not held, and its flags. The ciphertext and the rest of the
+  envelope stay in the entry's row; a path that needs the whole envelope,
+  as decryption on a cache miss does, decodes it from the row. About 120
+  bytes and the parents.
+- **Indexes by arrival index.** Positions by author and sequence, the
+  idempotency index and each view's order and seen set hold 4-byte arrival
+  indices; seen sets become bitmaps (`roaring` is already a dependency).
+- **Inspection ring.** Counted as the fixed cost it is once full, or held
+  to recorded messages that carry no strings.
+
+Projected: about 400 bytes per hybrid entry with a 130-character text. The
+change touches every path that reads an entry's envelope, about 200 in the
+replica, so it lands in steps: accessors on the entry with no change of
+behaviour; the compact form; the indexes; then the measurement. The
+checkpoint state keeps its form, and the indexes are rebuilt at restore as
+now.
+
 ### Step 4: store each entry once, and each key once (journal and checkpoint versions)
 
 - Checkpoint state names authors through a table of keys, so `slots`
@@ -279,18 +311,18 @@ versions stay valid.
 
 Gate: a key update for 256 hybrid recipients at most 350 KB.
 
-Implemented instead within sync 11: a batch carries each key once, and
-each payload refers to the keys it repeats, its author's and, in a key
-update, each recipient's that occurs more than once in the batch. One
-update names each recipient once, so its size is unchanged and the gate
-is not met; the envelope version remains the route to it. That version
-reaches further than the wrap: a key update's recipient keys tell a
-direct channel its other party, make up the epoch recipient sets that
-history-key delivery reads, and are checked against the membership on
-admission, so each of these would resolve names against the membership
-the update cites. Builds that predate the version cannot read such an
-update and would lose the epochs it opens: a break for mixed channels
-that needs agreement first.
+Implemented in two parts. Within sync 11, a batch carries each key once,
+and each payload refers to the keys it repeats (`27ae235f`). Envelope
+version 22 (`3c398bb7`), agreed on 2026-12-13 as a break for mixed
+channels, names each recipient of a group channel's key update by the
+SHA-384 fingerprint of its key, 48 bytes, bound in the wrap's associated
+data. A replica resolves names among the identities the operation can
+deliver to: the members at the membership it cites, a grant's subject, a
+rotation's replacement and its author; the epoch's recipient set and
+history-key delivery use the resolved keys. A direct channel's updates
+keep the keys, which tell each party the other's. Builds before the
+version refuse it, and a member on one cannot open the epochs these
+updates create until it upgrades.
 
 ### Step 8: amortise signatures
 
@@ -313,8 +345,9 @@ a run that ends in such an entry cannot be authenticated: a relay that
 alters signatures could stall a peer's catch-up and keep forks from being
 proven. Making that safe needs a mark per entry kept across restarts,
 verification before each send, and fork proofs that carry hash chains. The
-CPU gate is met without it. Signing batches is the route to the bytes gate
-and needs a design of its own.
+CPU gate is met without it. Signing batches is the route to the bytes gate:
+[ADR 0090](0090-signed-runs.md) proposes signing runs of an author's
+entries once, under a Merkle root.
 
 Gate: hybrid bytes per entry at most twice classic, and hybrid CPU per
 entry at most three times classic, on the baseline workload.
@@ -387,7 +420,7 @@ out the author key (`6b85b61e`) take the hybrid figure to 4.4 KB.
 | 5 | Hybrid wire bytes per entry about 2 KB less | About 1.8 KB less in a batch of eight; 1.3 KB less in the run, whose live pushes carry one entry per frame | In batches |
 | 5 | Summary bytes per hybrid author at most 120 | At most 120 | Yes |
 | 6 | A page of 1,000 hybrid messages at most 300 KB | 317 KB with default fields left out (`ab76aa1d`), from 395 KB | No |
-| 7 | A key update for 256 hybrid recipients at most 350 KB | Unchanged for one update | No |
+| 7 | A key update for 256 hybrid recipients at most 350 KB | 327 KB, from 840 KB (`3c398bb7`) | Yes |
 | 8 | Hybrid bytes per entry at most twice classic | 3.9 times | No |
 | 8 | Hybrid CPU per entry at most three times classic | 2.8 times | Yes |
 
@@ -425,7 +458,8 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
   order, in about forty runs of builds from step 9 on: the outbox sends
   several datagrams to one peer at once. Whether earlier builds do the
   same is not established.
-- Steps 7 and 8, as their sections record, and the rest of step 9.
+- Step 3's compact entries, as its section designs them; step 8, as
+  [ADR 0090](0090-signed-runs.md) proposes; and the rest of step 9.
 
 ## Consequences
 
@@ -447,7 +481,9 @@ MB to 25 MB, against 20.5 MB on the wire carrying 0.52 MB of text.
 - Steps 5 to 9 change formats and need agreement first.
 - Writing each entry as its row at append inserts into the rows table and
   its key index at every append: classic receiver CPU rose by about 9%.
-- Sync 11 and API version 2 are new versions; journal version 37 and
+- Envelope version 22 is a break for mixed channels: a member on an
+  earlier build cannot open the epochs a version 22 key update creates.
+- Sync 11 and API version 2 are new versions; journal version 38 and
   replica checkpoint version 17 are refused by earlier builds.
 
 ## Verification

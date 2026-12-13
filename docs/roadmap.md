@@ -16,9 +16,11 @@ of hybrid text. Most of its steps are implemented: returning to 4,000
 hybrid messages, the receiver's footprint fell from 199 MB to 25 MB and
 its CPU per message by half. A hybrid entry still costs 3.9 times a
 classic one on the wire, for its signature: amortising signatures needs a
-design of its own, and so does naming key update recipients by digest,
-which earlier builds could not read. The live heap per entry, journal
-replay and the remaining forwarding work are listed under its
+design of its own, which [ADR 0090](adr/0090-signed-runs.md) proposes.
+Key updates now name their recipients (envelope version 22), a break for
+mixed channels agreed on 2026-12-13. The compact entries that the live
+heap per entry needs are designed in its step 3; they, journal replay and
+the remaining forwarding work are listed under its
 [Outcome](adr/0089-carry-text-not-overhead.md#outcome).
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
@@ -37,7 +39,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 34 proposals. The plan
+The [ADR index](adr/README.md) lists 35 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 
