@@ -274,7 +274,7 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
-        self.author(me, channel, Body::Quorum(op), idem, now_ms)
+        self.author(me, channel, Body::Quorum(Box::new(op)), idem, now_ms)
     }
 
     /// Signs a claim of `me` at `position` and writes it.

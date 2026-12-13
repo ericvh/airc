@@ -107,7 +107,7 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         .author(
             dax,
             &channel,
-            Body::Quorum(QuorumOp::Propose(rival)),
+            Body::Quorum(Box::new(QuorumOp::Propose(rival))),
             Some(idem(6)),
             NOW,
         )
@@ -148,7 +148,7 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
             .author(
                 dax,
                 &channel,
-                Body::Quorum(QuorumOp::Attest(signed)),
+                Body::Quorum(Box::new(QuorumOp::Attest(signed))),
                 Some(idem(10 + n as u64)),
                 NOW,
             )
@@ -289,11 +289,14 @@ fn quorum_leases_renew_at_half_life_only_when_requested() {
                 .into_iter()
                 .filter(|item| {
                     matches!(
-                        item.body,
-                        Body::Quorum(QuorumOp::Request {
-                            request: QuorumRequest::Renew(_),
-                            ..
-                        })
+                        &item.body,
+                        Body::Quorum(op) if matches!(
+                            **op,
+                            QuorumOp::Request {
+                                request: QuorumRequest::Renew(_),
+                                ..
+                            }
+                        )
                     )
                 })
                 .collect::<Vec<_>>()
@@ -321,11 +324,11 @@ fn quorum_leases_renew_at_half_life_only_when_requested() {
                 assert_eq!(renewal.envelope.timestamp_ms, halfway);
                 assert_eq!(
                     renewal.body,
-                    Body::Quorum(QuorumOp::Request {
+                    Body::Quorum(Box::new(QuorumOp::Request {
                         contract: contract.clone(),
                         request: QuorumRequest::Renew(original.grant.clone()),
                         auto_renew: false,
-                    })
+                    }))
                 );
                 // The quorum's latest clock samples are from the preceding tick.
                 assert_eq!(lease.deadline_ms, halfway - 1 + LEASE_MS);

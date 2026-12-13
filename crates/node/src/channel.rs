@@ -32,7 +32,7 @@ pub use attachments::Attachment;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use checkpoint::version_3_reading;
 pub(crate) use checkpoint::{
-    author_row_of, decode_row, held_in_row, inline_key_indexes, row_key, version_3,
+    author_row_of, decode_row, held_in_row, inline_key_indexes, row_key, version_3, view_ids,
 };
 pub use guide::{ChannelGuide, GuideRevision};
 pub(crate) use migration::{MigrationStage, SourceSeat};
@@ -166,13 +166,20 @@ struct View {
     sub_addressed: addressing::SubIndexes,
     #[serde(skip)]
     feed: Option<BTreeMap<MsgId, u64>>,
-    order: Vec<MsgId>,
-    seen: BTreeSet<MsgId>,
+    /// The main stream, as arrival indices of the replica's entries.
+    #[serde(with = "checkpoint::positions")]
+    order: Vec<u32>,
+    /// The arrival indices of every entry the view holds, in a stream or
+    /// not.
+    #[serde(with = "checkpoint::seen")]
+    seen: roaring::RoaringBitmap,
     /// The contract entries among them.
     contracts: Vec<MsgId>,
     quorum: Vec<MsgId>,
     announcements: Vec<MsgId>,
-    tagged: BTreeMap<MsgId, Vec<MsgId>>,
+    /// Each sub-channel stream, as arrival indices.
+    #[serde(with = "checkpoint::tagged_positions")]
+    tagged: BTreeMap<MsgId, Vec<u32>>,
     /// Whether the entry at each position of the main stream counts as
     /// unread for this reader, as far as known: kept so that counting does
     /// not open every unread body again (ADR 0089).
@@ -195,10 +202,13 @@ pub(crate) struct Channel {
     /// Entries added or changed since the last checkpoint was written.
     #[serde(skip)]
     unsaved: BTreeSet<MsgId>,
-    /// Arrival order.
+    /// Arrival order. Views name entries by their index in it.
+    #[serde(with = "checkpoint::arrival_order")]
     order: Vec<MsgId>,
+    /// Held entries by author and log position, as arrival indices: read
+    /// through [`Channel::slots`].
     #[serde(with = "checkpoint::key_index")]
-    slots: BTreeMap<(PublicKey, u64), MsgId>,
+    slot_index: BTreeMap<(PublicKey, u64), u32>,
     forks: BTreeMap<PublicKey, Fork>,
     acl: AclGraph,
     #[serde(skip)]
@@ -209,8 +219,9 @@ pub(crate) struct Channel {
     pending: Vec<Incoming>,
     /// Entries no held entry refers to.
     tips: BTreeSet<MsgId>,
+    /// Each author's latest entry under a retry key, as an arrival index.
     #[serde(with = "checkpoint::key_index")]
-    idem: BTreeMap<(PublicKey, IdemKey), MsgId>,
+    idem_index: BTreeMap<(PublicKey, IdemKey), u32>,
     /// Recipients of each key epoch, by the operation that created it.
     epochs: BTreeMap<MsgId, BTreeSet<PublicKey>>,
     /// Epoch keys held by each local identity.
@@ -277,6 +288,59 @@ pub(crate) struct Channel {
     /// Authors whose keys this process knows the store to hold in rows.
     #[serde(skip)]
     saved_authors: std::collections::HashSet<airc_crypto::KeyFingerprint>,
+}
+
+/// Held entries by author and log position: the index's arrival indices
+/// resolved against the replica's arrival order, which only grows
+/// (ADR 0089).
+#[derive(Clone, Copy)]
+pub(crate) struct Slots<'a> {
+    index: &'a BTreeMap<(PublicKey, u64), u32>,
+    order: &'a [MsgId],
+}
+
+impl<'a> Slots<'a> {
+    fn id(self, arrival: u32) -> &'a MsgId {
+        &self.order[arrival as usize]
+    }
+
+    pub(crate) fn get(self, key: &(PublicKey, u64)) -> Option<&'a MsgId> {
+        self.index.get(key).map(|arrival| self.id(*arrival))
+    }
+
+    pub(crate) fn contains_key(self, key: &(PublicKey, u64)) -> bool {
+        self.index.contains_key(key)
+    }
+
+    pub(crate) fn range<R: std::ops::RangeBounds<(PublicKey, u64)>>(
+        self,
+        range: R,
+    ) -> impl DoubleEndedIterator<Item = (&'a (PublicKey, u64), &'a MsgId)> {
+        self.index
+            .range(range)
+            .map(move |(key, arrival)| (key, self.id(*arrival)))
+    }
+
+    pub(crate) fn iter(self) -> impl DoubleEndedIterator<Item = (&'a (PublicKey, u64), &'a MsgId)> {
+        self.index
+            .iter()
+            .map(move |(key, arrival)| (key, self.id(*arrival)))
+    }
+}
+
+impl<'a> std::ops::Index<&(PublicKey, u64)> for Slots<'a> {
+    type Output = MsgId;
+
+    fn index(&self, key: &(PublicKey, u64)) -> &MsgId {
+        self.id(self.index[key])
+    }
+}
+
+/// The arrival index of the entry at `arrival` in a replica's order.
+fn arrival_index(arrival: usize) -> u32 {
+    // Each held entry keeps hundreds of bytes in memory: a replica cannot
+    // hold 2^32 of them.
+    u32::try_from(arrival).expect("a replica holds fewer than 2^32 entries")
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -381,14 +445,14 @@ impl Channel {
             entries: IdMap::default(),
             unsaved: BTreeSet::new(),
             order: Vec::new(),
-            slots: BTreeMap::new(),
+            slot_index: BTreeMap::new(),
             forks: BTreeMap::new(),
             acl: AclGraph::default(),
             mailbox_registrations: mailbox::Registrations::default(),
             mailbox_statistics: mailbox::Statistics::default(),
             pending: Vec::new(),
             tips: BTreeSet::new(),
-            idem: BTreeMap::new(),
+            idem_index: BTreeMap::new(),
             epochs: BTreeMap::new(),
             keyring: BTreeMap::new(),
             opened: OpenedBodies::default(),
@@ -482,7 +546,7 @@ impl Channel {
         current.members.contains_key(author)
             || current.cutoffs.contains_key(author)
             || self
-                .slots
+                .slots()
                 .range((author.clone(), 0)..=(author.clone(), u64::MAX))
                 .next()
                 .is_some()
@@ -610,12 +674,22 @@ impl Channel {
 
     /// Entry an author already wrote under a retry key.
     pub fn by_idem(&self, author: &PublicKey, key: &IdemKey) -> Option<&MsgId> {
-        self.idem.get(&(author.clone(), *key))
+        self.idem_index
+            .get(&(author.clone(), *key))
+            .map(|arrival| &self.order[*arrival as usize])
+    }
+
+    /// Held entries by author and log position.
+    pub(crate) fn slots(&self) -> Slots<'_> {
+        Slots {
+            index: &self.slot_index,
+            order: &self.order,
+        }
     }
 
     /// Last held log position of `author`.
     pub fn last_seq(&self, author: &PublicKey) -> Option<(u64, &MsgId)> {
-        self.slots
+        self.slots()
             .range((author.clone(), 0)..=(author.clone(), u64::MAX))
             .next_back()
             .map(|((_, seq), id)| (*seq, id))
@@ -844,7 +918,7 @@ impl Channel {
     /// Detached public genesis, independent of its epoch wraps.
     pub(crate) fn lifecycle_genesis_evidence(&self) -> Option<&airc_proto::Genesis> {
         let genesis = self.lifecycle_genesis()?;
-        let id = self.slots.get(&(genesis.author.clone(), genesis.seq))?;
+        let id = self.slots().get(&(genesis.author.clone(), genesis.seq))?;
         let Body::Acl(AclOp::Create(genesis, _)) = &self.entry(id)?.envelope.body else {
             return None;
         };
@@ -867,7 +941,7 @@ impl Channel {
             Envelope::open(signed, registry)
                 .is_ok_and(|verified| fresh_rotation(&verified.envelope.body))
         }) || self
-            .slots
+            .slots()
             .range((seat.clone(), fork.seq)..=(seat.clone(), u64::MAX))
             .any(|(_, id)| fresh_rotation(&self.entries[id].envelope.body))
     }

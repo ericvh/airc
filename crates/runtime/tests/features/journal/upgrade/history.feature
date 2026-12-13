@@ -40,12 +40,12 @@ Feature: Read earlier checkpoints and their tails
         | 37      | 17     |
 
     Scenario: Recover the current layout
-      Given journal 38 with checkpoint 17 and a later message
+      Given journal 38 with checkpoint 18 and a later message
       When I open the journal
       Then the original checkpoint and one later message survive
 
     Scenario: Recover a later message saved in its row
-      Given journal 38 with checkpoint 17 and a later message saved in its row
+      Given journal 38 with checkpoint 18 and a later message saved in its row
       When I open the journal
       Then the original checkpoint and one later message survive
 
@@ -90,3 +90,4 @@ Feature: Read earlier checkpoints and their tails
         | 36      | 16     |
         | 37      | 17     |
         | 38      | 17     |
+        | 38      | 18     |

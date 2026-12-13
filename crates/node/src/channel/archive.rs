@@ -131,7 +131,11 @@ impl Channel {
                 self.forks.get(author).is_some_and(|fork| seq >= fork.seq)
             })
         });
-        self.slots
+        let slots = super::Slots {
+            index: &self.slot_index,
+            order: &self.order,
+        };
+        slots
             .iter()
             .filter(|((author, seq), _)| position_in(history, author, *seq))
             .filter_map(|((author, seq), id)| {
@@ -169,7 +173,7 @@ impl Channel {
                     || outside(&self.boundary, author, seq)
                     || self.forks.get(author).is_some_and(|fork| seq >= fork.seq)
             });
-            voids.extend(self.slots.iter().filter_map(|((author, seq), id)| {
+            voids.extend(self.slots().iter().filter_map(|((author, seq), id)| {
                 if !position_in(history, author, *seq) {
                     return None;
                 }
@@ -230,7 +234,7 @@ impl Channel {
         if self.archive.is_none() {
             return Vec::new();
         }
-        self.slots
+        self.slots()
             .range((author.clone(), 0)..=(author.clone(), u64::MAX))
             .filter(|((_, seq), _)| self.excluded_from_archive(author, *seq))
             .map(|(_, id)| id.clone())
@@ -268,7 +272,7 @@ impl Channel {
         if self.archived_position(&envelope.author, envelope.seq) {
             // Only a known position can supply competing fork evidence.
             return self
-                .slots
+                .slots()
                 .contains_key(&(envelope.author.clone(), envelope.seq));
         }
         let Some(pending) = &self.pending_archive else {
@@ -294,7 +298,7 @@ impl Channel {
     pub(crate) fn in_archive(&self, id: &MsgId, envelope: &Envelope) -> bool {
         self.archive.is_none()
             || (self.archived_position(&envelope.author, envelope.seq)
-                && self.slots.get(&(envelope.author.clone(), envelope.seq)) == Some(id))
+                && self.slots().get(&(envelope.author.clone(), envelope.seq)) == Some(id))
     }
 
     pub(crate) fn archive_allows(&self, id: &MsgId) -> bool {
@@ -367,7 +371,11 @@ impl Channel {
         let mut excluded_entries = 0;
         let mut previous: Option<(&PublicKey, u64)> = None;
         let mut missing_dependencies = BTreeSet::new();
-        for ((author, seq), id) in &self.slots {
+        let slots = super::Slots {
+            index: &self.slot_index,
+            order: &self.order,
+        };
+        for ((author, seq), id) in slots.iter() {
             if outside(&self.boundary, author, *seq) {
                 continue;
             }
@@ -453,7 +461,7 @@ impl Channel {
         for (index, head) in history.heads().iter().enumerate() {
             let ordinal = u16::try_from(index).expect("history head count is bounded");
             for ((_, seq), id) in self
-                .slots
+                .slots()
                 .range((head.author.clone(), 0)..=(head.author.clone(), head.seq))
             {
                 if !voids.contains(id) {
@@ -493,7 +501,7 @@ impl Channel {
             };
             heads.insert(author, seq);
             for (_, id) in self
-                .slots
+                .slots()
                 .range((author.clone(), start)..=(author.clone(), seq))
             {
                 for reference in HistoryCut::Archive.references(&self.entries[id].envelope) {
@@ -511,7 +519,7 @@ impl Channel {
         heads
             .into_iter()
             .map(|(author, seq)| MigrationHead {
-                id: self.slots[&(author.clone(), seq)].clone(),
+                id: self.slots()[&(author.clone(), seq)].clone(),
                 author: author.clone(),
                 seq,
             })

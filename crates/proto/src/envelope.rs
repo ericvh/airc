@@ -396,9 +396,12 @@ impl Envelope {
                 | Body::HistoryKeys { .. } => false,
                 Body::Subchannel(op) if op.admin_only() => false,
                 Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
-                Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
-                    declaration.electorate != Electorate::Role(Role::Operator)
-                }
+                Body::Quorum(op) => match &**op {
+                    QuorumOp::Declare { declaration, .. } => {
+                        declaration.electorate != Electorate::Role(Role::Operator)
+                    }
+                    _ => true,
+                },
                 _ => true,
             },
             _ => false,

@@ -95,11 +95,74 @@ impl View {
         }
     }
 
-    pub(super) fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
+    /// A stream's arrival indices.
+    pub(super) fn positions(&self, sub: Option<&MsgId>) -> &[u32] {
         match sub {
             Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
             None => &self.order,
         }
+    }
+
+    /// A stream as entry IDs, resolved against the replica's arrival
+    /// `order`.
+    pub(super) fn stream<'a>(&'a self, sub: Option<&MsgId>, order: &'a [MsgId]) -> Ids<'a> {
+        Ids {
+            positions: self.positions(sub),
+            order,
+        }
+    }
+
+    /// Whether the view holds `entry`.
+    pub(super) fn sees(&self, entry: &super::Entry) -> bool {
+        u32::try_from(entry.arrival).is_ok_and(|arrival| self.seen.contains(arrival))
+    }
+
+    /// Adds `entry` to the entries the view holds.
+    fn see(&mut self, entry: &super::Entry) {
+        if let Ok(arrival) = u32::try_from(entry.arrival) {
+            self.seen.insert(arrival);
+        }
+    }
+}
+
+/// A view's stream as entry IDs: its arrival indices resolved against the
+/// replica's arrival order, which only grows.
+#[derive(Clone, Copy)]
+pub(super) struct Ids<'a> {
+    positions: &'a [u32],
+    order: &'a [MsgId],
+}
+
+impl<'a> Ids<'a> {
+    pub(super) fn len(self) -> usize {
+        self.positions.len()
+    }
+
+    /// The ID at stream position `index`, counted from 0.
+    pub(super) fn get(self, index: usize) -> Option<&'a MsgId> {
+        self.order
+            .get(usize::try_from(*self.positions.get(index)?).ok()?)
+    }
+
+    /// The IDs in stream order.
+    pub(super) fn iter(self) -> impl DoubleEndedIterator<Item = &'a MsgId> + ExactSizeIterator {
+        let order = self.order;
+        self.positions
+            .iter()
+            .map(move |arrival| &order[*arrival as usize])
+    }
+
+    /// The positions within `range`, clamped to the stream.
+    pub(super) fn range(self, range: std::ops::Range<usize>) -> Ids<'a> {
+        let end = range.end.min(self.positions.len());
+        Ids {
+            positions: &self.positions[range.start.min(end)..end],
+            order: self.order,
+        }
+    }
+
+    pub(super) fn to_vec(self) -> Vec<MsgId> {
+        self.iter().cloned().collect()
     }
 }
 
@@ -183,7 +246,10 @@ impl Channel {
                 } else {
                     accepted.clone()
                 };
-                let seen = self.views.get(local).is_some_and(|v| v.seen.contains(&id));
+                let seen = self
+                    .views
+                    .get(local)
+                    .is_some_and(|v| v.sees(&self.entries[&id]));
                 if seen && &id != accepted {
                     continue;
                 }
@@ -191,21 +257,29 @@ impl Channel {
                     // A retracted entry keeps its position for a reader
                     // that holds its key, where a placeholder can show.
                     if !seen && self.keeps_retracted(local, &id) {
-                        let sub = self.entries[&id].envelope.sub.clone();
+                        let entry = &self.entries[&id];
+                        let sub = entry.envelope.sub.clone();
                         let view = self.views.entry(local.clone()).or_default();
-                        view.seen.insert(id.clone());
+                        view.see(entry);
+                        let Ok(arrival) = u32::try_from(entry.arrival) else {
+                            continue;
+                        };
                         match sub {
                             Some(sub) => {
                                 view.sub_addressed.queue(&sub, false);
-                                view.tagged.entry(sub).or_default().push(id);
+                                view.tagged.entry(sub).or_default().push(arrival);
                             }
-                            None => view.order.push(id),
+                            None => view.order.push(arrival),
                         }
                     }
                     continue;
                 };
                 {
-                    let sub = &self.entries[&id].envelope.sub;
+                    let entry = &self.entries[&id];
+                    let sub = &entry.envelope.sub;
+                    let Ok(arrival) = u32::try_from(entry.arrival) else {
+                        continue;
+                    };
                     if !matches!(
                         body,
                         Body::BlobChunk(_) | Body::Reaction { .. } | Body::Status(_)
@@ -227,9 +301,9 @@ impl Channel {
                         continue;
                     }
                     let view = self.views.entry(local.clone()).or_default();
-                    view.seen.insert(id.clone());
+                    view.see(entry);
                     if super::activity_feed::feed_candidate(&body, sub.is_some()) {
-                        let position = view.stream(sub.as_ref()).len() as u64 + 1;
+                        let position = view.positions(sub.as_ref()).len() as u64 + 1;
                         if let Some(feed) = &mut view.feed {
                             feed.insert(id.clone(), position);
                         }
@@ -240,15 +314,13 @@ impl Channel {
                     // stream learn of it.
                     if let Body::Retract { target, .. } = &body
                         && sub.is_none()
-                        && view.seen.contains(target)
-                        && let Some(tagged) = self
-                            .entries
-                            .get(target)
-                            .and_then(|entry| entry.envelope.sub.clone())
+                        && let Some(held) = self.entries.get(target)
+                        && view.sees(held)
+                        && let Some(tagged) = held.envelope.sub.clone()
                     {
                         readable.insert((local.clone(), Some(tagged.clone())));
                         view.sub_addressed.queue(&tagged, false);
-                        view.tagged.entry(tagged).or_default().push(id.clone());
+                        view.tagged.entry(tagged).or_default().push(arrival);
                     }
                     match body {
                         Body::BlobChunk(_) => continue,
@@ -262,9 +334,9 @@ impl Channel {
                     }
                     if let Some(sub) = sub {
                         view.sub_addressed.queue(sub, false);
-                        view.tagged.entry(sub.clone()).or_default().push(id);
+                        view.tagged.entry(sub.clone()).or_default().push(arrival);
                     } else {
-                        view.order.push(id);
+                        view.order.push(arrival);
                     }
                 }
             }
@@ -488,7 +560,7 @@ impl Channel {
         registry: &Registry,
         classify: impl FnOnce(&Body) -> T,
     ) -> Option<T> {
-        if !self.views.get(reader.identity)?.seen.contains(id)
+        if !self.views.get(reader.identity)?.sees(self.entries.get(id)?)
             || !self.is_valid(id)
             || self.is_retracted(id, registry)
         {
@@ -542,7 +614,7 @@ impl Channel {
             return None;
         }
         if self
-            .slots
+            .slots()
             .get(&(envelope.author.clone(), envelope.seq))
             .is_some_and(|held| held != &id)
             || !self.links_held(&id, &envelope)
@@ -571,7 +643,7 @@ impl Channel {
         let Some(view) = self.views.get(reader) else {
             return 0;
         };
-        let stream = view.stream(sub);
+        let stream = view.stream(sub, &self.order);
         if self.is_archived() {
             return stream
                 .iter()
@@ -596,14 +668,14 @@ impl Channel {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
-        let stream = view.stream(sub);
+        let stream = view.stream(sub, &self.order);
         let start = usize::try_from(after)
             .unwrap_or(usize::MAX)
             .min(stream.len());
         let end = usize::try_from(through)
             .unwrap_or(usize::MAX)
             .clamp(start, stream.len());
-        let ids = stream[start..end].to_vec();
+        let ids = stream.range(start..end).to_vec();
         let mut targets: Vec<MsgId> = Vec::new();
         for id in ids {
             if !self.is_valid(&id) {
@@ -659,11 +731,12 @@ impl Channel {
         target: &MsgId,
     ) -> Option<(Option<MsgId>, u64)> {
         let view = self.views.get(reader)?;
-        if !view.seen.contains(target) || !self.archive_allows(target) {
+        let entry = self.entries.get(target)?;
+        if !view.sees(entry) || !self.archive_allows(target) {
             return None;
         }
-        let sub = &self.entries.get(target)?.envelope.sub;
-        view.stream(sub.as_ref())
+        let sub = &entry.envelope.sub;
+        view.stream(sub.as_ref(), &self.order)
             .iter()
             .rposition(|id| id == target)
             .map(|index| (sub.clone(), index as u64 + 1))
@@ -680,7 +753,7 @@ impl Channel {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
-        let len = view.stream(sub).len();
+        let len = view.positions(sub).len();
         let top_level = matches!(order, ReadOrder::TopAfter(_) | ReadOrder::TopBefore(_));
         match order {
             ReadOrder::After(after) | ReadOrder::TopAfter(after) => {
@@ -710,12 +783,14 @@ impl Channel {
                 .read(reader, sub, ReadOrder::TopAfter(0), 1, registry)
                 .pop();
         };
-        let len = self.views.get(reader.identity)?.stream(sub).len();
+        let len = self.views.get(reader.identity)?.positions(sub).len();
         let mut best = None;
         let mut best_time = None;
         for index in 0..len {
-            let id = &self.views[reader.identity].stream(sub)[index];
-            let timestamp = self.entries[id].envelope.timestamp_ms;
+            let arrival = self.views[reader.identity].positions(sub)[index];
+            let timestamp = self.entries[&self.order[arrival as usize]]
+                .envelope
+                .timestamp_ms;
             if timestamp < wanted || best_time.is_some_and(|time| time <= timestamp) {
                 continue;
             }
@@ -753,7 +828,7 @@ impl Channel {
             let Some(id) = self
                 .views
                 .get(reader.identity)
-                .and_then(|view| view.stream(sub).get(index))
+                .and_then(|view| view.stream(sub, &self.order).get(index))
                 .cloned()
             else {
                 break;
@@ -863,11 +938,10 @@ impl Channel {
         registry: &Registry,
     ) -> usize {
         let start = usize::try_from(after).unwrap_or(usize::MAX);
-        let Some(ids) = self
-            .views
-            .get(reader.identity)
-            .map(|view| view.stream(sub).get(start..).unwrap_or_default().to_vec())
-        else {
+        let Some(ids) = self.views.get(reader.identity).map(|view| {
+            let stream = view.stream(sub, &self.order);
+            stream.range(start..stream.len()).to_vec()
+        }) else {
             return 0;
         };
         // Each position is counted once and kept, so that a count opens

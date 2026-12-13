@@ -102,7 +102,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
         .map(|index| key(PostQuantum::ID, &format!("pq owner {index}")).1)
         .collect();
     owners.sort_unstable();
-    let declaration = Body::Quorum(QuorumOp::Declare {
+    let declaration = Body::Quorum(Box::new(QuorumOp::Declare {
         declaration: QuorumDeclaration {
             name: "quorum".into(),
             electorate: Electorate::Owners(owners),
@@ -111,7 +111,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
             kind: QuorumKind::Vote { deadline_ms: 10 },
         },
         roster: epoch.clone(),
-    });
+    }));
     let declaration_slot = Slot {
         channel: &channel,
         author: &author,
@@ -138,7 +138,7 @@ fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
     }
     .seal(&secret, &registry)
     .unwrap();
-    let relay = Body::Quorum(QuorumOp::DeclarationProof(signed));
+    let relay = Body::Quorum(Box::new(QuorumOp::DeclarationProof(signed)));
     let relay_slot = Slot {
         seq: 1,
         ..declaration_slot

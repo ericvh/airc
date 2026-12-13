@@ -134,7 +134,7 @@ impl Channel {
             .iter()
             .filter_map(|(&author, log)| {
                 let (_, end) = log.ranges.last()?;
-                let held = self.slots.get(&(author.clone(), *end))?;
+                let held = self.slots().get(&(author.clone(), *end))?;
                 (*held != log.head).then(|| (author, held.clone()))
             })
             .collect();
@@ -150,7 +150,7 @@ impl Channel {
                 .iter()
                 .zip(&log.heads)
                 .find_map(|(&(_, end), head)| {
-                    let held = self.slots.get(&(log.author.clone(), end))?;
+                    let held = self.slots().get(&(log.author.clone(), end))?;
                     (held != head && self.entries[held].is_signed()).then(|| held.clone())
                 });
             if let Some(held) = differing {
@@ -208,7 +208,7 @@ impl Channel {
     /// Whether this replica holds the body of an entry of `author` at a
     /// position from `from` to `to`.
     fn holds_body_in(&self, author: &PublicKey, from: u64, to: u64) -> bool {
-        self.slots
+        self.slots()
             .range((author.clone(), from)..=(author.clone(), to))
             .any(|(_, id)| self.entries[id].holds_body())
     }
@@ -278,7 +278,7 @@ impl Channel {
                 let (start, end) = (start.max(first), end.min(last));
                 for (from, to) in gaps(reported, start, end) {
                     let positions = (author.clone(), from)..=(author.clone(), to);
-                    for ((_, seq), id) in self.slots.range(positions) {
+                    for ((_, seq), id) in self.slots().range(positions) {
                         let entry = &self.entries[id];
                         if contains_position(bare, *seq) && !entry.holds_body() {
                             continue;
@@ -300,7 +300,7 @@ impl Channel {
     fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         let mut bare: Vec<BareLog> = Vec::new();
-        for ((author, seq), id) in &self.slots {
+        for ((author, seq), id) in self.slots().iter() {
             let entry = &self.entries[id];
             if !entry.is_signed()
                 || (self.is_archived()
@@ -377,7 +377,7 @@ impl Channel {
         if !whole.bare.is_empty() {
             ranges.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         }
-        let head = |author: &PublicKey, end: u64| self.slots[&(author.clone(), end)].clone();
+        let head = |author: &PublicKey, end: u64| self.slots()[&(author.clone(), end)].clone();
         // Closes `page` as `window`. A held log's head is set when the log
         // starts; one that gained ranges since is set again here.
         let close = |page: &mut Summary, window: LogWindow| {
@@ -959,9 +959,10 @@ mod tests {
     ) {
         let signed = envelope.seal(secret, registry).unwrap();
         replica.order.push(id.clone());
-        replica
-            .slots
-            .insert((envelope.author.clone(), envelope.seq), id.clone());
+        replica.slot_index.insert(
+            (envelope.author.clone(), envelope.seq),
+            crate::channel::arrival_index(replica.order.len() - 1),
+        );
         replica.entries.insert(
             id,
             Entry {
@@ -1018,7 +1019,7 @@ mod tests {
         for mask in 0..256 {
             let mut theirs = replica.empty_summary();
             let expected: Vec<_> = (0..8).filter(|index| mask & (1 << index) == 0).collect();
-            for ((author, seq), id) in &replica.slots {
+            for ((author, seq), id) in replica.slots().iter() {
                 let index = replica.order.iter().position(|entry| entry == id).unwrap();
                 if mask & (1 << index) == 0 {
                     continue;
@@ -1302,7 +1303,7 @@ mod tests {
             assert!(ranges <= 100);
             for log in &page.have {
                 let end = log.ranges.last().unwrap().1;
-                assert_eq!(log.head, replica.slots[&(log.author.clone(), end)]);
+                assert_eq!(log.head, replica.slots()[&(log.author.clone(), end)]);
             }
         }
         for (_, author) in &keys {

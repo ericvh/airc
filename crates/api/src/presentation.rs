@@ -278,7 +278,7 @@ pub fn describe(body: &Body) -> Presentation {
             }
         }
         Body::Quorum(op) => {
-            let (text, reference) = match op {
+            let (text, reference) = match &**op {
                 QuorumOp::Declare { declaration, .. } => {
                     (format!("declared '{}'", declaration.name), None)
                 }

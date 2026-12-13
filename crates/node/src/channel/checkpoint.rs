@@ -282,20 +282,29 @@ pub(super) mod key_index {
 
     use super::INLINE_KEY_INDEXES;
 
-    pub(in crate::channel) fn serialize<K: Serialize, S: Serializer>(
-        index: &BTreeMap<K, MsgId>,
+    pub(in crate::channel) fn serialize<K: Serialize + Ord, S: Serializer>(
+        index: &BTreeMap<K, u32>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         if INLINE_KEY_INDEXES.get() {
-            index.serialize(serializer)
-        } else {
-            serializer.serialize_unit()
+            // Earlier versions named each entry by ID: inside
+            // [`super::view_ids`], which remembers the arrival order.
+            return index
+                .iter()
+                .map(|(key, arrival)| {
+                    super::id_at(*arrival)
+                        .map(|id| (key, id))
+                        .ok_or_else(|| serde::ser::Error::custom("an index names no held entry"))
+                })
+                .collect::<Result<BTreeMap<_, _>, S::Error>>()?
+                .serialize(serializer);
         }
+        serializer.serialize_unit()
     }
 
     pub(in crate::channel) fn deserialize<'de, K, D>(
         deserializer: D,
-    ) -> Result<BTreeMap<K, MsgId>, D::Error>
+    ) -> Result<BTreeMap<K, u32>, D::Error>
     where
         K: Deserialize<'de> + Ord,
         D: Deserializer<'de>,
@@ -304,7 +313,14 @@ pub(super) mod key_index {
         // the value again to compare, sees the same bytes; restoring builds
         // the same map from the entries.
         if INLINE_KEY_INDEXES.get() {
-            return <BTreeMap<K, MsgId>>::deserialize(deserializer);
+            return <BTreeMap<K, MsgId>>::deserialize(deserializer)?
+                .into_iter()
+                .map(|(key, id)| {
+                    super::arrival_of(&id)
+                        .map(|arrival| (key, arrival))
+                        .ok_or_else(|| serde::de::Error::custom("an index names no held entry"))
+                })
+                .collect();
         }
         <()>::deserialize(deserializer)?;
         Ok(BTreeMap::new())
@@ -408,10 +424,10 @@ impl Channel {
     /// from.
     fn rebuild_key_indexes(&mut self) {
         let mut keys: BTreeMap<PublicKey, PublicKey> = BTreeMap::new();
-        self.slots.clear();
-        self.idem.clear();
+        self.slot_index.clear();
+        self.idem_index.clear();
         self.author_names.clear();
-        for id in &self.order {
+        for (index, id) in self.order.iter().enumerate() {
             let Some(entry) = self.entries.get_mut(id) else {
                 continue;
             };
@@ -427,17 +443,18 @@ impl Channel {
                     .insert(airc_proto::author_name(&author), author.clone());
             }
             let seq = entry.envelope.seq;
-            self.slots
+            let index = super::arrival_index(index);
+            self.slot_index
                 .entry((author.clone(), seq))
-                .or_insert_with(|| id.clone());
+                .or_insert(index);
             if let Some(key) = entry.envelope.idem {
-                let slot = self.idem.entry((author, key)).or_insert_with(|| id.clone());
+                let slot = self.idem_index.entry((author, key)).or_insert(index);
                 if self
                     .entries
-                    .get(slot)
+                    .get(&self.order[*slot as usize])
                     .is_some_and(|held| held.envelope.seq > seq)
                 {
-                    *slot = id.clone();
+                    *slot = index;
                 }
             }
         }
@@ -586,5 +603,201 @@ impl Channel {
         self.entries.insert(id.clone(), entry);
         self.shed_body(&id);
         self.summary_changed();
+    }
+}
+thread_local! {
+    /// Whether views encode and decode their entries as checkpoint versions
+    /// 3 to 17 did, by ID, and the arrival order of the replica being
+    /// encoded or decoded, with each ID's index in it.
+    static VIEW_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ARRIVALS: std::cell::RefCell<Option<Arrivals>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A replica's arrival order while its views are encoded or decoded by ID.
+struct Arrivals {
+    order: Vec<MsgId>,
+    index: std::collections::HashMap<MsgId, u32>,
+}
+
+/// Runs `encoding` with views encoded and decoded as checkpoint versions
+/// 3 to 17 did: each entry by its ID. Since version 18 a view holds each
+/// entry's index in its replica's arrival order (ADR 0089).
+pub(crate) fn view_ids<T>(encoding: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VIEW_IDS.set(self.0);
+            ARRIVALS.set(None);
+        }
+    }
+    let _reset = Reset(VIEW_IDS.replace(true));
+    encoding()
+}
+
+/// Remembers a replica's arrival order inside [`view_ids`], so that its
+/// views, encoded after it, can name entries by ID.
+fn remember_arrivals(order: &[MsgId]) {
+    if !VIEW_IDS.get() {
+        return;
+    }
+    let index = order
+        .iter()
+        .enumerate()
+        .filter_map(|(position, id)| Some((id.clone(), u32::try_from(position).ok()?)))
+        .collect();
+    ARRIVALS.set(Some(Arrivals {
+        order: order.to_vec(),
+        index,
+    }));
+}
+
+/// The arrival order of a replica, encoded as it is; inside [`view_ids`]
+/// also remembered for its views.
+pub(super) mod arrival_order {
+    use airc_proto::MsgId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        order: &[MsgId],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        super::remember_arrivals(order);
+        order.serialize(serializer)
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<MsgId>, D::Error> {
+        let order = Vec::<MsgId>::deserialize(deserializer)?;
+        super::remember_arrivals(&order);
+        Ok(order)
+    }
+}
+
+/// The ID at arrival index `arrival` of the remembered order.
+fn id_at(arrival: u32) -> Option<MsgId> {
+    ARRIVALS.with_borrow(|arrivals| {
+        arrivals
+            .as_ref()?
+            .order
+            .get(usize::try_from(arrival).ok()?)
+            .cloned()
+    })
+}
+
+/// The arrival index of `id` in the remembered order.
+fn arrival_of(id: &MsgId) -> Option<u32> {
+    ARRIVALS.with_borrow(|arrivals| arrivals.as_ref()?.index.get(id).copied())
+}
+
+fn ids<E: serde::ser::Error>(arrivals: &[u32]) -> Result<Vec<MsgId>, E> {
+    arrivals
+        .iter()
+        .map(|arrival| id_at(*arrival).ok_or_else(|| E::custom("a view names no held entry")))
+        .collect()
+}
+
+fn arrivals<E: serde::de::Error>(ids: &[MsgId]) -> Result<Vec<u32>, E> {
+    ids.iter()
+        .map(|id| arrival_of(id).ok_or_else(|| E::custom("a view names no held entry")))
+        .collect()
+}
+
+/// A stream of a view: arrival indices, or inside [`view_ids`] entry IDs.
+pub(super) mod positions {
+    use airc_proto::MsgId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        positions: &[u32],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::VIEW_IDS.get() {
+            return super::ids::<S::Error>(positions)?.serialize(serializer);
+        }
+        positions.serialize(serializer)
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u32>, D::Error> {
+        if super::VIEW_IDS.get() {
+            return super::arrivals(&Vec::<MsgId>::deserialize(deserializer)?);
+        }
+        Vec::deserialize(deserializer)
+    }
+}
+
+/// A view's sub-channel streams, as [`positions`] encodes each.
+pub(super) mod tagged_positions {
+    use std::collections::BTreeMap;
+
+    use airc_proto::MsgId;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        tagged: &BTreeMap<MsgId, Vec<u32>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::VIEW_IDS.get() {
+            return tagged
+                .iter()
+                .map(|(sub, positions)| Ok((sub, super::ids::<S::Error>(positions)?)))
+                .collect::<Result<BTreeMap<_, _>, S::Error>>()?
+                .serialize(serializer);
+        }
+        tagged.serialize(serializer)
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<MsgId, Vec<u32>>, D::Error> {
+        if super::VIEW_IDS.get() {
+            return BTreeMap::<MsgId, Vec<MsgId>>::deserialize(deserializer)?
+                .into_iter()
+                .map(|(sub, ids)| Ok((sub, super::arrivals(&ids)?)))
+                .collect();
+        }
+        BTreeMap::deserialize(deserializer)
+    }
+}
+
+/// The entries a view holds, as a bitmap of arrival indices in roaring's
+/// portable form, or inside [`view_ids`] a set of entry IDs.
+pub(super) mod seen {
+    use std::collections::BTreeSet;
+
+    use airc_proto::MsgId;
+    use roaring::RoaringBitmap;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        seen: &RoaringBitmap,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if super::VIEW_IDS.get() {
+            let positions: Vec<u32> = seen.iter().collect();
+            return super::ids::<S::Error>(&positions)?
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+                .serialize(serializer);
+        }
+        let mut bytes = Vec::with_capacity(seen.serialized_size());
+        seen.serialize_into(&mut bytes)
+            .map_err(serde::ser::Error::custom)?;
+        serializer.serialize_bytes(&bytes)
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<RoaringBitmap, D::Error> {
+        if super::VIEW_IDS.get() {
+            let ids: Vec<MsgId> = BTreeSet::<MsgId>::deserialize(deserializer)?
+                .into_iter()
+                .collect();
+            return Ok(super::arrivals(&ids)?.into_iter().collect());
+        }
+        let bytes = <&[u8]>::deserialize(deserializer)?;
+        RoaringBitmap::deserialize_from(bytes).map_err(serde::de::Error::custom)
     }
 }

@@ -24,8 +24,8 @@ use super::{
     succession::CutoverEvidence,
 };
 use crate::acl::inline_ancestry;
-use crate::channel::inline_key_indexes;
 use crate::channel::{Channel, Retention, decode_row, version_3};
+use crate::channel::{inline_key_indexes, view_ids};
 
 /// Selected group closures read from journal metadata.
 #[derive(Default)]
@@ -70,7 +70,11 @@ const VERSION_WITH_PURGED_GROUPS: u8 = 16;
 /// Version 17 leaves the replicas' indexes by author key out of the state;
 /// restoring builds them from the entries (ADR 0089). Versions 3 to 16 hold
 /// them: see [`inline_key_indexes`].
-const VERSION: u8 = 17;
+const VERSION_WITHOUT_KEY_INDEXES: u8 = 17;
+/// Version 18 names the entries of each view by their index in the
+/// replica's arrival order, and its seen entries as a bitmap of those
+/// indices (ADR 0089). Versions 3 to 17 name them by ID: see [`view_ids`].
+const VERSION: u8 = 18;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -80,7 +84,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 12] = [
+const EARLIER_VERSIONS: [(u8, Guard); 13] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -103,6 +107,7 @@ const EARLIER_VERSIONS: [(u8, Guard); 12] = [
     (VERSION_WITH_ABANDONMENTS, |_| Ok(())),
     (VERSION_WITH_MAILBOX_REGISTRATIONS, |_| Ok(())),
     (VERSION_WITH_PURGED_GROUPS, |_| Ok(())),
+    (VERSION_WITHOUT_KEY_INDEXES, |_| Ok(())),
     (VERSION_WITH_LIFECYCLE, |node| {
         refuse(
             !node.purged_groups.is_empty(),
@@ -139,6 +144,9 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
+    /// The version of the state this build writes.
+    pub const VERSION: u8 = VERSION;
+
     /// Whether the row `key` holds an entry, rather than the key of a
     /// channel's author that entries' rows leave out (ADR 0089).
     pub fn is_entry_row(key: &[u8]) -> bool {
@@ -150,8 +158,9 @@ impl Checkpoint {
         if value.first() != Some(&3) {
             return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
         }
-        let mut snapshot: Snapshot =
-            inline_key_indexes(|| inline_ancestry(|| version_3(|| decode_strict(value))))?;
+        let mut snapshot: Snapshot = view_ids(|| {
+            inline_key_indexes(|| inline_ancestry(|| version_3(|| decode_strict(value))))
+        })?;
         snapshot.version = VERSION_WITH_ROWS;
         let mut rows = BTreeMap::new();
         for replica in snapshot.channels.values_mut() {
@@ -159,7 +168,7 @@ impl Checkpoint {
             rows.extend(replica.rows(true)?);
         }
         Ok(Self {
-            state: inline_key_indexes(|| inline_ancestry(|| encode(&snapshot)))?,
+            state: view_ids(|| inline_key_indexes(|| inline_ancestry(|| encode(&snapshot))))?,
             rows,
             removed: BTreeSet::new(),
         })
@@ -305,17 +314,18 @@ layouts! {
     VERSION_WITH_ABANDONMENTS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments);
     VERSION_WITH_MAILBOX_REGISTRATIONS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations);
     VERSION_WITH_LIFECYCLE => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle);
-    VERSION_WITH_PURGED_GROUPS => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
+    VERSION_WITH_PURGED_GROUPS | VERSION_WITHOUT_KEY_INDEXES => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
     @current VERSION => (owners, migrations, bootstraps, cutovers, sealed_notices, evidence, hold, abandonments, mailbox_registrations, lifecycle, purged_groups);
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
         Some(VERSION) => decode_state(state),
+        Some(VERSION_WITHOUT_KEY_INDEXES) => view_ids(|| decode_state(state)),
         Some(version) if version >= VERSION_WITHOUT_ANCESTRY => {
-            inline_key_indexes(|| decode_state(state))
+            view_ids(|| inline_key_indexes(|| decode_state(state)))
         }
-        _ => inline_key_indexes(|| inline_ancestry(|| decode_state(state))),
+        _ => view_ids(|| inline_key_indexes(|| inline_ancestry(|| decode_state(state)))),
     }
 }
 
@@ -400,24 +410,26 @@ impl Node {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
         self.ensure_migration_restore_at_startup()?;
-        Ok(inline_key_indexes(|| {
-            inline_ancestry(|| {
-                crate::channel::version_3_reading(self.saved_rows.clone(), || {
-                    encode(&State {
-                        version: 3,
-                        mailbox: self.mailbox,
-                        channels: &self.channels,
-                        cursors: &self.cursors,
-                        renewing: &self.renewing,
-                        subscriptions: &self.subscriptions,
-                        retention_retries: &self.retention_retries,
+        Ok(view_ids(|| {
+            inline_key_indexes(|| {
+                inline_ancestry(|| {
+                    crate::channel::version_3_reading(self.saved_rows.clone(), || {
+                        encode(&State {
+                            version: 3,
+                            mailbox: self.mailbox,
+                            channels: &self.channels,
+                            cursors: &self.cursors,
+                            renewing: &self.renewing,
+                            subscriptions: &self.subscriptions,
+                            retention_retries: &self.retention_retries,
+                        })
                     })
                 })
             })
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 15, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 17, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -433,11 +445,13 @@ impl Node {
         self.write_checkpoint(true, |parts| {
             self.ensure_version_stores(version)?;
             parts.snapshot.version = version;
-            inline_key_indexes(|| {
-                if version >= VERSION_WITHOUT_ANCESTRY {
+            view_ids(|| {
+                if version == VERSION_WITHOUT_KEY_INDEXES {
                     encode_state(version, parts)
+                } else if version >= VERSION_WITHOUT_ANCESTRY {
+                    inline_key_indexes(|| encode_state(version, parts))
                 } else {
-                    inline_ancestry(|| encode_state(version, parts))
+                    inline_key_indexes(|| inline_ancestry(|| encode_state(version, parts)))
                 }
             })
         })

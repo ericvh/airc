@@ -96,7 +96,7 @@ impl Channel {
         if self.direct.is_none() {
             for head in &heads {
                 for (_, id) in self
-                    .slots
+                    .slots()
                     .range((head.author.clone(), 0)..=(head.author.clone(), head.seq))
                 {
                     let envelope = &self.entries[id].envelope;
@@ -116,7 +116,7 @@ impl Channel {
     /// whose causal parents, ACL references, and key epochs are also held.
     pub(super) fn current_history_heads(&self, cut: HistoryCut) -> Vec<MigrationHead> {
         let mut heads: BTreeMap<PublicKey, u64> = BTreeMap::new();
-        for ((author, seq), id) in &self.slots {
+        for ((author, seq), id) in self.slots().iter() {
             let next = heads
                 .get(author)
                 .map_or(Some(0), |head| head.checked_add(1));
@@ -138,7 +138,7 @@ impl Channel {
                     continue;
                 };
                 let outside = (0..=head).find(|seq| {
-                    let envelope = &self.entries[&self.slots[&(author.clone(), *seq)]].envelope;
+                    let envelope = &self.entries[&self.slots()[&(author.clone(), *seq)]].envelope;
                     self.references_outside(cut, envelope, &heads)
                 });
                 if let Some(seq) = outside {
@@ -156,7 +156,7 @@ impl Channel {
         heads
             .into_iter()
             .map(|(author, seq)| {
-                let id = self.slots[&(author.clone(), seq)].clone();
+                let id = self.slots()[&(author.clone(), seq)].clone();
                 MigrationHead { author, seq, id }
             })
             .collect()
@@ -178,14 +178,17 @@ impl Channel {
                 || heads
                     .get(&dependency.author)
                     .is_none_or(|head| dependency.seq > *head)
-                || self.slots.get(&(dependency.author.clone(), dependency.seq)) != Some(reference)
+                || self
+                    .slots()
+                    .get(&(dependency.author.clone(), dependency.seq))
+                    != Some(reference)
         })
     }
 
     /// The entries of `author` this replica holds outside an applied
     /// cutover's boundary, in log order.
     pub(crate) fn outside_entries(&self, author: &PublicKey) -> Vec<MsgId> {
-        self.slots
+        self.slots()
             .range((author.clone(), 0)..=(author.clone(), u64::MAX))
             .filter(|((_, seq), _)| self.outside_boundary(author, *seq))
             .map(|(_, id)| id.clone())
@@ -258,7 +261,7 @@ impl Channel {
             let mut expected = Some(&head.id);
             let mut position = Some(head.seq);
             for ((_, seq), id) in self
-                .slots
+                .slots()
                 .range((head.author.clone(), 0)..=(head.author.clone(), head.seq))
                 .rev()
             {
@@ -315,7 +318,10 @@ impl Channel {
                 .is_ok_and(|index| dependency.seq <= heads[index].seq);
             if dependency.channel != self.id
                 || !within
-                || self.slots.get(&(dependency.author.clone(), dependency.seq)) != Some(reference)
+                || self
+                    .slots()
+                    .get(&(dependency.author.clone(), dependency.seq))
+                    != Some(reference)
             {
                 return Err(HistoryError::Invalid(
                     "migration history dependency is outside the cut",

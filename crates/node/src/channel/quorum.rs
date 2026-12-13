@@ -58,6 +58,7 @@ impl Channel {
             let Some(Body::Quorum(op)) = self.body_for(reader, &id, registry) else {
                 continue;
             };
+            let op = *op;
             let valid = self.is_valid(&id);
             if let QuorumOp::DeclarationProof(proof) = op {
                 let Ok(opened) = Envelope::open(&proof, registry) else {
@@ -74,11 +75,13 @@ impl Channel {
                 {
                     continue;
                 }
-                let Some(Body::Quorum(op @ QuorumOp::Declare { .. })) =
-                    self.open_sealed(reader, &envelope, registry)
-                else {
+                let Some(Body::Quorum(op)) = self.open_sealed(reader, &envelope, registry) else {
                     continue;
                 };
+                let op = *op;
+                if !matches!(op, QuorumOp::Declare { .. }) {
+                    continue;
+                }
                 let proof_id = opened.id;
                 if let Some(item) = self.declaration_move(proof_id.clone(), &envelope, op, false) {
                     heads.insert(item.auth.clone());
@@ -223,10 +226,13 @@ impl Channel {
     ) -> bool {
         matches!(
             self.body_for(reader, id, registry),
-            Some(Body::Quorum(QuorumOp::Request {
-                auto_renew: true,
-                ..
-            }))
+            Some(Body::Quorum(op)) if matches!(
+                *op,
+                QuorumOp::Request {
+                    auto_renew: true,
+                    ..
+                }
+            )
         )
     }
 }

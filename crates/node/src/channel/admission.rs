@@ -202,7 +202,7 @@ impl Channel {
         if self.forked_at(author, envelope.seq) {
             return Outcome::Rejected(Reject::Forked);
         }
-        if let Some(held) = self.slots.get(&(author.clone(), envelope.seq)) {
+        if let Some(held) = self.slots().get(&(author.clone(), envelope.seq)) {
             let Some(first) = self.signed(held) else {
                 return Outcome::Rejected(Reject::BrokenChain);
             };
@@ -270,9 +270,10 @@ impl Channel {
         let (id, envelope) = (&incoming.id, &*incoming.envelope);
         let author = &envelope.author;
         self.name_author(author);
-        self.slots
-            .insert((author.clone(), envelope.seq), id.clone());
         let arrival = self.order.len();
+        let index = super::arrival_index(arrival);
+        self.slot_index
+            .insert((author.clone(), envelope.seq), index);
         self.order.push(id.clone());
         for reference in envelope
             .prev
@@ -285,15 +286,15 @@ impl Channel {
         self.tips.insert(id.clone());
         if let Some(key) = envelope.idem {
             let slot = self
-                .idem
+                .idem_index
                 .entry((author.clone(), key))
-                .or_insert_with(|| id.clone());
+                .or_insert(index);
             if self
                 .entries
-                .get(slot)
+                .get(&self.order[*slot as usize])
                 .is_some_and(|e| e.envelope.seq > envelope.seq)
             {
-                *slot = id.clone();
+                *slot = index;
             }
         }
         // An entry outside an applied cutover's boundary is held so that
@@ -562,12 +563,12 @@ impl Channel {
     pub(super) fn links_held(&self, id: &MsgId, envelope: &Envelope) -> bool {
         let author = &envelope.author;
         if let Some(before) = envelope.seq.checked_sub(1)
-            && let Some(held) = self.slots.get(&(author.clone(), before))
+            && let Some(held) = self.slots().get(&(author.clone(), before))
             && Some(held) != envelope.prev.as_ref()
         {
             return false;
         }
-        self.slots
+        self.slots()
             .get(&(author.clone(), envelope.seq + 1))
             .is_none_or(|after| self.entries[after].envelope.prev.as_ref() == Some(id))
     }

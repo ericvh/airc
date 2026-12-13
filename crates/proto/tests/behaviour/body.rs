@@ -442,11 +442,11 @@ impl Case {
                     wrap,
                 }
             }
-            "a quorum request" => Body::Quorum(QuorumOp::Request {
+            "a quorum request" => Body::Quorum(Box::new(QuorumOp::Request {
                 contract: here,
                 request: QuorumRequest::Acquire("main".into()),
                 auto_renew: false,
-            }),
+            })),
             "a sub-channel creation" => Body::Subchannel(SubOp::Create {
                 parent: None,
                 name: "design".into(),
@@ -498,7 +498,7 @@ impl Case {
                 previous: None,
                 change: ChannelChange::Guide(Some("Post reviews here.".into())),
             }),
-            "a quorum declaration" => Body::Quorum(QuorumOp::Declare {
+            "a quorum declaration" => Body::Quorum(Box::new(QuorumOp::Declare {
                 declaration: QuorumDeclaration {
                     name: "release".into(),
                     electorate: Electorate::Role(Role::Writer),
@@ -511,15 +511,15 @@ impl Case {
                     },
                 },
                 roster: here,
-            }),
-            "a quorum proposal" => Body::Quorum(QuorumOp::Propose(proposal)),
-            "quorum evidence" => {
-                Body::Quorum(QuorumOp::Evidence(vec![statement(&channel, &position, 0)]))
-            }
-            "a quorum certificate piece" => Body::Quorum(QuorumOp::Certificate {
+            })),
+            "a quorum proposal" => Body::Quorum(Box::new(QuorumOp::Propose(proposal))),
+            "quorum evidence" => Body::Quorum(Box::new(QuorumOp::Evidence(vec![statement(
+                &channel, &position, 0,
+            )]))),
+            "a quorum certificate piece" => Body::Quorum(Box::new(QuorumOp::Certificate {
                 proposal,
                 statements: vec![statement(&channel, &position, 0)],
-            }),
+            })),
             "a quorum statement" => {
                 case.draft = Draft::Statement(QuorumStatement {
                     channel,

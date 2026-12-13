@@ -1000,8 +1000,9 @@ impl Channel {
                 .entries
                 .get(id)
                 .and_then(|entry| {
-                    self.idem
+                    self.idem_index
                         .get(&(entry.envelope.author.clone(), chunk.upload))
+                        .map(|arrival| &self.order[*arrival as usize])
                 })
                 .cloned(),
             _ => None,

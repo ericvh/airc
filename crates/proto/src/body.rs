@@ -670,8 +670,9 @@ pub enum Body {
         /// Signed addressees of the tagged entry: one or more.
         targets: Vec<MentionTarget>,
     },
-    /// An owner-counted vote or quorum contract move.
-    Quorum(QuorumOp),
+    /// An owner-counted vote or quorum contract move. Boxed, as the largest
+    /// body would otherwise set the size of every held envelope.
+    Quorum(Box<QuorumOp>),
     /// A content-addressed attachment piece, sealed in the message's stream.
     BlobChunk(BlobChunk),
     /// Sets or clears one emoji by this signing identity on a message in the same stream.

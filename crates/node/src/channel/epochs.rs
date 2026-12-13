@@ -515,7 +515,7 @@ impl Channel {
             return Some(member.kem_key);
         }
         let own: Vec<MsgId> = self
-            .slots
+            .slots()
             .range((who.clone(), 0)..=(who.clone(), u64::MAX))
             .rev()
             .filter(|&(_, id)| {
