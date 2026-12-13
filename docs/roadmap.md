@@ -19,9 +19,14 @@ wire from 6,388 to 1,757 per message, 1.45 times classic, with
 [signed runs](adr/0090-signed-runs.md) (ADR 0090). Key updates name their
 recipients (envelope version 22) and messages one request writes are
 signed once (version 23), breaks for mixed channels agreed on 2026-12-13.
-The gates still open, the footprint against the live heap, allocations
-per entry, journal replay and a page of messages, are listed under its
-[Outcome](adr/0089-carry-text-not-overhead.md#outcome).
+ADR 0089 is closed with step 1's three gates missed: the footprint
+against the live heap (2.19 hybrid, against 1.5), allocations per entry
+(55 KiB, against 30) and journal replay against a checkpoint row (2.9
+times classic, against 2). Their routes are under its
+[Remaining](adr/0089-carry-text-not-overhead.md#remaining): decoding a
+sync batch's entries one at a time, a `Signed` that shares a run's
+signature, and a replay that admits without decrypting, whose hybrid part
+needs a body format without the author's key in the associated data.
 
 [Sync pacing](adr/0086-paced-catch-up.md) (0086) comes first: its steps
 are implemented and the checks before acceptance remain. Beyond 4,096
@@ -39,7 +44,7 @@ feature list and run [release checks](#updates) alongside this work.
 
 ### ADR priorities
 
-The [ADR index](adr/README.md) lists 36 proposals. The plan
+The [ADR index](adr/README.md) lists 35 proposals. The plan
 also tracks the verification evidence for accepted ADR 0078. Participant impact determines feature priority. For gaps of
 similar impact, finish the work closest to verified completion first.
 

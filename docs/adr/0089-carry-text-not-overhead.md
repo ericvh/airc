@@ -2,15 +2,17 @@
 
 ## Status
 
-Proposed on 2026-12-13, extended the same day with a trace of every path
-an entry takes, and implemented the same day. Steps 1 to 8 are
+Accepted and implemented on 2026-12-13. Proposed the same day, and
+extended with a trace of every path an entry takes. Steps 1 to 8 are
 implemented; envelope version 22, which step 7 needs and earlier builds
 cannot read, was agreed the same day. Step 3 met its gate without the
 compact entry of its design. Of step 8, verifying at the head was weighed
 and is not adopted; signing runs is decided in
 [ADR 0090](0090-signed-runs.md). Step 9 is implemented in part. Of the
 gates, step 1's three are missed: the footprint against the live heap,
-allocations per entry, and tail replay against a checkpoint row.
+allocations per entry, and tail replay against a checkpoint row. Closed
+with them missed, by agreement on 2026-12-13: their routes are under
+[Remaining](#remaining), and work on them goes on outside this ADR.
 [Outcome](#outcome) gives the results, the gates met and missed, and what
 remains.
 
